@@ -297,6 +297,20 @@ def prepare_node(
     return models
 
 
+def native_limit_failure(stderr):
+    for line in stderr.splitlines():
+        try:
+            diagnostic = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(diagnostic, dict)
+            and diagnostic.get("code") == "projected_batch_preparation_allocation_limit"
+        ):
+            return {"status": "native_allocation_limit_exceeded", "diagnostic": diagnostic}
+    return None
+
+
 class Worker:
     def __init__(self, python: Path, config: dict, directory: Path, tap: Tap, budget: float):
         directory.mkdir(parents=True, exist_ok=True)
@@ -466,7 +480,13 @@ class Worker:
                     self.report["operations_per_sample"] * 1e9 / self.report["sdk"]["median_ns"]
                 )
         else:
-            self.report["error"] = (self.directory / "stderr.log").read_text()[-6000:]
+            stderr = (self.directory / "stderr.log").read_text()
+            self.report["error"] = stderr[-6000:]
+            limit = native_limit_failure(stderr) if self.report["status"] == "error" else None
+            if limit is not None:
+                self.report["unclassified_status"] = "error"
+                self.report["status"] = limit["status"]
+                self.report["native_limit"] = limit["diagnostic"]
             progress = self.directory / "progress.jsonl"
             if progress.exists():
                 self.report["partial_samples"] = [

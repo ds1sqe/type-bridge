@@ -95,6 +95,7 @@ try {
     const command = JSON.parse(line);
     if (command.kind === "close") break;
     if (command.kind === "ready") { send({ ready: true }); continue; }
+    try {
     if (command.kind === "prepare") {
       const prefix = `point-${String(command.index).padStart(5, "0")}-`;
       const substitutions = { prefix };
@@ -204,6 +205,10 @@ try {
         inputKeys: rows?.map(row => row.itemId.value) ?? [],
         latencies: ["mixed", "writers"].includes(op) ? result.flatMap(value => value.latencies) : [], normalized });
     } else throw new Error(`unknown command ${command.kind}`);
+    } catch (error) {
+      const failure = { error: { name: error.name, message: error.message, code: error.code, path: error.path, details: error.details } };
+      process.stdout.write(`${JSON.stringify(failure, (_, value) => typeof value === "bigint" ? value.toString() : value)}\n`);
+    }
   }
 } finally {
   await Promise.all(clients.map(client => client.terminate()));

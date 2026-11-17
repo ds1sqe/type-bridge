@@ -28,6 +28,15 @@ def exchange(value):
     return json.loads(response)
 
 
+class NodeWorkloadError(RuntimeError):
+    def __init__(self, error):
+        super().__init__(error.get("message", "Node SDK call failed"))
+        self.sdk_error_type = error.get("name", "NodeWorkloadError")
+        self.code = error.get("code")
+        self.path = error.get("path")
+        self.details = error.get("details")
+
+
 class NodeClient:
     def __init__(self, script, config):
         self.process = subprocess.Popen(
@@ -399,7 +408,10 @@ def main():
 
     def node_call(kind, **values) -> Any:
         assert node is not None
-        return node.request(kind, **values)
+        response = node.request(kind, **values)
+        if "error" in response:
+            raise NodeWorkloadError(response["error"])
+        return response
 
     def verify_point(result, prefix, *, transaction=None, returned_override=None):
         expected: list[dict[str, Any]]
@@ -1109,7 +1121,7 @@ def main():
         print(
             json.dumps(
                 {
-                    "error_type": type(error).__name__,
+                    "error_type": getattr(error, "sdk_error_type", type(error).__name__),
                     "code": getattr(error, "code", None),
                     "path": getattr(error, "path", None),
                     "details": getattr(error, "details", None),
