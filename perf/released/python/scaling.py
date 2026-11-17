@@ -681,11 +681,12 @@ def main():
             exchange({"phase": "prepare"})
             prefix = f"point-{index:05d}-"
             if config.get("shared_fixture") and op in ("delete", "delete_many"):
+                # A timed-out peer can leave a prior iteration's transient row.
                 with driver.transaction(name, TransactionType.WRITE) as tx:
                     drain(
                         tx,
                         dict(
-                            typeql=f'match $e isa {root_label}, has item-id $key; $key like "^{prefix}.*$"; delete $e;',
+                            typeql=f'match $e isa {root_label}, has item-id $key; $key like "^point-.*$"; delete $e;',
                             variables=[],
                             rows=[],
                         ),
