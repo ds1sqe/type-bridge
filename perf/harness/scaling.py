@@ -112,7 +112,8 @@ def intent(op: str, size: int, stored: int, sdk: str, version: str) -> dict:
         else "return the count/presence of the selected seeded rows",
     )
     return {
-        "initial_rows": stored,
+        "baseline_rows": stored,
+        "initial_rows": stored + (size if op == "delete_many" else 1 if op == "delete" else 0),
         "work_and_outcome": outcome,
         "call": call,
         "transactions": 8 * size if op in ("mixed", "writers") else 1,

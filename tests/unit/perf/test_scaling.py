@@ -338,3 +338,10 @@ def test_render_keeps_sdk_and_transport_curves_separate():
     assert "Ratios python proxy head/2.3.3: 1: 1.500x, 2: 1.500x, 3: 1.500x" in rendered
     assert "python direct batch/insert_many head: 20.00 ns/unit" in rendered
     assert "node direct batch/insert_many head: 50.00 ns/unit" in rendered
+
+
+def test_delete_intent_counts_prepared_targets_in_initial_table_size():
+    bulk = scaling.intent("delete_many", 4096, 10000, "python", "head")
+    assert bulk["baseline_rows"] == 10000 and bulk["initial_rows"] == 14096
+    assert scaling.intent("delete", 1, 1000, "node", "head")["initial_rows"] == 1001
+    assert scaling.intent("update_many", 4096, 10000, "python", "head")["initial_rows"] == 10000
