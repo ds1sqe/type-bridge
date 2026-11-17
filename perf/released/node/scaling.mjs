@@ -201,6 +201,7 @@ try {
       }
       send({ capture: [Number(started), Number(finished)], elapsed_ns: Number(finished - started),
         cleanupIids: ["mixed", "writers"].includes(op) ? result.flatMap(value => value.cleanupIids) : inserted.map(row => String(row.iid)),
+        inputKeys: rows?.map(row => row.itemId.value) ?? [],
         latencies: ["mixed", "writers"].includes(op) ? result.flatMap(value => value.latencies) : [], normalized });
     } else throw new Error(`unknown command ${command.kind}`);
   }

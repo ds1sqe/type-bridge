@@ -128,6 +128,11 @@ def verify_returned_iids(rows, physical_iids):
             verify_returned_iids([row["member"]], physical_iids)
 
 
+def verify_return_order(rows, input_keys):
+    if [row["key"] for row in rows] != input_keys:
+        raise RuntimeError("returned snapshots differ from batch input order")
+
+
 def bind(query):
     typedb_factory = importlib.import_module("typedb.driver").TypeDB
 
@@ -620,6 +625,13 @@ def main():
             elif op == "exists":
                 assert bool(returned) == bool(expected)
             else:
+                if config.get("order_check") and returned_override is None and write:
+                    if node is not None:
+                        assert isinstance(result, dict)
+                        input_keys = result["inputKeys"]
+                    else:
+                        input_keys = [row.item_id.value for row in rows]
+                    verify_return_order(returned, input_keys)
                 verify_returned_iids(returned, physical_iids)
                 if canonical(returned) != canonical(expected):
                     raise RuntimeError("returned model values differ from independent raw oracle")

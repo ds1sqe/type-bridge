@@ -3,7 +3,7 @@
 import pytest
 
 from perf.released.python.handwritten import control, normalize
-from perf.released.python.scaling import verify_returned_iids
+from perf.released.python.scaling import verify_return_order, verify_returned_iids
 
 
 def test_iid_proof_rejects_permuted_identities_even_when_the_sets_match():
@@ -159,3 +159,10 @@ def test_iid_proof_checks_role_players_and_every_nested_level():
     role = {"key": "root", "iid": "0x1111", "members": [{"key": "child", "iid": "0x2222"}]}
     verify_returned_iids([role], physical)
     assert role == {"key": "root", "members": [{"key": "child"}]}
+
+
+def test_batch_order_proof_rejects_permutation_with_identical_values():
+    rows = [{"key": "second"}, {"key": "first"}]
+    with pytest.raises(RuntimeError, match="batch input order"):
+        verify_return_order(rows, ["first", "second"])
+    verify_return_order(rows, ["second", "first"])
