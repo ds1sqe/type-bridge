@@ -632,6 +632,16 @@ def main():
                     else:
                         input_keys = [row.item_id.value for row in rows]
                     verify_return_order(returned, input_keys)
+                if (
+                    config.get("cleanup_check")
+                    and returned_override is None
+                    and node is None
+                    and op in ("insert_one", "insert_many", "put_many")
+                ):
+                    verify_returned_iids(
+                        [{"key": row.item_id.value, "iid": str(row.iid)} for row in rows],
+                        physical_iids,
+                    )
                 verify_returned_iids(returned, physical_iids)
                 if canonical(returned) != canonical(expected):
                     raise RuntimeError("returned model values differ from independent raw oracle")
@@ -1059,6 +1069,17 @@ def main():
                         ),
                     )
                     tx.commit()
+                if config.get("cleanup_check"):
+                    with driver.transaction(name, TransactionType.READ) as tx:
+                        remaining = list(
+                            tx.query(
+                                f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};'
+                            )
+                            .resolve()
+                            .as_concept_documents()
+                        )[0]["n"]
+                    if remaining != seeded:
+                        raise RuntimeError("insert cleanup did not restore the baseline row count")
             index += 1
         print(
             json.dumps(
