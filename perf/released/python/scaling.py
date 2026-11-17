@@ -107,6 +107,13 @@ def oracle_extras(documents, width):
     return documents
 
 
+def oracle_tags(documents):
+    for document in documents:
+        values = document["attributes"]["tag"]
+        document["tags"] = sorted(values if isinstance(values, list) else [values], key=json.dumps)
+    return documents
+
+
 def bind(query):
     typedb_factory = importlib.import_module("typedb.driver").TypeDB
 
@@ -413,7 +420,8 @@ def main():
         )
         # Fetch attributes without a wide join: planning 150 has-patterns can
         # exhaust the point budget before the first timed SDK sample.
-        extra_fields = ', "attributes": { $e.* }' if width > 3 else ""
+        attribute_map = width > 3 or axis == "values"
+        extra_fields = ', "attributes": { $e.* }' if attribute_map else ""
         with driver.transaction(name, TransactionType.READ) as tx:
             total = list(
                 tx.query(f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};')
@@ -437,21 +445,20 @@ def main():
                 .resolve()
                 .as_concept_documents()
             )
-            if width > 3:
+            if axis == "values":
+                found = oracle_tags(found)
+            if attribute_map:
                 found = oracle_extras(found, width)
-            if axis in ("values", "roles"):
-                edge = (
-                    '$e has tag $value; fetch {"key": $key, "value": $value};'
-                    if axis == "values"
-                    else '$e links (member: $player); $player has item-id $player_key, has stock $player_stock, has price $player_price; fetch {"key": $key, "value": {"key": $player_key, "stock": $player_stock, "price": $player_price}};'
-                )
+            if axis == "roles":
+                edge = '$e links (member: $player); $player has item-id $player_key, has stock $player_stock, has price $player_price; fetch {"key": $key, "value": {"key": $player_key, "stock": $player_stock, "price": $player_price}};'
                 extra = list(tx.query(match + edge).resolve().as_concept_documents())
-                field = "tags" if axis == "values" else "members"
                 for row in found:
-                    row[field] = sorted(
+                    row["members"] = sorted(
                         [edge["value"] for edge in extra if edge["key"] == row["key"]],
                         key=lambda value: json.dumps(value, sort_keys=True),
                     )
+            if axis in ("values", "roles"):
+                field = "tags" if axis == "values" else "members"
                 wanted = (
                     list(range(size))
                     if axis == "values"

@@ -1,5 +1,6 @@
 """Offline checks of the scaling recorder and its raw replay wire decoder."""
 
+import json
 import os
 import shutil
 import struct
@@ -12,7 +13,7 @@ import pytest
 from perf.harness import scaling
 from perf.harness.scaling import shape, slope, summary
 from perf.harness.wire import Frames, Tap, entry, fields, queries
-from perf.released.python.scaling import oracle_extras, replace, without_proxy_guard
+from perf.released.python.scaling import oracle_extras, oracle_tags, replace, without_proxy_guard
 
 
 def test_wide_oracle_checks_each_scalar_without_attribute_joins():
@@ -31,6 +32,16 @@ def varint(value):
         encoded.append((value & 127) | 128)
         value >>= 7
     return bytes(encoded) + bytes([value])
+
+
+def test_multi_value_oracle_retains_every_attribute_value():
+    values = list(range(150))
+    documents = [{"key": "a", "attributes": {"tag": values[::-1]}}]
+    normalized = oracle_extras(oracle_tags(documents), 3)
+    assert normalized == [{"key": "a", "tags": sorted(values, key=json.dumps)}]
+    assert oracle_tags([{"attributes": {"tag": 4}}])[0]["tags"] == [4]
+    with pytest.raises(KeyError):
+        oracle_tags([{"attributes": {}}])
 
 
 def message(tag, payload):
