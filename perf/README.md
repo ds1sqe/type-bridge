@@ -118,3 +118,12 @@ fixture; it is not a general pagination implementation. Selection-only h is
 explicitly a component, not a complete-read performance comparison. Every raw
 replay recreates the driver's consumed given rows outside the timer. Individual
 removal shares can overlap and are not additive.
+
+`--hand-control` adds an independent raw control for Item writes, manager reads,
+values, roles, nested reads and polymorphic reads. Each control proves the full
+returned fields and stored state before measured calls. It retains actual input
+IIDs for identity-selected work; receipt deletes check state only. Reports split
+raw emission cost (`raw - hand`) from the SDK residual (`SDK - raw`) and retain
+both statement programs. The third raw replay consumes the same point budget.
+Concurrency keeps its existing concurrent raw driver comparison. Use a fresh
+output directory when enabling controls; saved reports are resumed unchanged.

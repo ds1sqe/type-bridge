@@ -1,0 +1,105 @@
+"""Independent controls refuse unsafe identities and preserve complete results."""
+
+import pytest
+
+from perf.released.python.handwritten import control, normalize
+
+
+def config(axis="table", op="filter", size=10, **values):
+    return dict(axis=axis, op=op, size=size, stored=1000, width=3, **values)
+
+
+def root_rows(documents, c):
+    result = normalize(documents, c)
+    assert isinstance(result, list)
+    return result
+
+
+def test_controls_select_only_needed_attributes_and_keep_actual_iids():
+    assert (
+        control(config(op="all"), "p-", [])[0]["typeql"]
+        == 'match $e isa item; fetch {"_iid": iid($e), "attributes": {$e.*}};'
+    )
+    query = control(config(op="get_by_iid"), "p-", ["0x1234"])[0]["typeql"]
+    assert "$e iid 0x1234;" in query and "has stock" not in query
+    writes = control(
+        config(axis="batch", op="update_many", size=65), "p-", [f"0x{i:04x}" for i in range(65)]
+    )
+    assert len(writes) == 2
+    assert all("iid($e) ==" not in q["typeql"] for q in writes)
+    assert all("fetch" in q["typeql"] for q in writes)
+    with pytest.raises(ValueError):
+        control(config(op="delete"), "p-", ["0x12; delete $other"])
+    with pytest.raises(ValueError):
+        control(config(op="get_by_iid"), "p-", [])
+
+
+def test_multi_value_insert_and_normalization_retain_all_values():
+    c = config(axis="values", op="insert_one", size=150)
+    query = control(c, "p-", [])[0]
+    assert "has tag 149" in query["typeql"] and query["rows"] == [["p-0", 0, 5]]
+    document = {
+        "_iid": "0x1234",
+        "attributes": {"item-id": "p-0", "stock": 0, "price": 5, "tag": list(range(150))},
+    }
+    rows = root_rows([document], c)
+    assert set(rows[0]["tags"]) == set(range(150)) and len(rows[0]["tags"]) == 150
+    with pytest.raises(ValueError):
+        normalize([document, document], c)
+    document["attributes"]["stock"] = [0, 1]
+    with pytest.raises(ValueError):
+        normalize([document], c)
+
+
+def test_role_control_proves_every_complete_player_and_selected_root():
+    c = config(axis="roles", op="insert_one", size=2)
+    statements = control(c, "p-", [], ["0x1111", "0x2222"])
+    assert len(statements) == 2 and "member: $p0, member: $p1" in statements[0]["typeql"]
+    assert '$key == "p-0"' in statements[1]["typeql"]
+    docs = [
+        {"_iid": "0x1234", "attributes": {"item-id": "p-0", "stock": 0, "price": 5}},
+        {"_root_iid": "0x1234", "member": {"item-id": "seed-0", "stock": 0, "price": 5}},
+        {"_root_iid": "0x1234", "member": {"item-id": "seed-1", "stock": 1, "price": 5}},
+    ]
+    assert root_rows(docs, c)[0]["members"] == [
+        dict(key="seed-0", stock=0, price=5),
+        dict(key="seed-1", stock=1, price=5),
+    ]
+    with pytest.raises(ValueError):
+        control(c, "p-", [], ["0x1111"])
+    with pytest.raises(ValueError):
+        normalize(docs + [{"_root_iid": "0x0000", "member": {}}], c)
+
+
+def test_nested_control_returns_all_selected_model_snapshots():
+    c = config(axis="nesting", op="nested", size=2)
+    query = control(c, "p-", [])[0]["typeql"]
+    assert "$e links (member: $node0)" in query and "$node0 links (member: $node1)" in query
+
+    def attrs(key):
+        return {"item-id": key, "stock": 990, "price": 5}
+
+    document = {
+        "_iid": "0x1234",
+        "attributes": attrs("edge-2-seed-990"),
+        "_chain": {
+            "0": {"attributes": attrs("edge-1-seed-990")},
+            "1": {"attributes": attrs("seed-990")},
+        },
+    }
+    row = root_rows([document], c)[0]
+    assert row["member"]["key"] == "edge-1-seed-990"
+    assert row["member"]["member"] == dict(key="seed-990", stock=990, price=5)
+
+
+def test_polymorphic_and_aggregate_controls_preserve_concrete_type_and_count():
+    c = config(axis="polymorphism", op="polymorphic", size=20)
+    assert "label($HandType)" in control(c, "p-", [])[0]["typeql"]
+    doc = {
+        "_iid": "0x1234",
+        "_type": "variant-19",
+        "attributes": {"item-id": "seed-19", "stock": 19, "price": 5},
+    }
+    assert root_rows([doc], c)[0]["kind"] == "variant-19"
+    assert normalize([{"n": 0}], config(op="exists")) is False
+    assert normalize([{"n": 10}], config(op="count")) == 10

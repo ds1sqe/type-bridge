@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -145,6 +146,12 @@ def without_proxy_guard(queries):
             )
         )
     ]
+
+
+def legacy_atomic_batch(connection, model, operation, rows):
+    """2.3.3's database-bound batch methods otherwise commit once per row."""
+    with connection.transaction("write") as transaction:
+        return getattr(model.manager(transaction), operation)(rows)
 
 
 def drain(tx, query, given=None, documents=None):
@@ -358,6 +365,7 @@ def main():
     )
     template = previous = None
     samples, raw_samples, counts = [], [], []
+    hand_samples, hand_statements = [], []
     guard_off_samples = []
     latency_samples = []
     node = None
@@ -368,13 +376,14 @@ def main():
     endpoint = None
     rows = []
     predicted = []
+    iid = None
     raw_count = 0
 
     def node_call(kind, **values) -> Any:
         assert node is not None
         return node.request(kind, **values)
 
-    def verify_point(result, prefix):
+    def verify_point(result, prefix, *, transaction=None, returned_override=None):
         expected: list[dict[str, Any]]
         nested_models = {}
         if op in ("mixed", "writers"):
@@ -414,15 +423,25 @@ def main():
             ]
         for value in expected:
             value.update({f"extra_{n}": n for n in range(width - 3)})
+            if axis == "polymorphism":
+                value["kind"] = f"variant-{value['stock'] % size}"
         match = (
             f"match $e isa {root_label}, has item-id $key, has stock $stock, has price $price; "
             + selected
         )
+        if axis == "polymorphism":
+            match += "$e isa! $ConcreteType; "
         # Fetch attributes without a wide join: planning 150 has-patterns can
         # exhaust the point budget before the first timed SDK sample.
         attribute_map = width > 3 or axis == "values"
         extra_fields = ', "attributes": { $e.* }' if attribute_map else ""
-        with driver.transaction(name, TransactionType.READ) as tx:
+        if axis == "polymorphism":
+            extra_fields += ', "kind": label($ConcreteType)'
+        with (
+            driver.transaction(name, TransactionType.READ)
+            if transaction is None
+            else nullcontext(transaction)
+        ) as tx:
             total = list(
                 tx.query(f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};')
                 .resolve()
@@ -501,7 +520,9 @@ def main():
         if canonical(found) != canonical(expected):
             raise RuntimeError("independent raw stored-state oracle differs")
         if op not in ("delete", "delete_many"):
-            if node is not None:
+            if returned_override is not None:
+                returned = returned_override
+            elif node is not None:
                 returned = result["normalized"]
             elif op in ("count", "exists"):
                 returned = result
@@ -530,7 +551,16 @@ def main():
                     for row in values
                 ]
                 for normalized, row in zip(returned, values, strict=True):
-                    if axis == "values":
+                    if axis == "polymorphism":
+                        kinds = [
+                            f"variant-{n}"
+                            for n in range(size)
+                            if type(row) is getattr(m, f"Variant{n}")
+                        ]
+                        if len(kinds) != 1:
+                            raise RuntimeError("polymorphic read lost its concrete generated class")
+                        normalized["kind"] = kinds[0]
+                    elif axis == "values":
                         normalized["tags"] = sorted(
                             [tag.value for tag in row.tag], key=lambda value: json.dumps(value)
                         )
@@ -618,6 +648,7 @@ def main():
         iterations, warmup = config["samples"], config["warmup"]
         index = 0
         while index < warmup + iterations + 1:
+            exchange({"phase": "prepare"})
             prefix = f"point-{index:05d}-"
             substitutions = {"prefix": prefix}
             if node is not None:
@@ -676,10 +707,14 @@ def main():
                 else:
 
                     def call() -> Any:
+                        if config["version"] == "2.3.3":
+                            return legacy_atomic_batch(db, model, "delete_many", rows)
                         return manager.delete_many(rows)
             elif op == "update_many":
 
                 def call() -> Any:
+                    if config["version"] == "2.3.3":
+                        return legacy_atomic_batch(db, model, "update_many", rows)
                     return manager.update_many(rows)
             elif op == "update_one":
 
@@ -749,6 +784,7 @@ def main():
                 raise ValueError(f"unsupported operation {op}")
 
             exchange({"ready": index})
+            exchange({"phase": "raw_replay"})
             raw_elapsed = None
             guard_off_elapsed = None
             if template is not None:
@@ -817,6 +853,49 @@ def main():
                         json.dumps(row, sort_keys=True) for row in guarded_documents
                     ) != sorted(json.dumps(row, sort_keys=True) for row in unguarded_documents):
                         raise RuntimeError("guard-off raw control changed hydrated answers")
+            hand_elapsed = None
+            if config.get("hand_control"):
+                from handwritten import control, normalize
+
+                input_iids = [
+                    value for key, value in substitutions.items() if key.startswith("iid-")
+                ]
+                if node is None and op in ("update_one", "update_many"):
+                    input_iids = [str(row.iid) for row in rows]
+                elif node is None and op == "get_by_iid":
+                    input_iids = [str(iid)]
+                player_iids = (
+                    [str(player.iid) for player in players]
+                    if node is None
+                    else [
+                        value for key, value in substitutions.items() if key.startswith("player-")
+                    ]
+                )
+                hand_statements = control(config, prefix, input_iids, player_iids)
+                exchange({"phase": "hand_control"})
+                if index == 0:
+                    with driver.transaction(
+                        name, TransactionType.WRITE if write else TransactionType.READ
+                    ) as tx:
+                        documents = []
+                        for statement in hand_statements:
+                            drain(tx, statement, documents=documents)
+                        proof = verify_point(
+                            None,
+                            prefix,
+                            transaction=tx,
+                            returned_override=normalize(documents, config),
+                        )
+                    exchange({"hand_equivalence": proof})
+                prepared_hand = [(statement, bind(statement)) for statement in hand_statements]
+                with driver.transaction(
+                    name, TransactionType.WRITE if write else TransactionType.READ
+                ) as tx:
+                    started = time.perf_counter_ns()
+                    for statement, given in prepared_hand:
+                        drain(tx, statement, given)
+                    hand_elapsed = time.perf_counter_ns() - started
+            exchange({"phase": "sdk"})
             started = time.perf_counter_ns()
             result = call()
             elapsed = time.perf_counter_ns() - started
@@ -837,12 +916,16 @@ def main():
                     raise RuntimeError("raw replay differs from emitted statements")
             template, previous = actual, substitutions
             if index == 0:
+                exchange({"observed_sdk_ns": elapsed})
+                exchange({"phase": "oracle"})
                 exchange({"equivalence": verify_point(result, prefix)})
             if elapsed > 30_000_000_000:
                 iterations = min(iterations, 5)
             if index > warmup:
                 samples.append(elapsed)
                 raw_samples.append(raw_elapsed)
+                if hand_elapsed is not None:
+                    hand_samples.append(hand_elapsed)
                 counts.append(len(actual))
                 if guard_off_elapsed is not None:
                     guard_off_samples.append(guard_off_elapsed)
@@ -853,10 +936,12 @@ def main():
                         "sample": len(samples),
                         "elapsed_ns": elapsed,
                         "raw_query_ns": raw_elapsed,
+                        "hand_query_ns": hand_elapsed,
                         "statements": len(actual),
                     }
                 )
             if op in ("insert_one", "insert_many", "put_many", "mixed", "writers"):
+                exchange({"phase": "cleanup"})
                 inserted = (
                     result.get("cleanupIids")
                     if node is not None
@@ -892,6 +977,8 @@ def main():
                     "result": {
                         "samples": samples,
                         "raw_query_samples": raw_samples,
+                        "hand_query_samples": hand_samples,
+                        "hand_statements": hand_statements,
                         "statement_counts": counts,
                         "statements": template,
                         "stored": seeded,

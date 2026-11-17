@@ -32,6 +32,11 @@ const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const expect = (value, wanted) => { if (value !== wanted) throw new Error(`expected ${wanted}, got ${value}`); };
 const normalize = (row, nestedModels) => {
   const value = { key: row.itemId.value, stock: Number(row.stock.value), price: Number(row.price.value) };
+  if (config.axis === "polymorphism") {
+    const kinds = Array.from({ length: size }, (_, n) => n).filter(n => row instanceof m[`Variant${n}`]);
+    if (kinds.length !== 1) throw new Error("polymorphic read lost its concrete generated class");
+    value.kind = `variant-${kinds[0]}`;
+  }
   for (let n = 0; n < width - 3; n++) value[`extra_${n}`] = Number(row[`extra${n}`].value);
   if (config.axis === "values") value.tags = row.tag.map(tag => Number(tag.value)).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
   if (config.axis === "roles") value.members = row.member.map(player => ({ key: player.itemId.value, stock: Number(player.stock.value), price: Number(player.price.value) })).sort((a, b) => a.key < b.key ? -1 : 1);
@@ -92,6 +97,7 @@ try {
     if (command.kind === "prepare") {
       const prefix = `point-${String(command.index).padStart(5, "0")}-`;
       const substitutions = { prefix };
+      players.forEach((player, n) => { substitutions[`player-${n}`] = String(player.iid); });
       if (["mixed", "writers"].includes(op)) {
         call = () => Promise.all(clients.map((client, index) => runClient(client, { prefix, client: index })));
       } else if (op === "put_existing") {
@@ -122,6 +128,7 @@ try {
           expect(rows.length, count);
         }
         const replacements = rows.map((row) => item(row.itemId.value, Number(row.stock.value), 7));
+        rows.forEach((row, n) => { substitutions[`iid-${n}`] = String(row.iid); });
         if (op === "update_one") call = () => manager.update(rows[0].iid, replacements[0]);
         else if (config.version === "2.3.3") {
           call = () => {
@@ -136,6 +143,7 @@ try {
         } else call = () => manager.updateMany(rows.map((row, n) => [row.iid, replacements[n]]));
       } else if (op === "get_by_iid") {
         iid ??= manager.filter({ itemId: m.ItemId.create("seed-0") }).first().iid;
+        substitutions["iid-0"] = String(iid);
         call = () => { const found = manager.getByIid(iid); if (found === null) throw new Error("missing IID"); return found; };
       } else if (op === "fetch_by_key") {
         call = () => { const found = manager.filter({ itemId: m.ItemId.create("seed-0") }).first(); if (found === null) throw new Error("missing key"); return found; };

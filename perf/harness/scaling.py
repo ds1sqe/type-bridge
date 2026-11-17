@@ -74,6 +74,8 @@ def intent(op: str, size: int, stored: int, sdk: str, version: str) -> dict:
         "nested": "generated query.rows() selecting the root and each keyed relation player",
     }
     call = calls[op]
+    if sdk == "python" and version == "2.3.3" and op in ("update_many", "delete_many"):
+        call = f"one explicit write transaction; transaction-bound manager.{op}(rows), {size} row statements; commit"
     if sdk == "node":
         call = call.replace("_many", "Many").replace("get_by_iid", "getByIid")
         if version == "2.3.3" and op in ("update_many", "delete_many"):
@@ -387,6 +389,8 @@ class Worker:
                             progress.write(json.dumps({"load": sample_load, **event}) + "\n")
                     if "equivalence" in event:
                         self.report["equivalence"] = event["equivalence"]
+                    if "hand_equivalence" in event:
+                        self.report["hand_equivalence"] = event["hand_equivalence"]
                     if "phase" in event:
                         self.report["phase"] = event["phase"]
                     if "observed_sdk_ns" in event:
@@ -438,6 +442,8 @@ class Worker:
         if self.report["status"] == "ok":
             self.report["sdk"] = summary(self.report["samples"])
             self.report["raw_query"] = summary(self.report["raw_query_samples"])
+            if self.report.get("hand_query_samples"):
+                self.report["hand_query"] = summary(self.report["hand_query_samples"])
             if self.report.get("raw_guard_off_query_samples"):
                 self.report["raw_guard_off_query"] = summary(
                     self.report["raw_guard_off_query_samples"]
@@ -655,8 +661,8 @@ def render(reports: list[dict]) -> str:
         "Raw = query execution/draining in a pre-opened transaction, rolled back outside the timer.",
         "Residual = SDK minus raw; includes commit and transaction lifecycle, not pure client CPU.",
         "",
-        "| TypeDB | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | residual ms | statements | n | load1 range | status |",
-        "|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---|---|",
+        "| TypeDB | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | hand ms | emission ms | residual ms | statements | n | load1 range | status |",
+        "|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     groups = {}
     for report in reports:
@@ -669,16 +675,19 @@ def render(reports: list[dict]) -> str:
         ]
         if report["status"] == "ok":
             sdk, raw = report["sdk"]["median_ns"], report["raw_query"]["median_ns"]
+            hand = report.get("hand_query", {}).get("median_ns")
             cells += [
                 f"{sdk / 1e6:.3f}",
                 f"{report['sdk']['p95_ns'] / 1e6:.3f}",
                 f"{raw / 1e6:.3f}",
+                f"{hand / 1e6:.3f}" if hand is not None else "—",
+                f"{(raw - hand) / 1e6:.3f}" if hand is not None else "—",
                 f"{(sdk - raw) / 1e6:.3f}",
                 str(sorted(set(report["statement_counts"]))),
             ]
             groups.setdefault(key, []).append((c["size"], sdk))
         else:
-            cells += ["—"] * 5
+            cells += ["—"] * 7
         lines.append(
             "| "
             + " | ".join(
@@ -737,6 +746,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--axis", action="append", choices=list(AXES))
     parser.add_argument("--version", action="append", choices=["2.3.3", "head"])
+    parser.add_argument(
+        "--hand-control", action="store_true", help="prove/time independent raw controls"
+    )
     parser.add_argument("--op", action="append")
     parser.add_argument("--sizes", help="override the chosen axis points, comma separated")
     parser.add_argument("--samples", type=int, default=30)
@@ -824,6 +836,7 @@ def main():
                                     else None,
                                     proxy_port=args.proxy_port,
                                     sdk=args.sdk,
+                                    hand_control=args.hand_control and axis != "concurrency",
                                     nodeModels=str(node_models) if node_models else None,
                                     version=version,
                                     typedb=typedb,
