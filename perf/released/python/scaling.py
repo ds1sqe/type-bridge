@@ -122,6 +122,10 @@ def verify_returned_iids(rows, physical_iids):
     for row in rows:
         if row.pop("iid") != physical_iids[row["key"]]:
             raise RuntimeError("returned model IID belongs to a different stored key")
+        if "members" in row:
+            verify_returned_iids(row["members"], physical_iids)
+        if "member" in row:
+            verify_returned_iids([row["member"]], physical_iids)
 
 
 def bind(query):
@@ -474,6 +478,15 @@ def main():
                 .as_concept_documents()
             )
             physical_iids = {row["key"]: row.pop("_iid") for row in found}
+            if axis in ("roles", "nesting"):
+                identities = list(
+                    tx.query(
+                        'match { $e isa item; } or { $e isa relation; }; $e has item-id $key; fetch {"key": $key, "iid": iid($e)};'
+                    )
+                    .resolve()
+                    .as_concept_documents()
+                )
+                physical_iids.update({row["key"]: row["iid"] for row in identities})
             if axis == "values":
                 found = oracle_tags(found)
             if attribute_map:
@@ -581,19 +594,21 @@ def main():
                             [
                                 dict(
                                     key=player.item_id.value,
+                                    iid=str(player.iid),
                                     stock=player.stock.value,
                                     price=player.price.value,
                                 )
                                 for player in row.member
                             ],
-                            key=lambda value: json.dumps(value, sort_keys=True),
+                            key=lambda value: value["key"],
                         )
                     elif axis == "nesting":
 
                         def nested_value(value, depth):
                             value = nested_models[str(value.iid)]
-                            result = dict(
+                            result: dict[str, Any] = dict(
                                 key=value.item_id.value,
+                                iid=str(value.iid),
                                 stock=value.stock.value,
                                 price=value.price.value,
                             )

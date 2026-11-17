@@ -111,7 +111,8 @@ def control(config, prefix, iids, players=()):
                 f"{parent} links (member: $node{depth}); $node{depth} isa {child}; "
             )
         snapshots = ", ".join(
-            f'"{depth}": {{"attributes": {{$node{depth}.*}}}}' for depth in range(size)
+            f'"{depth}": {{"iid": iid($node{depth}), "attributes": {{$node{depth}.*}}}}'
+            for depth in range(size)
         )
         chain = ', "_chain": {' + snapshots + "}"
     if op in ("delete", "delete_many"):
@@ -128,7 +129,7 @@ def control(config, prefix, iids, players=()):
         statements.append(
             dict(
                 typeql=match
-                + '$e links (member: $player); fetch {"_root_iid": iid($e), "member": {$player.*}};',
+                + '$e links (member: $player); fetch {"_root_iid": iid($e), "_player_iid": iid($player), "member": {$player.*}};',
                 variables=[],
                 rows=[],
                 options={},
@@ -182,13 +183,18 @@ def normalize(documents, config):
             row["kind"] = document["_type"]
         if config["axis"] == "roles":
             row["members"] = sorted(
-                [fields(child["member"]) for child in documents if child.get("_root_iid") == iid],
-                key=lambda value: json.dumps(value, sort_keys=True),
+                [
+                    dict(**fields(child["member"]), iid=child["_player_iid"])
+                    for child in documents
+                    if child.get("_root_iid") == iid
+                ],
+                key=lambda value: value["key"],
             )
         if config["axis"] == "nesting":
             nested = None
             for depth in range(config["size"] - 1, -1, -1):
                 child = fields(document["_chain"][str(depth)]["attributes"])
+                child["iid"] = document["_chain"][str(depth)]["iid"]
                 if nested is not None:
                     child["member"] = nested
                 nested = child

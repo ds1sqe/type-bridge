@@ -90,12 +90,20 @@ def test_role_control_proves_every_complete_player_and_selected_root():
     assert '$key == "p-0"' in statements[1]["typeql"]
     docs = [
         {"_iid": "0x1234", "attributes": {"item-id": "p-0", "stock": 0, "price": 5}},
-        {"_root_iid": "0x1234", "member": {"item-id": "seed-0", "stock": 0, "price": 5}},
-        {"_root_iid": "0x1234", "member": {"item-id": "seed-1", "stock": 1, "price": 5}},
+        {
+            "_root_iid": "0x1234",
+            "_player_iid": "0x1111",
+            "member": {"item-id": "seed-0", "stock": 0, "price": 5},
+        },
+        {
+            "_root_iid": "0x1234",
+            "_player_iid": "0x2222",
+            "member": {"item-id": "seed-1", "stock": 1, "price": 5},
+        },
     ]
     assert root_rows(docs, c)[0]["members"] == [
-        dict(key="seed-0", stock=0, price=5),
-        dict(key="seed-1", stock=1, price=5),
+        dict(key="seed-0", iid="0x1111", stock=0, price=5),
+        dict(key="seed-1", iid="0x2222", stock=1, price=5),
     ]
     with pytest.raises(ValueError):
         control(c, "p-", [], ["0x1111"])
@@ -115,13 +123,13 @@ def test_nested_control_returns_all_selected_model_snapshots():
         "_iid": "0x1234",
         "attributes": attrs("edge-2-seed-990"),
         "_chain": {
-            "0": {"attributes": attrs("edge-1-seed-990")},
-            "1": {"attributes": attrs("seed-990")},
+            "0": {"iid": "0x1111", "attributes": attrs("edge-1-seed-990")},
+            "1": {"iid": "0x2222", "attributes": attrs("seed-990")},
         },
     }
     row = root_rows([document], c)[0]
     assert row["member"]["key"] == "edge-1-seed-990"
-    assert row["member"]["member"] == dict(key="seed-990", stock=990, price=5)
+    assert row["member"]["member"] == dict(key="seed-990", iid="0x2222", stock=990, price=5)
 
 
 def test_polymorphic_and_aggregate_controls_preserve_concrete_type_and_count():
@@ -135,3 +143,17 @@ def test_polymorphic_and_aggregate_controls_preserve_concrete_type_and_count():
     assert root_rows([doc], c)[0]["kind"] == "variant-19"
     assert normalize([{"n": 0}], config(op="exists")) is False
     assert normalize([{"n": 10}], config(op="count")) == 10
+
+
+def test_iid_proof_checks_role_players_and_every_nested_level():
+    physical = {"root": "0x1111", "child": "0x2222", "leaf": "0x3333"}
+    nested = {
+        "key": "root",
+        "iid": "0x1111",
+        "member": {"key": "child", "iid": "0x2222", "member": {"key": "leaf", "iid": "0x9999"}},
+    }
+    with pytest.raises(RuntimeError, match="different stored key"):
+        verify_returned_iids([nested], physical)
+    role = {"key": "root", "iid": "0x1111", "members": [{"key": "child", "iid": "0x2222"}]}
+    verify_returned_iids([role], physical)
+    assert role == {"key": "root", "members": [{"key": "child"}]}

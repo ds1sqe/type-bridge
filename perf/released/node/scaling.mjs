@@ -39,11 +39,11 @@ const normalize = (row, nestedModels) => {
   }
   for (let n = 0; n < width - 3; n++) value[`extra_${n}`] = Number(row[`extra${n}`].value);
   if (config.axis === "values") value.tags = row.tag.map(tag => Number(tag.value)).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
-  if (config.axis === "roles") value.members = row.member.map(player => ({ key: player.itemId.value, stock: Number(player.stock.value), price: Number(player.price.value) })).sort((a, b) => a.key < b.key ? -1 : 1);
+  if (config.axis === "roles") value.members = row.member.map(player => ({ key: player.itemId.value, iid: String(player.iid), stock: Number(player.stock.value), price: Number(player.price.value) })).sort((a, b) => a.key < b.key ? -1 : 1);
   if (config.axis === "nesting") {
     const nested = (child, depth) => {
       child = nestedModels.get(String(child.iid));
-      const value = { key: child.itemId.value, stock: Number(child.stock.value), price: Number(child.price.value) };
+      const value = { key: child.itemId.value, iid: String(child.iid), stock: Number(child.stock.value), price: Number(child.price.value) };
       if (depth) value.member = nested(child.member, depth - 1);
       return value;
     };
