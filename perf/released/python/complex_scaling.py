@@ -113,7 +113,7 @@ def main():
         exchange({"phase": "oracle"})
         with driver.transaction(name, TransactionType.READ) as tx:
             raw = list(tx.query(raw_oracle).resolve().as_concept_documents())
-        assert sorted([row["identifier"], row["note"]] for row in raw)[:limit] == expected
+        assert sorted([row["identifier"], row["note"]] for row in raw) == expected_all
         if config.get("sdk") == "node":
             node = NodeClient(Path(__file__).parents[1] / "node/complex_scaling.mjs", args.config)
         exchange({"phase": "sampling"})

@@ -94,3 +94,24 @@ complex-query sweep records its explicit budget exception: 10 pairs with two
 warmups, or five with one warmup above 10 seconds, a 600-second active point
 budget and a 120-second SDK ceiling. These reduced local rows are not CI
 acceptance. A timed-out worker stops before the next version runs.
+
+`perf.harness.ablation` replays captured complex-read statements against the
+same retained, read-only dataset. Its source point reports must still name an
+existing database; the caller owns that dataset's final cleanup. It verifies
+limited root IIDs and complete hydrated attributes before timing each removal.
+For example, with the source workers configured to retain their shared fixture:
+
+```bash
+python -m perf.harness.ablation --input-root tmp/complex-scaling \
+  --out tmp/raw-ablations --server 3.12.3,127.0.0.1:1729,8000 \
+  --widths 2,6,10 --large-widths 2,10 --cpu-set 0,1,2,3
+```
+
+The default removes constructs a–g independently and together. `--variants h,j`
+measures the selection prefix alone and a select-once, IID-fed rematch/fetch
+control; full's individual statement timings provide component i. The latter
+retains helper IIDs through pagination and verifies the same root page on this
+fixture; it is not a general pagination implementation. Selection-only h is
+explicitly a component, not a complete-read performance comparison. Every raw
+replay recreates the driver's consumed given rows outside the timer. Individual
+removal shares can overlap and are not additive.

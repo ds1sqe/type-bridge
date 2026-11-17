@@ -388,6 +388,7 @@ class Worker:
                     if "phase" in event:
                         self.report["phase"] = event["phase"]
                     if "observed_sdk_ns" in event:
+                        sample_deadline = None
                         self.report["observed_sdk_ns"] = event["observed_sdk_ns"]
                     if event.get("sdk_started") and self.report["config"].get("sample_ceiling_ns"):
                         sample_deadline = (
