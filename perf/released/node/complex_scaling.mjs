@@ -32,7 +32,7 @@ try {
         : config.selection === "root" ? result.map(person => [person.identifier.value, Number(person.score.value), person.tag.map(tag => tag.value).sort(), person.nickname?.value ?? null])
         : result.map(([person, employment]) => [person.identifier.value, employment.note.value]);
       const identities = config.identity_check && config.selection === "root" && config.terminal === "rows"
-        ? result.map(person => ({ key: person.identifier.value, iid: String(person.iid), kind: person instanceof m.Employee ? "employee" : person instanceof m.Person ? "person" : "unknown" })) : undefined;
+        ? result.map(person => ({ key: person.identifier.value, iid: String(person.iid), kind: person.__typebridgeModel === m.Employee.typeKey ? "employee" : person.__typebridgeModel === m.Person.typeKey ? "person" : "unknown" })) : undefined;
       process.stdout.write(JSON.stringify({ capture: [Number(started), Number(finished)], elapsed_ns: Number(finished - started), normalized, identities }) + "\n");
     } catch (error) {
       process.stdout.write(JSON.stringify({ error: error.message, code: error.code }) + "\n");
