@@ -666,6 +666,7 @@ def main():
                 clients.append(client)
         if config.get("sdk") == "node":
             node = NodeClient(Path(__file__).parents[1] / "node/scaling.mjs", args.config)
+            assert node.request("ready") == {"ready": True}
         if op in ("update_many", "update_one") and node is None:
             count = 1 if op == "update_one" else size
             rows = manager.filter(stock__lt=count).all()

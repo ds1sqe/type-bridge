@@ -94,6 +94,7 @@ try {
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const command = JSON.parse(line);
     if (command.kind === "close") break;
+    if (command.kind === "ready") { send({ ready: true }); continue; }
     if (command.kind === "prepare") {
       const prefix = `point-${String(command.index).padStart(5, "0")}-`;
       const substitutions = { prefix };
