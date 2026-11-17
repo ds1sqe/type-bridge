@@ -171,6 +171,7 @@ def normalize(documents, config):
         attributes = document["attributes"]
 
         row = fields(attributes)
+        row["iid"] = iid
         row.update(
             {
                 f"extra_{i}": scalar(attributes, f"extra-{i}")

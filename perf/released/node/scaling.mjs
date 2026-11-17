@@ -31,7 +31,7 @@ let iid;
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const expect = (value, wanted) => { if (value !== wanted) throw new Error(`expected ${wanted}, got ${value}`); };
 const normalize = (row, nestedModels) => {
-  const value = { key: row.itemId.value, stock: Number(row.stock.value), price: Number(row.price.value) };
+  const value = { key: row.itemId.value, iid: String(row.iid), stock: Number(row.stock.value), price: Number(row.price.value) };
   if (config.axis === "polymorphism") {
     const kinds = Array.from({ length: size }, (_, n) => n).filter(n => row instanceof m[`Variant${n}`]);
     if (kinds.length !== 1) throw new Error("polymorphic read lost its concrete generated class");

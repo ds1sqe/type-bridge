@@ -117,6 +117,13 @@ def oracle_tags(documents):
     return documents
 
 
+def verify_returned_iids(rows, physical_iids):
+    """Check each key's identity, then remove physical IDs for version pairing."""
+    for row in rows:
+        if row.pop("iid") != physical_iids[row["key"]]:
+            raise RuntimeError("returned model IID belongs to a different stored key")
+
+
 def bind(query):
     typedb_factory = importlib.import_module("typedb.driver").TypeDB
 
@@ -459,13 +466,14 @@ def main():
             found = list(
                 tx.query(
                     match
-                    + ' fetch {"key": $key, "stock": $stock, "price": $price'
+                    + ' fetch {"key": $key, "stock": $stock, "price": $price, "_iid": iid($e)'
                     + extra_fields
                     + "};"
                 )
                 .resolve()
                 .as_concept_documents()
             )
+            physical_iids = {row["key"]: row.pop("_iid") for row in found}
             if axis == "values":
                 found = oracle_tags(found)
             if attribute_map:
@@ -541,9 +549,10 @@ def main():
                 if axis == "nesting":
                     nested_models = {str(value.iid): value for row in values for value in row}
                     values = [row[0] for row in values]
-                returned = [
+                returned_rows: list[dict[str, Any]] = [
                     dict(
                         key=row.item_id.value,
+                        iid=str(row.iid),
                         stock=row.stock.value,
                         price=row.price.value,
                         **{
@@ -552,7 +561,8 @@ def main():
                     )
                     for row in values
                 ]
-                for normalized, row in zip(returned, values, strict=True):
+                returned = returned_rows
+                for normalized, row in zip(returned_rows, values, strict=True):
                     if axis == "polymorphism":
                         kinds = [
                             f"variant-{n}"
@@ -596,8 +606,10 @@ def main():
                 assert returned == len(expected)
             elif op == "exists":
                 assert bool(returned) == bool(expected)
-            elif canonical(returned) != canonical(expected):
-                raise RuntimeError("returned model values differ from independent raw oracle")
+            else:
+                verify_returned_iids(returned, physical_iids)
+                if canonical(returned) != canonical(expected):
+                    raise RuntimeError("returned model values differ from independent raw oracle")
         return {
             "status": "equal",
             "rows": len(found),

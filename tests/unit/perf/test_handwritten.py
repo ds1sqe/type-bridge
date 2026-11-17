@@ -3,6 +3,18 @@
 import pytest
 
 from perf.released.python.handwritten import control, normalize
+from perf.released.python.scaling import verify_returned_iids
+
+
+def test_iid_proof_rejects_permuted_identities_even_when_the_sets_match():
+    physical = {"a": "0x1111", "b": "0x2222"}
+    valid = [{"key": "a", "iid": "0x1111"}, {"key": "b", "iid": "0x2222"}]
+    verify_returned_iids(valid, physical)
+    assert valid == [{"key": "a"}, {"key": "b"}]
+    with pytest.raises(RuntimeError, match="different stored key"):
+        verify_returned_iids(
+            [{"key": "a", "iid": "0x2222"}, {"key": "b", "iid": "0x1111"}], physical
+        )
 
 
 def test_isolated_worker_can_import_its_control_module():
