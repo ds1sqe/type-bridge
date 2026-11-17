@@ -244,6 +244,8 @@ def test_budget_stops_worker_before_returning_to_next_version(tmp_path):
     try:
         assert worker.report["status"] == "budget_exceeded"
         assert worker.process.poll() is not None
+        assert worker.report["phase_seconds"]["setup"] > 0
+        assert abs(sum(worker.report["phase_seconds"].values()) - worker.seconds) < 0.01
     finally:
         worker.finish()
 
@@ -255,7 +257,8 @@ def test_budget_stops_worker_before_returning_to_next_version(tmp_path):
 def test_sdk_ceiling_stops_inflight_sample_before_point_budget(tmp_path):
     script = tmp_path / "blocked_sdk.py"
     script.write_text(
-        "import time\nprint('{\"sdk_started\":true}', flush=True)\ninput()\ntime.sleep(60)\n"
+        'import time\nprint(\'{"phase":"sdk"}\', flush=True)\ninput()\n'
+        "print('{\"sdk_started\":true}', flush=True)\ninput()\ntime.sleep(60)\n"
     )
     tap = Tap.__new__(Tap)
     tap.events, tap.errors = [], []
@@ -274,6 +277,8 @@ def test_sdk_ceiling_stops_inflight_sample_before_point_budget(tmp_path):
         assert worker.report["status"] == "sample_ceiling_exceeded"
         assert worker.process.poll() is not None
         assert worker.seconds < 5
+        assert worker.report["phase_seconds"]["sdk"] >= 0.04
+        assert abs(sum(worker.report["phase_seconds"].values()) - worker.seconds) < 0.01
     finally:
         worker.finish()
 

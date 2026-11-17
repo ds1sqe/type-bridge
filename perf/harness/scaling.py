@@ -337,6 +337,15 @@ class Worker:
 
     def advance(self, resume=True):
         started = time.monotonic()
+        phase_started = started
+
+        def record_phase(now):
+            nonlocal phase_started
+            phases = self.report.setdefault("phase_seconds", {})
+            phase = self.report.get("phase", "setup")
+            phases[phase] = phases.get(phase, 0.0) + now - phase_started
+            phase_started = now
+
         if resume:
             self.reply(self.next_command)
             self.next_command = None
@@ -393,6 +402,7 @@ class Worker:
                     if "hand_equivalence" in event:
                         self.report["hand_equivalence"] = event["hand_equivalence"]
                     if "phase" in event:
+                        record_phase(time.monotonic())
                         self.report["phase"] = event["phase"]
                     if "observed_sdk_ns" in event:
                         sample_deadline = None
@@ -414,6 +424,7 @@ class Worker:
                         self.report["reason"] = event["behaviour_differs"]
                     self.reply(None)
         finally:
+            record_phase(time.monotonic())
             self.seconds += time.monotonic() - started
             if self.report["status"] not in ("working", "ok"):
                 self.report["failed_statement_capture"] = [query for _, query in self.tap.events]
