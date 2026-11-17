@@ -17,6 +17,20 @@ def test_explicit_allocation_limit_preserves_public_diagnostic():
     assert result == {"status": "native_allocation_limit_exceeded", "diagnostic": diagnostic}
     assert native_limit_failure(json.dumps({"code": "unexpected_failure"})) is None
     assert native_limit_failure("not JSON") is None
+    for code in (None, [], {}):
+        assert native_limit_failure(json.dumps({"code": code})) is None
+
+
+def test_remote_plan_limit_preserves_public_diagnostic():
+    diagnostic = {
+        "error_type": "MatchRequestError",
+        "code": "query_remote_plan_limit",
+        "details": {},
+    }
+    assert native_limit_failure(json.dumps(diagnostic)) == {
+        "status": "native_plan_limit_exceeded",
+        "diagnostic": diagnostic,
+    }
 
 
 def test_node_workload_error_preserves_native_fields():

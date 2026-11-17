@@ -303,11 +303,17 @@ def native_limit_failure(stderr):
             diagnostic = json.loads(line)
         except ValueError:
             continue
-        if (
-            isinstance(diagnostic, dict)
-            and diagnostic.get("code") == "projected_batch_preparation_allocation_limit"
-        ):
-            return {"status": "native_allocation_limit_exceeded", "diagnostic": diagnostic}
+        if not isinstance(diagnostic, dict):
+            continue
+        code = diagnostic.get("code")
+        if not isinstance(code, str):
+            continue
+        status = {
+            "projected_batch_preparation_allocation_limit": "native_allocation_limit_exceeded",
+            "query_remote_plan_limit": "native_plan_limit_exceeded",
+        }.get(code)
+        if status is not None:
+            return {"status": status, "diagnostic": diagnostic}
     return None
 
 
