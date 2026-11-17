@@ -114,6 +114,17 @@ def main():
         with driver.transaction(name, TransactionType.READ) as tx:
             raw = list(tx.query(raw_oracle).resolve().as_concept_documents())
         assert sorted([row["identifier"], row["note"]] for row in raw) == expected_all
+        physical = {}
+        if config.get("identity_check"):
+            with driver.transaction(name, TransactionType.READ) as tx:
+                identities = list(
+                    tx.query(
+                        'match $p isa person, has identifier $key; $p isa! $kind; fetch {"key": $key, "iid": iid($p), "kind": label($kind)};'
+                    )
+                    .resolve()
+                    .as_concept_documents()
+                )
+            physical = {row["key"]: (row["iid"], row["kind"]) for row in identities}
         if config.get("sdk") == "node":
             node = NodeClient(Path(__file__).parents[1] / "node/complex_scaling.mjs", args.config)
         exchange({"phase": "sampling"})
@@ -192,6 +203,10 @@ def main():
                 }
             )
             assert actual and (template is None or actual == template)
+            if config.get("primary_statements") is not None:
+                assert actual == config["primary_statements"], (
+                    "identity audit changed the timed wire program"
+                )
             template = actual
             exchange({"observed_sdk_ns": elapsed})
             if index == 0:
@@ -230,6 +245,27 @@ def main():
                         ]
                     )
                     assert found == wanted
+                    if config.get("identity_check"):
+                        identities = (
+                            response["identities"]
+                            if node is not None
+                            else [
+                                dict(
+                                    key=person.identifier.value,
+                                    iid=str(person.iid),
+                                    kind="employee"
+                                    if isinstance(person, models.Employee)
+                                    else "person"
+                                    if isinstance(person, models.Person)
+                                    else "unknown",
+                                )
+                                for person in rows
+                            ]
+                        )
+                        assert len(identities) == len(found)
+                        assert all(
+                            (row["iid"], row["kind"]) == physical[row["key"]] for row in identities
+                        ), "SDK model identity or concrete type differs from stored entity"
                 else:
                     found = (
                         rows
@@ -248,6 +284,7 @@ def main():
                             "unlimited_rows": len(expected_all),
                             "result_limit": limit,
                             "sha256": hashlib.sha256(json.dumps(found).encode()).hexdigest(),
+                            "identity_checked": bool(config.get("identity_check")),
                         }
                     }
                 )
