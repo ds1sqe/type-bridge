@@ -97,8 +97,11 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--budget", type=float, default=300)
+    parser.add_argument("--max-load", type=float, default=0, help="wait before blocks; 0 disables")
     parser.add_argument("--tap-port", type=int, default=41726)
     args = parser.parse_args()
+    if args.max_load < 0:
+        parser.error("max-load must be nonnegative")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     args.cache_dir = args.cache_dir.expanduser().resolve()
@@ -201,7 +204,9 @@ def main():
                                 specs.append((python, config, directory))
                             measured = []
                             if specs:
-                                measured = scaling.measure_block(specs, tap, args.budget, address)
+                                measured = scaling.measure_block(
+                                    specs, tap, args.budget, address, max_load=args.max_load or None
+                                )
                             for report in loaded + measured:
                                 reports.append(report)
                                 if report["status"] != "ok":

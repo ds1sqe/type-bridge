@@ -44,6 +44,9 @@ calls and 30 measured calls (five if a call exceeds 30 seconds), bounded by
 concurrently. Every size gets a new database; cleanup probes a fresh read
 transaction before deleting that exact name, with bounded retries for TypeDB's
 transient database-in-use refusal.
+`--max-load 72` can gate blocks on a shared 144-core host; samples collected
+above the host's CPU count are discarded. Budget expiry stops the worker
+immediately, before the next version runs, including its owned proxy/Node children.
 
 Each point records its intent, call, independent raw equivalence proof, raw
 samples, median/p95, exact emitted statement count and captured TypeQL/given

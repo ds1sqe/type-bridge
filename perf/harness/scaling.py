@@ -341,6 +341,7 @@ class Worker:
                 left = self.budget - self.seconds - (time.monotonic() - started)
                 if left <= 0 or not self.selector.select(timeout=max(0, left)):
                     self.report["status"] = "budget_exceeded"
+                    self.stop()
                     return sample
                 line = self.stdout.readline()
                 if not line:
@@ -389,7 +390,7 @@ class Worker:
                 self.report["failed_statement_capture"] = [query for _, query in self.tap.events]
             self.tap.events.clear()
 
-    def finish(self):
+    def stop(self):
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGTERM)
             try:
@@ -402,6 +403,9 @@ class Worker:
             os.killpg(self.process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
+
+    def finish(self):
+        self.stop()
         self.selector.close()
         self.stdin.close()
         self.stdout.close()
@@ -447,7 +451,7 @@ def paired_point(specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float) 
                 block = {
                     "load_before": before,
                     "load_after": after,
-                    "cpu_count": os.cpu_count(),
+                    "cpu_count": os.cpu_count() or 1,
                     **sample,
                 }
                 worker.report["load_blocks"].append(block)
@@ -463,6 +467,12 @@ def paired_point(specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float) 
                 ) / max(0.01, first)
                 if report["load_change"] > 0.5 and report["status"] == "ok":
                     report["status"] = "load_drift_discarded"
+                if any(
+                    block[key] > block["cpu_count"]
+                    for block in blocks
+                    for key in ("load_before", "load_after")
+                ) and report["status"] in ("ok", "load_drift_discarded"):
+                    report["status"] = "host_overloaded_discarded"
         if len(reports) == 2 and all(report["status"] == "ok" for report in reports):
             old, new = reports
             proofs = [report.get("equivalence", {}) for report in reports]
@@ -489,8 +499,16 @@ def paired_point(specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float) 
                 worker.finish()
 
 
-def measure_block(specs, tap, budget, address):
+def wait_for_load(max_load):
+    while (current := os.getloadavg()[0]) > max_load:
+        print(f"Waiting for load1 <= {max_load}: {current:.2f}", flush=True)
+        time.sleep(5)
+
+
+def measure_block(specs, tap, budget, address, *, max_load=None):
     def attempt(selected):
+        if max_load is not None:
+            wait_for_load(max_load)
         try:
             return paired_point(selected, tap, budget)
         finally:
@@ -506,7 +524,10 @@ def measure_block(specs, tap, budget, address):
                 raise RuntimeError("Owned database cleanup failed: " + "; ".join(errors))
 
     reports = attempt(specs)
-    if any(report["status"] == "load_drift_discarded" for report in reports):
+    if any(
+        report["status"] in ("load_drift_discarded", "host_overloaded_discarded")
+        for report in reports
+    ):
         for (_, _, directory), report in zip(specs, reports, strict=True):
             (directory / "discarded-load-report.json").write_text(json.dumps(report, indent=2))
         reports = attempt(
@@ -606,6 +627,7 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--budget", type=float, default=300)
+    parser.add_argument("--max-load", type=float, default=0, help="wait before blocks; 0 disables")
     parser.add_argument("--tap-port", type=int, default=41720)
     parser.add_argument("--database-prefix", default="tb270_p1_")
     parser.add_argument(
@@ -616,6 +638,8 @@ def main():
         parser.error("proxy mode requires a release --server-binary")
     if args.samples < 1 or args.warmup < 1 or args.budget <= 0:
         parser.error("samples, warmup and budget must be positive")
+    if args.max_load < 0:
+        parser.error("max-load must be nonnegative")
     if not args.database_prefix.replace("_", "").isalnum():
         parser.error("database prefix must be alphanumeric/underscore")
     args.out = args.out.resolve()
@@ -733,7 +757,9 @@ def main():
                                     specs.append((python, config, directory))
                             measured = []
                             if specs:
-                                measured = measure_block(specs, tap, args.budget, address)
+                                measured = measure_block(
+                                    specs, tap, args.budget, address, max_load=args.max_load or None
+                                )
                             for report in loaded + measured:
                                 reports.append(report)
                                 version = report["config"]["version"]

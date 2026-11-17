@@ -1,6 +1,9 @@
 """Offline checks of the scaling recorder and its raw replay wire decoder."""
 
+import os
+import shutil
 import struct
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,7 +120,7 @@ def test_peer_reset_is_normal_tap_shutdown():
     assert tap.errors == []
 
 
-@pytest.mark.parametrize("drift", [False, True, "middle"])
+@pytest.mark.parametrize("drift", [False, True, "middle", "overload"])
 def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_path, drift):
     calls = []
 
@@ -151,6 +154,9 @@ def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_pat
     loads = iter([1, 1, 1, 1, 1, 2 if drift else 1])
     if drift == "middle":
         loads = iter([1, 1, 2, 1, 1, 1])
+    if drift == "overload":
+        loads = iter([2] * 6)
+        monkeypatch.setattr(scaling.os, "cpu_count", lambda: 1)
     monkeypatch.setattr(scaling.os, "getloadavg", lambda: (next(loads), 0, 0))
     reports = scaling.paired_point(
         [
@@ -161,12 +167,47 @@ def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_pat
         300,
     )
     assert calls == ["2.3.3", "head"] * 3
-    if drift:
+    if drift == "overload":
+        assert all(report["status"] == "host_overloaded_discarded" for report in reports)
+        assert "paired_ratios" not in reports[1]
+    elif drift:
         assert all(report["status"] == "load_drift_discarded" for report in reports)
         assert "paired_ratios" not in reports[1]
     else:
         assert reports[1]["paired_ratios"]["samples"] == [2, 1, 10]
         assert reports[1]["paired_ratios"]["median"] == 2
+
+
+def test_load_gate_waits_before_starting_block(monkeypatch):
+    loads = iter([200, 150, 70])
+    waits = []
+    monkeypatch.setattr(scaling.os, "getloadavg", lambda: (next(loads), 0, 0))
+    monkeypatch.setattr(scaling.time, "sleep", waits.append)
+    scaling.wait_for_load(72)
+    assert waits == [5, 5]
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
+    reason="scaling process pinning requires Linux taskset",
+)
+def test_budget_stops_worker_before_returning_to_next_version(tmp_path):
+    script = tmp_path / "blocked.py"
+    script.write_text("import time\ntime.sleep(60)\n")
+    tap = Tap.__new__(Tap)
+    tap.events, tap.errors = [], []
+    worker = scaling.Worker(
+        Path(sys.executable),
+        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        tmp_path / "point",
+        tap,
+        0.05,
+    )
+    try:
+        assert worker.report["status"] == "budget_exceeded"
+        assert worker.process.poll() is not None
+    finally:
+        worker.finish()
 
 
 def test_multi_value_and_role_schema_cardinality():
