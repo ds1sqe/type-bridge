@@ -33,6 +33,18 @@ def test_remote_plan_limit_preserves_public_diagnostic():
     }
 
 
+def test_processed_item_limit_preserves_public_count_and_source():
+    diagnostic = {
+        "code": "processed_item_limit",
+        "path": [{"kind": "provider_evidence"}],
+        "details": {"actual": "65537", "maximum": "65536", "source": "default"},
+    }
+    assert native_limit_failure(json.dumps(diagnostic)) == {
+        "status": "native_item_limit_exceeded",
+        "diagnostic": diagnostic,
+    }
+
+
 def test_node_workload_error_preserves_native_fields():
     source = dict(
         name="MatchRequestError",

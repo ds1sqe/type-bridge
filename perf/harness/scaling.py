@@ -311,6 +311,7 @@ def native_limit_failure(stderr):
         status = {
             "projected_batch_preparation_allocation_limit": "native_allocation_limit_exceeded",
             "query_remote_plan_limit": "native_plan_limit_exceeded",
+            "processed_item_limit": "native_item_limit_exceeded",
         }.get(code)
         if status is not None:
             return {"status": status, "diagnostic": diagnostic}
