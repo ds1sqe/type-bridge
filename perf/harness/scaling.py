@@ -75,7 +75,7 @@ def intent(op: str, size: int, stored: int, sdk: str, version: str) -> dict:
     }
     call = calls[op]
     if sdk == "python" and version == "2.3.3" and op in ("update_many", "delete_many"):
-        call = f"one explicit write transaction; transaction-bound manager.{op}(rows), {size} row statements; commit"
+        call = f"one explicit write transaction; transaction-bound manager.{op}(rows), {size} row calls; commit"
     if sdk == "node":
         call = call.replace("_many", "Many").replace("get_by_iid", "getByIid")
         if version == "2.3.3" and op in ("update_many", "delete_many"):
