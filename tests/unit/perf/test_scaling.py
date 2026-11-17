@@ -9,7 +9,17 @@ import pytest
 from perf.harness import scaling
 from perf.harness.scaling import shape, slope, summary
 from perf.harness.wire import Frames, Tap, entry, fields, queries
-from perf.released.python.scaling import replace, without_proxy_guard
+from perf.released.python.scaling import oracle_extras, replace, without_proxy_guard
+
+
+def test_wide_oracle_checks_each_scalar_without_attribute_joins():
+    assert oracle_extras([{"key": "a", "attributes": {"extra-0": [11], "extra-1": 12}}], 5) == [
+        {"key": "a", "extra_0": 11, "extra_1": 12}
+    ]
+    with pytest.raises(RuntimeError, match="one value"):
+        oracle_extras([{"attributes": {"extra-0": [1, 2]}}], 4)
+    with pytest.raises(KeyError):
+        oracle_extras([{"attributes": {}}], 4)
 
 
 def varint(value):

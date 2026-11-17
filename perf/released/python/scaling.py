@@ -94,6 +94,19 @@ def replace(value: Any, substitutions: dict[str, str]) -> Any:
     return visit(value)
 
 
+def oracle_extras(documents, width):
+    for document in documents:
+        attributes = document.pop("attributes")
+        for number in range(width - 3):
+            value = attributes[f"extra-{number}"]
+            if isinstance(value, list):
+                if len(value) != 1:
+                    raise RuntimeError("raw oracle expected one value per scalar attribute")
+                value = value[0]
+            document[f"extra_{number}"] = value
+    return documents
+
+
 def bind(query):
     typedb_factory = importlib.import_module("typedb.driver").TypeDB
 
@@ -398,10 +411,9 @@ def main():
             f"match $e isa {root_label}, has item-id $key, has stock $stock, has price $price; "
             + selected
         )
-        extra_fields = ""
-        for n in range(width - 3):
-            match += f" $e has extra-{n} $extra{n};"
-            extra_fields += f', "extra_{n}": $extra{n}'
+        # Fetch attributes without a wide join: planning 150 has-patterns can
+        # exhaust the point budget before the first timed SDK sample.
+        extra_fields = ', "attributes": { $e.* }' if width > 3 else ""
         with driver.transaction(name, TransactionType.READ) as tx:
             total = list(
                 tx.query(f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};')
@@ -425,6 +437,8 @@ def main():
                 .resolve()
                 .as_concept_documents()
             )
+            if width > 3:
+                found = oracle_extras(found, width)
             if axis in ("values", "roles"):
                 edge = (
                     '$e has tag $value; fetch {"key": $key, "value": $value};'
