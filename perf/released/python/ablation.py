@@ -59,6 +59,8 @@ def collect(tx, statements):
                     if root is None or root.try_get_iid() is None:
                         raise RuntimeError("raw root witness is missing")
                     identifiers.append(root.try_get_iid())
+    if not identifiers:
+        identifiers = [document["_iid"] for document in documents if "_iid" in document]
     return list(dict.fromkeys(identifiers)), documents
 
 

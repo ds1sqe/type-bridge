@@ -172,3 +172,37 @@ def test_iid_rematch_uses_literal_iids_and_preserves_helper_snapshots():
     assert result["rows"] == statements()[0]["rows"]
     with pytest.raises(ValueError, match="invalid model IID"):
         iid_rematch(statements()[0], [{"$b0": "0x01; delete $b0;"}])
+
+
+def test_handwritten_control_preserves_predicates_and_fetches_full_root_page():
+    from perf.harness.ablation import handwritten_roots
+
+    oracle = 'match $p isa person, has identifier $identifier; $identifier like "^W.*$";\nfetch { "identifier": $identifier, "note": $note };'
+    control = handwritten_roots(oracle, 10)
+    assert control["typeql"].startswith(oracle.split("\nfetch")[0])
+    assert "select $p, $identifier; distinct; sort $identifier; limit 10;" in control["typeql"]
+    assert '"attributes": {$p.*}' in control["typeql"]
+    assert len([c for c in clauses(control["typeql"]) if c.lstrip().startswith("match ")]) == 2
+    with pytest.raises(ValueError):
+        handwritten_roots(oracle, 0)
+    with pytest.raises(ValueError):
+        handwritten_roots("unrecognized oracle", 10)
+
+
+def test_single_statement_fetch_control_proves_root_iids_and_all_attributes(monkeypatch):
+    from types import SimpleNamespace
+
+    from perf.released.python import ablation
+
+    documents = [
+        {"_iid": "0xaa", "_type": "employee", "attributes": {"tag": ["z", "a"], "score": 42}}
+    ]
+    answer = SimpleNamespace(
+        is_concept_documents=lambda: True, as_concept_documents=lambda: iter(documents)
+    )
+    monkeypatch.setattr(ablation, "query_answer", lambda *_: answer)
+    ids, returned = ablation.collect(None, [{}])
+    assert ids == ["0xaa"]
+    assert ablation.normalize_roots(returned, ids) == [
+        dict(iid="0xaa", type="employee", attributes={"tag": ["a", "z"], "score": 42})
+    ]

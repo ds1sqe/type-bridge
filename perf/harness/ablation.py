@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import re
 
 STRING = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')"""
@@ -223,6 +224,22 @@ def transform(statements: list[dict], variant: str, attributes: set[str], relati
     return result
 
 
+def handwritten_roots(oracle: str, limit: int) -> dict:
+    """Fetch the fixture's ordered root page directly from its independent oracle."""
+    prefix, separator, _ = oracle.rpartition('\nfetch { "identifier":')
+    if not separator or limit < 1:
+        raise ValueError("expected the complex fixture oracle and a positive page size")
+    return {
+        "typeql": prefix
+        + f"\nselect $p, $identifier; distinct; sort $identifier; limit {limit}; "
+        + 'match $p isa! $HandRootType; fetch {"_iid": iid($p), '
+        + '"_type": label($HandRootType), "attributes": {$p.*}};',
+        "variables": [],
+        "rows": [],
+        "options": {},
+    }
+
+
 def main():
     import argparse
     import json
@@ -260,8 +277,12 @@ def main():
     )
     args = parser.parse_args()
     variants = [value for value in args.variants.split(",") if value]
-    if any(value not in ("a", "b", "c", "d", "e", "f", "g", "h", "j") for value in variants):
-        parser.error("variants must be a–h or j; i is recorded within full's statement timings")
+    if any(
+        value not in ("a", "b", "c", "d", "e", "f", "g", "h", "j", "hand") for value in variants
+    ):
+        parser.error(
+            "variants must be a–h, j or hand; i is recorded within full's statement timings"
+        )
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     servers = {value.split(",")[0]: value.split(",")[1] for value in args.server}
@@ -312,6 +333,12 @@ def main():
         attributes = set(re.findall(r"\bhas\s+([\w-]+)\s+\$\w+", all_text))
         relations = set(re.findall(r"\bisa!\s+([\w-]+)\s*,\s*links\b", all_text))
         component_queries = {}
+        if "hand" in variants:
+            sys.path.insert(0, head["config"]["fixture"])
+            width_query = importlib.import_module("fixture").width_query
+            component_queries["hand"] = [
+                handwritten_roots(width_query(width), head["config"]["result_limit"])
+            ]
         if "h" in variants:
             prefix = copy.deepcopy(head["statements"][0])
             prefix["typeql"] = first_stage(prefix["typeql"])
@@ -429,7 +456,7 @@ def render(reports: list[dict]) -> str:
         "",
         "Read-only, interleaved variants on the same dataset. Each first validates the limited root IIDs; complete-read variants also compare every hydrated root attribute. Raw timers exclude transaction open/close and input binding. No SDK is invoked in this table.",
         "",
-        "a = repeated second match removed; b = optional attribute blocks removed; c = redundant exact attribute/relation constraints removed; d = fixed-input like guards unwrapped; e = input forwarding removed; f = one sort key; g = all a–f; h = selection prefix only; i.0/i.1 = individual full statements; j = select model IIDs once, then IID-constrained rematch/fetch with helper snapshots.",
+        "a = repeated second match removed; b = optional attribute blocks removed; c = redundant exact attribute/relation constraints removed; d = fixed-input like guards unwrapped; e = input forwarding removed; f = one sort key; g = all a–f; h = selection prefix only; i.0/i.1 = individual full statements; j = select model IIDs once, then IID-constrained rematch/fetch with helper snapshots; hand = independent fixture oracle with ordered root page and complete attribute fetch.",
         "",
         "| TypeDB | base size | types | variant | raw median / p95 ms | n | saved vs full ms | share of full-minus-2.3.3 gap | load1 range | status |",
         "|---|---:|---:|---|---:|---:|---:|---:|---|---|",
@@ -441,7 +468,7 @@ def render(reports: list[dict]) -> str:
             if old.get("status") == full.get("status") == "ok"
             else None
         )
-        for variant in ("2.3.3", "full", "a", "b", "c", "d", "e", "f", "g", "h", "j"):
+        for variant in ("2.3.3", "full", "a", "b", "c", "d", "e", "f", "g", "h", "j", "hand"):
             report = group.get(variant)
             if report is None:
                 continue
