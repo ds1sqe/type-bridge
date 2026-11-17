@@ -8,3 +8,72 @@
 Current numbers live at [/perf/](https://ds1sqe.github.io/type-bridge/perf/)
 on the docs site. To run the benchmarks locally or add a metric, see
 [Performance tracking](../docs/development/performance.md).
+
+## Released-version scaling
+
+`perf.harness.scaling` compares **intent and outcome**, with the generated
+manager API appropriate to each release. It measures batch size, stored row
+count, returned row count, scalar row width, predicate count and mixed-client
+concurrency. `perf.harness.complex_scaling` reuses the live `query_complex`
+schema, data generator, typed builders and independent raw oracle.
+
+Use disk-backed storage, a plain release wheel and a release Node tarball:
+
+```bash
+TMPDIR="$HOME/.cache/perf-scaling/tmp" python -m perf.harness.scaling \
+  --cache-dir "$HOME/.cache/perf-scaling" \
+  --core-wheel /path/to/type_bridge_core.whl \
+  --server 3.14.0,127.0.0.1:1729,8000 --out tmp/scaling-python
+```
+
+Run Node with `--sdk node --node-package /path/to/type-bridge-node.tgz`.
+`--axis`, `--op`, `--sizes`, `--samples` and `--warmup` select a reduced CI
+case. Use a fresh output directory for a changed harness or artifact: existing
+point reports are resumed. Keep the cache tied to the measured source revision;
+the isolated installed environments and generated packages are reused.
+`--mode proxy --server-binary /path/to/release/type-bridge-server` starts only
+an owned local proxy per point; released 2.3.3 managers have no proxy equivalent.
+Choose an available `--tap-port` and `--proxy-port`, and an owned
+`--database-prefix` when sharing a server.
+
+The recorder alternates versions for every sample, pins clients to a fixed CPU
+set (`--cpu-set`), records load averages and CPU count, and discards/retries
+blocks whose 1-minute load changed by more than 50%. The default is five warmup
+calls and 30 measured calls (five if a call exceeds 30 seconds), bounded by
+`--budget 300` active seconds per version and point. No own measurements run
+concurrently. Every size gets a new database; cleanup probes a fresh read
+transaction before deleting that exact name, with bounded retries for TypeDB's
+transient database-in-use refusal.
+
+Each point records its intent, call, independent raw equivalence proof, raw
+samples, median/p95, exact emitted statement count and captured TypeQL/given
+rows. The same statements and inputs are replayed before the SDK operation;
+the next wire capture must agree, including destructive writes. Raw writes are
+rolled back so both paths start with identical rows and IIDs. Input binding is
+outside the raw timer. For serial operations the raw timer includes query and
+answer draining in a pre-opened transaction; the residual includes transaction
+lifecycle and commit, and is **not pure client CPU**. Concurrency instead records
+a parallel raw-driver transaction baseline, throughput and individual-operation
+p95; its raw writes roll back instead of committing. Neither baseline is pure
+server CPU. All local figures are shared-host diagnostics; acceptance belongs
+on the Perf runners.
+
+The matrix reports adjacent-pair median and p05–p95 ratios and a least-squares
+ns/unit slope only after at least three completed points. A budget refusal,
+failed equivalence check or missing equivalent is explicit and has no accepted
+ratio. Statement payloads contain synthetic benchmark data only; credentials
+and server answer traffic are not retained by the TCP tap.
+
+The scalar/role/value, subtype and explicit nested-selection axes use complete
+stored fields verified against independent raw reads. Nested keyed relation
+references are resolved from the explicitly selected complete models, rather
+than counted as hydrated children. Single-row insert/update and both missing-key
+and existing-key upserts are separate intents. Table-size points reuse each
+version's fresh baseline database across operations that restore it; complex
+read shapes reuse a fresh dataset per size, then delete it before advancing.
+A paired axis stops when either version exhausts the point budget. The keyed
+proxy update control removes only diagnostic/gate reads, retains all DML and
+hydration, and requires identical hydrated raw answers before reporting a cost.
+The tap and proxy try another port in their default lane pools if an ephemeral
+outbound socket occupies the requested port; explicit ports outside those pools
+are used exactly as supplied.

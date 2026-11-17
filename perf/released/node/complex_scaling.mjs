@@ -1,0 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+
+const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const require = createRequire(path.join(config.nodeModels, "package.json"));
+const mod = require("@type-bridge/node");
+const m = await import(pathToFileURL(path.join(config.nodeModels, "dist/index.js")).href);
+const { queries } = await import(pathToFileURL(path.join(config.nodeModels, "dist/queries.js")).href);
+const Database = mod.Database ?? mod.RustDatabase;
+const db = Database.connect(config.address, config.database, { httpPort: config.http_port });
+const connection = config.mode === "proxy" ? await m.connectProxy(`http://127.0.0.1:${config.proxy_port}`) : db;
+const session = new m.QuerySession(connection);
+const { p, e, query, rootQuery } = queries(session, config.size);
+const selected = config.selection === "root" ? rootQuery : query;
+const sort = [p.field(m.Person.identifier).asc()];
+if (config.selection !== "root") sort.push(e.field(m.Employment.note).asc());
+try {
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    if (JSON.parse(line).kind === "close") break;
+    const started = process.hrtime.bigint();
+    try {
+      let result;
+      if (config.terminal === "group") result = await rootQuery.groupBy(p, p.field(m.Person.identifier)).reduce([m.aggregate.count()]);
+      else if (config.terminal === "count") result = await rootQuery.countBy(p);
+      else result = await selected.rows({ limit: BigInt(config.result_limit), [config.version === "2.3.3" ? "orderBy" : "sort"]: sort });
+      const finished = process.hrtime.bigint();
+      const normalized = config.terminal === "count" ? Number(result)
+        : config.terminal === "group" ? result.map(([key, values]) => [key.value, Number(values[0])])
+        : config.selection === "root" ? result.map(person => [person.identifier.value, Number(person.score.value), person.tag.map(tag => tag.value).sort(), person.nickname?.value ?? null])
+        : result.map(([person, employment]) => [person.identifier.value, employment.note.value]);
+      process.stdout.write(JSON.stringify({ capture: [Number(started), Number(finished)], elapsed_ns: Number(finished - started), normalized }) + "\n");
+    } catch (error) {
+      process.stdout.write(JSON.stringify({ error: error.message, code: error.code }) + "\n");
+    }
+  }
+} finally {
+  db.close();
+  process.stdin.destroy();
+}

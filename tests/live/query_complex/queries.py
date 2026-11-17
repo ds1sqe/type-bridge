@@ -1,0 +1,141 @@
+"""Shared typed multi-type query construction for correctness and perf."""
+
+from __future__ import annotations
+
+from complex_models import (
+    Assignment,
+    Blocked,
+    Company,
+    CompanyOffice,
+    Department,
+    Done,
+    Employment,
+    Identifier,
+    Located,
+    Membership,
+    Note,
+    Office,
+    Party,
+    Person,
+    Priority,
+    Project,
+    ProjectTask,
+    Score,
+    Site,
+    Tag,
+    Task,
+)
+
+from type_bridge import Database
+
+
+def queries(db: Database, width: int):
+    """Shared correctness/perf workload: selected rows and root-oriented variants."""
+    session = Party.query(db)
+    p = session.subtypes(Person)
+    c = session.exact(Company)
+    d = session.exact(Department)
+    j = session.exact(Project)
+    t = session.exact(Task)
+    o = session.exact(Office)
+    e = session.exact(Employment)
+    m = session.exact(Membership)
+    a = session.exact(Assignment)
+    x = session.exact(ProjectTask)
+    location = session.exact(Located)
+    z = session.exact(CompanyOffice)
+    query = session.query(p, e).where(
+        e.role(Employment.worker).links(p),
+        p.field(Person.tag).eq(Tag("a")),
+        p.field(Person.tag).eq(Tag("z")),
+        p.field(Person.score).ge(Score(20)),
+        e.field(Employment.note).is_present(),
+    )
+    query = query.where(~e.field(Employment.note).starts_with(Note("cross-")))
+    query = query.where(
+        p.field(Person.identifier).starts_with(Identifier("P"))
+        | p.field(Person.identifier).starts_with(Identifier("W"))
+    )
+    if width >= 4:
+        query = query.match(c, m).where(
+            e.role(Employment.employer).links(c),
+            m.role(Membership.member).links(p),
+            c.field(Company.identifier).starts_with(Identifier("C")),
+        )
+    if width >= 6:
+        query = query.match(d, location).where(
+            m.role(Membership.department).links(d),
+            location.role(Located.department).links(d),
+            ~d.field(Department.blocked).eq(Blocked(True)),
+        )
+    if width >= 8:
+        query = query.match(o, z).where(
+            location.role(Located.office).links(o),
+            z.role(CompanyOffice.company).links(c),
+            z.role(CompanyOffice.office).links(o),
+            o.field(Office.site).contains(Site("north")),
+        )
+    if width >= 10:
+        query = query.match(a, j).where(
+            a.role(Assignment.worker).links(p),
+            a.role(Assignment.project).links(j),
+            j.field(Project.priority).ge(Priority(1)),
+            p.field(Person.score).ge_field(j.field(Project.priority)),
+        )
+    if width >= 12:
+        query = query.match(x, t).where(
+            x.role(ProjectTask.project).links(j),
+            x.role(ProjectTask.task).links(t),
+            t.field(Task.done).eq(Done(False))
+            | t.field(Task.identifier).starts_with(Identifier("T0008")),
+        )
+    root_query = (
+        session.query(p)
+        .match(e)
+        .where(
+            e.role(Employment.worker).links(p),
+            p.field(Person.tag).eq(Tag("a")),
+            p.field(Person.tag).eq(Tag("z")),
+            p.field(Person.score).ge(Score(20)),
+            e.field(Employment.note).is_present(),
+        )
+    )
+    root_query = root_query.where(~e.field(Employment.note).starts_with(Note("cross-")))
+    root_query = root_query.where(
+        p.field(Person.identifier).starts_with(Identifier("P"))
+        | p.field(Person.identifier).starts_with(Identifier("W"))
+    )
+    if width >= 4:
+        root_query = root_query.match(c, m).where(
+            e.role(Employment.employer).links(c),
+            m.role(Membership.member).links(p),
+            c.field(Company.identifier).starts_with(Identifier("C")),
+        )
+    if width >= 6:
+        root_query = root_query.match(d, location).where(
+            m.role(Membership.department).links(d),
+            location.role(Located.department).links(d),
+            ~d.field(Department.blocked).eq(Blocked(True)),
+        )
+    if width >= 8:
+        root_query = root_query.match(o, z).where(
+            location.role(Located.office).links(o),
+            z.role(CompanyOffice.company).links(c),
+            z.role(CompanyOffice.office).links(o),
+            o.field(Office.site).contains(Site("north")),
+        )
+    if width >= 10:
+        root_query = root_query.match(a, j).where(
+            a.role(Assignment.worker).links(p),
+            a.role(Assignment.project).links(j),
+            j.field(Project.priority).ge(Priority(1)),
+            p.field(Person.score).ge_field(j.field(Project.priority)),
+        )
+    if width >= 12:
+        root_query = root_query.match(x, t).where(
+            x.role(ProjectTask.project).links(j),
+            x.role(ProjectTask.task).links(t),
+            t.field(Task.done).eq(Done(False))
+            | t.field(Task.identifier).starts_with(Identifier("T0008")),
+        )
+    return session, p, e, query, root_query

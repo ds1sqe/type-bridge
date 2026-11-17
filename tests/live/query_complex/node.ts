@@ -1,10 +1,9 @@
+import { queries } from "./queries.js";
 import assert from "node:assert/strict";
 import { Database, Plan, PlanError } from "@type-bridge/node";
 import {
-  Association, Friendship, Relay,
-  Assignment, Blocked, Company, CompanyOffice, Department, Done, Employment,
-  Identifier, Note, Located, Membership, Office, Party, Person, Priority, Project,
-  ProjectTask, QuerySession, Score, Site, Tag, Task, schemaAuthority, aggregate,
+  Association, Friendship, Relay, Employment, Identifier, Party, Person,
+  QuerySession, Tag, schemaAuthority, aggregate,
 } from "./index.js";
 
 async function main(): Promise<void> {
@@ -110,35 +109,8 @@ async function main(): Promise<void> {
       ];
       for (const test of cases) await test();
     }
-    const p = s.subtypes(Person), c = s.exact(Company), d = s.exact(Department);
-    const j = s.exact(Project), t = s.exact(Task), o = s.exact(Office);
-    const e = s.exact(Employment), m = s.exact(Membership), a = s.exact(Assignment);
-    const x = s.exact(ProjectTask), l = s.exact(Located), z = s.exact(CompanyOffice);
     const width = Number(process.env.TYPE_BRIDGE_COMPLEX_WIDTH ?? "12");
-    let query = s.query(p, e).where(
-      e.role(Employment.worker).links(p), p.field(Person.tag).eq(Tag.create("a")),
-      p.field(Person.tag).eq(Tag.create("z")), p.field(Person.score).ge(Score.create(20n)),
-      e.field(Employment.note).isPresent(),
-    );
-    query = query.where(e.field(Employment.note).startsWith(Note.create("cross-")).not());
-    query = query.where(p.field(Person.identifier).startsWith(Identifier.create("P")).or(p.field(Person.identifier).startsWith(Identifier.create("W"))));
-    if (width >= 4) query = query.match(c, m).where(e.role(Employment.employer).links(c), m.role(Membership.member).links(p), c.field(Company.identifier).startsWith(Identifier.create("C")));
-    if (width >= 6) query = query.match(d, l).where(m.role(Membership.department).links(d), l.role(Located.department).links(d), d.field(Department.blocked).eq(Blocked.create(true)).not());
-    if (width >= 8) query = query.match(o, z).where(l.role(Located.office).links(o), z.role(CompanyOffice.company).links(c), z.role(CompanyOffice.office).links(o), o.field(Office.site).contains(Site.create("north")));
-    if (width >= 10) query = query.match(a, j).where(a.role(Assignment.worker).links(p), a.role(Assignment.project).links(j), j.field(Project.priority).ge(Priority.create(1n)), p.field(Person.score).geField(j.field(Project.priority)));
-    if (width >= 12) query = query.match(x, t).where(x.role(ProjectTask.project).links(j), x.role(ProjectTask.task).links(t), t.field(Task.done).eq(Done.create(false)).or(t.field(Task.identifier).startsWith(Identifier.create("T0008"))));
-    let rootQuery = s.query(p).match(e).where(
-      e.role(Employment.worker).links(p), p.field(Person.tag).eq(Tag.create("a")),
-      p.field(Person.tag).eq(Tag.create("z")), p.field(Person.score).ge(Score.create(20n)),
-      e.field(Employment.note).isPresent(),
-    );
-    rootQuery = rootQuery.where(e.field(Employment.note).startsWith(Note.create("cross-")).not());
-    rootQuery = rootQuery.where(p.field(Person.identifier).startsWith(Identifier.create("P")).or(p.field(Person.identifier).startsWith(Identifier.create("W"))));
-    if (width >= 4) rootQuery = rootQuery.match(c, m).where(e.role(Employment.employer).links(c), m.role(Membership.member).links(p), c.field(Company.identifier).startsWith(Identifier.create("C")));
-    if (width >= 6) rootQuery = rootQuery.match(d, l).where(m.role(Membership.department).links(d), l.role(Located.department).links(d), d.field(Department.blocked).eq(Blocked.create(true)).not());
-    if (width >= 8) rootQuery = rootQuery.match(o, z).where(l.role(Located.office).links(o), z.role(CompanyOffice.company).links(c), z.role(CompanyOffice.office).links(o), o.field(Office.site).contains(Site.create("north")));
-    if (width >= 10) rootQuery = rootQuery.match(a, j).where(a.role(Assignment.worker).links(p), a.role(Assignment.project).links(j), j.field(Project.priority).ge(Priority.create(1n)), p.field(Person.score).geField(j.field(Project.priority)));
-    if (width >= 12) rootQuery = rootQuery.match(x, t).where(x.role(ProjectTask.project).links(j), x.role(ProjectTask.task).links(t), t.field(Task.done).eq(Done.create(false)).or(t.field(Task.identifier).startsWith(Identifier.create("T0008"))));
+    const { p, e, query, rootQuery } = queries(s, width);
     const sort = [p.field(Person.identifier).asc(), e.field(Employment.note).asc()];
     const rows = await query.rows({ limit, sort });
     const first = await query.first({ sort });

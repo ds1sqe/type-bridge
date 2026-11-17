@@ -1,0 +1,926 @@
+"""One isolated scaling point; controlled by perf.harness.scaling over JSON lines."""
+
+import argparse
+import asyncio
+import hashlib
+import importlib
+import json
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+
+def exchange(value):
+    print(json.dumps(value), flush=True)
+    response = sys.stdin.readline()
+    if not response:
+        raise RuntimeError("scaling controller disconnected")
+    return json.loads(response)
+
+
+class NodeClient:
+    def __init__(self, script, config):
+        self.process = subprocess.Popen(
+            ["node", str(script), str(config)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.stdin, self.stdout = self.process.stdin, self.process.stdout
+
+    def request(self, kind, **values):
+        self.stdin.write(json.dumps({"kind": kind, **values}) + "\n")
+        self.stdin.flush()
+        line = self.stdout.readline()
+        if not line:
+            raise RuntimeError("Node workload exited; see stderr.log")
+        return json.loads(line)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.stdin.write('{"kind":"close"}\n')
+            self.stdin.flush()
+            self.stdin.close()
+            self.process.wait(timeout=5)
+        elif not self.stdin.closed:
+            self.stdin.close()
+        self.stdout.close()
+
+
+def delete_owned(driver, name):
+    from typedb.common.exception import TypeDBDriverException
+    from typedb.driver import TransactionOptions, TransactionType
+
+    for attempt in range(30):
+        if not driver.databases.contains(name):
+            return
+        with driver.transaction(
+            name, TransactionType.READ, TransactionOptions(transaction_timeout_millis=3000)
+        ):
+            pass
+        try:
+            driver.databases.get(name).delete()
+            return
+        except TypeDBDriverException as error:
+            if "[DBD2]" not in str(error) or attempt == 29:
+                raise
+            time.sleep(0.5)
+
+
+def replace(value: Any, substitutions: dict[str, str]) -> Any:
+    # IID permutations must be simultaneous, and a 100k-row batch must not
+    # build a 100k-alternative regex for every cell or statement.
+    other = [re.escape(key) for key in substitutions if not re.fullmatch(r"0x[0-9a-fA-F]+", key)]
+    pattern = re.compile("|".join([r"0x[0-9a-fA-F]+", *other]))
+
+    def visit(item):
+        if isinstance(item, str):
+            return pattern.sub(lambda match: substitutions.get(match[0], match[0]), item)
+        if isinstance(item, list):
+            return [visit(cell) for cell in item]
+        if isinstance(item, dict):
+            return {key: visit(cell) for key, cell in item.items()}
+        return item
+
+    return visit(value)
+
+
+def bind(query):
+    typedb_factory = importlib.import_module("typedb.driver").TypeDB
+
+    rows = (
+        [dict(zip(query["variables"], row, strict=True)) for row in query["rows"]]
+        if query["variables"]
+        else None
+    )
+    return typedb_factory.Concept.given_rows_from_map(rows) if rows is not None else None
+
+
+def without_proxy_guard(queries):
+    """Drop only diagnostic/gate reads; retain every write and hydration query."""
+    return [
+        query
+        for query in queries
+        if not (
+            "key_guard_iid" in query["variables"]
+            or (
+                {"ordinal", "iid"}.issubset(query["variables"])
+                and "$actual" in query["typeql"]
+                and "$matched" in query["typeql"]
+            )
+            or (
+                re.search(r"\$key_value\d+\s*!=\s*\$\w+", query["typeql"])
+                and "limit 1" in query["typeql"]
+                and "fetch" not in query["typeql"]
+                and not re.search(r"\b(insert|put|update|delete)\b", query["typeql"])
+            )
+        )
+    ]
+
+
+def drain(tx, query, given=None, documents=None):
+    from typedb.driver import QueryOptions
+
+    if given is None and query["variables"]:
+        given = bind(query)
+    answer = tx.query(
+        query["typeql"], QueryOptions(**query.get("options", {})), given_rows=given
+    ).resolve()
+    if answer.is_concept_documents():
+        values = list(answer.as_concept_documents())
+        if documents is not None:
+            documents.extend(values)
+        return len(values)
+    if answer.is_concept_rows():
+        return len(list(answer.as_concept_rows()))
+    return 0
+
+
+def start_proxy(config, directory, authority_bytes):
+    requested = config["proxy_port"]
+    candidates = (
+        [requested] + [port for port in range(41730, 41740) if port != requested]
+        if 41730 <= requested < 41740
+        else [requested]
+    )
+    for port in candidates:
+        probe = socket.socket()
+        try:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+            config["proxy_port"] = port
+            break
+        except OSError:
+            continue
+        finally:
+            probe.close()
+    else:
+        raise RuntimeError(f"no available owned proxy port in {candidates}")
+    (directory / "config.json").write_text(json.dumps(config, indent=2))
+    address, name = config["address"], config["database"]
+    authority = directory / "schema-authority.json"
+    authority.write_bytes(authority_bytes)
+    server_config = directory / "server.toml"
+    server_config.write_text(f'''[server]
+host = "127.0.0.1"
+port = {config["proxy_port"]}
+[typedb]
+address = "{address}"
+database = "{name}"
+username = "admin"
+password = "password"
+http_port = {config["http_port"]}
+tls = false
+[logging]
+level = "warn"
+format = "text"
+[staged]
+enabled = true
+schema_authority_file = "{authority}"
+authority_mode = "query_only"
+allow_unauthenticated_staged_writes = true
+''')
+    server_log = (directory / "server.log").open("w")
+    server = subprocess.Popen(
+        [config["server_binary"], "--config", str(server_config)],
+        stdout=server_log,
+        stderr=server_log,
+    )
+    endpoint = f"http://127.0.0.1:{config['proxy_port']}"
+    try:
+        for attempt in range(100):
+            if server.poll() is not None:
+                raise RuntimeError("proxy server exited; see server.log")
+            try:
+                with urllib.request.urlopen(endpoint + "/health", timeout=0.1):
+                    break
+            except (urllib.error.URLError, TimeoutError):
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("proxy server did not become healthy")
+    except BaseException:
+        if server.poll() is None:
+            server.terminate()
+            server.wait(timeout=5)
+        server_log.close()
+        raise
+    exchange({"phase": "seeded", "proxy_port": config["proxy_port"]})
+    return server, server_log, endpoint
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    config = json.loads(args.config.read_text())
+    sys.path.insert(0, config["models"])
+    m = importlib.import_module("release_models")
+    from typedb.driver import (
+        Credentials,
+        DriverOptions,
+        DriverTlsConfig,
+        TransactionType,
+        TypeDB,
+    )
+
+    from type_bridge import Database
+
+    name = config["database"]
+    address = config["address"]
+    axis, size = config["axis"], config["size"]
+    model = (
+        m.Bundle if axis == "roles" else getattr(m, f"Edge{size}") if axis == "nesting" else m.Item
+    )
+    root_label = "bundle" if axis == "roles" else f"edge-{size}" if axis == "nesting" else "item"
+    seed_prefix = (
+        "group-seed-" if axis == "roles" else f"edge-{size}-seed-" if axis == "nesting" else "seed-"
+    )
+    players = []
+    db = Database(database=name, address=address, http_port=config["http_port"])
+    db.connect()
+    driver = TypeDB.driver(
+        address, Credentials("admin", "password"), DriverOptions(DriverTlsConfig.disabled())
+    )
+    manager = model.manager(db)
+    query_connection = db
+    width = config.get("width", 3)
+    loop = asyncio.new_event_loop() if axis in ("polymorphism", "nesting") else None
+
+    def item(key, stock=0):
+        values = dict(item_id=m.ItemId(key), stock=m.Stock(stock), price=m.Price(5))
+        for number in range(width - 3):
+            values[f"extra_{number}"] = getattr(m, f"Extra{number}")(number)
+        if axis == "values":
+            values["tag"] = [m.Tag(number) for number in range(size)]
+        if axis == "roles":
+            values["member"] = players
+        return model(**values)
+
+    def raw_seed(count):
+        with driver.transaction(name, TransactionType.WRITE) as tx:
+            item_count = max(count, size) if axis == "roles" else count
+            for start in range(0, item_count, 1000):
+                variables = ["key", "stock"]
+                text = "given $key: string, $stock: integer; insert $e isa item, has item-id == $key, has stock == $stock, has price 5"
+                for number in range(width - 3):
+                    text += f", has extra-{number} {number}"
+                if axis == "values":
+                    text += "".join(f", has tag {number}" for number in range(size))
+                text += ";"
+                rows = [[f"seed-{n}", n] for n in range(start, min(item_count, start + 1000))]
+                if axis == "polymorphism":
+                    for kind in range(size):
+                        selected_rows = [row for row in rows if row[1] % size == kind]
+                        if selected_rows:
+                            drain(
+                                tx,
+                                dict(
+                                    typeql=text.replace("isa item,", f"isa variant-{kind},"),
+                                    variables=variables,
+                                    rows=selected_rows,
+                                ),
+                            )
+                else:
+                    drain(tx, dict(typeql=text, variables=variables, rows=rows))
+            if axis == "roles":
+                text = "given $key: string, $stock: integer; match "
+                text += " ".join(
+                    f'$p{number} isa item, has item-id "seed-{number}";' for number in range(size)
+                )
+                links = ", ".join(f"member: $p{number}" for number in range(size))
+                text += f" insert $g isa bundle, links ({links}), has item-id == $key, has stock == $stock, has price 5;"
+                drain(
+                    tx,
+                    dict(
+                        typeql=text,
+                        variables=["key", "stock"],
+                        rows=[[f"group-seed-{number}", number] for number in range(count)],
+                    ),
+                )
+            if axis == "nesting":
+                for level in range(1, size + 1):
+                    parent = "item" if level == 1 else f"edge-{level - 1}"
+                    previous_prefix = "seed-" if level == 1 else f"edge-{level - 1}-seed-"
+                    text = f"given $key: string, $parent_key: string, $stock: integer; match $parent isa {parent}, has item-id == $parent_key; insert $e isa edge-{level}, links (member: $parent), has item-id == $key, has stock == $stock, has price 5;"
+                    drain(
+                        tx,
+                        dict(
+                            typeql=text,
+                            variables=["key", "parent_key", "stock"],
+                            rows=[
+                                [f"edge-{level}-seed-{n}", previous_prefix + str(n), n]
+                                for n in range(count)
+                            ],
+                        ),
+                    )
+            tx.commit()
+
+    op, size = config["op"], config["size"]
+    seeded = config.get("stored", 1000)
+    write = op in (
+        "insert_one",
+        "insert_many",
+        "put_many",
+        "put_existing",
+        "update_many",
+        "update_one",
+        "delete_many",
+        "delete",
+    )
+    template = previous = None
+    samples, raw_samples, counts = [], [], []
+    guard_off_samples = []
+    latency_samples = []
+    node = None
+    server = None
+    server_log = None
+    pool = ThreadPoolExecutor(max_workers=size) if op in ("mixed", "writers") else None
+    clients = []
+    endpoint = None
+    rows = []
+    predicted = []
+    raw_count = 0
+
+    def node_call(kind, **values) -> Any:
+        assert node is not None
+        return node.request(kind, **values)
+
+    def verify_point(result, prefix):
+        expected: list[dict[str, Any]]
+        nested_models = {}
+        if op in ("mixed", "writers"):
+            selected = f'$key like "^{prefix}.*$";'
+            expected = [
+                dict(key=prefix + f"{client}-{step}", stock=0, price=5)
+                for client in range(size)
+                for step in (range(8) if op == "writers" else (0, 4))
+            ]
+        elif op in ("insert_one", "insert_many", "put_many", "delete", "delete_many"):
+            selected = f'$key like "^{prefix}.*$";'
+            expected = (
+                []
+                if op in ("delete", "delete_many")
+                else [
+                    dict(key=prefix + str(n), stock=0, price=5)
+                    for n in range(1 if op == "insert_one" else size)
+                ]
+            )
+        elif op in ("fetch_by_key", "get_by_iid"):
+            selected = '$key == "seed-0";'
+            expected = [dict(key="seed-0", stock=0, price=5)]
+        else:
+            lower, upper = 0, seeded
+            if op in ("update_many", "update_one", "put_existing"):
+                upper = 1 if op == "update_one" else size
+            elif op not in ("all", "polymorphic") and axis != "predicates":
+                lower = max(0, seeded - size) if axis == "result" else seeded - 10
+            selected = f"$stock >= {lower}; $stock < {upper};"
+            expected = [
+                dict(
+                    key=seed_prefix + str(n),
+                    stock=n,
+                    price=7 if op in ("update_many", "update_one", "put_existing") else 5,
+                )
+                for n in range(lower, upper)
+            ]
+        for value in expected:
+            value.update({f"extra_{n}": n for n in range(width - 3)})
+        match = (
+            f"match $e isa {root_label}, has item-id $key, has stock $stock, has price $price; "
+            + selected
+        )
+        extra_fields = ""
+        for n in range(width - 3):
+            match += f" $e has extra-{n} $extra{n};"
+            extra_fields += f', "extra_{n}": $extra{n}'
+        with driver.transaction(name, TransactionType.READ) as tx:
+            total = list(
+                tx.query(f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};')
+                .resolve()
+                .as_concept_documents()
+            )[0]["n"]
+            additions = (
+                len(expected)
+                if op in ("insert_one", "insert_many", "put_many", "mixed", "writers")
+                else 0
+            )
+            if total != seeded + additions:
+                raise RuntimeError("independent raw root count differs after the operation")
+            found = list(
+                tx.query(
+                    match
+                    + ' fetch {"key": $key, "stock": $stock, "price": $price'
+                    + extra_fields
+                    + "};"
+                )
+                .resolve()
+                .as_concept_documents()
+            )
+            if axis in ("values", "roles"):
+                edge = (
+                    '$e has tag $value; fetch {"key": $key, "value": $value};'
+                    if axis == "values"
+                    else '$e links (member: $player); $player has item-id $player_key, has stock $player_stock, has price $player_price; fetch {"key": $key, "value": {"key": $player_key, "stock": $player_stock, "price": $player_price}};'
+                )
+                extra = list(tx.query(match + edge).resolve().as_concept_documents())
+                field = "tags" if axis == "values" else "members"
+                for row in found:
+                    row[field] = sorted(
+                        [edge["value"] for edge in extra if edge["key"] == row["key"]],
+                        key=lambda value: json.dumps(value, sort_keys=True),
+                    )
+                wanted = (
+                    list(range(size))
+                    if axis == "values"
+                    else [dict(key=f"seed-{n}", stock=n, price=5) for n in range(size)]
+                )
+                for row in expected:
+                    row[field] = sorted(wanted, key=lambda value: json.dumps(value, sort_keys=True))
+            if axis == "nesting":
+                chain, payload = match, ""
+                for depth in range(1, size + 1):
+                    parent = "$e" if depth == 1 else f"$node{depth - 1}"
+                    chain += f" {parent} links (member: $node{depth}); $node{depth} has item-id $key{depth}, has stock $stock{depth}, has price $price{depth};"
+                for depth in range(size, 0, -1):
+                    child = ', "member": ' + payload if payload else ""
+                    payload = f'{{"key": $key{depth}, "stock": $stock{depth}, "price": $price{depth}{child}}}'
+                extra = list(
+                    tx.query(chain + ' fetch {"key": $key, "value": ' + payload + "};")
+                    .resolve()
+                    .as_concept_documents()
+                )
+                by_key = {row["key"]: row["value"] for row in extra}
+                for row in found:
+                    row["member"] = by_key[row["key"]]
+                for row in expected:
+                    nested: dict[str, Any] = dict(
+                        key=f"seed-{row['stock']}", stock=row["stock"], price=5
+                    )
+                    for level in range(1, size):
+                        nested = dict(
+                            key=f"edge-{level}-seed-{row['stock']}",
+                            stock=row["stock"],
+                            price=5,
+                            member=nested,
+                        )
+                    row["member"] = nested
+
+        def canonical(values):
+            return sorted(values, key=lambda value: value["key"])
+
+        if canonical(found) != canonical(expected):
+            raise RuntimeError("independent raw stored-state oracle differs")
+        if op not in ("delete", "delete_many"):
+            if node is not None:
+                returned = result["normalized"]
+            elif op in ("count", "exists"):
+                returned = result
+            else:
+                values = (
+                    result["inserted"]
+                    if op in ("mixed", "writers")
+                    else result.items
+                    if hasattr(result, "items")
+                    else result
+                    if isinstance(result, list)
+                    else [result]
+                )
+                if axis == "nesting":
+                    nested_models = {str(value.iid): value for row in values for value in row}
+                    values = [row[0] for row in values]
+                returned = [
+                    dict(
+                        key=row.item_id.value,
+                        stock=row.stock.value,
+                        price=row.price.value,
+                        **{
+                            f"extra_{n}": getattr(row, f"extra_{n}").value for n in range(width - 3)
+                        },
+                    )
+                    for row in values
+                ]
+                for normalized, row in zip(returned, values, strict=True):
+                    if axis == "values":
+                        normalized["tags"] = sorted(
+                            [tag.value for tag in row.tag], key=lambda value: json.dumps(value)
+                        )
+                    elif axis == "roles":
+                        normalized["members"] = sorted(
+                            [
+                                dict(
+                                    key=player.item_id.value,
+                                    stock=player.stock.value,
+                                    price=player.price.value,
+                                )
+                                for player in row.member
+                            ],
+                            key=lambda value: json.dumps(value, sort_keys=True),
+                        )
+                    elif axis == "nesting":
+
+                        def nested_value(value, depth):
+                            value = nested_models[str(value.iid)]
+                            result = dict(
+                                key=value.item_id.value,
+                                stock=value.stock.value,
+                                price=value.price.value,
+                            )
+                            if depth:
+                                result["member"] = nested_value(value.member, depth - 1)
+                            return result
+
+                        normalized["member"] = nested_value(row.member, size - 1)
+            if op == "count":
+                assert returned == len(expected)
+            elif op == "exists":
+                assert bool(returned) == bool(expected)
+            elif canonical(returned) != canonical(expected):
+                raise RuntimeError("returned model values differ from independent raw oracle")
+        return {
+            "status": "equal",
+            "rows": len(found),
+            "root_count": total,
+            "sha256": hashlib.sha256(
+                json.dumps({"rows": canonical(found), "root_count": total}, sort_keys=True).encode()
+            ).hexdigest(),
+        }
+
+    try:
+        existing = driver.databases.contains(name)
+        if existing and not config.get("reuse_database"):
+            raise RuntimeError(f"refusing to reuse existing database {name}")
+        if not existing:
+            driver.databases.create(name)
+            with driver.transaction(name, TransactionType.SCHEMA) as tx:
+                drain(tx, dict(typeql=config["schema"], variables=[], rows=[]))
+                tx.commit()
+            raw_seed(seeded)
+        exchange({"phase": "seeded", "stored": seeded})
+        if config.get("mode") == "proxy":
+            server, server_log, endpoint = start_proxy(
+                config,
+                args.config.parent,
+                importlib.import_module("release_models._authority").SCHEMA_AUTHORITY_BYTES,
+            )
+            if config.get("sdk") != "node":
+                query_connection = m.connect_proxy(endpoint)
+                manager = model.manager(query_connection)
+        if axis == "roles" and config.get("sdk") != "node":
+            players = m.Item.manager(query_connection).filter(stock__lt=size).all()
+            assert len(players) == size
+        if op in ("mixed", "writers") and config.get("sdk") != "node":
+            for _ in range(size):
+                if config.get("mode") == "proxy":
+                    assert endpoint is not None
+                    client = m.connect_proxy(endpoint)
+                else:
+                    client = Database(database=name, address=address, http_port=config["http_port"])
+                    client.connect()
+                clients.append(client)
+        if config.get("sdk") == "node":
+            node = NodeClient(Path(__file__).parents[1] / "node/scaling.mjs", args.config)
+        if op in ("update_many", "update_one") and node is None:
+            count = 1 if op == "update_one" else size
+            rows = manager.filter(stock__lt=count).all()
+            assert len(rows) == count
+            for row in rows:
+                row.price = m.Price(7)
+        iterations, warmup = config["samples"], config["warmup"]
+        index = 0
+        while index < warmup + iterations + 1:
+            prefix = f"point-{index:05d}-"
+            substitutions = {"prefix": prefix}
+            if node is not None:
+                substitutions = node_call("prepare", index=index)
+
+                def call() -> Any:
+                    return node_call("call", verify=index == 0)
+
+            elif op in ("mixed", "writers"):
+
+                def mixed_client(client_index):
+                    selected = m.Item.manager(clients[client_index])
+                    inserted, latencies = [], []
+                    for step in range(8):
+                        started_call = time.perf_counter_ns()
+                        if op == "writers" or step % 4 == 0:
+                            row = item(prefix + f"{client_index}-{step}")
+                            selected.insert(row)
+                            inserted.append(row)
+                        else:
+                            found = selected.filter(item_id=m.ItemId("seed-0")).first()
+                            assert found is not None and found.stock.value == 0
+                        latencies.append(time.perf_counter_ns() - started_call)
+                    return inserted, latencies
+
+                def call() -> Any:
+                    assert pool is not None
+                    results = list(pool.map(mixed_client, range(size)))
+                    return {
+                        "inserted": [row for rows, _ in results for row in rows],
+                        "latencies": [latency for _, latencies in results for latency in latencies],
+                    }
+
+            elif op == "put_existing":
+                rows = [item(f"seed-{n}", n) for n in range(size)]
+                for row in rows:
+                    row.price = m.Price(7)
+
+                def call() -> Any:
+                    return manager.put_many(rows)
+            elif op in ("insert_one", "insert_many", "put_many"):
+                rows = [item(prefix + str(n)) for n in range(1 if op == "insert_one" else size)]
+                call = (
+                    (lambda: manager.insert(rows[0]))
+                    if op == "insert_one"
+                    else lambda: getattr(manager, op)(rows)
+                )
+            elif op in ("delete_many", "delete"):
+                rows = [item(prefix + str(n)) for n in range(1 if op == "delete" else size)]
+                manager.insert_many(rows)
+                substitutions.update({f"iid-{n}": str(row.iid) for n, row in enumerate(rows)})
+                if op == "delete":
+
+                    def call() -> Any:
+                        return manager.delete(rows[0])
+                else:
+
+                    def call() -> Any:
+                        return manager.delete_many(rows)
+            elif op == "update_many":
+
+                def call() -> Any:
+                    return manager.update_many(rows)
+            elif op == "update_one":
+
+                def call() -> Any:
+                    return manager.update(rows[0])
+            elif op == "get_by_iid":
+                if index == 0:
+                    iid = manager.filter(item_id=m.ItemId("seed-0")).first().iid
+
+                def call() -> Any:
+                    return manager.get_by_iid(iid)
+
+            elif op in ("polymorphic", "nested"):
+                session = m.Item.query(query_connection)
+                if op == "polymorphic":
+                    root = session.subtypes(m.Item)
+                    query = session.query(root)
+                    sort = (root.field(m.Item.item_id).asc(),)
+                else:
+                    models = [getattr(m, f"Edge{level}") for level in range(size, 0, -1)] + [m.Item]
+                    roots = [session.exact(model) for model in models]
+                    root = roots[0]
+                    links = [
+                        getattr(
+                            roots[index].role(models[index].member),
+                            "connects" if config["version"] == "2.3.3" else "links",
+                        )(roots[index + 1])
+                        for index in range(size)
+                    ]
+                    field = root.field(models[0].stock)
+                    query = session.query(*roots).where(
+                        *links,
+                        getattr(field, "gte" if config["version"] == "2.3.3" else "ge")(
+                            m.Stock(seeded - 10)
+                        ),
+                    )
+                    sort = (root.field(models[0].item_id).asc(),)
+
+                def call() -> Any:
+                    ordering = {"order_by" if config["version"] == "2.3.3" else "sort": sort}
+                    assert loop is not None
+                    return loop.run_until_complete(query.rows(limit=seeded + 1, **ordering))
+
+            elif op == "fetch_by_key":
+
+                def call() -> Any:
+                    return manager.filter(item_id=m.ItemId("seed-0")).first()
+            elif op in ("filter", "all", "count", "exists", "nested"):
+                bound = max(0, seeded - size) if config["axis"] == "result" else seeded - 10
+                if op == "all":
+                    call = manager.all
+                else:
+                    filters = {"stock__gte": bound}
+                    if config["axis"] == "predicates":
+                        filters = {
+                            "stock__gte": 0,
+                            "price__gte": 0,
+                            "stock__lt": seeded,
+                            "price__lt": 10,
+                            "item_id__gte": "seed-",
+                            "item_id__lt": "seed-z",
+                        }
+                        filters = dict(list(filters.items())[:size])
+                    selected = manager.filter(**filters)
+                    call = getattr(selected, "all" if op in ("filter", "nested") else op)
+            else:
+                raise ValueError(f"unsupported operation {op}")
+
+            exchange({"ready": index})
+            raw_elapsed = None
+            guard_off_elapsed = None
+            if template is not None:
+                assert previous is not None
+                changes = {
+                    previous[key]: value
+                    for key, value in substitutions.items()
+                    if previous[key] != value
+                }
+                predicted = replace(template, changes)
+                prepared = [(query, bind(query)) for query in predicted]
+                guard_control = (
+                    config.get("mode") == "proxy"
+                    and op in ("update_one", "update_many")
+                    and len(predicted) > 1
+                )
+                control_queries = without_proxy_guard(predicted) if guard_control else []
+                control_ids = {id(query) for query in control_queries}
+                guarded_documents = []
+                if op in ("mixed", "writers"):
+
+                    def raw_client(prepared_query):
+                        statement, given = prepared_query
+                        kind = (
+                            TransactionType.WRITE
+                            if "insert " in statement["typeql"]
+                            else TransactionType.READ
+                        )
+                        with driver.transaction(name, kind) as tx:
+                            return drain(tx, statement, given)
+
+                    started = time.perf_counter_ns()
+                    assert pool is not None
+                    raw_count = sum(pool.map(raw_client, prepared))
+                    raw_elapsed = time.perf_counter_ns() - started
+                else:
+                    tx = driver.transaction(
+                        name, TransactionType.WRITE if write else TransactionType.READ
+                    )
+                    try:
+                        started = time.perf_counter_ns()
+                        raw_count = sum(
+                            drain(
+                                tx,
+                                query,
+                                given,
+                                guarded_documents
+                                if guard_control and id(query) in control_ids
+                                else None,
+                            )
+                            for query, given in prepared
+                        )
+                        raw_elapsed = time.perf_counter_ns() - started
+                    finally:
+                        # Roll back outside the timer so the SDK sees the same rows.
+                        tx.close()
+                if guard_control and control_queries and len(control_queries) < len(predicted):
+                    control = [(query, bind(query)) for query in control_queries]
+                    unguarded_documents = []
+                    with driver.transaction(name, TransactionType.WRITE) as tx:
+                        started = time.perf_counter_ns()
+                        for query, given in control:
+                            drain(tx, query, given, unguarded_documents)
+                        guard_off_elapsed = time.perf_counter_ns() - started
+                    if sorted(
+                        json.dumps(row, sort_keys=True) for row in guarded_documents
+                    ) != sorted(json.dumps(row, sort_keys=True) for row in unguarded_documents):
+                        raise RuntimeError("guard-off raw control changed hydrated answers")
+            started = time.perf_counter_ns()
+            result = call()
+            elapsed = time.perf_counter_ns() - started
+            capture = result["capture"] if node is not None else [started, time.perf_counter_ns()]
+            if node is not None:
+                elapsed = result["elapsed_ns"]
+            actual = exchange({"capture": capture})
+            if not actual:
+                raise RuntimeError("no emitted TypeDB statements captured")
+            if template is not None:
+                if op in ("mixed", "writers"):
+                    matches = sorted(
+                        json.dumps(query, sort_keys=True) for query in actual
+                    ) == sorted(json.dumps(query, sort_keys=True) for query in predicted)
+                else:
+                    matches = actual == predicted
+                if not matches:
+                    raise RuntimeError("raw replay differs from emitted statements")
+            template, previous = actual, substitutions
+            if index == 0:
+                exchange({"equivalence": verify_point(result, prefix)})
+            if elapsed > 30_000_000_000:
+                iterations = min(iterations, 5)
+            if index > warmup:
+                samples.append(elapsed)
+                raw_samples.append(raw_elapsed)
+                counts.append(len(actual))
+                if guard_off_elapsed is not None:
+                    guard_off_samples.append(guard_off_elapsed)
+                if op in ("mixed", "writers"):
+                    latency_samples.extend(result["latencies"])
+                exchange(
+                    {
+                        "sample": len(samples),
+                        "elapsed_ns": elapsed,
+                        "raw_query_ns": raw_elapsed,
+                        "statements": len(actual),
+                    }
+                )
+            if op in ("insert_one", "insert_many", "put_many", "mixed", "writers"):
+                inserted = (
+                    result.get("cleanupIids")
+                    if node is not None
+                    else [
+                        str(row.iid)
+                        for row in (result["inserted"] if op in ("mixed", "writers") else rows)
+                    ]
+                )
+                if not inserted or any(
+                    not re.fullmatch(r"0x[0-9a-fA-F]+", iid) for iid in inserted
+                ):
+                    raise RuntimeError("insert cleanup requires returned attached IIDs")
+                with driver.transaction(name, TransactionType.WRITE) as tx:
+                    for start in range(0, len(inserted), 128):
+                        branches = " or ".join(
+                            "{ $e iid " + iid + "; }" for iid in inserted[start : start + 128]
+                        )
+                        drain(
+                            tx,
+                            {
+                                "typeql": f"match $e isa {root_label}; "
+                                + branches
+                                + "; delete $e;",
+                                "variables": [],
+                                "rows": [],
+                            },
+                        )
+                    tx.commit()
+            index += 1
+        print(
+            json.dumps(
+                {
+                    "result": {
+                        "samples": samples,
+                        "raw_query_samples": raw_samples,
+                        "statement_counts": counts,
+                        "statements": template,
+                        "stored": seeded,
+                        "raw_answers": raw_count,
+                        "raw_guard_off_query_samples": guard_off_samples,
+                        "raw_guard_control_equivalent": bool(guard_off_samples),
+                        "operation_latency_samples": latency_samples,
+                        "operations_per_sample": 8 * size if op in ("mixed", "writers") else 1,
+                        "raw_timer": "concurrent raw driver transactions, writes rolled back"
+                        if op in ("mixed", "writers")
+                        else "query/drain only; pre-opened transaction; rollback outside timer",
+                    }
+                }
+            ),
+            flush=True,
+        )
+    except Exception as error:
+        print(
+            json.dumps(
+                {
+                    "error_type": type(error).__name__,
+                    "code": getattr(error, "code", None),
+                    "path": getattr(error, "path", None),
+                    "details": getattr(error, "details", None),
+                }
+            ),
+            file=sys.stderr,
+        )
+        raise
+    finally:
+        if node is not None:
+            node.close()
+        db.close()
+        if loop is not None:
+            loop.close()
+        if pool is not None:
+            pool.shutdown(wait=True)
+        for client in clients:
+            close = getattr(client, "close", None)
+            if close is not None:
+                close()
+        if server is not None:
+            server.terminate()
+            server.wait(timeout=5)
+            assert server_log is not None
+            server_log.close()
+        if not config.get("keep_database"):
+            delete_owned(driver, name)
+        driver.close()
+
+
+if __name__ == "__main__":
+    main()

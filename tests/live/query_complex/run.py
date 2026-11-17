@@ -89,6 +89,8 @@ def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE)
             NODE / "node_modules/@types", target_is_directory=True
         )
         shutil.copy2(source / "node.ts", generated / "src/program.ts")
+        if (source / "queries.ts").exists():
+            shutil.copy2(source / "queries.ts", generated / "src/queries.ts")
         run(
             [str(NODE / "node_modules/.bin/tsc"), "-p", str(generated / "tsconfig.json")],
             ROOT,

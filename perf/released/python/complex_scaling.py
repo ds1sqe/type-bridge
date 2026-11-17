@@ -1,0 +1,295 @@
+"""Time the shared live multi-type fixture; the controller owns the point budget."""
+
+import argparse
+import asyncio
+import hashlib
+import importlib
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from scaling import NodeClient, bind, delete_owned, drain, exchange, start_proxy
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    config = json.loads(args.config.read_text())
+    here = Path(config["fixture"])
+    sys.path.insert(0, config["models"])
+    sys.path.insert(0, str(here))
+    models = importlib.import_module("complex_models")
+    employment_type, person_type, aggregate = models.Employment, models.Person, models.aggregate
+    fixture = importlib.import_module("fixture")
+    records, seed_queries, width_expected, width_query = (
+        fixture.records,
+        fixture.seed_queries,
+        fixture.width_expected,
+        fixture.width_query,
+    )
+    queries = importlib.import_module("queries").queries
+    from typedb.driver import (
+        Credentials,
+        DriverOptions,
+        DriverTlsConfig,
+        TransactionType,
+        TypeDB,
+    )
+
+    from type_bridge import Database
+
+    if config["version"] == "2.3.3":
+        # The fixture owns the workload; this release adapter changes only
+        # the documented API spellings, not predicates or selected results.
+        source = (
+            (here / "queries.py")
+            .read_text()
+            .replace(".links(", ".connects(")
+            .replace(".ge(", ".gte(")
+            .replace(".ge_field(", ".gte_field(")
+        )
+        namespace = {}
+        exec(compile(source, str(here / "queries.py"), "exec"), namespace)
+        queries = namespace["queries"]
+
+    name, size, width = config["database"], config["stored"], config["size"]
+    db = Database(database=name, address=config["address"], http_port=config["http_port"])
+    db.connect()
+    driver = TypeDB.driver(
+        config["address"],
+        Credentials("admin", "password"),
+        DriverOptions(DriverTlsConfig.disabled()),
+    )
+    loop = asyncio.new_event_loop()
+    node = None
+    server = server_log = None
+    try:
+        existing = driver.databases.contains(name)
+        if existing and not config.get("reuse_database"):
+            raise RuntimeError(f"refusing existing database {name}")
+        if not existing:
+            driver.databases.create(name)
+            with driver.transaction(name, TransactionType.SCHEMA) as tx:
+                drain(tx, dict(typeql=config["schema"], variables=[], rows=[]))
+                tx.commit()
+            with driver.transaction(name, TransactionType.WRITE) as tx:
+                for query in seed_queries(size):
+                    drain(tx, dict(typeql=query, variables=[], rows=[]))
+                tx.commit()
+        exchange({"phase": "seeded", "stored": size})
+        if config.get("mode") == "proxy":
+            server, server_log, endpoint = start_proxy(
+                config,
+                args.config.parent,
+                importlib.import_module("complex_models._authority").SCHEMA_AUTHORITY_BYTES,
+            )
+            connection = importlib.import_module("complex_models").connect_proxy(endpoint)
+        else:
+            connection = db
+        try:
+            session, p, e, query, root = queries(connection, width)
+        except AttributeError as error:
+            exchange({"no_equivalent": str(error)})
+            return
+        limit = config["result_limit"]
+        sort = (p.field(person_type.identifier).asc(), e.field(employment_type.note).asc())
+        expected_all = width_expected(size, width)
+        expected = expected_all[:limit]
+        root_selected = config.get("selection", "pair") == "root"
+        if root_selected:
+            query = root
+            sort = (sort[0],)
+        raw_oracle = width_query(width)
+        with driver.transaction(name, TransactionType.READ) as tx:
+            raw = list(tx.query(raw_oracle).resolve().as_concept_documents())
+        assert sorted([row["identifier"], row["note"]] for row in raw)[:limit] == expected
+        if config.get("sdk") == "node":
+            node = NodeClient(Path(__file__).parents[1] / "node/complex_scaling.mjs", args.config)
+        samples, raw_samples, counts = [], [], []
+        template = None
+        iterations, warmup = config["samples"], config["warmup"]
+        index = 0
+        response: dict[str, Any] = {}
+        while index < iterations + warmup + 1:
+            exchange({"ready": index})
+            raw_elapsed = None
+            if template is not None:
+                prepared = [(statement, bind(statement)) for statement in template]
+                with driver.transaction(name, TransactionType.READ) as tx:
+                    started = time.perf_counter_ns()
+                    for statement, given in prepared:
+                        drain(tx, statement, given)
+                    raw_elapsed = time.perf_counter_ns() - started
+            started = time.perf_counter_ns()
+            ordering = {"order_by" if config["version"] == "2.3.3" else "sort": sort}
+            terminal = config.get("terminal", "rows")
+            if terminal == "group":
+                pending = root.group_by(p, p.field(person_type.identifier)).reduce(
+                    aggregate.count()
+                )
+            elif terminal == "count":
+                pending = root.count_by(p)
+            else:
+                pending = query.rows(limit=limit, **ordering)
+            try:
+                if node is None:
+                    rows = loop.run_until_complete(pending)
+                else:
+                    pending.close()
+                    response = node.request("call")
+                    if "error" in response:
+                        exchange({"behaviour_differs": response})
+                        return
+                    rows = response["normalized"]
+            except Exception as error:
+                if (
+                    config["version"] == "2.3.3"
+                    and getattr(error, "code", None) == "missing_stable_unique_key"
+                ):
+                    exchange(
+                        {
+                            "no_equivalent": "released typed rows require unique keys for every selected binding; Employment is keyless"
+                        }
+                    )
+                    return
+                if (
+                    config["version"] == "2.3.3"
+                    and getattr(error, "details", {}).get("code", {}).get("value") == "REP44"
+                ):
+                    exchange(
+                        {
+                            "behaviour_differs": "released typed lowering reuses one variable for independent multi-valued tag predicates and TypeDB refuses REP44"
+                        }
+                    )
+                    return
+                raise
+            elapsed = (
+                response["elapsed_ns"] if node is not None else time.perf_counter_ns() - started
+            )
+            actual = exchange(
+                {
+                    "capture": response["capture"]
+                    if node is not None
+                    else [started, time.perf_counter_ns()]
+                }
+            )
+            assert actual and (template is None or actual == template)
+            template = actual
+            if index == 0:
+                if terminal == "count":
+                    found = rows
+                    assert found == len({row[0] for row in expected_all})
+                elif terminal == "group":
+                    found = (
+                        sorted(rows)
+                        if node is not None
+                        else sorted([[key.value, values[0]] for key, values in rows])
+                    )
+                    assert found == sorted(
+                        [[identifier, 1] for identifier in {row[0] for row in expected_all}]
+                    )
+                elif root_selected:
+                    found = (
+                        rows
+                        if node is not None
+                        else [
+                            [
+                                person.identifier.value,
+                                person.score.value,
+                                sorted(tag.value for tag in person.tag),
+                                person.nickname.value if person.nickname is not None else None,
+                            ]
+                            for person in rows
+                        ]
+                    )
+                    selected_ids = {row[0] for row in expected}
+                    wanted = sorted(
+                        [
+                            [row["uid"], row["score"], sorted(row["tags"]), row["nickname"]]
+                            for row in records(size)
+                            if row["uid"] in selected_ids
+                        ]
+                    )
+                    assert found == wanted
+                else:
+                    found = (
+                        rows
+                        if node is not None
+                        else [
+                            [person.identifier.value, employment.note.value]
+                            for person, employment in rows
+                        ]
+                    )
+                    assert found == expected
+                exchange(
+                    {
+                        "equivalence": {
+                            "status": "equal",
+                            "rows": len(found) if isinstance(found, list) else 1,
+                            "sha256": hashlib.sha256(json.dumps(found).encode()).hexdigest(),
+                        }
+                    }
+                )
+            if elapsed > 30_000_000_000:
+                iterations = min(iterations, 5)
+            if index > warmup:
+                samples.append(elapsed)
+                raw_samples.append(raw_elapsed)
+                counts.append(len(actual))
+                exchange(
+                    {
+                        "sample": len(samples),
+                        "elapsed_ns": elapsed,
+                        "raw_query_ns": raw_elapsed,
+                        "statements": len(actual),
+                    }
+                )
+            index += 1
+        print(
+            json.dumps(
+                {
+                    "result": {
+                        "samples": samples,
+                        "raw_query_samples": raw_samples,
+                        "statement_counts": counts,
+                        "statements": template,
+                        "stored": size,
+                    }
+                }
+            ),
+            flush=True,
+        )
+    except Exception as error:
+        print(
+            json.dumps(
+                {
+                    "error_type": type(error).__name__,
+                    "code": getattr(error, "code", None),
+                    "path": getattr(error, "path", None),
+                    "details": getattr(error, "details", None),
+                }
+            ),
+            file=sys.stderr,
+        )
+        raise
+    finally:
+        if node is not None:
+            node.close()
+        if server is not None:
+            server.terminate()
+            server.wait(timeout=5)
+            assert server_log is not None
+            server_log.close()
+        loop.close()
+        db.close()
+        if not config.get("keep_database"):
+            delete_owned(driver, name)
+        driver.close()
+
+
+if __name__ == "__main__":
+    main()

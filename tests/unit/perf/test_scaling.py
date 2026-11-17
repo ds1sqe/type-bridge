@@ -1,0 +1,186 @@
+"""Offline checks of the scaling recorder and its raw replay wire decoder."""
+
+import struct
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from perf.harness import scaling
+from perf.harness.scaling import shape, slope, summary
+from perf.harness.wire import Frames, Tap, entry, fields, queries
+from perf.released.python.scaling import replace, without_proxy_guard
+
+
+def varint(value):
+    encoded = bytearray()
+    while value > 127:
+        encoded.append((value & 127) | 128)
+        value >>= 7
+    return bytes(encoded) + bytes([value])
+
+
+def message(tag, payload):
+    return varint((tag << 3) | 2) + varint(len(payload)) + payload
+
+
+def request():
+    cell = message(2, message(5, b"seed-0"))
+    given = message(1, b"key") + message(2, message(1, cell))
+    query = message(2, b"given $key: string; match $e has item-id == $key; select $e;") + message(
+        3, given
+    )
+    query = message(1, b"\x08\x01\x10\x02") + query
+    return message(1, message(1, b"request-id") + message(4, query))
+
+
+def test_fragmented_http2_grpc_preserves_exact_query_and_rows():
+    payload = request()
+    grpc = b"\0" + len(payload).to_bytes(4, "big") + payload
+    frames = bytearray(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    for part in (grpc[:7], grpc[7:]):
+        frames += len(part).to_bytes(3, "big") + b"\0\0" + (3).to_bytes(4, "big") + part
+    captured = []
+    decoder = Frames(captured.append)
+    for byte in frames:
+        decoder.feed(bytes([byte]))
+    assert captured == queries(payload)
+    assert captured[0]["variables"] == ["key"]
+    assert captured[0]["rows"] == [["seed-0"]]
+    assert captured[0]["options"] == {"include_instance_types": True, "prefetch_size": 2}
+
+
+def test_given_scalar_values_and_unknown_types():
+    assert entry(message(1, b"")) is None
+    assert entry(message(2, b"\x08\x01")) is True
+    assert entry(message(2, b"\x10\x03")) == -2
+    assert entry(message(2, b"\x19" + struct.pack("<d", 1.25))) == 1.25
+    with pytest.raises(ValueError, match="unsupported given scalar"):
+        entry(message(2, message(6, b"")))
+    with pytest.raises(ValueError, match="truncated"):
+        fields(b"\x0a\x02a")
+
+
+def test_nontransaction_rpc_does_not_capture_credentials():
+    assert queries(message(1, b"admin")) == []
+
+
+def test_replay_substitution_updates_iids_and_keys_without_mutating_template():
+    template = [{"typeql": "match $x iid 0xaabb;", "rows": [["point-00001-0", 5, None]]}]
+    changed = replace(template, {"0xaabb": "0xccdd", "point-00001-": "point-00002-"})
+    assert changed[0]["typeql"] == "match $x iid 0xccdd;"
+    assert changed[0]["rows"] == [["point-00002-0", 5, None]]
+    assert template[0]["rows"][0][0] == "point-00001-0"
+    assert replace("0xaa 0xbb", {"0xaa": "0xbb", "0xbb": "0xaa"}) == "0xbb 0xaa"
+
+
+def test_summary_and_growth_require_three_points():
+    assert summary([1, 2, 3])["median_ns"] == 2
+    assert slope([(1, 10), (2, 20)]) is None
+    assert slope([(1, 15), (10, 105), (100, 1005)]) == pytest.approx(10)
+    with pytest.raises(ValueError):
+        summary([])
+
+
+def test_width_has_requested_ownership_count_and_single_key():
+    text, schema = shape(20)
+    assert len(schema["attributes"]) == 20
+    assert len(schema["entities"]["item"]["owns"]) == 20
+    assert text.count("@key") == 1
+
+
+def test_peer_reset_is_normal_tap_shutdown():
+    tap = Tap.__new__(Tap)
+    tap.errors = []
+
+    class ClosedSocket:
+        def recv(self, _):
+            raise ConnectionResetError("client disconnected")
+
+        def shutdown(self, _):
+            pass
+
+        def close(self):
+            pass
+
+    tap.pipe(ClosedSocket(), ClosedSocket(), object())
+    assert tap.errors == []
+
+
+@pytest.mark.parametrize("drift", [False, True, "middle"])
+def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_path, drift):
+    calls = []
+
+    class FakeWorker:
+        def __init__(self, _python, config, directory, _tap, _budget):
+            self.directory = directory
+            directory.mkdir()
+            self.stderr = SimpleNamespace(closed=True)
+            self.report = {
+                "config": config,
+                "status": "working",
+                "load_blocks": [],
+                "equivalence": {"status": "equal", "sha256": "same-outcome"},
+            }
+            self.values = [1, 100, 100] if config["version"] == "2.3.3" else [2, 100, 1000]
+            self.report["samples"] = self.values
+            self.index = 0
+
+        def advance(self):
+            calls.append(self.report["config"]["version"])
+            sample = {"sample": self.index, "elapsed_ns": self.values[self.index]}
+            self.index += 1
+            if self.index == 3:
+                self.report["status"] = "ok"
+            return sample
+
+        def finish(self):
+            return self.report
+
+    monkeypatch.setattr(scaling, "Worker", FakeWorker)
+    loads = iter([1, 1, 1, 1, 1, 2 if drift else 1])
+    if drift == "middle":
+        loads = iter([1, 1, 2, 1, 1, 1])
+    monkeypatch.setattr(scaling.os, "getloadavg", lambda: (next(loads), 0, 0))
+    reports = scaling.paired_point(
+        [
+            (Path("unused"), {"version": version}, tmp_path / version)
+            for version in ("2.3.3", "head")
+        ],
+        Tap.__new__(Tap),
+        300,
+    )
+    assert calls == ["2.3.3", "head"] * 3
+    if drift:
+        assert all(report["status"] == "load_drift_discarded" for report in reports)
+        assert "paired_ratios" not in reports[1]
+    else:
+        assert reports[1]["paired_ratios"]["samples"] == [2, 1, 10]
+        assert reports[1]["paired_ratios"]["median"] == 2
+
+
+def test_multi_value_and_role_schema_cardinality():
+    _, values = shape(3, "values")
+    assert values["entities"]["item"]["owns"]["tag"]["card"]["max"] == 150
+    _, roles = shape(3, "roles")
+    assert roles["plays"] == {"item": {"bundle": ["member"]}}
+    assert roles["relations"]["bundle"]["relates"]["member"]["card"]["max"] == 150
+
+
+def test_guard_control_retains_separate_final_hydration():
+    guard = {
+        "variables": ["ordinal", "iid", "key0"],
+        "typeql": "match try { $actual1 isa item; }; try { $matched2 isa item; }; select $actual1, $matched2;",
+    }
+    gate = {
+        "variables": ["key_guard_iid"],
+        "typeql": "given $key_guard_iid: string; select $key_guard_iid;",
+    }
+    write = {"variables": ["stock"], "typeql": "match $x isa item; insert $x has stock == $stock;"}
+    hydrate = {"variables": [], "typeql": 'match $x isa item; fetch {"attributes": {$x.*}};'}
+    assert without_proxy_guard([guard, gate, write, hydrate]) == [write, hydrate]
+    single = {
+        "variables": ["in0"],
+        "typeql": "given $in0: string; match $x has key $key_value1; $key_value1 != $in0; limit 1;",
+    }
+    assert without_proxy_guard([write, single, hydrate]) == [write, hydrate]
