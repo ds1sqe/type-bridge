@@ -28,7 +28,10 @@ try {
     const started = process.hrtime.bigint();
     try {
       let result;
-      if (config.terminal === "group") result = await rootQuery.groupBy(p, p.field(m.Person.identifier)).reduce([m.aggregate.count()]);
+      if (config.terminal === "group") {
+        const grouped = rootQuery.groupBy(p, p.field(m.Person.identifier));
+        result = await grouped[config.version === "2.3.3" ? "aggregate" : "reduce"]([m.aggregate.count()]);
+      }
       else if (config.terminal === "count") result = await rootQuery.countBy(p);
       else result = await selected.rows({ limit: BigInt(config.result_limit), [config.version === "2.3.3" ? "orderBy" : "sort"]: sort });
       const finished = process.hrtime.bigint();

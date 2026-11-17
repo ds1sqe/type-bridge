@@ -14,6 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scaling import NodeClient, bind, delete_owned, drain, exchange, start_proxy
 
 
+def grouped_count(query, root, field, count, *, legacy):
+    grouped = query.group_by(root, field)
+    terminal = grouped.aggregate if legacy else grouped.reduce
+    return terminal(count)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
@@ -177,8 +183,12 @@ def main():
             ordering = {"order_by" if config["version"] == "2.3.3" else "sort": sort}
             terminal = config.get("terminal", "rows")
             if terminal == "group":
-                pending = root.group_by(p, p.field(person_type.identifier)).reduce(
-                    aggregate.count()
+                pending = grouped_count(
+                    root,
+                    p,
+                    p.field(person_type.identifier),
+                    aggregate.count(),
+                    legacy=config["version"] == "2.3.3",
                 )
             elif terminal == "count":
                 pending = root.count_by(p)
