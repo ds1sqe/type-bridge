@@ -480,9 +480,7 @@ def main():
             physical_iids = {row["key"]: row.pop("_iid") for row in found}
             if axis in ("roles", "nesting"):
                 identities = list(
-                    tx.query(
-                        'match { $e isa item; } or { $e isa relation; }; $e has item-id $key; fetch {"key": $key, "iid": iid($e)};'
-                    )
+                    tx.query('match $e has item-id $key; fetch {"key": $key, "iid": iid($e)};')
                     .resolve()
                     .as_concept_documents()
                 )
@@ -692,6 +690,27 @@ def main():
                         ),
                     )
                     tx.commit()
+            # Delete targets are raw-seeded before loading public SDK snapshots.
+            if op in ("delete", "delete_many"):
+                target_count = 1 if op == "delete" else size
+                text = "given $key: string; insert $e isa item, has item-id == $key, has stock 0, has price 5"
+                text += (
+                    "".join(f", has extra-{number} {number}" for number in range(width - 3)) + ";"
+                )
+                with driver.transaction(name, TransactionType.WRITE) as tx:
+                    for begin in range(0, target_count, 1000):
+                        drain(
+                            tx,
+                            dict(
+                                typeql=text,
+                                variables=["key"],
+                                rows=[
+                                    [prefix + str(n)]
+                                    for n in range(begin, min(begin + 1000, target_count))
+                                ],
+                            ),
+                        )
+                    tx.commit()
             substitutions = {"prefix": prefix}
             if node is not None:
                 substitutions = node_call("prepare", index=index)
@@ -739,8 +758,11 @@ def main():
                     else lambda: getattr(manager, op)(rows)
                 )
             elif op in ("delete_many", "delete"):
-                rows = [item(prefix + str(n)) for n in range(1 if op == "delete" else size)]
-                manager.insert_many(rows)
+                target_count = 1 if op == "delete" else size
+                loaded = manager.filter(item_id__startswith=m.ItemId(prefix)).all()
+                assert len(loaded) == target_count
+                by_key = {row.item_id.value: row for row in loaded}
+                rows = [by_key[prefix + str(n)] for n in range(target_count)]
                 substitutions.update({f"iid-{n}": str(row.iid) for n, row in enumerate(rows)})
                 if op == "delete":
 

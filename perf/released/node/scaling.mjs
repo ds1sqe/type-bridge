@@ -107,9 +107,12 @@ try {
         rows = Array.from({ length: op === "insert_one" ? 1 : size }, (_, n) => item(`${prefix}${n}`));
         call = () => manager[op === "insert_one" ? "insert" : op === "put_many" ? "putMany" : "insertMany"](op === "insert_one" ? rows[0] : rows);
       } else if (["delete", "delete_many"].includes(op)) {
-        rows = Array.from({ length: op === "delete" ? 1 : size }, (_, n) => item(`${prefix}${n}`));
-        const inserted = manager.insertMany(rows);
-        rows = Array.isArray(inserted) ? inserted : inserted.items;
+        // Raw target seeding belongs to the Python fixture owner.
+        const targetCount = op === "delete" ? 1 : size;
+        const loaded = manager.filter({ itemId__startswith: m.ItemId.create(prefix) }).all();
+        expect(loaded.length, targetCount);
+        const byKey = new Map(loaded.map(row => [row.itemId.value, row]));
+        rows = Array.from({ length: targetCount }, (_, n) => byKey.get(`${prefix}${n}`));
         rows.forEach((row, n) => { substitutions[`iid-${n}`] = String(row.iid); });
         if (op === "delete_many" && config.version === "2.3.3") {
           call = () => {

@@ -87,6 +87,8 @@ def test_role_control_proves_every_complete_player_and_selected_root():
     c = config(axis="roles", op="insert_one", size=2)
     statements = control(c, "p-", [], ["0x1111", "0x2222"])
     assert len(statements) == 2 and "member: $p0, member: $p1" in statements[0]["typeql"]
+    assert "$p0 isa item, iid 0x1111;" in statements[0]["typeql"]
+    assert "$p1 isa item, iid 0x2222;" in statements[0]["typeql"]
     assert '$key == "p-0"' in statements[1]["typeql"]
     docs = [
         {"_iid": "0x1234", "attributes": {"item-id": "p-0", "stock": 0, "price": 5}},

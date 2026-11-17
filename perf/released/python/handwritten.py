@@ -22,7 +22,9 @@ def control(config, prefix, iids, players=()):
             ):
                 raise ValueError("role insert needs every explicit player IID")
             text += (
-                "match " + " ".join(f"$p{i} iid {value};" for i, value in enumerate(players)) + " "
+                "match "
+                + " ".join(f"$p{i} isa item, iid {value};" for i, value in enumerate(players))
+                + " "
             )
             links = ", links (" + ", ".join(f"member: $p{i}" for i in range(size)) + ")"
         text += (
