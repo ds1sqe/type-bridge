@@ -707,8 +707,8 @@ def main():
                         started_call = time.perf_counter_ns()
                         if op == "writers" or step % 4 == 0:
                             row = item(prefix + f"{client_index}-{step}")
-                            selected.insert(row)
-                            inserted.append(row)
+                            result = selected.insert(row)
+                            inserted.append(result.items[0] if hasattr(result, "items") else result)
                         else:
                             found = selected.filter(item_id=m.ItemId("seed-0")).first()
                             assert found is not None and found.stock.value == 0
