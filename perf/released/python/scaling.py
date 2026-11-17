@@ -467,6 +467,16 @@ def main():
         extra_fields = ', "attributes": { $e.* }' if attribute_map else ""
         if axis == "polymorphism":
             extra_fields += ', "kind": label($ConcreteType)'
+        fetch = (
+            ' fetch {"key": $key, "stock": $stock, "price": $price, "_iid": iid($e)'
+            + extra_fields
+            + "};"
+        )
+        if op in ("delete", "delete_many"):
+            # No row may remain: avoid joining unused attributes of the stored table.
+            absence = "$key == " + json.dumps(prefix + "0") + ";" if op == "delete" else selected
+            match = f"match $e isa {root_label}, has item-id $key; " + absence
+            fetch = ' fetch {"key": $key, "_iid": iid($e)};'
         with (
             driver.transaction(name, TransactionType.READ)
             if transaction is None
@@ -484,16 +494,7 @@ def main():
             )
             if total != seeded + additions:
                 raise RuntimeError("independent raw root count differs after the operation")
-            found = list(
-                tx.query(
-                    match
-                    + ' fetch {"key": $key, "stock": $stock, "price": $price, "_iid": iid($e)'
-                    + extra_fields
-                    + "};"
-                )
-                .resolve()
-                .as_concept_documents()
-            )
+            found = list(tx.query(match + fetch).resolve().as_concept_documents())
             physical_iids = {row["key"]: row.pop("_iid") for row in found}
             if axis in ("roles", "nesting"):
                 identities = list(
