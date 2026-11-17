@@ -71,6 +71,13 @@ than counted as hydrated children. Single-row insert/update and both missing-key
 and existing-key upserts are separate intents. Table-size points reuse each
 version's fresh baseline database across operations that restore it; complex
 read shapes reuse a fresh dataset per size, then delete it before advancing.
+A 2.3.3 complex-query adapter gives the second multi-valued tag predicate its
+own Person alias, equated through the unique identifier. This preserves the
+result and generated-model hydration while avoiding that release's reuse of
+one attribute variable for two independent witnesses. The call is recorded in
+the point intent; raw replay still uses that version's exact emitted queries.
+The legacy string-presence adapter uses an empty prefix test, which matches
+every present string and keeps the note bound outside nested negations.
 A paired axis stops when either version exhausts the point budget. The keyed
 proxy update control removes only diagnostic/gate reads, retains all DML and
 hydration, and requires identical hydrated raw answers before reporting a cost.

@@ -52,18 +52,28 @@ def prepare_node(cache: Path, version: str, package: Path | None, profile=releas
         subprocess.run(npm_install_command(version, prefix, package), check=True)
     suffix = "-" + profile.replace("/", "_") if profile != released.PROFILE else ""
     models = prefix / ("complex" + suffix)
-    if not (models / "dist/queries.js").exists():
+    if not models.exists():
         shutil.copytree(
             cache / f"complex-{version}{suffix}/generated/typescript", models, dirs_exist_ok=True
         )
-        source = (FIXTURE / "queries.ts").read_text()
-        if version == "2.3.3":
-            source = (
-                source.replace(".links(", ".connects(")
-                .replace(".ge(", ".gte(")
-                .replace(".geField(", ".gteField(")
+    source = (FIXTURE / "queries.ts").read_text()
+    if version == "2.3.3":
+        source = (
+            source.replace(".links(", ".connects(")
+            .replace(".ge(", ".gte(")
+            .replace(".geField(", ".gteField(")
+            .replace(
+                "e.field(Employment.note).isPresent()",
+                'e.field(Employment.note).startsWith(Note.create(""))',
             )
-        (models / "src/queries.ts").write_text(source)
+        )
+    staged = models / "src/queries.ts"
+    if (
+        not staged.exists()
+        or staged.read_text() != source
+        or not (models / "dist/queries.js").exists()
+    ):
+        staged.write_text(source)
         subprocess.run([str(prefix / "node_modules/.bin/tsc"), "-p", str(models)], check=True)
     return models
 
@@ -182,8 +192,10 @@ def main():
                                         map(str, sorted(os.sched_getaffinity(0))[-4:])
                                     ),
                                     intent={
-                                        "call": "generated typed query.rows(limit, sort)",
-                                        "work_and_outcome": "chain/star multi-type fixture; sorted person/employment pairs; independent raw oracle",
+                                        "call": "generated typed query.rows(limit, order_by); second Person alias with equal unique identifier for the independent tag witness"
+                                        if version == "2.3.3"
+                                        else "generated typed query.rows(limit, sort)",
+                                        "work_and_outcome": "chain/star multi-type fixture; sorted complete selected models; independent raw oracle",
                                     },
                                 )
                                 specs.append((python, config, directory))
@@ -205,7 +217,7 @@ def main():
                                 )
                                 if report["status"] == "budget_exceeded":
                                     version = report["config"]["version"]
-                                    if report.get("phase") != "seeded":
+                                    if report.get("phase") not in ("seeded", "oracle", "sampling"):
                                         seed_ceiling[version] = stored
                                     width_ceiling[version, limit] = width
                                     limit_ceiling[version, stored, width] = limit

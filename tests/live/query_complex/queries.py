@@ -29,8 +29,8 @@ from complex_models import (
 from type_bridge import Database
 
 
-def queries(db: Database, width: int):
-    """Shared correctness/perf workload: selected rows and root-oriented variants."""
+def queries(db: Database, width: int, *, separate_tags: bool = False):
+    """Shared workload; legacy adapters can separate independent tag witnesses."""
     session = Party.query(db)
     p = session.subtypes(Person)
     c = session.exact(Company)
@@ -38,16 +38,22 @@ def queries(db: Database, width: int):
     j = session.exact(Project)
     t = session.exact(Task)
     o = session.exact(Office)
+    tag_owner = session.subtypes(Person) if separate_tags else p
     e = session.exact(Employment)
     m = session.exact(Membership)
     a = session.exact(Assignment)
     x = session.exact(ProjectTask)
     location = session.exact(Located)
     z = session.exact(CompanyOffice)
-    query = session.query(p, e).where(
+    query = session.query(p, e)
+    if separate_tags:
+        query = query.match(tag_owner).where(
+            p.field(Person.identifier).eq_field(tag_owner.field(Person.identifier))
+        )
+    query = query.where(
         e.role(Employment.worker).links(p),
         p.field(Person.tag).eq(Tag("a")),
-        p.field(Person.tag).eq(Tag("z")),
+        tag_owner.field(Person.tag).eq(Tag("z")),
         p.field(Person.score).ge(Score(20)),
         e.field(Employment.note).is_present(),
     )
@@ -89,16 +95,17 @@ def queries(db: Database, width: int):
             t.field(Task.done).eq(Done(False))
             | t.field(Task.identifier).starts_with(Identifier("T0008")),
         )
-    root_query = (
-        session.query(p)
-        .match(e)
-        .where(
-            e.role(Employment.worker).links(p),
-            p.field(Person.tag).eq(Tag("a")),
-            p.field(Person.tag).eq(Tag("z")),
-            p.field(Person.score).ge(Score(20)),
-            e.field(Employment.note).is_present(),
+    root_query = session.query(p).match(e)
+    if separate_tags:
+        root_query = root_query.match(tag_owner).where(
+            p.field(Person.identifier).eq_field(tag_owner.field(Person.identifier))
         )
+    root_query = root_query.where(
+        e.role(Employment.worker).links(p),
+        p.field(Person.tag).eq(Tag("a")),
+        tag_owner.field(Person.tag).eq(Tag("z")),
+        p.field(Person.score).ge(Score(20)),
+        e.field(Employment.note).is_present(),
     )
     root_query = root_query.where(~e.field(Employment.note).starts_with(Note("cross-")))
     root_query = root_query.where(

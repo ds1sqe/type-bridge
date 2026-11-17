@@ -13,7 +13,7 @@ const Database = mod.Database ?? mod.RustDatabase;
 const db = Database.connect(config.address, config.database, { httpPort: config.http_port });
 const connection = config.mode === "proxy" ? await m.connectProxy(`http://127.0.0.1:${config.proxy_port}`) : db;
 const session = new m.QuerySession(connection);
-const { p, e, query, rootQuery } = queries(session, config.size);
+const { p, e, query, rootQuery } = queries(session, config.size, config.version === "2.3.3");
 const selected = config.selection === "root" ? rootQuery : query;
 const sort = [p.field(m.Person.identifier).asc()];
 if (config.selection !== "root") sort.push(e.field(m.Employment.note).asc());

@@ -43,14 +43,18 @@ def main():
     from type_bridge import Database
 
     if config["version"] == "2.3.3":
-        # The fixture owns the workload; this release adapter changes only
-        # the documented API spellings, not predicates or selected results.
+        # Empty prefix is equivalent to presence for a string, and avoids
+        # this release's unbound variable across nested presence/negation.
         source = (
             (here / "queries.py")
             .read_text()
             .replace(".links(", ".connects(")
             .replace(".ge(", ".gte(")
             .replace(".ge_field(", ".gte_field(")
+            .replace(
+                "e.field(Employment.note).is_present()",
+                'e.field(Employment.note).starts_with(Note(""))',
+            )
         )
         namespace = {}
         exec(compile(source, str(here / "queries.py"), "exec"), namespace)
@@ -91,7 +95,9 @@ def main():
         else:
             connection = db
         try:
-            session, p, e, query, root = queries(connection, width)
+            session, p, e, query, root = queries(
+                connection, width, separate_tags=config["version"] == "2.3.3"
+            )
         except AttributeError as error:
             exchange({"no_equivalent": str(error)})
             return
@@ -104,11 +110,13 @@ def main():
             query = root
             sort = (sort[0],)
         raw_oracle = width_query(width)
+        exchange({"phase": "oracle"})
         with driver.transaction(name, TransactionType.READ) as tx:
             raw = list(tx.query(raw_oracle).resolve().as_concept_documents())
         assert sorted([row["identifier"], row["note"]] for row in raw)[:limit] == expected
         if config.get("sdk") == "node":
             node = NodeClient(Path(__file__).parents[1] / "node/complex_scaling.mjs", args.config)
+        exchange({"phase": "sampling"})
         samples, raw_samples, counts = [], [], []
         template = None
         iterations, warmup = config["samples"], config["warmup"]
@@ -162,7 +170,10 @@ def main():
                 ):
                     exchange(
                         {
-                            "behaviour_differs": "released typed lowering reuses one variable for independent multi-valued tag predicates and TypeDB refuses REP44"
+                            "behaviour_differs": {
+                                "message": str(error),
+                                "details": getattr(error, "details", {}),
+                            }
                         }
                     )
                     return
@@ -230,6 +241,8 @@ def main():
                         "equivalence": {
                             "status": "equal",
                             "rows": len(found) if isinstance(found, list) else 1,
+                            "unlimited_rows": len(expected_all),
+                            "result_limit": limit,
                             "sha256": hashlib.sha256(json.dumps(found).encode()).hexdigest(),
                         }
                     }
@@ -258,6 +271,9 @@ def main():
                         "statement_counts": counts,
                         "statements": template,
                         "stored": size,
+                        "unlimited_rows": len(expected_all),
+                        "returned_rows": len(expected),
+                        "result_limit": limit,
                     }
                 }
             ),
