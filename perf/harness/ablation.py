@@ -241,7 +241,7 @@ def main():
 
     from perf.harness import scaling
     from perf.harness.wire import Tap
-    from perf.released.python.ablation import collect, normalize_roots
+    from perf.released.python.ablation import collect, normalize_roots, query_answer
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-root", type=Path, required=True)
@@ -317,21 +317,13 @@ def main():
             prefix["typeql"] = first_stage(prefix["typeql"])
             component_queries["h"] = [prefix]
         if "j" in variants:
-            from typedb.driver import QueryOptions
-
-            from perf.released.python.scaling import bind
-
             prefix, models = iid_prefix(head["statements"][0], attributes)
             binding_rows = []
             with TypeDB.driver(
                 address, Credentials("admin", "password"), DriverOptions(DriverTlsConfig.disabled())
             ) as driver:
                 with driver.transaction(name, TransactionType.READ) as tx:
-                    answer = tx.query(
-                        prefix["typeql"],
-                        options=QueryOptions(**prefix.get("options", {})),
-                        given_rows=bind(prefix),
-                    ).resolve()
+                    answer = query_answer(tx, prefix)
                     for row in answer.as_concept_rows():
                         bindings = {}
                         for model in models:
@@ -424,6 +416,8 @@ def main():
 
 
 def render(reports: list[dict]) -> str:
+    from perf.harness.scaling import load_text
+
     groups = {}
     for report in reports:
         config = report["config"]
@@ -437,8 +431,8 @@ def render(reports: list[dict]) -> str:
         "",
         "a = repeated second match removed; b = optional attribute blocks removed; c = redundant exact attribute/relation constraints removed; d = fixed-input like guards unwrapped; e = input forwarding removed; f = one sort key; g = all a–f; h = selection prefix only; i.0/i.1 = individual full statements; j = select model IIDs once, then IID-constrained rematch/fetch with helper snapshots.",
         "",
-        "| TypeDB | base size | types | variant | raw median / p95 ms | n | saved vs full ms | share of full-minus-2.3.3 gap | status |",
-        "|---|---:|---:|---|---:|---:|---:|---:|---|",
+        "| TypeDB | base size | types | variant | raw median / p95 ms | n | saved vs full ms | share of full-minus-2.3.3 gap | load1 range | status |",
+        "|---|---:|---:|---|---:|---:|---:|---:|---|---|",
     ]
     for (typedb, stored, width), group in sorted(groups.items()):
         old, full = group.get("2.3.3", {}), group.get("full", {})
@@ -465,14 +459,14 @@ def render(reports: list[dict]) -> str:
             saved_text = f"{saved / 1e6:.3f}" if saved is not None else "—"
             share = f"{saved / gap:.1%}" if saved is not None and gap and gap > 0 else "—"
             lines.append(
-                f"| {typedb} | {stored} | {width} | {variant} | {timing} | {value.get('n', '—')} | {saved_text} | {share} | {report['status']} |"
+                f"| {typedb} | {stored} | {width} | {variant} | {timing} | {value.get('n', '—')} | {saved_text} | {share} | {load_text(report)} | {report['status']} |"
             )
             if variant == "full" and report["status"] == "ok":
                 for index, component in enumerate(report.get("per_statement", [])):
                     lines.append(
                         f"| {typedb} | {stored} | {width} | i.{index} whole statement | "
                         f"{component['median_ns'] / 1e6:.3f} / {component['p95_ns'] / 1e6:.3f} | "
-                        f"{component['n']} | — | component | ok |"
+                        f"{component['n']} | — | component | {load_text(report)} | ok |"
                     )
     lines += [
         "",

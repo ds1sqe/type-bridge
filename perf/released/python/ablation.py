@@ -34,16 +34,21 @@ def normalize_roots(documents, selected_ids):
     return sorted(roots.values(), key=lambda root: root["iid"])
 
 
-def collect(tx, statements):
+def query_answer(tx, statement):
+    # Source-tree TypeDB stubs omit the options/given-rows parameters in 3.14.
     from typedb.driver import QueryOptions
 
+    return tx.query(
+        statement["typeql"],
+        options=QueryOptions(**statement.get("options", {})),
+        given_rows=bind(statement),
+    ).resolve()
+
+
+def collect(tx, statements):
     identifiers, documents = [], []
     for index, statement in enumerate(statements):
-        answer = tx.query(
-            statement["typeql"],
-            QueryOptions(**statement.get("options", {})),
-            given_rows=bind(statement),
-        ).resolve()
+        answer = query_answer(tx, statement)
         if answer.is_concept_documents():
             documents.extend(answer.as_concept_documents())
         elif answer.is_concept_rows():

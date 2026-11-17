@@ -120,7 +120,7 @@ def test_peer_reset_is_normal_tap_shutdown():
     assert tap.errors == []
 
 
-@pytest.mark.parametrize("drift", [False, True, "middle", "overload"])
+@pytest.mark.parametrize("drift", [False, True, "middle", "overload", "idle"])
 def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_path, drift):
     calls = []
 
@@ -152,11 +152,15 @@ def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_pat
 
     monkeypatch.setattr(scaling, "Worker", FakeWorker)
     loads = iter([1, 1, 1, 1, 1, 2 if drift else 1])
+    monkeypatch.setattr(scaling.os, "cpu_count", lambda: 4)
     if drift == "middle":
-        loads = iter([1, 1, 2, 1, 1, 1])
+        loads = iter([1, 1, 1, 2, 1, 1])
     if drift == "overload":
         loads = iter([2] * 6)
         monkeypatch.setattr(scaling.os, "cpu_count", lambda: 1)
+    if drift == "idle":
+        loads = iter([17, 18, 18, 10, 10, 4])
+        monkeypatch.setattr(scaling.os, "cpu_count", lambda: 144)
     monkeypatch.setattr(scaling.os, "getloadavg", lambda: (next(loads), 0, 0))
     reports = scaling.paired_point(
         [
@@ -170,12 +174,20 @@ def test_versions_alternate_and_ratios_use_adjacent_samples(monkeypatch, tmp_pat
     if drift == "overload":
         assert all(report["status"] == "host_overloaded_discarded" for report in reports)
         assert "paired_ratios" not in reports[1]
-    elif drift:
+    elif drift and drift != "idle":
         assert all(report["status"] == "load_drift_discarded" for report in reports)
         assert "paired_ratios" not in reports[1]
     else:
         assert reports[1]["paired_ratios"]["samples"] == [2, 1, 10]
         assert reports[1]["paired_ratios"]["median"] == 2
+
+
+def test_round_load_guard_checks_sample_peaks_and_absolute_gate():
+    block = dict(load_before=18, load_after=4, cpu_count=144)
+    assert scaling.load_quality([block], 72) == "ok"
+    assert scaling.load_quality([{**block, "load_sample": 145}], 72) == "host_overloaded_discarded"
+    assert scaling.load_quality([{**block, "load_sample": 60}], 72) == "load_drift_discarded"
+    assert scaling.load_quality([{**block, "load_before": 73}], 72) == "load_gate_discarded"
 
 
 def test_load_gate_waits_before_starting_block(monkeypatch):

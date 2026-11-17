@@ -38,7 +38,10 @@ Choose an available `--tap-port` and `--proxy-port`, and an owned
 
 The recorder alternates versions for every sample, pins clients to a fixed CPU
 set (`--cpu-set`), records load averages and CPU count, and discards/retries
-blocks whose 1-minute load changed by more than 50%. The default is five warmup
+interleaved rounds whose 1-minute load changed by more than 50%, when either
+endpoint or a sampled load reaches 25% of the host CPU count. Lower loads use
+the absolute limits alone. Any bad round rejects the whole point; reports retain
+the whole-point range and drift as context. The default is five warmup
 calls and 30 measured calls (five if a call exceeds 30 seconds), bounded by
 `--budget 300` active seconds per version and point. No own measurements run
 concurrently. Every size gets a new database; cleanup probes a fresh read

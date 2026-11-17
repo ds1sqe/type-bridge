@@ -381,8 +381,10 @@ class Worker:
                 else:
                     if "sample" in event:
                         sample = event
+                        sample_load = os.getloadavg()
+                        sample["load_sample"] = sample_load[0]
                         with (self.directory / "progress.jsonl").open("a") as progress:
-                            progress.write(json.dumps({"load": os.getloadavg(), **event}) + "\n")
+                            progress.write(json.dumps({"load": sample_load, **event}) + "\n")
                     if "equivalence" in event:
                         self.report["equivalence"] = event["equivalence"]
                     if "phase" in event:
@@ -465,6 +467,23 @@ def sampling_policy(elapsed_ns: int, policy: dict) -> dict:
     }
 
 
+def load_quality(blocks, max_load=None):
+    """Reject unstable rounds; low absolute load makes relative drift meaningless."""
+    for block in blocks:
+        before, after = block["load_before"], block["load_after"]
+        observations = [before, after, block.get("load_sample", after)]
+        cores = block["cpu_count"]
+        if max(observations) > cores:
+            return "host_overloaded_discarded"
+        if max_load is not None and before > max_load:
+            return "load_gate_discarded"
+        if max(observations) >= cores / 4 and any(
+            abs(value - before) / max(0.01, before) > 0.5 for value in observations
+        ):
+            return "load_drift_discarded"
+    return "ok"
+
+
 def paired_point(
     specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float, *, max_load=None
 ) -> list[dict]:
@@ -523,14 +542,35 @@ def paired_point(
                     for block in blocks
                     for key in ("load_before", "load_after")
                 ) / max(0.01, first)
-                if report["load_change"] > 0.5 and report["status"] == "ok":
-                    report["status"] = "load_drift_discarded"
-                if any(
-                    block[key] > block["cpu_count"]
+                observations = [
+                    block.get(key, block["load_after"])
                     for block in blocks
-                    for key in ("load_before", "load_after")
-                ) and report["status"] in ("ok", "load_drift_discarded"):
-                    report["status"] = "host_overloaded_discarded"
+                    for key in ("load_before", "load_after", "load_sample")
+                ]
+                report["load_range"] = [min(observations), max(observations)]
+                report["load_rule"] = {
+                    "scope": "interleaved_round",
+                    "max_start_load": max_load,
+                    "relative_drift": 0.5,
+                    "relative_floor_cpu_fraction": 0.25,
+                }
+        failures = {load_quality(report["load_blocks"], max_load) for report in reports}
+        failure = next(
+            (
+                reason
+                for reason in (
+                    "host_overloaded_discarded",
+                    "load_gate_discarded",
+                    "load_drift_discarded",
+                )
+                if reason in failures
+            ),
+            None,
+        )
+        if failure:
+            for report in reports:
+                if report["status"] == "ok":
+                    report["status"] = failure
         if len(reports) == 2 and all(report["status"] == "ok" for report in reports):
             old, new = reports
             proofs = [report.get("equivalence", {}) for report in reports]
@@ -583,7 +623,8 @@ def measure_block(specs, tap, budget, address, *, max_load=None):
 
     reports = attempt(specs)
     if any(
-        report["status"] in ("load_drift_discarded", "host_overloaded_discarded")
+        report["status"]
+        in ("load_drift_discarded", "host_overloaded_discarded", "load_gate_discarded")
         for report in reports
     ):
         for (_, _, directory), report in zip(specs, reports, strict=True):
@@ -597,6 +638,15 @@ def measure_block(specs, tap, budget, address, *, max_load=None):
     return reports
 
 
+def load_text(report: dict) -> str:
+    observations = [
+        block.get(key, block["load_after"])
+        for block in report.get("load_blocks", [])
+        for key in ("load_before", "load_after", "load_sample")
+    ]
+    return f"{min(observations):.2f}–{max(observations):.2f}" if observations else "—"
+
+
 def render(reports: list[dict]) -> str:
     lines = [
         "# Scaling measurements",
@@ -605,8 +655,8 @@ def render(reports: list[dict]) -> str:
         "Raw = query execution/draining in a pre-opened transaction, rolled back outside the timer.",
         "Residual = SDK minus raw; includes commit and transaction lifecycle, not pure client CPU.",
         "",
-        "| TypeDB | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | residual ms | statements | status |",
-        "|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---|",
+        "| TypeDB | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | residual ms | statements | n | load1 range | status |",
+        "|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     groups = {}
     for report in reports:
@@ -629,7 +679,14 @@ def render(reports: list[dict]) -> str:
             groups.setdefault(key, []).append((c["size"], sdk))
         else:
             cells += ["—"] * 5
-        lines.append("| " + " | ".join(cells + [report["status"]]) + " |")
+        lines.append(
+            "| "
+            + " | ".join(
+                cells
+                + [str(report.get("sdk", {}).get("n", "—")), load_text(report), report["status"]]
+            )
+            + " |"
+        )
     lines += ["", "## Fitted growth and ratios", ""]
     for (server, axis, op, version), points in groups.items():
         fitted = slope(points)
