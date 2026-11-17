@@ -17,6 +17,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 def exchange(value):
     print(json.dumps(value), flush=True)
@@ -648,8 +650,20 @@ def main():
         iterations, warmup = config["samples"], config["warmup"]
         index = 0
         while index < warmup + iterations + 1:
+            exchange({"ready": index})
             exchange({"phase": "prepare"})
             prefix = f"point-{index:05d}-"
+            if config.get("shared_fixture") and op in ("delete", "delete_many"):
+                with driver.transaction(name, TransactionType.WRITE) as tx:
+                    drain(
+                        tx,
+                        dict(
+                            typeql=f'match $e isa {root_label}, has item-id $key; $key like "^{prefix}.*$"; delete $e;',
+                            variables=[],
+                            rows=[],
+                        ),
+                    )
+                    tx.commit()
             substitutions = {"prefix": prefix}
             if node is not None:
                 substitutions = node_call("prepare", index=index)
@@ -783,7 +797,6 @@ def main():
             else:
                 raise ValueError(f"unsupported operation {op}")
 
-            exchange({"ready": index})
             exchange({"phase": "raw_replay"})
             raw_elapsed = None
             guard_off_elapsed = None
@@ -969,6 +982,19 @@ def main():
                                 "rows": [],
                             },
                         )
+                    tx.commit()
+            if op in ("update_one", "update_many", "put_existing"):
+                exchange({"phase": "restore"})
+                upper = 1 if op == "update_one" else size
+                with driver.transaction(name, TransactionType.WRITE) as tx:
+                    drain(
+                        tx,
+                        dict(
+                            typeql=f"match $e isa {root_label}, has stock $stock; $stock < {upper}; update $e has price 5;",
+                            variables=[],
+                            rows=[],
+                        ),
+                    )
                     tx.commit()
             index += 1
         print(

@@ -5,6 +5,26 @@ import pytest
 from perf.released.python.handwritten import control, normalize
 
 
+def test_isolated_worker_can_import_its_control_module():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    worker = Path(__file__).resolve().parents[3] / "perf/released/python/scaling.py"
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import runpy,sys; runpy.run_path(sys.argv[1], run_name='imported'); from handwritten import control; assert callable(control)",
+            str(worker),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
 def config(axis="table", op="filter", size=10, **values):
     return dict(axis=axis, op=op, size=size, stored=1000, width=3, **values)
 
