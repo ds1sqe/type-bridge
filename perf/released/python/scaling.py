@@ -719,7 +719,7 @@ def main():
                     drain(
                         tx,
                         dict(
-                            typeql=f'match $e isa {root_label}, has item-id $key; $key like "^point-.*$"; delete $e;',
+                            typeql=f'match $e isa {root_label}, has item-id $key; $key >= "point-"; $key < "point."; delete $e;',
                             variables=[],
                             rows=[],
                         ),
