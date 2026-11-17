@@ -303,3 +303,38 @@ def test_guard_control_retains_separate_final_hydration():
         "typeql": "given $in0: string; match $x has key $key_value1; $key_value1 != $in0; limit 1;",
     }
     assert without_proxy_guard([write, single, hydrate]) == [write, hydrate]
+
+
+def test_render_keeps_sdk_and_transport_curves_separate():
+    reports = []
+    for sdk, mode, old, head in [
+        ("python", "direct", 10, 20),
+        ("node", "direct", 100, 50),
+        ("python", "proxy", 1000, 1500),
+    ]:
+        for version, base in [("2.3.3", old), ("head", head)]:
+            for size in [1, 2, 3]:
+                reports.append(
+                    {
+                        "config": {
+                            "typedb": "3.12.3",
+                            "sdk": sdk,
+                            "mode": mode,
+                            "axis": "batch",
+                            "op": "insert_many",
+                            "version": version,
+                            "size": size,
+                        },
+                        "status": "ok",
+                        "sdk": {"median_ns": base * size, "p95_ns": base * size, "n": 30},
+                        "raw_query": {"median_ns": size},
+                        "statement_counts": [1],
+                    }
+                )
+    rendered = scaling.render(reports)
+    assert "| TypeDB | SDK | mode |" in rendered
+    assert "Ratios python direct head/2.3.3: 1: 2.000x, 2: 2.000x, 3: 2.000x" in rendered
+    assert "Ratios node direct head/2.3.3: 1: 0.500x, 2: 0.500x, 3: 0.500x" in rendered
+    assert "Ratios python proxy head/2.3.3: 1: 1.500x, 2: 1.500x, 3: 1.500x" in rendered
+    assert "python direct batch/insert_many head: 20.00 ns/unit" in rendered
+    assert "node direct batch/insert_many head: 50.00 ns/unit" in rendered

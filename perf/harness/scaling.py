@@ -661,14 +661,29 @@ def render(reports: list[dict]) -> str:
         "Raw = query execution/draining in a pre-opened transaction, rolled back outside the timer.",
         "Residual = SDK minus raw; includes commit and transaction lifecycle, not pure client CPU.",
         "",
-        "| TypeDB | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | hand ms | emission ms | residual ms | statements | n | load1 range | status |",
-        "|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
+        "| TypeDB | SDK | mode | axis | operation | size | version | call | equivalence | median ms | p95 ms | raw ms | hand ms | emission ms | residual ms | statements | n | load1 range | status |",
+        "|---|---|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     groups = {}
     for report in reports:
         c = report["config"]
-        key = (c["typedb"], c["axis"], c["op"], c["version"])
-        cells = [c["typedb"], c["axis"], c["op"], str(c["size"]), c["version"]]
+        key = (
+            c["typedb"],
+            c.get("sdk", "python"),
+            c.get("mode", "direct"),
+            c["axis"],
+            c["op"],
+            c["version"],
+        )
+        cells = [
+            c["typedb"],
+            c.get("sdk", "python"),
+            c.get("mode", "direct"),
+            c["axis"],
+            c["op"],
+            str(c["size"]),
+            c["version"],
+        ]
         cells += [
             c.get("intent", {}).get("call", ""),
             report.get("equivalence", {}).get("status", "unverified"),
@@ -697,10 +712,10 @@ def render(reports: list[dict]) -> str:
             + " |"
         )
     lines += ["", "## Fitted growth and ratios", ""]
-    for (server, axis, op, version), points in groups.items():
+    for (server, sdk, mode, axis, op, version), points in groups.items():
         fitted = slope(points)
         lines.append(
-            f"- {server} {axis}/{op} {version}: "
+            f"- {server} {sdk} {mode} {axis}/{op} {version}: "
             + (
                 f"{fitted:.2f} ns/unit least-squares slope ({len(points)} points)."
                 if fitted is not None
@@ -708,9 +723,9 @@ def render(reports: list[dict]) -> str:
             )
         )
         if version == "head":
-            old = dict(groups.get((server, axis, op, "2.3.3"), []))
+            old = dict(groups.get((server, sdk, mode, axis, op, "2.3.3"), []))
             lines.append(
-                "  Ratios head/2.3.3: "
+                f"  Ratios {sdk} {mode} head/2.3.3: "
                 + ", ".join(f"{x}: {y / old[x]:.3f}x" for x, y in points if x in old)
             )
     lines += ["", "## Adjacent-pair ratios (median, p05–p95)", ""]
@@ -725,7 +740,7 @@ def render(reports: list[dict]) -> str:
         if "paired_ratios" in report:
             c, ratio = report["config"], report["paired_ratios"]
             lines.append(
-                f"- {c['typedb']} {c['axis']}/{c['op']} {c['size']}: {ratio['median']:.3f}x "
+                f"- {c['typedb']} {c.get('sdk', 'python')} {c.get('mode', 'direct')} {c['axis']}/{c['op']} {c['size']} {c['version']}: {ratio['median']:.3f}x "
                 f"({ratio['p05']:.3f}–{ratio['p95']:.3f}x, {ratio['n']} pairs)."
             )
     return "\n".join(lines) + "\n"
