@@ -166,3 +166,38 @@ def test_batch_order_proof_rejects_permutation_with_identical_values():
     with pytest.raises(RuntimeError, match="batch input order"):
         verify_return_order(rows, ["first", "second"])
     verify_return_order(rows, ["second", "first"])
+
+
+def test_raw_binding_preserves_captured_header_order_and_empty_cells(monkeypatch):
+    from types import SimpleNamespace
+
+    from perf.released.python import scaling
+
+    observed = []
+    concept = SimpleNamespace(
+        new_integer=lambda value: ("int", value),
+        new_string=lambda value: ("str", value),
+        new_boolean=lambda value: ("bool", value),
+        new_double=lambda value: ("float", value),
+        given_rows=lambda variables, rows: observed.append((variables, rows)) or "given",
+    )
+    monkeypatch.setattr(
+        scaling,
+        "importlib",
+        SimpleNamespace(
+            import_module=lambda name: SimpleNamespace(TypeDB=SimpleNamespace(Concept=concept))
+        ),
+    )
+    assert (
+        scaling.bind(dict(variables=["z", "a"], rows=[[4, None], [5, "key"], [True, 2.5]]))
+        == "given"
+    )
+    assert observed == [
+        (
+            ["z", "a"],
+            [[("int", 4), None], [("int", 5), ("str", "key")], [("bool", True), ("float", 2.5)]],
+        )
+    ]
+    assert scaling.bind(dict(variables=[], rows=[])) is None
+    with pytest.raises(ValueError, match="row width"):
+        scaling.bind(dict(variables=["z", "a"], rows=[[4]]))

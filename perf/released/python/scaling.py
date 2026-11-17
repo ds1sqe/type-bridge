@@ -143,14 +143,24 @@ def verify_return_order(rows, input_keys):
 
 
 def bind(query):
-    typedb_factory = importlib.import_module("typedb.driver").TypeDB
-
-    rows = (
-        [dict(zip(query["variables"], row, strict=True)) for row in query["rows"]]
-        if query["variables"]
-        else None
-    )
-    return typedb_factory.Concept.given_rows_from_map(rows) if rows is not None else None
+    # Preserve captured Given column order.
+    concept = importlib.import_module("typedb.driver").TypeDB.Concept
+    variables = query["variables"]
+    if not variables:
+        return None
+    if any(len(row) != len(variables) for row in query["rows"]):
+        raise ValueError("Given row width differs from captured header")
+    converters = {
+        str: concept.new_string,
+        int: concept.new_integer,
+        bool: concept.new_boolean,
+        float: concept.new_double,
+    }
+    rows = [
+        [converters[type(value)](value) if value is not None else None for value in row]
+        for row in query["rows"]
+    ]
+    return concept.given_rows(variables, rows)
 
 
 def without_proxy_guard(queries):
