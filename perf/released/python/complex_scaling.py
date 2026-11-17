@@ -123,7 +123,9 @@ def main():
         index = 0
         response: dict[str, Any] = {}
         while index < iterations + warmup + 1:
-            exchange({"ready": index})
+            command = exchange({"ready": index})
+            if command:
+                iterations, warmup = command["samples"], command["warmup"]
             raw_elapsed = None
             if template is not None:
                 prepared = [(statement, bind(statement)) for statement in template]
@@ -132,6 +134,7 @@ def main():
                     for statement, given in prepared:
                         drain(tx, statement, given)
                     raw_elapsed = time.perf_counter_ns() - started
+            exchange({"sdk_started": True})
             started = time.perf_counter_ns()
             ordering = {"order_by" if config["version"] == "2.3.3" else "sort": sort}
             terminal = config.get("terminal", "rows")
@@ -190,6 +193,7 @@ def main():
             )
             assert actual and (template is None or actual == template)
             template = actual
+            exchange({"observed_sdk_ns": elapsed})
             if index == 0:
                 if terminal == "count":
                     found = rows
@@ -247,7 +251,10 @@ def main():
                         }
                     }
                 )
-            if elapsed > 30_000_000_000:
+            if elapsed > config.get("sample_ceiling_ns", float("inf")):
+                exchange({"sample_ceiling": {"elapsed_ns": elapsed, "statements": len(actual)}})
+                return
+            if elapsed > 30_000_000_000 and not config.get("sampling_policy"):
                 iterations = min(iterations, 5)
             if index > warmup:
                 samples.append(elapsed)

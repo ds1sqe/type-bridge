@@ -87,3 +87,10 @@ hydration, and requires identical hydrated raw answers before reporting a cost.
 The tap and proxy try another port in their default lane pools if an ephemeral
 outbound socket occupies the requested port; explicit ports outside those pools
 are used exactly as supplied.
+
+Controlled point configurations can select a shared sampling policy from the
+slower version's calibration and set an SDK sample ceiling. The local large
+complex-query sweep records its explicit budget exception: 10 pairs with two
+warmups, or five with one warmup above 10 seconds, a 600-second active point
+budget and a 120-second SDK ceiling. These reduced local rows are not CI
+acceptance. A timed-out worker stops before the next version runs.

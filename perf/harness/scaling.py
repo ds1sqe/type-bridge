@@ -301,6 +301,7 @@ class Worker:
         path.write_text(json.dumps(config, indent=2))
         self.directory, self.tap, self.budget = directory, tap, budget
         self.seconds = 0.0
+        self.next_command = None
         self.report = {"config": config, "status": "working", "host": "shared", "load_blocks": []}
         self.stderr = (directory / "stderr.log").open("w")
         worker = Path(config.get("worker", released.REPO_ROOT / "perf/released/python/scaling.py"))
@@ -334,13 +335,23 @@ class Worker:
     def advance(self, resume=True):
         started = time.monotonic()
         if resume:
-            self.reply(None)
+            self.reply(self.next_command)
+            self.next_command = None
         sample = None
+        sample_deadline = None
         try:
             while True:
                 left = self.budget - self.seconds - (time.monotonic() - started)
+                if sample_deadline is not None:
+                    left = min(left, sample_deadline - time.monotonic())
                 if left <= 0 or not self.selector.select(timeout=max(0, left)):
-                    self.report["status"] = "budget_exceeded"
+                    if sample_deadline is not None and time.monotonic() >= sample_deadline:
+                        self.report["status"] = "sample_ceiling_exceeded"
+                        self.report["sample_ceiling"] = {
+                            "limit_ns": self.report["config"]["sample_ceiling_ns"]
+                        }
+                    else:
+                        self.report["status"] = "budget_exceeded"
                     self.stop()
                     return sample
                 line = self.stdout.readline()
@@ -352,6 +363,7 @@ class Worker:
                 if "ready" in event:
                     return sample
                 if "capture" in event:
+                    sample_deadline = None
                     a, b = event["capture"]
                     response = [
                         query for timestamp, query in self.tap.events if a <= timestamp <= b
@@ -375,6 +387,15 @@ class Worker:
                         self.report["equivalence"] = event["equivalence"]
                     if "phase" in event:
                         self.report["phase"] = event["phase"]
+                    if "observed_sdk_ns" in event:
+                        self.report["observed_sdk_ns"] = event["observed_sdk_ns"]
+                    if event.get("sdk_started") and self.report["config"].get("sample_ceiling_ns"):
+                        sample_deadline = (
+                            time.monotonic() + self.report["config"]["sample_ceiling_ns"] / 1e9
+                        )
+                    if "sample_ceiling" in event:
+                        self.report["sample_ceiling"] = event["sample_ceiling"]
+                        self.report["status"] = "sample_ceiling_exceeded"
                     if "proxy_port" in event:
                         self.report["config"]["proxy_port"] = event["proxy_port"]
                     if "no_equivalent" in event:
@@ -433,12 +454,27 @@ class Worker:
         return self.report
 
 
-def paired_point(specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float) -> list[dict]:
+def sampling_policy(elapsed_ns: int, policy: dict) -> dict:
+    slow = elapsed_ns > policy["threshold_ns"]
+    return {
+        "samples": policy["slow_samples" if slow else "samples"],
+        "warmup": policy["slow_warmup" if slow else "warmup"],
+        "label": policy["label"],
+        "calibration_max_sdk_ns": elapsed_ns,
+    }
+
+
+def paired_point(
+    specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float, *, max_load=None
+) -> list[dict]:
     workers = []
+    selected_policy = None
     try:
         for python, config, directory in specs:
             workers.append(Worker(python, config, directory, tap, budget))
         while any(worker.report["status"] == "working" for worker in workers):
+            if max_load is not None:
+                wait_for_load(max_load)
             before = os.getloadavg()[0]
             pair = []
             for worker in workers:
@@ -447,6 +483,27 @@ def paired_point(specs: list[tuple[Path, dict, Path]], tap: Tap, budget: float) 
                     if sample:
                         pair.append((worker, sample))
             after = os.getloadavg()[0]
+            policy = specs[0][1].get("sampling_policy")
+            if (
+                policy
+                and selected_policy is None
+                and any("observed_sdk_ns" in worker.report for worker in workers)
+                and all(
+                    "observed_sdk_ns" in worker.report or worker.report["status"] != "working"
+                    for worker in workers
+                )
+            ):
+                selected_policy = sampling_policy(
+                    max(
+                        worker.report["observed_sdk_ns"]
+                        for worker in workers
+                        if "observed_sdk_ns" in worker.report
+                    ),
+                    policy,
+                )
+                for worker in workers:
+                    worker.next_command = selected_policy
+                    worker.report["sampling_policy"] = selected_policy
             for worker, sample in pair:
                 block = {
                     "load_before": before,
@@ -510,7 +567,7 @@ def measure_block(specs, tap, budget, address, *, max_load=None):
         if max_load is not None:
             wait_for_load(max_load)
         try:
-            return paired_point(selected, tap, budget)
+            return paired_point(selected, tap, budget, max_load=max_load)
         finally:
             errors = []
             for _, config, _ in selected:

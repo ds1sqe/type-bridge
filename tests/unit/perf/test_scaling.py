@@ -187,6 +187,21 @@ def test_load_gate_waits_before_starting_block(monkeypatch):
     assert waits == [5, 5]
 
 
+def test_large_query_sampling_policy_shares_slower_calibration():
+    policy = dict(
+        threshold_ns=10_000_000_000,
+        samples=10,
+        warmup=2,
+        slow_samples=5,
+        slow_warmup=1,
+        label="budget exception",
+    )
+    assert scaling.sampling_policy(10_000_000_000, policy)["samples"] == 10
+    slower = scaling.sampling_policy(10_000_000_001, policy)
+    assert (slower["samples"], slower["warmup"]) == (5, 1)
+    assert slower["label"] == "budget exception"
+
+
 @pytest.mark.skipif(
     not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
     reason="scaling process pinning requires Linux taskset",
@@ -206,6 +221,36 @@ def test_budget_stops_worker_before_returning_to_next_version(tmp_path):
     try:
         assert worker.report["status"] == "budget_exceeded"
         assert worker.process.poll() is not None
+    finally:
+        worker.finish()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
+    reason="scaling process pinning requires Linux taskset",
+)
+def test_sdk_ceiling_stops_inflight_sample_before_point_budget(tmp_path):
+    script = tmp_path / "blocked_sdk.py"
+    script.write_text(
+        "import time\nprint('{\"sdk_started\":true}', flush=True)\ninput()\ntime.sleep(60)\n"
+    )
+    tap = Tap.__new__(Tap)
+    tap.events, tap.errors = [], []
+    worker = scaling.Worker(
+        Path(sys.executable),
+        {
+            "worker": str(script),
+            "cpu_set": str(min(os.sched_getaffinity(0))),
+            "sample_ceiling_ns": 50_000_000,
+        },
+        tmp_path / "point",
+        tap,
+        5,
+    )
+    try:
+        assert worker.report["status"] == "sample_ceiling_exceeded"
+        assert worker.process.poll() is not None
+        assert worker.seconds < 5
     finally:
         worker.finish()
 
