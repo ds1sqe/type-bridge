@@ -15,6 +15,11 @@ const connection = config.mode === "proxy" ? await m.connectProxy(`http://127.0.
 const session = new m.QuerySession(connection);
 const { p, e, query, rootQuery } = queries(session, config.size, config.version === "2.3.3");
 const selected = config.selection === "root" ? rootQuery : query;
+const personSnapshot = person => ({ key: person.identifier.value, iid: String(person.iid),
+  kind: person.__typebridgeModel === m.Employee.typeKey ? "employee" : person.__typebridgeModel === m.Person.typeKey ? "person" : "unknown",
+  score: person.score?.value == null ? null : Number(person.score.value), tags: person.tag.map(tag => tag.value).sort(),
+  nickname: person.nickname?.value ?? null, seen: person.seen?.value ?? null });
+
 const sort = [p.field(m.Person.identifier).asc()];
 if (config.selection !== "root") sort.push(e.field(m.Employment.note).asc());
 try {
@@ -31,8 +36,12 @@ try {
         : config.terminal === "group" ? result.map(([key, values]) => [key.value, Number(values[0])])
         : config.selection === "root" ? result.map(person => [person.identifier.value, Number(person.score.value), person.tag.map(tag => tag.value).sort(), person.nickname?.value ?? null])
         : result.map(([person, employment]) => [person.identifier.value, employment.note.value]);
-      const identities = config.identity_check && config.selection === "root" && config.terminal === "rows"
-        ? result.map(person => ({ key: person.identifier.value, iid: String(person.iid), kind: person.__typebridgeModel === m.Employee.typeKey ? "employee" : person.__typebridgeModel === m.Person.typeKey ? "person" : "unknown" })) : undefined;
+      const identities = !config.identity_check || config.terminal !== "rows" ? undefined
+        : config.selection === "root" ? result.map(person => ({ key: person.identifier.value, iid: String(person.iid), kind: personSnapshot(person).kind }))
+        : result.map(([person, employment]) => [personSnapshot(person), { iid: String(employment.iid),
+            kind: employment.__typebridgeModel === m.Employment.typeKey ? "employment" : "unknown", note: employment.note?.value ?? null,
+            worker: personSnapshot(employment.worker), employer: { iid: String(employment.employer.iid), key: employment.employer.identifier.value,
+              kind: employment.employer.__typebridgeModel === m.Company.typeKey ? "company" : "unknown" } }]);
       process.stdout.write(JSON.stringify({ capture: [Number(started), Number(finished)], elapsed_ns: Number(finished - started), normalized, identities }) + "\n");
     } catch (error) {
       process.stdout.write(JSON.stringify({ error: error.message, code: error.code }) + "\n");

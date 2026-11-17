@@ -125,6 +125,33 @@ def main():
                     .as_concept_documents()
                 )
             physical = {row["key"]: (row["iid"], row["kind"]) for row in identities}
+        pair_physical = {}
+        if config.get("identity_check") and not root_selected and config.get("terminal") == "rows":
+            with driver.transaction(name, TransactionType.READ) as tx:
+                identities = list(
+                    tx.query(
+                        'match $e isa employment, has note $note, links (worker: $p, employer: $c); $p has identifier $key; $c has identifier $company; fetch {"key": $key, "note": $note, "iid": iid($e), "company_iid": iid($c), "company": $company};'
+                    )
+                    .resolve()
+                    .as_concept_documents()
+                )
+            pair_physical = {(row["key"], row["note"]): row for row in identities}
+
+        def person_snapshot(person):
+            return dict(
+                key=person.identifier.value,
+                iid=str(person.iid),
+                kind="employee"
+                if isinstance(person, models.Employee)
+                else "person"
+                if isinstance(person, models.Person)
+                else "unknown",
+                score=person.score.value if person.score is not None else None,
+                tags=sorted(tag.value for tag in person.tag),
+                nickname=person.nickname.value if person.nickname is not None else None,
+                seen=person.seen.value if person.seen is not None else None,
+            )
+
         if config.get("sdk") == "node":
             node = NodeClient(Path(__file__).parents[1] / "node/complex_scaling.mjs", args.config)
         exchange({"phase": "sampling"})
@@ -276,6 +303,66 @@ def main():
                         ]
                     )
                     assert found == expected
+                    if config.get("identity_check"):
+                        identities = (
+                            response["identities"]
+                            if node is not None
+                            else [
+                                [
+                                    person_snapshot(person),
+                                    dict(
+                                        iid=str(employment.iid),
+                                        kind="employment"
+                                        if type(employment) is models.Employment
+                                        else "unknown",
+                                        note=employment.note.value
+                                        if employment.note is not None
+                                        else None,
+                                        worker=person_snapshot(employment.worker),
+                                        employer=dict(
+                                            iid=str(employment.employer.iid),
+                                            key=employment.employer.identifier.value,
+                                            kind="company"
+                                            if type(employment.employer) is models.Company
+                                            else "unknown",
+                                        ),
+                                    ),
+                                ]
+                                for person, employment in rows
+                            ]
+                        )
+                        data = {row["uid"]: row for row in records(size)}
+                        wanted_pairs = []
+                        for key, note in expected:
+                            record, relation = data[key], pair_physical[(key, note)]
+                            person = dict(
+                                key=key,
+                                iid=physical[key][0],
+                                kind=physical[key][1],
+                                score=record["score"],
+                                tags=sorted(record["tags"]),
+                                nickname=record["nickname"],
+                                seen=None,
+                            )
+                            wanted_pairs.append(
+                                [
+                                    person,
+                                    dict(
+                                        iid=relation["iid"],
+                                        kind="employment",
+                                        note=note,
+                                        worker=person,
+                                        employer=dict(
+                                            iid=relation["company_iid"],
+                                            key=relation["company"],
+                                            kind="company",
+                                        ),
+                                    ),
+                                ]
+                            )
+                        assert identities == wanted_pairs, (
+                            "typed pair snapshots or role player identities differ from independent stored state"
+                        )
                 exchange(
                     {
                         "equivalence": {
