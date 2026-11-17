@@ -794,7 +794,11 @@ def main():
                 )
             elif op in ("delete_many", "delete"):
                 target_count = 1 if op == "delete" else size
-                loaded = manager.filter(item_id__startswith=m.ItemId(prefix)).all()
+                loaded = (
+                    manager.filter(item_id=m.ItemId(prefix + "0")).all()
+                    if op == "delete"
+                    else manager.filter(item_id__startswith=m.ItemId(prefix)).all()
+                )
                 assert len(loaded) == target_count
                 by_key = {row.item_id.value: row for row in loaded}
                 rows = [by_key[prefix + str(n)] for n in range(target_count)]

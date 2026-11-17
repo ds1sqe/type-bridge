@@ -111,7 +111,9 @@ try {
       } else if (["delete", "delete_many"].includes(op)) {
         // Raw target seeding belongs to the Python fixture owner.
         const targetCount = op === "delete" ? 1 : size;
-        const loaded = manager.filter({ itemId__startswith: m.ItemId.create(prefix) }).all();
+        const loaded = op === "delete"
+          ? manager.filter({ itemId: m.ItemId.create(`${prefix}0`) }).all()
+          : manager.filter({ itemId__startswith: m.ItemId.create(prefix) }).all();
         expect(loaded.length, targetCount);
         const byKey = new Map(loaded.map(row => [row.itemId.value, row]));
         rows = Array.from({ length: targetCount }, (_, n) => byKey.get(`${prefix}${n}`));
