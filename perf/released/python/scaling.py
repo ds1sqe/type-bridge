@@ -1069,17 +1069,17 @@ def main():
                         ),
                     )
                     tx.commit()
-                if config.get("cleanup_check"):
-                    with driver.transaction(name, TransactionType.READ) as tx:
-                        remaining = list(
-                            tx.query(
-                                f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};'
-                            )
-                            .resolve()
-                            .as_concept_documents()
-                        )[0]["n"]
-                    if remaining != seeded:
-                        raise RuntimeError("insert cleanup did not restore the baseline row count")
+            if config.get("cleanup_check") and (write or op in ("mixed", "writers")):
+                with driver.transaction(name, TransactionType.READ) as tx:
+                    remaining = list(
+                        tx.query(
+                            f'match $e isa {root_label}; reduce $n = count; fetch {{"n": $n}};'
+                        )
+                        .resolve()
+                        .as_concept_documents()
+                    )[0]["n"]
+                if remaining != seeded:
+                    raise RuntimeError("write cleanup did not restore the baseline row count")
             index += 1
         print(
             json.dumps(
