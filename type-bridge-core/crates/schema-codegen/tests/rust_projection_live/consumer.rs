@@ -4129,12 +4129,12 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     println!("F2B-03 public generated entity lifecycle: passed");
 }
 
-fn assert_public_future_size(name: &str, future: impl std::future::Future) {
+fn assert_public_future_size(name: &str, future: impl std::future::Future, budget: usize) {
     let bytes = std::mem::size_of_val(&future);
     println!("public future {name}: {bytes} bytes");
     assert!(
-        bytes <= 16 * 1024,
-        "{name} future is {bytes} bytes; find the value held across an await before increasing its size budget"
+        bytes <= budget,
+        "{name} future is {bytes} bytes (budget {budget}); find the value held across an await before increasing its size budget"
     );
 }
 
@@ -4257,46 +4257,55 @@ async fn generated_relation_query_and_remote_lifecycle() {
     })
     .await;
 
-    assert_public_future_size("entity.count", db.entities::<Person>().count());
-    assert_public_future_size("entity.all", db.entities::<Person>().all());
+    assert_public_future_size("entity.count", db.entities::<Person>().count(), 16 * 1024);
+    assert_public_future_size("entity.all", db.entities::<Person>().all(), 16 * 1024);
     assert_public_future_size(
         "entity.get_by_iid",
         db.entities::<Person>().get_by_iid(worker_a.iid()),
+        16 * 1024,
     );
     assert_public_future_size(
         "entity.insert",
         db.entities::<Person>()
             .insert(relation_person_input("p-size", "size")),
+        16 * 1024,
     );
     assert_public_future_size(
         "entity.put",
         db.entities::<Person>()
             .put(relation_person_input("p-size", "size")),
+        16 * 1024,
     );
     assert_public_future_size(
         "entity.update",
         db.entities::<Person>()
             .update(worker_a.iid(), relation_person_input("p-size", "size")),
+        16 * 1024,
     );
     assert_public_future_size(
         "entity.delete",
         db.entities::<Person>().delete(worker_a.iid()),
+        13 * 1024,
     );
     assert_public_future_size(
         "relation.insert_many",
         db.relations::<Employment>().insert_many(Vec::new()),
+        11 * 1024,
     );
     assert_public_future_size(
         "relation.put_many",
         db.relations::<Employment>().put_many(Vec::new()),
+        11 * 1024,
     );
     assert_public_future_size(
         "relation.update_many",
         db.relations::<Employment>().update_many(Vec::new()),
+        12 * 1024,
     );
     assert_public_future_size(
         "relation.delete_many",
         db.relations::<Employment>().delete_many(&[]),
+        13 * 1024,
     );
 
     Box::pin(async {
@@ -4331,19 +4340,23 @@ async fn generated_relation_query_and_remote_lifecycle() {
         assert_public_future_size(
             "relation.insert",
             db.relations::<NetworkLink>().insert(size_input()),
+            16 * 1024,
         );
         assert_public_future_size(
             "relation.put",
             db.relations::<NetworkLink>().put(size_input()),
+            16 * 1024,
         );
         assert_public_future_size(
             "relation.update",
             db.relations::<NetworkLink>()
                 .update(keyed_link.iid(), size_input()),
+            16 * 1024,
         );
         assert_public_future_size(
             "relation.delete",
             db.relations::<NetworkLink>().delete(keyed_link.iid()),
+            13 * 1024,
         );
         assert_eq!(keyed_link.identifier().value(), "link-keyed");
         assert_eq!(
@@ -4933,8 +4946,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .expect("F4 read query")
             .where_(identifier.starts_with(Text::new("p-2").expect("F4 read worker prefix")))
             .expect("F4 read predicate");
-        assert_public_future_size("query.count", query.count());
-        assert_public_future_size("query.exists", query.exists());
+        assert_public_future_size("query.count", query.count(), 16 * 1024);
+        assert_public_future_size("query.exists", query.exists(), 16 * 1024);
         assert_eq!(query.count().await.expect("F4 first read count"), 4);
         assert!(query.exists().await.expect("F4 read exists"));
         assert_eq!(query.count().await.expect("F4 second read count"), 4);

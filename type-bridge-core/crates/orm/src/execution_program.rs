@@ -462,14 +462,11 @@ impl ExecutionProgramExplanation {
     }
 }
 
-/// Split a compiled returning delete without changing its provider text or rows.
+/// Detach the capture query while retaining the returning mutation in place.
 /// Capture evidence is validated by the existing returning owner before mutation.
-pub(crate) fn split_returning_delete_query(
-    mut mutation: crate::session::staged::StagedQuery,
-) -> (
-    crate::session::staged::StagedQuery,
-    crate::session::staged::StagedQuery,
-) {
+pub(crate) fn prepare_returning_delete_capture(
+    mutation: &mut crate::session::staged::StagedQuery,
+) -> crate::session::staged::StagedQuery {
     let (source, _) = mutation
         .snapshot
         .take()
@@ -478,7 +475,7 @@ pub(crate) fn split_returning_delete_query(
     capture.typeql = source;
     capture.writes = false;
     capture.redacted_typeql = mutation.redacted_snapshot.take();
-    (capture, mutation)
+    capture
 }
 
 /// Inspect returning deletion's capture-all, validate, then mutate-all schedule.
@@ -491,7 +488,7 @@ pub fn explain_returning_deletes(
     let chunks = plans
         .iter()
         .map(|plan| {
-            let query = crate::query_plan_exec::explanation_query(plan)?;
+            let mut query = crate::query_plan_exec::explanation_query(plan)?;
             if query.snapshot.is_none() {
                 return Err(crate::plan_lowering::failure(
                     type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
@@ -499,8 +496,8 @@ pub fn explain_returning_deletes(
                     "returning deletion requires a snapshot plan",
                 ));
             }
-            let (capture, mutation) = split_returning_delete_query(query);
-            Ok((plan, capture, mutation))
+            let capture = prepare_returning_delete_capture(&mut query);
+            Ok((plan, capture, query))
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
     explain_returning_chunks(
@@ -883,8 +880,8 @@ mod tests {
         let chunks = plans
             .iter()
             .map(|plan| {
-                let (capture, mutation) =
-                    split_returning_delete_query(staged_query(plan, true).unwrap());
+                let mut mutation = staged_query(plan, true).unwrap();
+                let capture = prepare_returning_delete_capture(&mut mutation);
                 (plan, capture, mutation)
             })
             .collect::<Vec<_>>();

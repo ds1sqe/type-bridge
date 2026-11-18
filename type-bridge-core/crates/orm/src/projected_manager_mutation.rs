@@ -318,21 +318,21 @@ impl ProjectedManagerFilterExecutor<'_> {
             control.deadline,
             control.cancellation.clone(),
         );
-        if let Some(batch) = self.prepare_iid_delete(filter, &input_control)? {
-            let state = before_execute().await?;
-            crate::ProjectedBatchExecutor::new(self.installed)
-                .execute_on_target_mapped(
-                    target,
-                    &batch,
-                    input_control,
-                    (),
-                    |result| match result {
-                        crate::ProjectedBatchResult::Deleted => Ok(()),
-                        _ => Err(SdkExecutionDiagnostic::internal_failure()),
-                    },
-                )
-                .await?;
-            return Ok(state);
+        // Borrow the optional payload instead of retaining another batch across await.
+        {
+            let iid_batch = self.prepare_iid_delete(filter, &input_control)?;
+            if let Some(batch) = &iid_batch {
+                let state = before_execute().await?;
+                crate::ProjectedBatchExecutor::new(self.installed)
+                    .execute_on_target_mapped(target, batch, input_control, (), |result| {
+                        match result {
+                            crate::ProjectedBatchResult::Deleted => Ok(()),
+                            _ => Err(SdkExecutionDiagnostic::internal_failure()),
+                        }
+                    })
+                    .await?;
+                return Ok(state);
+            }
         }
         let state = before_execute().await?;
         let query_limits = target

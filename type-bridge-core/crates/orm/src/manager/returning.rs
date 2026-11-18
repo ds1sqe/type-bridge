@@ -212,9 +212,9 @@ pub(crate) async fn delete_on_lease<T>(
         }
     };
     let mut remaining = policy;
-    let query = lease.prepare_plan(deletion.local())?;
+    let mut query = lease.prepare_plan(deletion.local())?;
     charge_request(&query, &mut remaining)?;
-    let (capture, query) = crate::execution_program::split_returning_delete_query(query);
+    let capture = crate::execution_program::prepare_returning_delete_capture(&mut query);
     crate::execution_program::trace_returning_chunks([(deletion.local(), &capture, &query)]);
     let limits = query_plan_exec::plan_answer_limits(remaining, cancellation, deadline)?;
     let (answer, stats) = lease
@@ -268,10 +268,10 @@ async fn delete_chunks_on_lease<T>(
     let mut remaining = policy;
     let mut chunks = Vec::with_capacity(deletion_plans.len());
     for deletion in deletion_plans {
-        let deletion_query = lease.prepare_plan(deletion.local())?;
+        let mut deletion_query = lease.prepare_plan(deletion.local())?;
         charge_request(&deletion_query, &mut remaining)?;
-        let (capture_query, deletion_query) =
-            crate::execution_program::split_returning_delete_query(deletion_query);
+        let capture_query =
+            crate::execution_program::prepare_returning_delete_capture(&mut deletion_query);
         chunks.push((deletion, capture_query, deletion_query));
     }
     crate::execution_program::trace_returning_chunks(

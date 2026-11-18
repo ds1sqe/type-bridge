@@ -637,6 +637,7 @@ impl ProjectedBatchExecutor<'_> {
                 .execute_proxy_delete(proxy, &prepared, &plan, identity, mapper)
                 .await;
         }
+        // Keep one preparation aggregate instead of duplicating fields across await.
         let mut staged = Self::prepare_proxy_write(&mut plan, &prepared)?;
         let guard_contexts = staged.program.guard_contexts();
         prepared.check_control()?;
@@ -725,10 +726,7 @@ impl ProjectedBatchExecutor<'_> {
                     if things.items().is_empty()
                         && let Some(proof) = proof
                     {
-                        let guard = staged
-                            .key_guard
-                            .as_ref()
-                            .expect("staged.postflight has a proof");
+                        let guard = staged.key_guard.as_ref().expect("postflight has a proof");
                         let proof = proof
                             .to_staged(guard.entries[0].plan())
                             .map_err(diagnostic)?;
@@ -2005,7 +2003,7 @@ mod native_input_tests {
     use type_bridge_contract::limits::{MAX_CANONICAL_STRING_BYTES, MAX_INPUT_BYTES};
 
     #[test]
-    fn proxy_preparation_does_not_duplicate_state_across_await() {
+    fn mutation_preparation_does_not_duplicate_state_across_await() {
         fn future_size<Args, F, R>(_: F) -> usize
         where
             F: FnOnce(Args) -> R,
@@ -2040,6 +2038,51 @@ mod native_input_tests {
             )| {
                 executor.execute_proxy_delete(proxy, prepared, plan, identity, |_| Ok(()))
             },
+        );
+        let filtered_delete = future_size(
+            |(executor, target, filter): (
+                &'static crate::ProjectedManagerFilterExecutor<'static>,
+                crate::QueryTarget<'static>,
+                &'static crate::ProjectedManagerFilter,
+            )| {
+                executor.delete_on_target(
+                    target,
+                    filter,
+                    crate::ProjectedManagerFilterInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+            },
+        );
+        let batch = future_size(
+            |(executor, target, batch): (
+                &'static ProjectedBatchExecutor<'static>,
+                crate::QueryTarget<'static>,
+                &'static ProjectedBatch,
+            )| {
+                executor.execute_on_target_mapped(
+                    target,
+                    batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                    (),
+                    |_| Ok(()),
+                )
+            },
+        );
+        println!(
+            "mutation future bytes: proxy_write={write} proxy_delete={delete} filtered_delete={filtered_delete} batch={batch}"
+        );
+        assert!(
+            batch <= 10 * 1024,
+            "batch future is {batch} bytes; find returning-query temporaries retained across an await"
+        );
+        assert!(
+            filtered_delete <= 11 * 1024,
+            "filtered delete future is {filtered_delete} bytes; find prepared batches duplicated across an await"
         );
         assert!(
             write <= 5800,
