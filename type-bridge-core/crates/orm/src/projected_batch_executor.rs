@@ -399,48 +399,61 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {
             return Ok(());
         };
-        let proof = guard.entries[0]
-            .bound_plan(plan.authority.declared())
-            .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
-        let query = lease
-            .prepare_plan(&proof)
+        let mut checked = 0;
+        // Each proof is followed by its proxy-only dependency gate.
+        for entry in guard.entries.iter().step_by(2) {
+            let proof = entry
+                .bound_plan(plan.authority.declared())
+                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+            let query = lease
+                .prepare_plan(&proof)
+                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
+            let limits = crate::query_plan_exec::plan_answer_limits(
+                prepared.limits(),
+                prepared.cancellation(),
+                prepared.deadline(),
+            )
             .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        let limits = crate::query_plan_exec::plan_answer_limits(
-            prepared.limits(),
-            prepared.cancellation(),
-            prepared.deadline(),
-        )
-        .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        let (answer, _) = lease
-            .dispatch_plan_counted(query, limits, Some(&proof))
-            .await
-            .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        let answer = TransactionContext::resolve_plan(&proof, answer)
-            .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } = answer
-            .to_staged(&proof)
-            .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?
-        else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        };
-        if rows.len() != guard.rows.len() {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        }
-        for (values, (ordinal, iid)) in rows.iter().zip(&guard.rows) {
-            if matches!(
-                values.get(1),
-                Some(type_bridge_contract::query_remote::RemoteValue::Thing { .. })
-            ) && matches!(
-                values.get(2),
-                Some(type_bridge_contract::query_remote::RemoteValue::Absent)
-            ) {
-                return Err(crate::projected_crud::key_update_refused_at_row(
-                    plan.model.id(),
-                    *ordinal,
-                    iid,
-                    false,
-                ));
+            let (answer, _) = lease
+                .dispatch_plan_counted(query, limits, Some(&proof))
+                .await
+                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
+            let answer = TransactionContext::resolve_plan(&proof, answer)
+                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
+            let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } = answer
+                .to_staged(&proof)
+                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?
+            else {
+                return Err(SdkExecutionDiagnostic::internal_failure());
+            };
+            if rows.len() != entry.rows().len() {
+                return Err(SdkExecutionDiagnostic::internal_failure());
             }
+            let end = checked + rows.len();
+            let expected = guard
+                .rows
+                .get(checked..end)
+                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+            for (values, (ordinal, iid)) in rows.iter().zip(expected) {
+                if matches!(
+                    values.get(1),
+                    Some(type_bridge_contract::query_remote::RemoteValue::Thing { .. })
+                ) && matches!(
+                    values.get(2),
+                    Some(type_bridge_contract::query_remote::RemoteValue::Absent)
+                ) {
+                    return Err(crate::projected_crud::key_update_refused_at_row(
+                        plan.model.id(),
+                        *ordinal,
+                        iid,
+                        false,
+                    ));
+                }
+            }
+            checked = end;
+        }
+        if checked != guard.rows.len() {
+            return Err(SdkExecutionDiagnostic::internal_failure());
         }
         Ok(())
     }

@@ -13,6 +13,22 @@ pub(super) struct KeyGuard {
     pub(super) rows: Vec<(usize, String)>,
 }
 
+type CheckedRow = (usize, String, BTreeMap<OwnsFactId, CanonicalValue>);
+
+fn checked_chunks<'a>(
+    checked: &'a [CheckedRow],
+    authority: &PlanAuthority,
+) -> impl Iterator<Item = &'a [CheckedRow]> {
+    let limit = authority
+        .query_limits()
+        .structural
+        .input_rows
+        .clamp(1, crate::plan_builders::bulk_write::INDEXED_IID_ROWS);
+    checked
+        .chunk_by(|left, right| left.2.keys().eq(right.2.keys()))
+        .flat_map(move |group| group.chunks(limit))
+}
+
 pub(super) fn build(
     authority: &PlanAuthority,
     model: &type_bridge_contract::projection::ModelProjection,
@@ -24,7 +40,7 @@ pub(super) fn build(
 fn checked_rows(
     model: &type_bridge_contract::projection::ModelProjection,
     rows: &[(usize, &ProjectedBatchRow)],
-) -> Vec<(usize, String, BTreeMap<OwnsFactId, CanonicalValue>)> {
+) -> Vec<CheckedRow> {
     let mut checked = Vec::new();
     for &(ordinal, row) in rows {
         let ProjectedBatchRow::Update { iid, replacement } = row else {
@@ -56,6 +72,7 @@ fn checked_rows(
 
 /// Describe the same checked-key projection without choosing missing rows.
 pub(super) fn explain_postflight(
+    authority: &PlanAuthority,
     model: &type_bridge_contract::projection::ModelProjection,
     rows: &[(usize, &ProjectedBatchRow)],
 ) -> Option<crate::execution_program::ExplainedStep> {
@@ -64,6 +81,9 @@ pub(super) fn explain_postflight(
     if checked.is_empty() {
         return None;
     }
+    // Missing outputs may belong solely to rows without supplied keys.
+    let minimum = usize::from(checked.len() == rows.len());
+    let maximum = checked_chunks(&checked, authority).count();
     let inputs = checked.into_iter().map(|(ordinal, _, keys)| serde_json::json!({
         "ordinal":ordinal,
         "keys":keys.into_iter().map(|(field,value)| serde_json::json!({"field":field,"value_type":value.value_type()})).collect::<Vec<_>>(),
@@ -73,7 +93,10 @@ pub(super) fn explain_postflight(
         known: None,
         when_true: vec![ExplainedStep::DeferredProgram {
             template: serde_json::json!({"kind":"update_key_guard","model":model.id(),"inputs":inputs,"input_selection":"missing_output_ordinals","on_mismatch":"refuse_changed_update_keys"}),
-            read_statements: StatementCountRange::exact(1),
+            read_statements: StatementCountRange {
+                min: minimum,
+                max: Some(maximum),
+            },
             write_statements: StatementCountRange::exact(0),
         }],
         when_false: vec![],
@@ -83,12 +106,12 @@ pub(super) fn explain_postflight(
 fn build_checked(
     authority: &PlanAuthority,
     model: &type_bridge_contract::projection::ModelProjection,
-    checked: Vec<(usize, String, BTreeMap<OwnsFactId, CanonicalValue>)>,
+    checked: Vec<CheckedRow>,
 ) -> std::result::Result<Option<KeyGuard>, SdkExecutionDiagnostic> {
     if checked.is_empty() {
         return Ok(None);
     }
-    let build = |checked: &[(usize, String, BTreeMap<OwnsFactId, CanonicalValue>)],
+    let build = |checked: &[CheckedRow],
                  source_plan: usize|
      -> std::result::Result<
         Vec<StagedPlan>,
@@ -222,25 +245,11 @@ fn build_checked(
         Ok(vec![proof, gate])
     };
     let mut entries = Vec::new();
-    let limit = authority
-        .query_limits()
-        .structural
-        .input_rows
-        .min(crate::plan_builders::bulk_write::INDEXED_IID_ROWS);
-    let mut start = 0;
-    while start < checked.len() {
-        let mut end = start + 1;
-        while end < checked.len()
-            && end - start < limit
-            && checked[end].2.keys().eq(checked[start].2.keys())
-        {
-            end += 1;
-        }
+    for chunk in checked_chunks(&checked, authority) {
         entries.extend(
-            build(&checked[start..end], entries.len())
+            build(chunk, entries.len())
                 .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?,
         );
-        start = end;
     }
     Ok(Some(KeyGuard {
         entries,

@@ -3367,6 +3367,83 @@ async fn required_wide_fields_keep_a_same_plan_replacement_proof_and_roll_back_l
 }
 
 #[tokio::test]
+async fn missing_keyed_updates_check_every_proof_chunk() {
+    let installed = installed();
+    let batch = ProjectedBatch::try_new(
+        &installed,
+        type_id(TypeKind::Entity, "person"),
+        ProjectedBatchOperation::Update,
+        (0..65)
+            .map(|ordinal| ProjectedBatchRow::Update {
+                iid: format!("0x{:04x}", ordinal + 16),
+                replacement: person_create(&installed, &format!("key-{ordinal}")),
+            })
+            .collect(),
+    )
+    .unwrap();
+    for (changed_last, fail_last) in [(false, false), (true, false), (false, true)] {
+        let mut last = json!({"ordinal":64});
+        if changed_last {
+            last["actual"] =
+                json!({"kind":"thing","iid":"0x0050","type_id":{"kind":"entity","label":"person"}});
+        }
+        let responses = vec![
+            Response::Documents(vec![]),
+            Response::Documents(vec![]),
+            Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
+            if fail_last {
+                Response::Error("last key proof")
+            } else {
+                Response::Documents(vec![last])
+            },
+        ];
+        let (database, state) = fixture(
+            responses,
+            Version::new(3, 14, 0),
+            true,
+            CommitBehavior::Success,
+        );
+        let result = ProjectedBatchExecutor::new(&installed)
+            .execute(&database, &batch, control())
+            .await;
+        let explanation = ProjectedBatchExecutor::new(&installed)
+            .explain_on_target(
+                type_bridge_orm::QueryTarget::Database(&database),
+                &batch,
+                control(),
+            )
+            .unwrap();
+        assert_eq!(explanation.read_statements.max, Some(2));
+        if changed_last {
+            let error = result.unwrap_err();
+            assert_eq!(error.code().as_str(), "query_plan_key_update");
+            assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(64)));
+        } else if fail_last {
+            assert!(result.is_err());
+        } else {
+            let ProjectedBatchResult::Things(things) = result.unwrap() else {
+                panic!("things");
+            };
+            assert!(things.items().is_empty());
+            assert!(things.input_indexes().is_empty());
+        }
+        let state = state.lock().unwrap();
+        assert_eq!(state.calls.len(), 4);
+        assert_eq!(state.calls[2].1.rows.len(), 64);
+        assert_eq!(state.calls[3].1.rows.len(), 1);
+        assert!(state.responses.is_empty());
+        assert_eq!(
+            (state.commits, state.rollbacks),
+            if changed_last || fail_last {
+                (0, 1)
+            } else {
+                (1, 0)
+            }
+        );
+    }
+}
+
+#[tokio::test]
 async fn iid_batch_chunks_keep_global_order_and_rollback_the_last_chunk() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");

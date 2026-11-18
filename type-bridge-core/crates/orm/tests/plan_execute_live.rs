@@ -1984,6 +1984,69 @@ async fn projected_update_refuses_changed_keys_and_keeps_absent_iids_distinct() 
     db.close().unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_keyed_updates_span_multiple_proof_chunks_live() {
+    let Some(db) = live_database("missing_key_chunks").await else {
+        return;
+    };
+    db.execute_raw(PARTY_SCHEMA_TYPEQL, TxType::Schema)
+        .await
+        .unwrap();
+    let installed = party_projection();
+    let kind = party_type(TypeKind::Entity, "person");
+    let field = OwnsFactId::new(
+        kind.clone(),
+        type_bridge_contract::id::AttributeId::new("identifier").unwrap(),
+    )
+    .unwrap();
+    let batch = type_bridge_orm::ProjectedBatch::try_new(
+        &installed,
+        kind.clone(),
+        type_bridge_orm::ProjectedBatchOperation::Update,
+        (0..65)
+            .map(|ordinal| type_bridge_orm::ProjectedBatchRow::Update {
+                iid: format!("0x{ordinal:04x}"),
+                replacement: ProjectedCreate::try_new(
+                    &installed,
+                    kind.clone(),
+                    vec![(
+                        field.clone(),
+                        vec![party_text(
+                            &installed,
+                            "identifier",
+                            &format!("key-{ordinal}"),
+                        )],
+                    )],
+                    vec![],
+                )
+                .unwrap(),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let result = type_bridge_orm::ProjectedBatchExecutor::new(&installed)
+        .execute(
+            &db,
+            &batch,
+            type_bridge_orm::ProjectedBatchInvocationControl::capture(
+                Default::default(),
+                Default::default(),
+            ),
+        )
+        .await;
+    // Probe and remove the owned database even when the regression returns an error.
+    db.execute_raw("match $x isa person; select $x;", TxType::Read)
+        .await
+        .expect("fresh cleanup probe; retain database on failure");
+    db.delete_database().await.unwrap();
+    db.close().unwrap();
+    let type_bridge_orm::ProjectedBatchResult::Things(things) = result.unwrap() else {
+        panic!("things");
+    };
+    assert!(things.items().is_empty());
+    assert!(things.input_indexes().is_empty());
+}
+
 /// Relation updates with several players stay one document set; an update
 /// with no players runs the released path, which refuses it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -167,7 +167,7 @@ impl<'a> FixtureSource<'a> {
 
         if source.contains("$actual1") && source.contains("$matched2") {
             return AnswerItem::Row(
-                json!({"ordinal0":scalar(&document["ordinal"]), "actual1":{"kind":"absent"}, "matched2":{"kind":"absent"}}),
+                json!({"ordinal0":scalar(&document["ordinal"]), "actual1":document.get("actual").cloned().unwrap_or_else(|| json!({"kind":"absent"})), "matched2":document.get("matched").cloned().unwrap_or_else(|| json!({"kind":"absent"}))}),
             );
         }
         let snapshot = source.contains("$root0")

@@ -515,7 +515,8 @@ impl ProjectedBatchExecutor<'_> {
         if let Some((program, _)) = &plan.write_program {
             let mut explanation = program.explain().map_err(diagnostic)?;
             if plan.operation == ProjectedBatchOperation::Update
-                && let Some(guard) = super::key_guard::explain_postflight(plan.model, &plan.rows)
+                && let Some(guard) =
+                    super::key_guard::explain_postflight(&plan.authority, plan.model, &plan.rows)
             {
                 explanation = ExecutionProgramExplanation::from_steps(vec![
                     ExplainedStep::Scope {
