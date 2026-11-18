@@ -1137,7 +1137,9 @@ explanation/TRACE. The names do not enter the program shape fingerprint. This
 metadata and redaction rule also apply when more IID inputs are inlined.
 Invocation / Given input values never appear in explanations or TRACE. Authored
 literal-plan constants retain their existing rendering; this does not alter the
-separate `PlanExplanation` or its existing literal-plan contract.
+separate `PlanExplanation` or its existing literal-plan contract. Literal
+constants remain part of plan shape, so a builder that authors a literal IID
+can produce a different plan and program shape fingerprint for each instance.
 
 A `result_template` contains the trusted unbound plan and typed source-slot
 references. Runtime `given.row_count` and `given.canonical_bytes` are null,

@@ -630,6 +630,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn authored_literal_iids_retain_instance_specific_plan_and_program_shapes() {
+        let build = |iid| {
+            let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+            let root = builder.exact(
+                type_bridge_contract::id::TypeId::new(
+                    type_bridge_contract::id::TypeKind::Entity,
+                    "account",
+                )
+                .unwrap(),
+            );
+            builder.by_iid(root, iid).fetch(root, vec![]);
+            builder
+                .build(
+                    &race::schema(),
+                    race::purchase_template().managed_semantics().clone(),
+                )
+                .unwrap()
+        };
+        let first = build("0x10");
+        let second = build("0x20");
+        let explained = ExecutionProgram::Bound(std::slice::from_ref(&first))
+            .explain()
+            .unwrap();
+        let other = ExecutionProgram::Bound(std::slice::from_ref(&second))
+            .explain()
+            .unwrap();
+        let ExplainedStep::Bound {
+            plan,
+            inlined_inputs,
+            ..
+        } = &explained.steps[0]
+        else {
+            panic!("bound")
+        };
+        assert!(inlined_inputs.is_empty());
+        assert!(plan.statements[0].contains("iid 0x10"));
+        assert_eq!(plan, &crate::plan_explain::explain(&first).unwrap());
+        assert_ne!(
+            first.shape_fingerprint().unwrap(),
+            second.shape_fingerprint().unwrap()
+        );
+        assert_ne!(explained.fingerprint, other.fingerprint);
+    }
+
     #[derive(Default)]
     struct RecordingProvider {
         statements: Vec<(String, Option<crate::session::backend::GivenRowsSpec>)>,
