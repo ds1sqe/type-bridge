@@ -350,3 +350,79 @@ def test_delete_intent_counts_prepared_targets_in_initial_table_size():
     assert bulk["baseline_rows"] == 10000 and bulk["initial_rows"] == 14096
     assert scaling.intent("delete", 1, 1000, "node", "head")["initial_rows"] == 1001
     assert scaling.intent("update_many", 4096, 10000, "python", "head")["initial_rows"] == 10000
+
+
+def test_insert_oracle_reads_actual_scalar_values_from_attribute_map():
+    from perf.released.python.scaling import oracle_base_fields
+
+    rows = [{"key": "new", "attributes": {"stock": [99], "price": 6}}]
+    assert oracle_extras(oracle_base_fields(rows), 3) == [{"key": "new", "stock": 99, "price": 6}]
+    for bad in ([], [1, 2]):
+        with pytest.raises(RuntimeError, match="one value"):
+            oracle_base_fields([{"attributes": {"stock": bad, "price": 5}}])
+    with pytest.raises(KeyError):
+        oracle_base_fields([{"attributes": {"stock": 0}}])
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
+    reason="scaling process pinning requires Linux taskset",
+)
+def test_completed_worker_shutdown_uses_remaining_point_budget(tmp_path, monkeypatch):
+    script = tmp_path / "closing.py"
+    script.write_text(
+        'import time\nprint(\'{"result":{"samples":[1],"raw_query_samples":[1]}}\', '
+        "flush=True)\ntime.sleep(0.04)\n"
+    )
+    waits = []
+    original_wait = scaling.subprocess.Popen.wait
+
+    def wait(process, timeout=None):
+        waits.append(timeout)
+        return original_wait(process, timeout=timeout)
+
+    monkeypatch.setattr(scaling.subprocess.Popen, "wait", wait)
+    tap = Tap.__new__(Tap)
+    tap.events, tap.errors = [], []
+    worker = scaling.Worker(
+        Path(sys.executable),
+        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        tmp_path / "point",
+        tap,
+        20,
+    )
+    try:
+        assert worker.report["status"] == "ok"
+        assert 10 < waits[0] <= 20
+        assert worker.report["phase"] == "worker_shutdown"
+        assert worker.report["phase_seconds"]["worker_shutdown"] >= 0.02
+    finally:
+        worker.finish()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
+    reason="scaling process pinning requires Linux taskset",
+)
+def test_completed_result_does_not_bypass_shutdown_budget(tmp_path):
+    script = tmp_path / "blocked_cleanup.py"
+    script.write_text(
+        'import time\nprint(\'{"result":{"samples":[1],"raw_query_samples":[1]}}\', '
+        "flush=True)\ntime.sleep(5)\n"
+    )
+    tap = Tap.__new__(Tap)
+    tap.events, tap.errors = [], []
+    worker = scaling.Worker(
+        Path(sys.executable),
+        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        tmp_path / "point",
+        tap,
+        0.5,
+    )
+    try:
+        assert worker.report["status"] == "budget_exceeded"
+        assert worker.report["phase"] == "worker_shutdown"
+        assert worker.process.poll() is not None
+        assert worker.seconds < 2
+    finally:
+        worker.finish()

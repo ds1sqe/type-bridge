@@ -106,16 +106,27 @@ def replace(value: Any, substitutions: dict[str, str]) -> Any:
     return visit(value)
 
 
+def oracle_scalar(attributes, label):
+    value = attributes[label]
+    if isinstance(value, list):
+        if len(value) != 1:
+            raise RuntimeError("raw oracle expected one value per scalar attribute")
+        value = value[0]
+    return value
+
+
+def oracle_base_fields(documents):
+    for document in documents:
+        for label in ("stock", "price"):
+            document[label] = oracle_scalar(document["attributes"], label)
+    return documents
+
+
 def oracle_extras(documents, width):
     for document in documents:
         attributes = document.pop("attributes")
         for number in range(width - 3):
-            value = attributes[f"extra-{number}"]
-            if isinstance(value, list):
-                if len(value) != 1:
-                    raise RuntimeError("raw oracle expected one value per scalar attribute")
-                value = value[0]
-            document[f"extra_{number}"] = value
+            document[f"extra_{number}"] = oracle_scalar(attributes, f"extra-{number}")
     return documents
 
 
@@ -473,7 +484,8 @@ def main():
             match += "$e isa! $ConcreteType; "
         # Fetch attributes without a wide join: planning 150 has-patterns can
         # exhaust the point budget before the first timed SDK sample.
-        attribute_map = width > 3 or axis == "values"
+        key_selected_write = op in ("insert_one", "insert_many", "put_many", "mixed", "writers")
+        attribute_map = width > 3 or axis == "values" or key_selected_write
         extra_fields = ', "attributes": { $e.* }' if attribute_map else ""
         if axis == "polymorphism":
             extra_fields += ', "kind": label($ConcreteType)'
@@ -482,6 +494,12 @@ def main():
             + extra_fields
             + "};"
         )
+        if key_selected_write:
+            # Read all stored values through the map without redundant scalar joins.
+            match = f"match $e isa {root_label}, has item-id $key; " + selected
+            if axis == "polymorphism":
+                match += "$e isa! $ConcreteType; "
+            fetch = ' fetch {"key": $key, "_iid": iid($e)' + extra_fields + "};"
         if op in ("delete", "delete_many"):
             # No row may remain: avoid joining unused attributes of the stored table.
             absence = "$key == " + json.dumps(prefix + "0") + ";" if op == "delete" else selected
@@ -513,6 +531,8 @@ def main():
                     .as_concept_documents()
                 )
                 physical_iids.update({row["key"]: row["iid"] for row in identities})
+            if key_selected_write:
+                found = oracle_base_fields(found)
             if axis == "values":
                 found = oracle_tags(found)
             if attribute_map:

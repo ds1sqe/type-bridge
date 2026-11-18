@@ -406,10 +406,23 @@ class Worker:
                     self.reply(response)
                 elif "result" in event:
                     self.report.update(event["result"])
-                    self.process.wait(timeout=10)
-                    self.report["status"] = (
-                        "ok" if self.process.returncode == 0 else "cleanup_error"
-                    )
+                    now = time.monotonic()
+                    record_phase(now)
+                    self.report["phase"] = "worker_shutdown"
+                    remaining = self.budget - self.seconds - (now - started)
+                    if remaining <= 0:
+                        self.report["status"] = "budget_exceeded"
+                        self.stop()
+                        return sample
+                    try:
+                        self.process.wait(timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        self.report["status"] = "budget_exceeded"
+                        self.stop()
+                    else:
+                        self.report["status"] = (
+                            "ok" if self.process.returncode == 0 else "cleanup_error"
+                        )
                     return sample
                 else:
                     if "sample" in event:
