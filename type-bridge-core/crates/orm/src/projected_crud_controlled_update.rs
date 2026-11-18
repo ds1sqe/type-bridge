@@ -452,18 +452,9 @@ impl ProjectedCrudExecutor<'_> {
             .into());
         }
         prepared.check_control()?;
-        match target {
-            crate::QueryTarget::Database(database) => {
-                crate::projected_batch_executor::require_native_provider(database.server_version())?
-            }
-            crate::QueryTarget::Transaction(transaction) => {
-                crate::projected_batch_executor::require_native_provider(
-                    transaction.server_version(),
-                )?
-            }
-            crate::QueryTarget::Proxy(_) => {
-                single_write_replacement(batch)?;
-            }
+        target.require_manager_write_provider()?;
+        if matches!(target, crate::QueryTarget::Proxy(_)) {
+            single_write_replacement(batch)?;
         }
         let identity = match target {
             crate::QueryTarget::Database(database) => database.execution_identity(),

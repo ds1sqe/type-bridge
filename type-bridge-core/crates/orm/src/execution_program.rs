@@ -31,6 +31,39 @@ pub enum ExecutionProgram<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PlanInspector {
+    Transport {
+        supports_given: bool,
+    },
+    Native {
+        supports_given: bool,
+        version: Option<type_bridge_core_lib::version::Version>,
+    },
+}
+
+impl PlanInspector {
+    pub(crate) const GIVEN: Self = Self::Transport {
+        supports_given: true,
+    };
+
+    fn check(self, plan: &QueryPlan) -> Result<(), Diagnostic> {
+        if let Self::Native { version, .. } = self {
+            crate::query_plan_exec::check_provider(plan, version)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn query(
+        self,
+        plan: &QueryPlan,
+    ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
+        self.check(plan)?;
+        let (Self::Transport { supports_given } | Self::Native { supports_given, .. }) = self;
+        inspect_statement_with_transport(plan, supports_given)
+    }
+}
+
 // All direct, staged, proxy and CRUD dispatch adapters enter this owner before
 // the shared plan AST renderer. Inspection skips dispatch tracing/capture only.
 pub(crate) fn lower_statement(
@@ -346,11 +379,11 @@ impl ExplainedStep {
             }
         }
     }
-    pub(crate) fn bound_with_transport(
+    pub(crate) fn bound_for(
         plan: &QueryPlan,
-        supports_given: bool,
+        inspector: PlanInspector,
     ) -> Result<Self, Diagnostic> {
-        let query = inspect_statement_with_transport(plan, supports_given)?;
+        let query = inspector.query(plan)?;
         let plan = crate::plan_explain::describe_query(plan, &query)?;
         let inlined_inputs = query.value_bearing_inputs.into_iter().collect();
         let statement_kinds =
@@ -389,6 +422,7 @@ impl ExplainedStep {
         plan: &QueryPlan,
         schema: &DeclaredSchema,
         dependency: serde_json::Value,
+        inspector: PlanInspector,
     ) -> Result<Self, Diagnostic> {
         let template = QueryPlan::new_with_limits(
             type_bridge_contract::query_plan::PlanSpec {
@@ -404,6 +438,7 @@ impl ExplainedStep {
             schema,
             plan.limits(),
         )?;
+        inspector.check(&template)?;
         let (read_statements, write_statements) = template.statement_counts();
         Ok(Self::ResultTemplate {
             plan: serde_json::from_slice(&template.canonical_bytes()?).map_err(|_| {
@@ -448,18 +483,18 @@ impl ExecutionProgramExplanation {
 impl ExecutionProgram<'_> {
     /// Inspect without provider I/O, using execution's renderer and input binder.
     pub fn explain(self) -> Result<ExecutionProgramExplanation, Diagnostic> {
-        self.explain_with_transport(true)
+        self.explain_for(PlanInspector::GIVEN)
     }
 
-    pub(crate) fn explain_with_transport(
+    pub(crate) fn explain_for(
         self,
-        supports_given: bool,
+        inspector: PlanInspector,
     ) -> Result<ExecutionProgramExplanation, Diagnostic> {
         let mut steps = Vec::new();
         match self {
             Self::Bound(plans) => {
                 for plan in plans {
-                    steps.push(ExplainedStep::bound_with_transport(plan, supports_given)?);
+                    steps.push(ExplainedStep::bound_for(plan, inspector)?);
                 }
             }
             Self::Staged { entries, schema } => {
@@ -467,11 +502,12 @@ impl ExecutionProgram<'_> {
                 for entry in entries {
                     let fingerprint = entry.plan().shape_fingerprint()?;
                     if entry.result_refs().is_empty() {
-                        steps.push(ExplainedStep::bound_with_transport(
+                        steps.push(ExplainedStep::bound_for(
                             &entry.bound_plan(schema)?,
-                            supports_given,
+                            inspector,
                         )?);
                     } else {
+                        inspector.check(entry.plan())?;
                         // The trusted unbound plan contains declarations/constants,
                         // but none of the invocation rows held by StagedPlan.
                         let plan = serde_json::from_slice(&entry.plan().canonical_bytes()?)
@@ -551,11 +587,12 @@ pub(crate) fn detach_returning_delete_capture(
 /// The existing returning executor and this entry use the same phase splitter.
 pub(crate) fn explain_returning_deletes(
     plans: &[QueryPlan],
+    inspector: PlanInspector,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let chunks = plans
         .iter()
         .map(|plan| {
-            let mut query = crate::query_plan_exec::explanation_query(plan)?;
+            let mut query = inspector.query(plan)?;
             if query.snapshot.is_none() {
                 return Err(crate::plan_lowering::failure(
                     type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
@@ -620,16 +657,13 @@ pub(crate) fn explain_mutation_program(
     plan: &crate::plan_builders::BuiltPlan,
     diagnostic: Option<&crate::plan_builders::BuiltPlan>,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
-    let given = target.captured_given_stage();
-    let mut steps = vec![ExplainedStep::bound_with_transport(plan.local(), given)?];
+    let inspector = target.captured_plan_inspector();
+    let mut steps = vec![ExplainedStep::bound_for(plan.local(), inspector)?];
     if let Some(diagnostic) = diagnostic {
         let check = ExplainedStep::Guard {
             condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
             known: None,
-            step: Box::new(ExplainedStep::bound_with_transport(
-                diagnostic.local(),
-                given,
-            )?),
+            step: Box::new(ExplainedStep::bound_for(diagnostic.local(), inspector)?),
         };
         steps.push(if matches!(target, crate::QueryTarget::Proxy(_)) {
             check
@@ -657,22 +691,48 @@ pub fn explain_match(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
-    explain_match_with_transport(registry, request, true)
+    explain_match_for(registry, request, PlanInspector::GIVEN)
 }
 
-pub(crate) fn explain_match_with_transport(
+pub(crate) fn explain_match_for(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
-    supports_given: bool,
+    inspector: PlanInspector,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let adapted = crate::match_request::plan_adapter::adapt_match_request(registry, request)?;
-    ExecutionProgram::Bound(&adapted.plans).explain_with_transport(supports_given)
+    ExecutionProgram::Bound(&adapted.plans).explain_for(inspector)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::query_plan_exec::{race, staged_query};
+
+    #[test]
+    fn native_inspection_checks_the_dispatch_provider_capability() {
+        use type_bridge_core_lib::version::Version;
+        let plan = race::scoped_given_iid("0x10", true, false);
+        for version in [
+            None,
+            Some(Version::new(3, 12, 3)),
+            Some(Version::new(3, 14, 0)),
+        ] {
+            let result = ExecutionProgram::Bound(std::slice::from_ref(&plan)).explain_for(
+                PlanInspector::Native {
+                    supports_given: true,
+                    version,
+                },
+            );
+            if version == Some(Version::new(3, 14, 0)) {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code().as_str(),
+                    "query_plan_negated_given_iid_unsupported"
+                );
+            }
+        }
+    }
 
     #[test]
     fn returning_physical_metadata_tracks_actual_inlining_in_each_transport() {
@@ -1012,7 +1072,7 @@ mod tests {
             race::delete_named_doctors_returning(&["Ada"]),
             race::delete_named_doctors_returning(&["Bob"]),
         ];
-        let explanation = explain_returning_deletes(&plans).unwrap();
+        let explanation = explain_returning_deletes(&plans, PlanInspector::GIVEN).unwrap();
         let kinds = explanation
             .steps
             .iter()
@@ -1100,8 +1160,8 @@ mod tests {
     fn unknown_branches_report_ranges_instead_of_claiming_both_execute() {
         let explanation = ExecutionProgramExplanation::from_steps(vec![ExplainedStep::Conditional {
             condition: serde_json::json!({"kind":"candidate_intersection_empty","source_steps":[0]}), known:None,
-            when_true: vec![ExplainedStep::bound_with_transport(&race::delete_doctors_returning(), true).unwrap()],
-            when_false: vec![ExplainedStep::bound_with_transport(&race::purchase("private", "item", "account"), true).unwrap()],
+            when_true: vec![ExplainedStep::bound_for(&race::delete_doctors_returning(), PlanInspector::GIVEN).unwrap()],
+            when_false: vec![ExplainedStep::bound_for(&race::purchase("private", "item", "account"), PlanInspector::GIVEN).unwrap()],
         }]).unwrap();
         assert_eq!(
             explanation.read_statements,

@@ -40,41 +40,41 @@ impl WriteProgram {
     pub(crate) fn explain(
         &self,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
-        self.explain_with_transport(true)
+        self.explain_for(crate::execution_program::PlanInspector::GIVEN)
     }
 
-    pub(crate) fn explain_with_transport(
+    pub(crate) fn explain_for(
         &self,
-        supports_given: bool,
+        inspector: crate::execution_program::PlanInspector,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
         crate::execution_program::ExecutionProgramExplanation::from_steps(
-            self.explain_steps(supports_given)?,
+            self.explain_steps(inspector)?,
         )
     }
 
     fn explain_steps(
         &self,
-        supports_given: bool,
+        inspector: crate::execution_program::PlanInspector,
     ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::ExplainedStep;
         match self {
             Self::Compact(plans) => plans
                 .iter()
-                .map(|plan| ExplainedStep::bound_with_transport(plan.local(), supports_given))
+                .map(|plan| ExplainedStep::bound_for(plan.local(), inspector))
                 .collect(),
             Self::Sequential(plans) => plans
                 .iter()
-                .map(|(plan, _)| ExplainedStep::bound_with_transport(plan.local(), supports_given))
+                .map(|(plan, _)| ExplainedStep::bound_for(plan.local(), inspector))
                 .collect(),
-            Self::Static(program) => program.explain_steps(supports_given),
-            Self::Split(program) => program.explain_steps(supports_given),
-            Self::MatchWide(program) => program.explain_steps(supports_given),
-            Self::References(program) => program.explain_steps(supports_given),
+            Self::Static(program) => program.explain_steps(inspector),
+            Self::Split(program) => program.explain_steps(inspector),
+            Self::MatchWide(program) => program.explain_steps(inspector),
+            Self::References(program) => program.explain_steps(inspector),
             Self::Chain(programs) => programs
                 .iter()
                 .map(|program| {
                     Ok(ExplainedStep::Scope {
-                        steps: program.explain_steps(supports_given)?,
+                        steps: program.explain_steps(inspector)?,
                     })
                 })
                 .collect(),
@@ -588,7 +588,7 @@ pub(crate) struct SplitProgram {
 impl SplitProgram {
     fn explain_steps(
         &self,
-        supports_given: bool,
+        inspector: crate::execution_program::PlanInspector,
     ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::ExplainedStep;
         let mut steps = Vec::new();
@@ -597,8 +597,7 @@ impl SplitProgram {
             match step {
                 Step::Ready(step) => {
                     let index = steps.len();
-                    let explanation =
-                        ExplainedStep::bound_with_transport(step.plan.local(), supports_given)?;
+                    let explanation = ExplainedStep::bound_for(step.plan.local(), inspector)?;
                     steps.push(if step.reference_guard || step.reference_resolution.is_some() {
                         ExplainedStep::Guard {
                             condition: serde_json::json!({"kind":"reference_identity_evidence", "on_failure":"refuse_before_next_step"}),
@@ -618,6 +617,7 @@ impl SplitProgram {
                         plan.local(),
                         self.authority.declared(),
                         serde_json::json!({"kind":"target_identity", "source_step":source,"input":"target_iid"}),
+                        inspector,
                     )?;
                     steps.push(if optional { ExplainedStep::Conditional {
                         condition: serde_json::json!({"kind":"target_identity_present", "source_step":source}),

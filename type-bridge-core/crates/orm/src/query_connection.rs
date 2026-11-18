@@ -956,11 +956,32 @@ impl QueryTarget<'_> {
         }
     }
 
-    pub(crate) fn captured_given_stage(&self) -> bool {
+    pub(crate) fn require_manager_write_provider(&self) -> Result<(), SdkExecutionDiagnostic> {
         match self {
-            Self::Database(database) => database.supports_given_stage(),
-            Self::Transaction(transaction) => transaction.captured_given_stage(),
-            Self::Proxy(_) => true,
+            Self::Database(database) => {
+                crate::projected_batch_executor::require_native_provider(database.server_version())
+            }
+            Self::Transaction(transaction) => {
+                crate::projected_batch_executor::require_native_provider(
+                    transaction.server_version(),
+                )
+            }
+            Self::Proxy(_) => Ok(()),
+        }
+    }
+
+    pub(crate) fn captured_plan_inspector(&self) -> crate::execution_program::PlanInspector {
+        use crate::execution_program::PlanInspector;
+        match self {
+            Self::Database(database) => PlanInspector::Native {
+                supports_given: database.supports_given_stage(),
+                version: database.server_version(),
+            },
+            Self::Transaction(transaction) => PlanInspector::Native {
+                supports_given: transaction.captured_given_stage(),
+                version: transaction.server_version(),
+            },
+            Self::Proxy(_) => PlanInspector::GIVEN,
         }
     }
 

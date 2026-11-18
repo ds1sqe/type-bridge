@@ -191,6 +191,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 .map_err(Into::into);
         }
         Self::require_mutation_target(target, filter)?;
+        target.require_manager_write_provider()?;
         let limits = target.captured_manager_query_limits();
         let plan = self.prepare_filter_delete(filter, limits.as_ref())?;
         crate::execution_program::explain_mutation_program(target, &plan, None)
@@ -254,6 +255,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 });
         }
         Self::require_mutation_target(target, filter)?;
+        target.require_manager_write_provider()?;
         let limits = target.captured_manager_query_limits();
         let authority = self
             .installed

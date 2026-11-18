@@ -22,14 +22,14 @@ pub(crate) struct StaticProgram {
 impl StaticProgram {
     pub(super) fn explain_steps(
         &self,
-        supports_given: bool,
+        inspector: crate::execution_program::PlanInspector,
     ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::{ExecutionProgram, ExplainedStep};
         let mut steps = ExecutionProgram::Staged {
             entries: &self.entries,
             schema: self.authority.declared(),
         }
-        .explain_with_transport(supports_given)?
+        .explain_for(inspector)?
         .steps;
         for (step, metadata) in steps.iter_mut().zip(&self.steps) {
             if metadata.reference_resolution.is_some() {
