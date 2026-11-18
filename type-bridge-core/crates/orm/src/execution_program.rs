@@ -468,7 +468,7 @@ impl ExecutionProgramExplanation {
 
 /// Detach the capture query while retaining the returning mutation in place.
 /// Capture evidence is validated by the existing returning owner before mutation.
-pub(crate) fn prepare_returning_delete_capture(
+pub(crate) fn detach_returning_delete_capture(
     mutation: &mut crate::session::staged::StagedQuery,
 ) -> crate::session::staged::StagedQuery {
     let (source, _) = mutation
@@ -500,7 +500,7 @@ pub fn explain_returning_deletes(
                     "returning deletion requires a snapshot plan",
                 ));
             }
-            let capture = prepare_returning_delete_capture(&mut query);
+            let capture = detach_returning_delete_capture(&mut query);
             Ok((plan, capture, query))
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
@@ -885,7 +885,7 @@ mod tests {
             .iter()
             .map(|plan| {
                 let mut mutation = staged_query(plan, true).unwrap();
-                let capture = prepare_returning_delete_capture(&mut mutation);
+                let capture = detach_returning_delete_capture(&mut mutation);
                 (plan, capture, mutation)
             })
             .collect::<Vec<_>>();

@@ -274,6 +274,38 @@ fn assert_pristine_consumer_clippy(package: &GeneratedPackage) {
 }
 
 #[test]
+fn generated_public_future_sizes_are_bounded_without_provider_io() {
+    let stage = Stage::new();
+    let generated = stage.path().join("generated");
+    let consumer = stage.path().join("future-sizes");
+    write_package(&emit(), &generated);
+    write_consumer_with_features(
+        &consumer,
+        "rust-generated-future-sizes",
+        include_str!("rust_acceptance/future_sizes.rs"),
+        &["band9"],
+    );
+    let manifest = consumer.join("Cargo.toml");
+    let output = cargo_with_env(
+        &[
+            "run",
+            "--offline",
+            "--quiet",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(
+        output.status.success(),
+        "offline generated future size checks failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    println!("{}", String::from_utf8_lossy(&output.stdout));
+}
+
+#[test]
 fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
     let stage = Stage::new();
     let generated = stage.path().join("generated");
