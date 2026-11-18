@@ -468,6 +468,7 @@ impl ProjectedCrudExecutor<'_> {
             }
             let plan = self.prepare_controlled_delete_plan(batch)?;
             return crate::execution_program::explain_mutation_program(target, &plan, None)
+                .map(|program| limits.annotate(program))
                 .map_err(|error| {
                     crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(
                         error,
@@ -489,6 +490,7 @@ impl ProjectedCrudExecutor<'_> {
             &single.plan,
             diagnostic.as_ref(),
         )
+        .map(|program| limits.annotate(program))
         .map_err(|error| {
             crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
         })

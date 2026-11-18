@@ -856,6 +856,7 @@ impl ProjectedManagerFilterInvocationControl {
 
 /// The generated-manager read terminal to inspect without provider IO.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProjectedManagerReadTerminal {
     /// Fetch every admitted match within the captured item ceiling.
     All,
@@ -906,6 +907,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         )?;
         target.require_manager_read_target()?;
         filter.require_boolean_predicates()?;
+        let limits = target.captured_manager_query_limits();
         let diagnostic = |error| {
             crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
         };
@@ -919,7 +921,6 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             let expressions = [crate::_dynamic::DynamicExpr::Iid {
                 iid: iid.as_str().to_owned(),
             }];
-            let limits = target.captured_manager_query_limits();
             let (_, program) = self.build_compatibility_fetch(
                 filter.model(),
                 &expressions,
@@ -929,10 +930,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             )?;
             return ExecutionProgram::Bound(program.plans())
                 .explain()
+                .map(|program| limits.annotate(program))
                 .map_err(diagnostic);
         }
         let (registry, request) = self.build_request(filter, lowered)?;
-        crate::execution_program::explain_match(&registry, &request).map_err(diagnostic)
+        crate::execution_program::explain_match(&registry, &request)
+            .map(|program| limits.annotate(program))
+            .map_err(diagnostic)
     }
 
     /// Inspect keyword-based manager terminals, retaining their existing read builder.
@@ -979,6 +983,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         };
         crate::execution_program::ExecutionProgram::Bound(program.plans())
             .explain()
+            .map(|program| limits.annotate(program))
             .map_err(|error| {
                 crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
             })

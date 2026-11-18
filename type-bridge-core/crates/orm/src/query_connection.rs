@@ -30,6 +30,42 @@ use crate::session::{
 };
 use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 
+/// One atomic policy/negotiation snapshot for no-I/O manager inspection.
+pub(crate) struct CapturedManagerQueryLimits {
+    limits: Option<Arc<QueryLimits>>,
+    provisional: bool,
+}
+
+impl CapturedManagerQueryLimits {
+    pub(crate) fn as_ref(&self) -> Option<&Arc<QueryLimits>> {
+        self.limits.as_ref()
+    }
+
+    pub(crate) fn annotate(
+        &self,
+        mut program: crate::execution_program::ExecutionProgramExplanation,
+    ) -> crate::execution_program::ExecutionProgramExplanation {
+        if self.provisional {
+            program.provisional = Some(crate::execution_program::ProvisionalProgram {
+                assumed_query_limits: QueryLimits::FIELDS
+                    .iter()
+                    .map(|name| {
+                        (
+                            (*name).to_owned(),
+                            self.limits
+                                .as_deref()
+                                .unwrap_or(&QueryLimits::PLAN)
+                                .get(name)
+                                .expect("listed query limit"),
+                        )
+                    })
+                    .collect(),
+            });
+        }
+        program
+    }
+}
+
 /// Why a terminal failed on its target.
 #[derive(thiserror::Error)]
 pub enum QueryTargetError {
@@ -920,11 +956,24 @@ impl QueryTarget<'_> {
         }
     }
 
-    pub(crate) fn captured_manager_query_limits(&self) -> Option<Arc<QueryLimits>> {
-        match self {
+    pub(crate) fn captured_manager_query_limits(&self) -> CapturedManagerQueryLimits {
+        let limits = match self {
+            Self::Proxy(proxy) => {
+                let cached = proxy.staged_cache();
+                return CapturedManagerQueryLimits {
+                    limits: cached.as_ref().map_or_else(
+                        || proxy.requested_query_limits.clone(),
+                        |staged| staged.effective_limits.clone(),
+                    ),
+                    provisional: cached.is_none(),
+                };
+            }
             Self::Database(database) => database.shared_query_limits().cloned(),
             Self::Transaction(transaction) => transaction.shared_query_limits().cloned(),
-            Self::Proxy(proxy) => proxy.shared_query_limits(),
+        };
+        CapturedManagerQueryLimits {
+            limits,
+            provisional: false,
         }
     }
 
@@ -1625,6 +1674,33 @@ mod policy_tests {
             format!("{:?}", original.execution_identity()),
             "DatabaseExecutionIdentity([REDACTED])"
         );
+    }
+
+    #[test]
+    fn uncached_proxy_inspection_keeps_its_assumed_limits_snapshot() {
+        let mut requested = QueryLimits::PLAN;
+        requested.structural.input_rows /= 2;
+        let mut server = requested;
+        server.structural.input_rows /= 2;
+        let connection = connection(advertisement(server))
+            .with_query_limits(requested)
+            .unwrap();
+        *connection.staged_cache() = None;
+        let captured = QueryTarget::Proxy(&connection).captured_manager_query_limits();
+        assert_eq!(captured.as_ref().map(|limits| **limits), Some(requested));
+        let connection = connection
+            .with_staged_advertisement(advertisement(server).encode().unwrap())
+            .unwrap();
+        let empty =
+            crate::execution_program::ExecutionProgramExplanation::from_steps(vec![]).unwrap();
+        let provisional = captured.annotate(empty.clone());
+        assert_eq!(
+            provisional.provisional.unwrap().assumed_query_limits["input_rows"],
+            requested.structural.input_rows
+        );
+        let pinned = QueryTarget::Proxy(&connection).captured_manager_query_limits();
+        assert_eq!(pinned.as_ref().map(|limits| **limits), Some(server));
+        assert!(pinned.annotate(empty).provisional.is_none());
     }
 
     #[test]

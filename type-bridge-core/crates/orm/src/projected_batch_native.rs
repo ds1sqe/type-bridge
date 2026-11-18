@@ -320,7 +320,8 @@ impl ProjectedBatchExecutor<'_> {
             batch,
             control.constrained_by(target.answer_limits()),
         )?;
-        match target {
+        let limits = target.captured_manager_query_limits();
+        let explanation = match target {
             crate::QueryTarget::Database(database) => self.explain_prepared_native(
                 &prepared,
                 &database.execution_identity(),
@@ -341,10 +342,10 @@ impl ProjectedBatchExecutor<'_> {
                 )
             }
             crate::QueryTarget::Proxy(proxy) => {
-                let limits = proxy.shared_query_limits();
                 self.explain_prepared_proxy(&prepared, proxy.execution_identity(), limits.as_ref())
             }
-        }
+        }?;
+        Ok(limits.annotate(explanation))
     }
 
     fn prepare_proxy_write(

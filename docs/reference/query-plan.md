@@ -1114,7 +1114,13 @@ use `explain_update_on_target` / `explain_delete_on_target` on the filter
 executor. Native single and filtered updates describe an empty-result key check
 as conditional; proxy programs retain their unconditional key-check statement.
 These entry points use already captured target policy without fetching capabilities
-or opening a transaction. Native returning deletes capture every chunk before
+or opening a transaction. Before a proxy's staged advertisement is cached,
+the program includes `provisional.assumed_query_limits`, a map using the
+canonical `QueryLimits::FIELDS` names. These are the requested limits used to
+compile this inspection; execution can negotiate a stricter server ceiling.
+The limits and their negotiation status are captured together. Once the server
+policy is pinned, `provisional` is absent. This status does not enter the program
+shape fingerprint. Native returning deletes capture every chunk before
 mutating; proxy execution retains its existing capture/delete pairs per chunk.
 
 The separate program JSON has `format` equal to

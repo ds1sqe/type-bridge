@@ -193,9 +193,11 @@ impl ProjectedManagerFilterExecutor<'_> {
         Self::require_mutation_target(target, filter)?;
         let limits = target.captured_manager_query_limits();
         let plan = self.prepare_filter_delete(filter, limits.as_ref())?;
-        crate::execution_program::explain_mutation_program(target, &plan, None).map_err(|error| {
-            QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-        })
+        crate::execution_program::explain_mutation_program(target, &plan, None)
+            .map(|program| limits.annotate(program))
+            .map_err(|error| {
+                QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+            })
     }
 
     /// Inspect filtered replacement and its native conditional or proxy key check.
@@ -264,6 +266,7 @@ impl ProjectedManagerFilterExecutor<'_> {
             &prepared.plan,
             diagnostic.as_ref(),
         )
+        .map(|program| limits.annotate(program))
         .map_err(|error| QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error)))
     }
 

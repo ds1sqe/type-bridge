@@ -86,7 +86,11 @@ pub(crate) fn inspect_statement(
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionProgramExplanation {
     /// Exact discriminator: `typebridge.execution-program-explanation/v1`.
+    #[serde(deserialize_with = "deserialize_program_format")]
     pub format: String,
+    /// Present when proxy server policy has not been negotiated; no provider I/O is implied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provisional: Option<ProvisionalProgram>,
     /// Ordered plan shapes and dependency graph, excluding invocation values/sizes.
     pub fingerprint: Fingerprint,
     /// Provider steps in execution order; a plan can include a snapshot statement.
@@ -97,9 +101,29 @@ pub struct ExecutionProgramExplanation {
     pub write_statements: StatementCountRange,
 }
 
+/// Limits assumed by inspection before a proxy advertisement has been cached.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProvisionalProgram {
+    /// Requested policy by `QueryLimits::FIELDS` name; execution may apply a stricter server ceiling.
+    pub assumed_query_limits: std::collections::BTreeMap<String, usize>,
+}
+
+fn deserialize_program_format<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let format = String::deserialize(deserializer)?;
+    if format != "typebridge.execution-program-explanation/v1" {
+        return Err(serde::de::Error::custom(
+            "unsupported execution program explanation format",
+        ));
+    }
+    Ok(format)
+}
+
 /// A bound step or a template that needs preceding provider evidence.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ExplainedStep {
     /// An exact rendered provider program, with existing input redaction.
     Bound {
@@ -133,7 +157,7 @@ pub enum ExplainedStep {
         dependency: Option<serde_json::Value>,
         /// Statements in one instantiation of this template.
         read_statements: usize,
-        /// Statements in one instantiation of this template.
+        /// Write statements in one instantiation of this template.
         write_statements: usize,
     },
     /// A dispatched guard whose evidence must validate before the next step.
@@ -175,6 +199,7 @@ pub enum ExplainedStep {
 /// The operation of one physical provider dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ProviderStatementKind {
     /// A read-only capture or query.
     Read,
@@ -458,6 +483,7 @@ impl ExecutionProgramExplanation {
         let (read_statements, write_statements) = counts(&steps);
         Ok(Self {
             format,
+            provisional: None,
             fingerprint,
             steps,
             read_statements,
@@ -486,7 +512,7 @@ pub(crate) fn detach_returning_delete_capture(
 ///
 /// This differs from independently executing each snapshot/mutation plan pair.
 /// The existing returning executor and this entry use the same phase splitter.
-pub fn explain_returning_deletes(
+pub(crate) fn explain_returning_deletes(
     plans: &[QueryPlan],
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let chunks = plans
@@ -598,6 +624,18 @@ pub fn explain_match(
 mod tests {
     use super::*;
     use crate::query_plan_exec::{race, staged_query};
+
+    #[test]
+    fn deserialize_refuses_an_unknown_program_format() {
+        let program = ExecutionProgramExplanation::from_steps(vec![]).unwrap();
+        let mut value = serde_json::to_value(&program).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ExecutionProgramExplanation>(value.clone()).unwrap(),
+            program
+        );
+        value["format"] = serde_json::json!("typebridge.execution-program-explanation/v99");
+        assert!(serde_json::from_value::<ExecutionProgramExplanation>(value).is_err());
+    }
 
     #[test]
     fn inlined_input_names_preserve_redaction_without_entering_the_shape_fingerprint() {
