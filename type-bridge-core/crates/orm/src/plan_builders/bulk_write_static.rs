@@ -54,7 +54,7 @@ impl StaticProgram {
         for step in program.steps {
             let (mut entry, metadata) = match step {
                 Step::Ready(step) => {
-                    if !step.complete && !step.reference_guard {
+                    if step.supplies_target_identity() {
                         source = Some((entries.len(), step.ordinal, step.missing_iid_noop));
                     }
                     let entry = StagedPlan::new(

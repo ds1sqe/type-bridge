@@ -437,6 +437,13 @@ pub(crate) struct WriteStep {
     pub(crate) reference_resolution: Option<Box<references::ResolutionStep>>,
 }
 impl WriteStep {
+    fn supplies_target_identity(&self) -> bool {
+        !self.complete
+            && !self.reference_guard
+            && !self.candidate_filter
+            && self.reference_resolution.is_none()
+    }
+
     pub(crate) fn reference_iids(
         &self,
         answer: &PlanAnswer,
@@ -598,22 +605,26 @@ impl SplitProgram {
                             known: None, step: Box::new(explanation),
                         }
                     } else { explanation });
-                    if !step.complete
-                        && !step.reference_guard
-                        && !step.candidate_filter
-                        && step.reference_resolution.is_none()
-                    {
-                        source = Some(index);
+                    if step.supplies_target_identity() {
+                        source = Some((index, step.ordinal, step.missing_iid_noop));
                     }
                 }
-                Step::Target { plan, .. } => {
-                    let source = source.ok_or_else(identity_error)?;
-                    steps.push(ExplainedStep::Conditional {
+                Step::Target { plan, ordinal, .. } => {
+                    let (source, source_ordinal, optional) = source.ok_or_else(identity_error)?;
+                    if source_ordinal != *ordinal {
+                        return Err(identity_error());
+                    }
+                    let target = ExplainedStep::native_template(
+                        plan.local(),
+                        self.authority.declared(),
+                        serde_json::json!({"kind":"target_identity", "source_step":source,"input":"target_iid"}),
+                    )?;
+                    steps.push(if optional { ExplainedStep::Conditional {
                         condition: serde_json::json!({"kind":"target_identity_present", "source_step":source}),
                         known: None,
-                        when_true: vec![ExplainedStep::native_template(plan.local(), self.authority.declared(), serde_json::json!({"kind":"target_identity", "source_step":source,"input":"target_iid"}))?],
+                        when_true: vec![target],
                         when_false: vec![],
-                    });
+                    } } else { target });
                 }
             }
         }
@@ -675,6 +686,9 @@ impl SplitProgram {
             if iid.is_some() {
                 return Ok(());
             }
+            return Err(identity_error());
+        }
+        if !step.supplies_target_identity() {
             return Err(identity_error());
         }
         if let Some(iid) = iid {

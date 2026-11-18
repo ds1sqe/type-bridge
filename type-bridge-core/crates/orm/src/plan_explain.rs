@@ -93,8 +93,7 @@ pub(crate) fn describe_query(
             .unwrap_or(&query.typeql)
             .clone(),
     );
-    let read_statements = usize::from(query.snapshot.is_some()) + usize::from(!query.writes);
-    let write_statements = usize::from(query.writes);
+    let (read_statements, write_statements) = plan.statement_counts();
     let given = match &query.rows {
         Some(rows) => ExplainedGiven {
             row_count: rows.rows.len(),
@@ -147,6 +146,28 @@ pub(crate) fn describe_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_counts_keep_the_existing_contract_and_fetch_delete_must_be_terminal() {
+        let plan = crate::query_plan_exec::race::delete_doctors_returning();
+        assert_eq!(plan.statement_counts(), (1, 1));
+        let explanation = explain(&plan).unwrap();
+        assert_eq!(
+            (explanation.read_statements, explanation.write_statements),
+            plan.statement_counts()
+        );
+        let mut wire = serde_json::to_value(&plan).unwrap();
+        wire["pipeline"].as_array_mut().unwrap().push(
+            serde_json::to_value(type_bridge_contract::query_plan::Stage::Limit { rows: 1 })
+                .unwrap(),
+        );
+        let error = type_bridge_contract::query_plan::decode_query_plan(
+            &type_bridge_contract::codec::to_canonical_json(&wire).unwrap(),
+            &crate::query_plan_exec::race::schema(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_fetch_not_last");
+    }
 
     #[test]
     fn explanation_fingerprint_is_independent_of_caller_values() {

@@ -214,7 +214,7 @@ pub enum ProviderStatementKind {
     Write,
 }
 
-/// Declared successful-path statement bounds; errors can stop a program earlier.
+/// Conservative declared statement bounds; independent errors can stop earlier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatementCountRange {
     /// Minimum over the statically possible branches.
@@ -259,13 +259,23 @@ impl ExplainedStep {
                 StatementCountRange::exact(plan.write_statements),
             ),
             Self::ResultTemplate {
+                result_refs,
                 read_statements,
                 write_statements,
                 ..
-            } => (
-                StatementCountRange::exact(*read_statements),
-                StatementCountRange::exact(*write_statements),
-            ),
+            } => {
+                let range = |count| {
+                    if result_refs.is_empty() {
+                        StatementCountRange::exact(count)
+                    } else {
+                        StatementCountRange {
+                            min: 0,
+                            max: Some(count),
+                        }
+                    }
+                };
+                (range(*read_statements), range(*write_statements))
+            }
             Self::Guard { step, .. } => step.counts(),
             Self::Scope { steps } => counts(steps),
             Self::Conditional {
@@ -361,6 +371,9 @@ impl ExplainedStep {
         query: &crate::session::staged::StagedQuery,
     ) -> Result<Self, Diagnostic> {
         debug_assert!(query.snapshot.is_none(), "one physical statement");
+        let mut description = crate::plan_explain::describe_query(plan, query)?;
+        description.read_statements = usize::from(!query.writes);
+        description.write_statements = usize::from(query.writes);
         Ok(Self::ProviderStatement {
             inlined_inputs: query.value_bearing_inputs.iter().cloned().collect(),
             statement_kind: if query.writes {
@@ -368,7 +381,7 @@ impl ExplainedStep {
             } else {
                 ProviderStatementKind::Read
             },
-            plan: crate::plan_explain::describe_query(plan, query)?,
+            plan: description,
         })
     }
 
@@ -1221,6 +1234,37 @@ mod tests {
         assert_eq!(
             rows.rows[0][0],
             crate::session::backend::GivenValue::String("0xabcd".to_owned())
+        );
+        let mut empty_provider = RecordingProvider {
+            answers: [QueryResult::Rows(vec![]), QueryResult::Rows(vec![])].into(),
+            ..Default::default()
+        };
+        let empty_result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
+            &mut empty_provider,
+            true,
+            ExecutionProgram::Staged {
+                entries: &entries,
+                schema: &schema,
+            },
+            policy,
+            &crate::session::backend::AnswerCancellation::default(),
+            crate::QueryExecutionDeadline::for_limits(policy),
+            None,
+        )
+        .await
+        .unwrap_err();
+        let crate::OrmError::Match(error) = empty_result else {
+            panic!("binding refusal");
+        };
+        assert_eq!(error.code().as_str(), "query_stage_result_ref_missing");
+        assert_eq!(empty_provider.statements.len(), 1);
+        assert_eq!(empty_provider.answers.len(), 1);
+        assert_eq!(
+            explanation.read_statements,
+            StatementCountRange {
+                min: 1,
+                max: Some(2)
+            }
         );
         let wrong = StagedAnswer::Rows {
             rows: vec![vec![RemoteValue::Thing {

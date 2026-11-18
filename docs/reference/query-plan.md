@@ -1212,9 +1212,12 @@ The structured JSON values inside steps use these discriminators:
 | template: `resolved_reference_write` | `operation`, type/field/key/role shape, per-row presence/type layout, `lookup_outputs` and `reference_locations` describe the builder after reference resolution. |
 | template: `update_key_guard` | `model`, checked `inputs` with ordinals and key types, `input_selection` and `on_mismatch` describe missing-output key checks. |
 
-Step identities are zero-based within their enclosing scope. A staged result
-template is still dispatched when its source answer binds zero Given rows;
-skippable native target pieces are represented by an explicit conditional.
+Step identities are zero-based within their enclosing scope. A result template's
+read/write counts describe one valid instantiation. Binding an empty required
+source refuses with `query_stage_result_ref_missing` before dispatch, so the
+program-level range includes a zero lower bound for unresolved dependencies.
+Native target pieces whose absence is an allowed no-op use an explicit
+conditional; required target pieces remain unconditional on successful paths.
 
 
 ## Registry-backed ORM managers
