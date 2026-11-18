@@ -534,7 +534,11 @@ pub(crate) fn detach_returning_delete_capture(
         .snapshot
         .take()
         .expect("returning deletion snapshot");
+    let capture_inputs = std::mem::take(&mut mutation.snapshot_value_bearing_inputs);
+    let mutation_inputs = std::mem::take(&mut mutation.value_bearing_inputs);
     let mut capture = mutation.clone();
+    mutation.value_bearing_inputs = mutation_inputs;
+    capture.value_bearing_inputs = capture_inputs;
     capture.typeql = source;
     capture.writes = false;
     capture.redacted_typeql = mutation.redacted_snapshot.take();
@@ -669,6 +673,70 @@ pub(crate) fn explain_match_with_transport(
 mod tests {
     use super::*;
     use crate::query_plan_exec::{race, staged_query};
+
+    #[test]
+    fn returning_physical_metadata_tracks_actual_inlining_in_each_transport() {
+        use type_bridge_contract::query_plan::{DeleteItem, PlanSpec, Stage, ThingDocument};
+        for negative in [false, true] {
+            let base = race::scoped_given_iid("0x10", negative, false);
+            let returning = race::delete_doctors_returning();
+            let root = base.bindings()[0].id();
+            let mut pipeline = base.pipeline().to_vec();
+            pipeline.push(Stage::Fetch(ThingDocument::new(root, vec![])));
+            pipeline.push(Stage::Delete {
+                items: vec![DeleteItem::Thing { binding: root }],
+            });
+            let plan = QueryPlan::new(
+                PlanSpec {
+                    bindings: base.bindings().to_vec(),
+                    inputs: base.inputs().to_vec(),
+                    given_rows: base.given_rows().map(<[_]>::to_vec),
+                    pipeline,
+                    operation: returning.operation(),
+                    output: returning.output().clone(),
+                    managed_semantics: base.managed_semantics().clone(),
+                    functions: base.functions().to_vec(),
+                },
+                &race::schema(),
+            )
+            .unwrap();
+            for given in [true, false] {
+                let mut mutation = inspect_statement_with_transport(&plan, given).unwrap();
+                let inlined = !given || !negative;
+                let expected = if inlined {
+                    vec!["wanted_iid".to_owned()]
+                } else {
+                    vec![]
+                };
+                assert_eq!(mutation.typeql.contains("0x10"), inlined);
+                assert_eq!(
+                    mutation.snapshot.as_ref().unwrap().0.contains("0x10"),
+                    inlined
+                );
+                let capture = detach_returning_delete_capture(&mut mutation);
+                for query in [capture, mutation] {
+                    assert_eq!(
+                        query
+                            .value_bearing_inputs
+                            .iter()
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                        expected
+                    );
+                    let ExplainedStep::ProviderStatement {
+                        inlined_inputs,
+                        plan: description,
+                        ..
+                    } = ExplainedStep::rendered(&plan, &query).unwrap()
+                    else {
+                        panic!("physical statement");
+                    };
+                    assert_eq!(inlined_inputs, expected);
+                    assert!(!description.statements[0].contains("0x10"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn deserialize_refuses_an_unknown_program_format() {

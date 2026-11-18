@@ -312,6 +312,9 @@ fn lower_scoped_patterns_inner(
                         rows,
                         literal_policy,
                     )?);
+                    if let Some(policy) = literal_policy {
+                        policy.record_input(*column);
+                    }
                 } else if scope.negative_depth > 0 {
                     // TypeDB 3.12.3 drops the connection for direct iid() filters in negated disjunctions.
                     let actual = format!("PlanNestedIid{}", scope.next_iid);

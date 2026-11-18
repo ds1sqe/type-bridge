@@ -760,6 +760,7 @@ pub(crate) struct LoweredPlan {
     pub(crate) snapshot: Option<tql::Query>,
     pub(crate) given: Option<GivenRowsSpec>,
     pub(crate) value_bearing_inputs: BTreeSet<String>,
+    pub(crate) snapshot_value_bearing_inputs: BTreeSet<String>,
 }
 
 pub(crate) fn lower(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
@@ -931,6 +932,7 @@ fn lower_inner(
     }
     let literal_policy = LiteralComparisonPolicy {
         inputs,
+        inlined_inputs: Default::default(),
         // Execution has already charged the real literals before redaction.
         remaining: std::cell::Cell::new(if redact_inputs {
             usize::MAX
@@ -953,6 +955,7 @@ fn lower_inner(
         literal_policy: &literal_policy,
     };
     let mut snapshot = None;
+    let mut snapshot_value_bearing_inputs = BTreeSet::new();
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
@@ -1052,6 +1055,14 @@ fn lower_inner(
                         role.required = false;
                     }
                     scope.fetch(&complete, &mut captured)?;
+                    snapshot_value_bearing_inputs = if inline_inputs {
+                        inputs
+                            .iter()
+                            .map(|input| input.public_name().as_str().to_owned())
+                            .collect()
+                    } else {
+                        literal_policy.inlined_inputs.borrow().clone()
+                    };
                     snapshot = Some(tql::pipeline_with_functions(
                         lower_functions(inputs, plan.functions())?,
                         captured,
@@ -1121,9 +1132,10 @@ fn lower_inner(
                 .map(|input| input.public_name().as_str().to_owned())
                 .collect()
         } else {
-            literal_input_columns(plan)
+            literal_policy.inlined_inputs.into_inner()
         },
         snapshot,
+        snapshot_value_bearing_inputs,
         given,
     })
 }
@@ -1185,6 +1197,7 @@ pub(crate) fn staged_query_inner(
         snapshot,
         given,
         value_bearing_inputs,
+        snapshot_value_bearing_inputs,
     } = if inline_inputs {
         lower_inner(plan, false, true)?
     } else {
@@ -1238,6 +1251,7 @@ pub(crate) fn staged_query_inner(
             .transpose()?;
     }
     staged.value_bearing_inputs = value_bearing_inputs;
+    staged.snapshot_value_bearing_inputs = snapshot_value_bearing_inputs;
     if let Some(rows) = given {
         staged = staged.with_rows(rows);
     }
@@ -1603,67 +1617,22 @@ fn snapshot_iid_inputs(plan: &QueryPlan) -> Vec<SnapshotIidInput<'_>> {
     result
 }
 
-fn literal_input_columns(plan: &QueryPlan) -> BTreeSet<String> {
-    fn collect(patterns: &[QueryPattern], plan: &QueryPlan, columns: &mut BTreeSet<String>) {
-        use type_bridge_contract::migration_assertion::ValueComparator;
-        for pattern in patterns {
-            match pattern {
-                QueryPattern::Value {
-                    comparator:
-                        ValueComparator::StartsWith | ValueComparator::EndsWith | ValueComparator::Like,
-                    right: QueryOperand::Input { column },
-                    ..
-                } => {
-                    columns.insert(
-                        plan.inputs()[usize::from(column.get())]
-                            .public_name()
-                            .as_str()
-                            .to_owned(),
-                    );
-                }
-                QueryPattern::Iid {
-                    iid: QueryOperand::Input { column },
-                    ..
-                } if plan.given_rows().is_some() => {
-                    columns.insert(
-                        plan.inputs()[usize::from(column.get())]
-                            .public_name()
-                            .as_str()
-                            .to_owned(),
-                    );
-                }
-                QueryPattern::Or { branches } => {
-                    for branch in branches {
-                        collect(branch, plan, columns);
-                    }
-                }
-                QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
-                    collect(patterns, plan, columns)
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut columns = BTreeSet::new();
-    for stage in plan.pipeline() {
-        if let Stage::Match { patterns } = stage {
-            let reads: Vec<_> = patterns
-                .iter()
-                .filter_map(|pattern| match pattern {
-                    Pattern::Read(pattern) => Some(pattern.clone()),
-                    _ => None,
-                })
-                .collect();
-            collect(&reads, plan, &mut columns);
-        }
-    }
-    columns
-}
-
 pub(crate) struct LiteralComparisonPolicy<'a> {
     inputs: &'a [InputColumn],
     pub(crate) remaining: std::cell::Cell<usize>,
     pub(crate) redact_inputs: bool,
+    inlined_inputs: std::cell::RefCell<BTreeSet<String>>,
+}
+
+impl LiteralComparisonPolicy<'_> {
+    pub(crate) fn record_input(&self, column: type_bridge_contract::query_plan::InputColumnId) {
+        self.inlined_inputs.borrow_mut().insert(
+            self.inputs[usize::from(column.get())]
+                .public_name()
+                .as_str()
+                .to_owned(),
+        );
+    }
 }
 
 /// TypeDB requires literal regexes. Each input value is guarded by its
@@ -1773,6 +1742,9 @@ pub(crate) fn string_comparison(
             }
             if branches.is_empty() {
                 return Err(bad());
+            }
+            if let Some(policy) = literal_policy {
+                policy.record_input(*column);
             }
             Ok(tql::or(branches))
         }
@@ -2654,6 +2626,7 @@ mod tests {
         let plan = race::string_read(ValueComparator::Like, &["secret"]);
         let policy = LiteralComparisonPolicy {
             inputs: plan.inputs(),
+            inlined_inputs: Default::default(),
             remaining: std::cell::Cell::new(2),
             redact_inputs: false,
         };

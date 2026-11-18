@@ -141,6 +141,7 @@ pub struct StagedQuery {
     pub(crate) snapshot: Option<(String, PlanSource)>,
     /// Given columns rendered into literal terms; explain and traces must redact them.
     pub value_bearing_inputs: std::collections::BTreeSet<String>,
+    pub(crate) snapshot_value_bearing_inputs: std::collections::BTreeSet<String>,
     /// Value-free schema context supplied by the plan lowering layer.
     pub failure_context: FailureContext,
 }
@@ -157,6 +158,7 @@ impl StagedQuery {
             redacted_snapshot: None,
             snapshot: None,
             value_bearing_inputs: Default::default(),
+            snapshot_value_bearing_inputs: Default::default(),
             failure_context: FailureContext::default(),
         }
     }
