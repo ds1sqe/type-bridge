@@ -79,7 +79,78 @@ pub struct ProjectedBatchExecutor<'projection> {
     fail_hydration_allocation: bool,
 }
 
+struct PreparedNativeBatch<'a> {
+    invocation: PreparedProjectedBatchInvocation<'a>,
+    program: Option<(BatchPlan<'a>, DatabaseExecutionIdentity)>,
+}
+
 impl<'projection> ProjectedBatchExecutor<'projection> {
+    fn prepare_native_batch<'a>(
+        &'a self,
+        target: crate::projected_crud::ProjectedWriteTarget<'_>,
+        batch: &'a ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+    ) -> std::result::Result<PreparedNativeBatch<'a>, SdkExecutionDiagnostic> {
+        use crate::projected_crud::ProjectedWriteTarget as Target;
+        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+            return Err(invalid_at_type(
+                "delete_returning_operation",
+                "Deletion snapshots require a delete batch",
+                batch.model(),
+            ));
+        }
+        let ceiling = match target {
+            Target::Database(database) => database.answer_limits(),
+            Target::Transaction(transaction) => transaction.answer_limits(),
+        };
+        let invocation = PreparedProjectedBatchInvocation::try_new(
+            self.installed,
+            batch,
+            control.constrained_by(ceiling),
+        )?;
+        if batch.is_empty() {
+            return Ok(PreparedNativeBatch {
+                invocation,
+                program: None,
+            });
+        }
+        if let Target::Transaction(transaction) = target
+            && transaction.tx_type() != TxType::Write
+        {
+            return Err(invalid_at_type(
+                "transaction_type_mismatch",
+                "Projected batch execution requires a borrowed write transaction",
+                batch.model(),
+            ));
+        }
+        invocation.check_control()?;
+        let (identity, limits, version) = match target {
+            Target::Database(database) => (
+                database.execution_identity(),
+                database.shared_query_limits(),
+                database.server_version(),
+            ),
+            Target::Transaction(transaction) => (
+                transaction.execution_identity().clone(),
+                transaction.shared_query_limits(),
+                transaction.server_version(),
+            ),
+        };
+        require_native_provider(version)?;
+        let plan = BatchPlan::compile(
+            self.installed,
+            &invocation,
+            &identity,
+            self.return_deleted,
+            limits,
+        )?;
+        invocation.check_control()?;
+        Ok(PreparedNativeBatch {
+            invocation,
+            program: Some((plan, identity)),
+        })
+    }
+
     /// Create an executor over one verified installed runtime projection.
     #[must_use]
     pub const fn new(installed: &'projection InstalledRuntimeProjection) -> Self {
@@ -208,29 +279,17 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     where
         F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
     {
-        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                batch.model(),
-            ));
-        }
-        let control = control.constrained_by(database.answer_limits());
-        let prepared = PreparedProjectedBatchInvocation::try_new(self.installed, batch, control)?;
-        if batch.is_empty() {
-            return Ok(empty);
-        }
-        prepared.check_control()?;
-        require_native_provider(database.server_version())?;
-        let identity = database.execution_identity();
-        let plan = BatchPlan::compile(
-            self.installed,
-            &prepared,
-            &identity,
-            self.return_deleted,
-            database.shared_query_limits(),
+        let PreparedNativeBatch {
+            invocation: prepared,
+            program,
+        } = self.prepare_native_batch(
+            crate::projected_crud::ProjectedWriteTarget::Database(database),
+            batch,
+            control,
         )?;
-        prepared.check_control()?;
+        let Some((plan, identity)) = program else {
+            return Ok(empty);
+        };
 
         let transaction = await_controlled(
             database.transaction_context(TxType::Write),
@@ -329,36 +388,17 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     where
         F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
     {
-        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                batch.model(),
-            ));
-        }
-        let control = control.constrained_by(transaction.answer_limits());
-        let prepared = PreparedProjectedBatchInvocation::try_new(self.installed, batch, control)?;
-        if batch.is_empty() {
-            return Ok(empty);
-        }
-        if transaction.tx_type() != TxType::Write {
-            return Err(invalid_at_type(
-                "transaction_type_mismatch",
-                "Projected batch execution requires a borrowed write transaction",
-                batch.model(),
-            ));
-        }
-        prepared.check_control()?;
-        require_native_provider(transaction.server_version())?;
-        let identity = transaction.execution_identity().clone();
-        let plan = BatchPlan::compile(
-            self.installed,
-            &prepared,
-            &identity,
-            self.return_deleted,
-            transaction.shared_query_limits(),
+        let PreparedNativeBatch {
+            invocation: prepared,
+            program,
+        } = self.prepare_native_batch(
+            crate::projected_crud::ProjectedWriteTarget::Transaction(transaction),
+            batch,
+            control,
         )?;
-        prepared.check_control()?;
+        let Some((plan, identity)) = program else {
+            return Ok(empty);
+        };
         match self
             .execute_prepared_in_transaction(transaction, &prepared, plan, &identity, mapper)
             .await

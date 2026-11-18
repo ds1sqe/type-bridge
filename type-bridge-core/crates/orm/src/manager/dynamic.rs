@@ -2208,7 +2208,20 @@ impl DynamicExecutionTarget<'_> {
         let cancellation = AnswerCancellation::default();
         let deadline = QueryExecutionDeadline::for_limits(policy);
         let given = tx.supports_given_stage().await?;
-        crate::execution_program::trace_program(|| {
+
+        let mut lease = tx.acquire_mutation_lease().await?;
+        let result = async {
+            if statement_count > policy.statement_limit() as usize {
+                return Err(crate::match_request::MatchError::new(
+                    crate::match_request::MatchErrorCategory::ResourceLimit,
+                    "projected_batch_statement_limit",
+                    "Manager batch exceeds the provider statement ceiling",
+                )
+                .into());
+            }
+            // Later requests depend on provider evidence and remaining reply budgets.
+            // Describe the root now; emit only after the first dispatch is admitted.
+        let mut prepared_trace = crate::execution_program::prepare_program_trace(|| (|| {
             use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
             let inspector = crate::QueryTarget::Transaction(&tx).captured_plan_inspector();
             let mut explanation = program.explain_for(inspector)?;
@@ -2227,17 +2240,7 @@ impl DynamicExecutionTarget<'_> {
                 explanation = ExecutionProgramExplanation::from_steps(steps)?;
             }
             Ok::<_, type_bridge_contract::diagnostic::Diagnostic>(explanation)
-        });
-        let mut lease = tx.acquire_mutation_lease().await?;
-        let result = async {
-            if statement_count > policy.statement_limit() as usize {
-                return Err(crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::ResourceLimit,
-                    "projected_batch_statement_limit",
-                    "Manager batch exceeds the provider statement ceiling",
-                )
-                .into());
-            }
+        })().map_err(|error| error.code().as_str().to_owned()));
             let mut remaining = policy;
             let mut executed = 0_usize;
             let mut answers = Vec::with_capacity(statement_count);
@@ -2258,12 +2261,8 @@ impl DynamicExecutionTarget<'_> {
                 let records_answers = program.records_answers();
                 let plan = &step.plan;
                 lease.check_plan_provider(plan.local())?;
-                let query = if given {
-                    crate::query_plan_exec::staged_query(plan.local(), true)
-                } else {
-                    crate::query_plan_exec::staged_literal_query(plan.local())
-                }
-                .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
+                let query = crate::query_plan_exec::prepare_statement(plan.local(), given, true)
+                    .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
                 let request_bytes = (query.typeql.len() as u64).saturating_add(
                     query
                         .rows
@@ -2284,6 +2283,7 @@ impl DynamicExecutionTarget<'_> {
                 remaining.bytes -= request_bytes;
                 let limits =
                     crate::query_plan_exec::plan_answer_limits(remaining, &cancellation, deadline)?;
+                crate::execution_program::emit_program_trace(prepared_trace.take());
                 let (answer, stats) = lease
                     .dispatch_plan_counted(query, limits, Some(plan.local()))
                     .await?;
@@ -2349,12 +2349,8 @@ impl DynamicExecutionTarget<'_> {
                     .into());
                 }
                 lease.check_plan_provider(plan.local())?;
-                let query = if given {
-                    crate::query_plan_exec::staged_query(plan.local(), true)
-                } else {
-                    crate::query_plan_exec::staged_literal_query(plan.local())
-                }
-                .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
+                let query = crate::query_plan_exec::prepare_statement(plan.local(), given, true)
+                    .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
                 let bytes = (query.typeql.len() as u64).saturating_add(
                     query
                         .rows
@@ -2375,6 +2371,7 @@ impl DynamicExecutionTarget<'_> {
                 remaining.bytes -= bytes;
                 let limits =
                     crate::query_plan_exec::plan_answer_limits(remaining, &cancellation, deadline)?;
+                crate::execution_program::emit_program_trace(prepared_trace.take());
                 let (answer, stats) = lease
                     .dispatch_plan_counted(query, limits, Some(plan.local()))
                     .await?;
@@ -2388,6 +2385,7 @@ impl DynamicExecutionTarget<'_> {
                     ));
                 }
             }
+            crate::execution_program::emit_program_trace(prepared_trace.take());
             let value = map(answers)?;
             deadline
                 .check(&cancellation)
@@ -2534,13 +2532,6 @@ async fn dispatch_manager_plan<T>(
     plan: &BuiltPlan,
     map: impl FnOnce(PlanAnswer) -> Result<T>,
 ) -> Result<T> {
-    crate::execution_program::trace_program(|| {
-        crate::execution_program::explain_mutation_program(
-            crate::QueryTarget::Transaction(tx),
-            plan,
-            None,
-        )
-    });
     let policy = tx
         .answer_limits()
         .unwrap_or_default()
@@ -2585,6 +2576,15 @@ async fn dispatch_manager_plan<T>(
         };
         let limits =
             crate::query_plan_exec::plan_answer_limits(remaining, &cancellation, deadline)?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::describe_mutation_program(
+                crate::QueryTarget::Transaction(tx),
+                plan,
+                &query,
+                None,
+            )
+            .map_err(|error| error.code().as_str().to_owned())
+        });
         let (answer, _) = lease
             .dispatch_plan_counted(query, limits, Some(plan.local()))
             .await?;

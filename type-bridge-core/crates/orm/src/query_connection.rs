@@ -956,20 +956,6 @@ impl QueryTarget<'_> {
         }
     }
 
-    pub(crate) fn require_manager_write_provider(&self) -> Result<(), SdkExecutionDiagnostic> {
-        match self {
-            Self::Database(database) => {
-                crate::projected_batch_executor::require_native_provider(database.server_version())
-            }
-            Self::Transaction(transaction) => {
-                crate::projected_batch_executor::require_native_provider(
-                    transaction.server_version(),
-                )
-            }
-            Self::Proxy(_) => Ok(()),
-        }
-    }
-
     pub(crate) fn captured_plan_inspector(&self) -> crate::execution_program::PlanInspector {
         use crate::execution_program::PlanInspector;
         match self {
@@ -987,7 +973,11 @@ impl QueryTarget<'_> {
 
     pub(crate) fn captured_read_plan_inspector(&self) -> crate::execution_program::PlanInspector {
         match self {
-            // Borrowed read stacks retain their existing transport-only decision.
+            Self::Database(database) => crate::execution_program::PlanInspector::Native {
+                supports_given: database.captured_given_transport(),
+                version: database.server_version(),
+            },
+            // Read stacks retain their existing transport-only decision.
             Self::Transaction(transaction) => crate::execution_program::PlanInspector::Native {
                 supports_given: transaction.captured_given_transport(),
                 version: transaction.server_version(),
@@ -1716,6 +1706,121 @@ mod policy_tests {
         );
     }
 
+    #[tokio::test]
+    async fn empty_manager_inspections_keep_uncached_proxy_assumptions_without_io() {
+        use type_bridge_contract::{
+            fingerprint::SemanticProfileId,
+            id::{AttributeId, TypeId, TypeKind},
+            projection::{BindingTarget, ProjectionConfig, ProjectionHandler},
+            schema::{DocumentId, OwnsFactId},
+            value::{CanonicalString, CanonicalValue},
+        };
+        use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+        let documents = SchemaDocumentSet::parse([(DocumentId::new("empty-manager.yaml").unwrap(),
+            "format: typebridge.schema/v2\nattributes:\n  identifier: { value: string }\nentities:\n  person:\n    owns:\n      identifier: { key: true }\n")]).unwrap();
+        let resolved = resolve(
+            &normalize_documents(&documents).unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+        )
+        .unwrap();
+        let installed = crate::InstalledRuntimeProjection::try_new(
+            project(
+                &resolved,
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &[ProjectionHandler::python_v1()],
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let model = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let value = crate::ProjectedAttributeValue::try_new(
+            &installed,
+            TypeId::new(TypeKind::Attribute, "identifier").unwrap(),
+            CanonicalValue::String(CanonicalString::new("empty").unwrap()),
+        )
+        .unwrap();
+        let replacement = crate::ProjectedCreate::try_new(
+            &installed,
+            model.clone(),
+            vec![(
+                OwnsFactId::new(model.clone(), AttributeId::new("identifier").unwrap()).unwrap(),
+                vec![value],
+            )],
+            vec![],
+        )
+        .unwrap();
+        let filter = crate::ProjectedManagerFilter::try_new(&installed, model)
+            .unwrap()
+            .try_and_iids(&installed, &[])
+            .unwrap();
+        let mut requested = QueryLimits::PLAN;
+        requested.structural.input_rows /= 2;
+        let connection = connection(advertisement(QueryLimits::PLAN))
+            .with_query_limits(requested)
+            .unwrap();
+        *connection.staged_cache() = None;
+        let target = QueryTarget::Proxy(&connection);
+        let control = || {
+            crate::ProjectedManagerFilterInvocationControl::capture(
+                Default::default(),
+                Default::default(),
+            )
+        };
+        let executor = crate::ProjectedManagerFilterExecutor::new(&installed);
+        let mut explanations = Vec::new();
+        for terminal in [
+            crate::ProjectedManagerReadTerminal::All,
+            crate::ProjectedManagerReadTerminal::First,
+            crate::ProjectedManagerReadTerminal::Count,
+            crate::ProjectedManagerReadTerminal::Exists,
+        ] {
+            explanations.push(
+                executor
+                    .explain_on_target(target, &filter, terminal, control())
+                    .unwrap(),
+            );
+        }
+        explanations.push(
+            executor
+                .explain_update_on_target(target, &filter, replacement.clone(), control())
+                .unwrap(),
+        );
+        explanations.push(
+            executor
+                .explain_delete_on_target(target, &filter, control())
+                .unwrap(),
+        );
+        for program in explanations {
+            assert!(program.steps.is_empty());
+            assert_eq!(
+                program.provisional.unwrap().assumed_query_limits["input_rows"],
+                requested.structural.input_rows
+            );
+        }
+        assert!(
+            executor
+                .all_on_target(target, &filter, control())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            executor
+                .update_on_target(target, &filter, replacement, control())
+                .await
+                .unwrap()
+                .items()
+                .is_empty()
+        );
+        executor
+            .delete_on_target(target, &filter, control())
+            .await
+            .unwrap();
+        assert!(connection.staged_cache().is_none());
+    }
+
     #[test]
     fn uncached_proxy_inspection_keeps_its_assumed_limits_snapshot() {
         let mut requested = QueryLimits::PLAN;
@@ -1726,6 +1831,7 @@ mod policy_tests {
             .with_query_limits(requested)
             .unwrap();
         *connection.staged_cache() = None;
+        // Sequential pinning proves snapshot ownership; this is not a race test.
         let captured = QueryTarget::Proxy(&connection).captured_manager_query_limits();
         assert_eq!(captured.as_ref().map(|limits| **limits), Some(requested));
         let connection = connection

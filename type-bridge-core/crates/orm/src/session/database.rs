@@ -856,6 +856,10 @@ impl Database {
         backend_supports_given_stage(self.backend.as_ref())
     }
 
+    pub(crate) fn captured_given_transport(&self) -> bool {
+        self.backend.supports_given_rows()
+    }
+
     /// Version-gate a `given`-stage query.
     ///
     /// When the detected server version predates 3.12, fail with an

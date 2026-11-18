@@ -62,6 +62,7 @@ use type_bridge_contract::query_plan::DocumentRole;
 
 #[path = "projected_crud_controlled_update.rs"]
 mod controlled_update;
+pub(crate) use controlled_update::WriteModel;
 #[doc(hidden)]
 pub use controlled_update::WriteTarget as ProjectedWriteTarget;
 

@@ -244,37 +244,58 @@ impl<'a> ExecutionProgram<'a> {
         supports_given: bool,
         check: impl Fn() -> crate::error::Result<()>,
     ) -> crate::error::Result<PreparedPlanStack<'a>> {
-        crate::execution_program::trace_program(|| {
-            self.explain_for(crate::execution_program::PlanInspector::Transport { supports_given })
-        });
+        self.prepare_with(
+            crate::execution_program::PlanInspector::Transport { supports_given },
+            true,
+            check,
+            plan_diagnostic_error,
+        )
+    }
+
+    pub(crate) fn prepare_with<E>(
+        self,
+        inspector: crate::execution_program::PlanInspector,
+        record_lowering: bool,
+        check: impl Fn() -> Result<(), E>,
+        diagnostic: impl Fn(Diagnostic) -> E,
+    ) -> Result<PreparedPlanStack<'a>, E> {
         match self {
             Self::Bound(plans) => {
                 let queries = plans
                     .iter()
                     .map(|plan| {
                         check()?;
-                        prepare_query(plan, supports_given)
+                        inspector
+                            .prepare_query(plan, record_lowering)
+                            .map_err(&diagnostic)
                     })
-                    .collect::<crate::error::Result<Vec<_>>>()?;
+                    .collect::<Result<Vec<_>, E>>()?;
                 Ok(PreparedPlanStack::Bound {
                     plans: plans.iter(),
                     queries: queries.into_iter(),
                 })
             }
             Self::Staged { entries, schema } => {
+                type_bridge_contract::query_remote::validate_staged_result_refs(entries, schema)
+                    .map_err(&diagnostic)?;
                 let prepared = entries
                     .iter()
                     .map(|entry| {
                         check()?;
+                        inspector.check(entry.plan()).map_err(&diagnostic)?;
                         if entry.result_refs().is_empty() {
-                            let plan = entry.bound_plan(schema).map_err(plan_diagnostic_error)?;
-                            let query = prepare_query(&plan, supports_given)?;
+                            let plan = entry.bound_plan(schema).map_err(&diagnostic)?;
+                            let query = inspector
+                                .prepare_query(&plan, record_lowering)
+                                .map_err(&diagnostic)?;
                             Ok(Some((plan, query)))
                         } else {
+                            // Binding needs provider answers; the same prepared template
+                            // is described now and bound by next() after that I/O.
                             Ok(None)
                         }
                     })
-                    .collect::<crate::error::Result<Vec<_>>>()?;
+                    .collect::<Result<Vec<_>, E>>()?;
                 Ok(PreparedPlanStack::Staged {
                     entries: entries.iter(),
                     prepared: prepared.into_iter(),
@@ -370,12 +391,21 @@ impl<'a> PreparedPlanStack<'a> {
 }
 
 fn prepare_query(plan: &QueryPlan, supports_given: bool) -> crate::error::Result<StagedQuery> {
-    if supports_given {
-        staged_query(plan, true)
+    prepare_statement(plan, supports_given, true).map_err(plan_diagnostic_error)
+}
+
+/// The transport choice for a prepared statement, shared with inspection.
+/// Inspection suppresses lower-span capture so it cannot duplicate dispatched plans.
+pub(crate) fn prepare_statement(
+    plan: &QueryPlan,
+    supports_given: bool,
+    record_lowering: bool,
+) -> Result<StagedQuery, Diagnostic> {
+    if record_lowering {
+        crate::execution_program::lower_statement(plan, supports_given, None, !supports_given)
     } else {
-        staged_literal_query(plan)
+        staged_query_inner(plan, supports_given, None, None, !supports_given)
     }
-    .map_err(plan_diagnostic_error)
 }
 
 /// Execute validated plans in a caller-owned transaction of the appropriate kind.
@@ -463,6 +493,11 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             )
             .into());
         }
+        crate::execution_program::trace_program(|| {
+            prepared
+                .describe()
+                .map_err(|error| error.code().as_str().to_owned())
+        });
         let mut meter = crate::answer_meter::AnswerMeter::new(&limits.answer);
         let mut semantic = crate::answer_meter::PlanMeter::new(&limits);
         let mut answers = Vec::with_capacity(stack.plans().len());

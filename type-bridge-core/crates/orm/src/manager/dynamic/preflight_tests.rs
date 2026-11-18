@@ -761,6 +761,79 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
         registry.entity("person").unwrap(),
     )
     .literal_values();
+    // Initial refusal is not an admitted program, for either legacy owner.
+    for (grouped, statements) in [(false, None), (true, None), (true, Some(1))] {
+        use tracing::instrument::WithSubscriber;
+        let tx = db
+            .transaction_context_with_answer_limits(
+                TxType::Write,
+                QueryExecutionResourceLimits {
+                    bytes: if statements.is_some() {
+                        QueryExecutionResourceLimits::default().bytes
+                    } else {
+                        1
+                    },
+                    statements,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let manager = DynamicEntityManager::with_registry_transaction(
+            tx.clone(),
+            Arc::clone(&registry),
+            registry.entity("person").unwrap(),
+        )
+        .literal_values();
+        let attributes = vec![("name".into(), AttributeValue::String("changed".into()))];
+        let first = manager
+            .plans
+            .single_write("person", WriteKind::Update, Some("0x11"), &attributes, &[])
+            .unwrap();
+        let (events, dispatch) = crate::debug::capture_events();
+        let result = async {
+            if grouped {
+                let second = manager
+                    .plans
+                    .single_write("person", WriteKind::Update, Some("0x12"), &attributes, &[])
+                    .unwrap();
+                manager
+                    .target
+                    .write_plan_group_mapped_checked(
+                        crate::plan_builders::bulk_write::WriteProgram::compact(vec![
+                            first, second,
+                        ]),
+                        vec![],
+                        |_, answer| Ok(answer),
+                        Ok,
+                    )
+                    .await
+                    .map(|_| ())
+            } else {
+                manager.target.write_plan(&first, |_| Ok(())).await
+            }
+        }
+        .with_subscriber(dispatch)
+        .await;
+        let expected = if statements.is_some() {
+            "projected_batch_statement_limit"
+        } else {
+            "projected_batch_transport_byte_limit"
+        };
+        assert!(
+            matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == expected),
+            "{result:?}"
+        );
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|event| event.name != "type_bridge.plan.program"
+                    && event.name != "type_bridge.io.provider.statement")
+        );
+        tx.rollback().await.unwrap();
+    }
     for count in [300] {
         let mut attributes = vec![("name".into(), AttributeValue::String("changed".into()))];
         attributes.extend(

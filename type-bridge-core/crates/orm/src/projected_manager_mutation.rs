@@ -9,6 +9,22 @@ use crate::query_plan_exec::PlanAnswer;
 use crate::session::staged::bounded;
 use crate::{QueryTarget, QueryTargetError, TxType};
 
+enum FilteredUpdateInput {
+    Iid(crate::ProjectedBatch),
+    Empty,
+    Filter {
+        model: crate::projected_crud::WriteModel,
+        identity: crate::session::database::DatabaseExecutionIdentity,
+        bytes: u64,
+    },
+}
+
+struct PreparedFilteredUpdateInput {
+    control: ProjectedManagerFilterInvocationControl,
+    input_control: crate::ProjectedBatchInvocationControl,
+    input: FilteredUpdateInput,
+}
+
 impl ProjectedManagerFilter {
     fn require_exact_mutation(&self) -> Result<(), SdkExecutionDiagnostic> {
         if self.match_mode != MatchMode::Exact {
@@ -117,6 +133,96 @@ impl ProjectedManagerFilter {
 }
 
 impl ProjectedManagerFilterExecutor<'_> {
+    fn prepare_filtered_update_input(
+        &self,
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        replacement: crate::ProjectedCreate,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<PreparedFilteredUpdateInput, QueryTargetError> {
+        let control = control.constrained_by(target.answer_limits());
+        self.preflight(filter, &control, false)?;
+        filter.require_exact_mutation()?;
+        filter.require_boolean_predicates()?;
+        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
+            control.limits,
+            control.deadline,
+            control.cancellation.clone(),
+        );
+        let executor = crate::ProjectedCrudExecutor::new(self.installed);
+        if let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref() {
+            let batch = executor.single_controlled_write_batch(
+                filter.model(),
+                crate::ProjectedBatchOperation::Update,
+                crate::ProjectedBatchRow::Update {
+                    iid: iid.as_str().to_owned(),
+                    replacement,
+                },
+                &input_control,
+            )?;
+            return Ok(PreparedFilteredUpdateInput {
+                control,
+                input_control,
+                input: FilteredUpdateInput::Iid(batch),
+            });
+        }
+        crate::projected_batch::validate_filtered_replacement(
+            self.installed,
+            filter.model(),
+            &replacement,
+            &input_control,
+        )?;
+        let bytes = (filter.resource_measure().bytes() as u64)
+            .saturating_add(replacement.resource_measure().bytes() as u64);
+        ExecutionLedger::new(control.limits, bytes).charge_preflight(0, 1)?;
+        let identity = match target {
+            QueryTarget::Database(database) => database.execution_identity(),
+            QueryTarget::Transaction(transaction) => transaction.execution_identity().clone(),
+            QueryTarget::Proxy(proxy) => proxy.execution_identity().clone(),
+        };
+        crate::projected_batch_executor::validate_provider_create_input(&replacement, 0)?;
+        let model = executor.prepare_write_model(filter.model(), &replacement, &identity)?;
+        let input = if filter.matches_none {
+            FilteredUpdateInput::Empty
+        } else {
+            FilteredUpdateInput::Filter {
+                model,
+                identity,
+                bytes,
+            }
+        };
+        Ok(PreparedFilteredUpdateInput {
+            control,
+            input_control,
+            input,
+        })
+    }
+
+    fn prepare_filtered_delete_input(
+        &self,
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<
+        (
+            ProjectedManagerFilterInvocationControl,
+            crate::ProjectedBatchInvocationControl,
+            Option<crate::ProjectedBatch>,
+        ),
+        QueryTargetError,
+    > {
+        let control = control.constrained_by(target.answer_limits());
+        self.preflight(filter, &control, false)?;
+        filter.require_exact_mutation()?;
+        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
+            control.limits,
+            control.deadline,
+            control.cancellation.clone(),
+        );
+        let batch = self.prepare_iid_delete(filter, &input_control)?;
+        Ok((control, input_control, batch))
+    }
+
     fn prepare_iid_delete(
         &self,
         filter: &ProjectedManagerFilter,
@@ -177,35 +283,24 @@ impl ProjectedManagerFilterExecutor<'_> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        filter.require_exact_mutation()?;
-        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
-            control.limits,
-            control.deadline,
-            control.cancellation.clone(),
-        );
-        if let Some(batch) = self.prepare_iid_delete(filter, &input_control)? {
+        let (control, input_control, iid_batch) =
+            self.prepare_filtered_delete_input(target, filter, control)?;
+        if let Some(batch) = iid_batch {
             return crate::ProjectedBatchExecutor::new(self.installed)
                 .explain_on_target(target, &batch, input_control)
                 .map_err(Into::into);
         }
-        Self::require_mutation_target(target, filter)?;
-        target.require_manager_write_provider()?;
         let limits = target.captured_manager_query_limits();
         let plan = self.prepare_filter_delete(filter, limits.as_ref())?;
-        Self::inspect_mutation_admission(
+        self.prepare_filter_program_description(
             target,
+            filter,
             &plan,
             None,
-            control.limits,
+            &control,
             filter.resource_measure().bytes() as u64,
-        )?;
-        crate::execution_program::explain_mutation_program(target, &plan, None)
-            .map(|program| limits.annotate(program))
-            .map_err(|error| {
-                QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-            })
+        )
+        .map(|program| limits.annotate(program))
     }
 
     /// Inspect filtered replacement and its native conditional or proxy key check.
@@ -217,73 +312,41 @@ impl ProjectedManagerFilterExecutor<'_> {
         replacement: crate::ProjectedCreate,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        filter.require_exact_mutation()?;
-        filter.require_boolean_predicates()?;
-        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
-            control.limits,
-            control.deadline,
-            control.cancellation.clone(),
-        );
+        let PreparedFilteredUpdateInput {
+            control,
+            input_control,
+            input,
+        } = self.prepare_filtered_update_input(target, filter, replacement, control)?;
         let executor = crate::ProjectedCrudExecutor::new(self.installed);
-        if let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref() {
-            let batch = executor.single_controlled_write_batch(
-                filter.model(),
-                crate::ProjectedBatchOperation::Update,
-                crate::ProjectedBatchRow::Update {
-                    iid: iid.as_str().to_owned(),
-                    replacement,
-                },
-                &input_control,
-            )?;
-            return executor.explain_single_write_on_target(target, &batch, input_control);
-        }
-        crate::projected_batch::validate_filtered_replacement(
-            self.installed,
-            filter.model(),
-            &replacement,
-            &input_control,
-        )?;
-        let input_bytes = (filter.resource_measure().bytes() as u64)
-            .saturating_add(replacement.resource_measure().bytes() as u64);
-        ExecutionLedger::new(control.limits, input_bytes).charge_preflight(0, 1)?;
-        let identity = match target {
-            QueryTarget::Database(database) => database.execution_identity(),
-            QueryTarget::Transaction(transaction) => transaction.execution_identity().clone(),
-            QueryTarget::Proxy(proxy) => proxy.execution_identity().clone(),
-        };
-        crate::projected_batch_executor::validate_provider_create_input(&replacement, 0)?;
-        let model = executor.prepare_write_model(filter.model(), &replacement, &identity)?;
-        if filter.matches_none {
-            return crate::execution_program::ExecutionProgramExplanation::from_steps(vec![])
-                .map_err(|error| {
-                    QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-                });
-        }
-        Self::require_mutation_target(target, filter)?;
-        target.require_manager_write_provider()?;
         let limits = target.captured_manager_query_limits();
+        let (model, input_bytes) = match input {
+            FilteredUpdateInput::Iid(batch) => {
+                return executor.explain_single_write_on_target(target, &batch, input_control);
+            }
+            FilteredUpdateInput::Empty => {
+                return crate::execution_program::ExecutionProgramExplanation::from_steps(vec![])
+                    .map(|program| limits.annotate(program))
+                    .map_err(|error| {
+                        QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+                    });
+            }
+            FilteredUpdateInput::Filter { model, bytes, .. } => (model, bytes),
+        };
         let authority = self
             .installed
             .plan_authority_with_query_limits(limits.as_ref())
             .map_err(crate::plan_builders::manager::diagnostic)?;
         let (prepared, diagnostic) =
             executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
-        Self::inspect_mutation_admission(
+        self.prepare_filter_program_description(
             target,
+            filter,
             &prepared.plan,
             diagnostic.as_ref(),
-            control.limits,
+            &control,
             input_bytes,
-        )?;
-        crate::execution_program::explain_mutation_program(
-            target,
-            &prepared.plan,
-            diagnostic.as_ref(),
         )
         .map(|program| limits.annotate(program))
-        .map_err(|error| QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error)))
     }
 
     fn native_mutation_ledger(
@@ -296,23 +359,103 @@ impl ProjectedManagerFilterExecutor<'_> {
         Ok(ledger)
     }
 
-    fn inspect_mutation_admission(
-        target: QueryTarget<'_>,
+    fn prepare_native_filter_program(
+        inspector: crate::execution_program::PlanInspector,
+        plan: &crate::plan_builders::BuiltPlan,
+        control: &ProjectedManagerFilterInvocationControl,
+        input_bytes: u64,
+        record_lowering: bool,
+    ) -> Result<
+        (
+            crate::session::staged::StagedQuery,
+            ExecutionLedger,
+            crate::session::backend::AnswerLimits,
+        ),
+        QueryTargetError,
+    > {
+        crate::query_plan_exec::plan_answer_limits(
+            control.limits,
+            &control.cancellation,
+            control.deadline,
+        )?;
+        let query = inspector
+            .prepare_query(plan.local(), record_lowering)
+            .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
+        let ledger = Self::native_mutation_ledger(control.limits, input_bytes, &query)?;
+        let mut policy = control.limits;
+        policy.bytes = ledger.remaining_bytes();
+        let limits = crate::query_plan_exec::plan_answer_limits(
+            policy,
+            &control.cancellation,
+            control.deadline,
+        )?;
+        Ok((query, ledger, limits))
+    }
+
+    fn prepare_proxy_filter_program(
+        &self,
         plan: &crate::plan_builders::BuiltPlan,
         diagnostic: Option<&crate::plan_builders::BuiltPlan>,
         limits: QueryExecutionResourceLimits,
         input_bytes: u64,
-    ) -> Result<(), QueryTargetError> {
-        if matches!(target, QueryTarget::Proxy(_)) {
+    ) -> Result<
+        (
+            Vec<type_bridge_contract::query_remote::StagedPlan>,
+            ExecutionLedger,
+        ),
+        QueryTargetError,
+    > {
+        let ledger =
             ExecutionLedger::for_inline_proxy_mutation(limits, input_bytes, diagnostic.is_some())?;
-        } else {
-            let query = target
-                .captured_plan_inspector()
-                .query(plan.local())
-                .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
-            Self::native_mutation_ledger(limits, input_bytes, &query)?;
+        let authority = self
+            .installed
+            .plan_authority()
+            .map_err(crate::plan_builders::manager::diagnostic)?;
+        let entry = |plan: &crate::plan_builders::BuiltPlan| {
+            type_bridge_contract::query_remote::StagedPlan::new(
+                plan.local(),
+                plan.local().given_rows().unwrap_or_default().to_vec(),
+                authority.declared(),
+            )
+            .map_err(crate::plan_builders::manager::diagnostic)
+        };
+        let mut entries = vec![entry(plan)?];
+        if let Some(diagnostic) = diagnostic {
+            entries.push(entry(diagnostic)?);
         }
-        Ok(())
+        Ok((entries, ledger))
+    }
+
+    fn prepare_filter_program_description(
+        &self,
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        plan: &crate::plan_builders::BuiltPlan,
+        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
+        control: &ProjectedManagerFilterInvocationControl,
+        input_bytes: u64,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        control.checkpoint(filter.model())?;
+        Self::require_mutation_target(target, filter)?;
+        let program = if matches!(target, QueryTarget::Proxy(_)) {
+            // Staged admission is shared with execution before describing any steps.
+            self.prepare_proxy_filter_program(plan, diagnostic, control.limits, input_bytes)?;
+            crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+        } else {
+            // Execution obtains its mutation lease first; that requires I/O.
+            // Captured inspection runs the exact same query/capability/byte admission.
+            let (query, _, _) = Self::prepare_native_filter_program(
+                target.captured_plan_inspector(),
+                plan,
+                control,
+                input_bytes,
+                false,
+            )?;
+            crate::execution_program::describe_mutation_program(target, plan, &query, diagnostic)
+        };
+        program.map_err(|error| {
+            QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+        })
     }
 
     fn require_mutation_target(
@@ -358,17 +501,10 @@ impl ProjectedManagerFilterExecutor<'_> {
     where
         F: std::future::Future<Output = Result<T, QueryTargetError>>,
     {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        filter.require_exact_mutation()?;
-        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
-            control.limits,
-            control.deadline,
-            control.cancellation.clone(),
-        );
+        let (control, input_control, iid_batch) =
+            self.prepare_filtered_delete_input(target, filter, control)?;
         // Borrow the optional payload instead of retaining another batch across await.
         {
-            let iid_batch = self.prepare_iid_delete(filter, &input_control)?;
             if let Some(batch) = &iid_batch {
                 let state = before_execute().await?;
                 crate::ProjectedBatchExecutor::new(self.installed)
@@ -458,56 +594,34 @@ impl ProjectedManagerFilterExecutor<'_> {
         F: FnOnce(crate::WriteResult<crate::ProjectedThing>) -> Result<T, SdkExecutionDiagnostic>,
         H: std::future::Future<Output = Result<S, QueryTargetError>>,
     {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        filter.require_exact_mutation()?;
-        filter.require_boolean_predicates()?;
-        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
-            control.limits,
-            control.deadline,
-            control.cancellation.clone(),
-        );
-        if let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref() {
-            let executor = crate::ProjectedCrudExecutor::new(self.installed);
-            let batch = executor.single_controlled_write_batch(
-                filter.model(),
-                crate::ProjectedBatchOperation::Update,
-                crate::ProjectedBatchRow::Update {
-                    iid: iid.as_str().to_owned(),
-                    replacement,
-                },
-                &input_control,
-            )?;
-            let state = before_execute().await?;
-            return executor
-                .execute_single_write_on_target(target, &batch, input_control, mapper)
-                .await
-                .map(|output| (output, state));
-        }
-        crate::projected_batch::validate_filtered_replacement(
-            self.installed,
-            filter.model(),
-            &replacement,
-            &input_control,
-        )?;
-        let input_bytes = (filter.resource_measure().bytes() as u64)
-            .saturating_add(replacement.resource_measure().bytes() as u64);
-        let mut ledger = ExecutionLedger::new(control.limits, input_bytes);
-        ledger.charge_preflight(0, 1)?;
-        let identity = match target {
-            QueryTarget::Database(database) => database.execution_identity(),
-            QueryTarget::Transaction(transaction) => transaction.execution_identity().clone(),
-            QueryTarget::Proxy(proxy) => proxy.execution_identity().clone(),
-        };
-        crate::projected_batch_executor::validate_provider_create_input(&replacement, 0)?;
+        let PreparedFilteredUpdateInput {
+            control,
+            input_control,
+            input,
+        } = self.prepare_filtered_update_input(target, filter, replacement, control)?;
         let executor = crate::ProjectedCrudExecutor::new(self.installed);
-        let model = executor.prepare_write_model(filter.model(), &replacement, &identity)?;
-        if filter.matches_none {
-            let state = before_execute().await?;
-            return mapper(crate::WriteResult::new(Vec::new()))
-                .map(|output| (output, state))
-                .map_err(Into::into);
-        }
+        let (model, identity, input_bytes) = match input {
+            FilteredUpdateInput::Iid(batch) => {
+                let state = before_execute().await?;
+                return executor
+                    .execute_single_write_on_target(target, &batch, input_control, mapper)
+                    .await
+                    .map(|output| (output, state));
+            }
+            FilteredUpdateInput::Empty => {
+                let state = before_execute().await?;
+                return mapper(crate::WriteResult::new(Vec::new()))
+                    .map(|output| (output, state))
+                    .map_err(Into::into);
+            }
+            FilteredUpdateInput::Filter {
+                model,
+                identity,
+                bytes,
+            } => (model, identity, bytes),
+        };
+        // Proxy policy resolution and binding callbacks require I/O. Both paths
+        // complete preparation through the same compiler and transport admission.
         let query_limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
@@ -580,35 +694,16 @@ impl ProjectedManagerFilterExecutor<'_> {
         control.checkpoint(filter.model())?;
         match target {
             QueryTarget::Proxy(proxy) => {
-                let mut ledger = ExecutionLedger::for_inline_proxy_mutation(
+                let (entries, mut ledger) = self.prepare_proxy_filter_program(
+                    plan,
+                    diagnostic,
                     control.limits,
                     input_bytes,
-                    diagnostic.is_some(),
                 )?;
-                let authority = self
-                    .installed
-                    .plan_authority()
-                    .map_err(crate::plan_builders::manager::diagnostic)?;
-                let entry = type_bridge_contract::query_remote::StagedPlan::new(
-                    plan.local(),
-                    plan.local().given_rows().unwrap_or_default().to_vec(),
-                    authority.declared(),
-                )
-                .map_err(crate::plan_builders::manager::diagnostic)?;
-                let mut entries = vec![entry];
-                if let Some(diagnostic) = diagnostic {
-                    entries.push(
-                        type_bridge_contract::query_remote::StagedPlan::new(
-                            diagnostic.local(),
-                            diagnostic.local().given_rows().unwrap_or_default().to_vec(),
-                            authority.declared(),
-                        )
-                        .map_err(crate::plan_builders::manager::diagnostic)?,
-                    );
-                }
                 let statement_count = entries.len();
                 crate::execution_program::trace_program(|| {
                     crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+                        .map_err(|error| error.code().as_str().to_owned())
                 });
                 proxy
                     .execute_write_stack_mapped(
@@ -697,22 +792,22 @@ impl ProjectedManagerFilterExecutor<'_> {
             control.deadline,
         )?;
         let mut lease = bounded(&limits.answer, transaction.acquire_mutation_lease()).await?;
-        let query = lease.prepare_plan(plan.local())?;
-        let mut ledger = Self::native_mutation_ledger(control.limits, input_bytes, &query)?;
+        let (query, mut ledger, limits) = Self::prepare_native_filter_program(
+            lease.plan_inspector(),
+            plan,
+            control,
+            input_bytes,
+            true,
+        )?;
         crate::execution_program::trace_program(|| {
-            crate::execution_program::explain_mutation_program(
+            crate::execution_program::describe_mutation_program(
                 QueryTarget::Transaction(transaction),
                 plan,
+                &query,
                 diagnostic,
             )
+            .map_err(|error| error.code().as_str().to_owned())
         });
-        let mut policy = control.limits;
-        policy.bytes = ledger.remaining_bytes();
-        let limits = crate::query_plan_exec::plan_answer_limits(
-            policy,
-            &control.cancellation,
-            control.deadline,
-        )?;
         let result = async {
             control.checkpoint(filter.model())?;
             let (answer, stats) = lease

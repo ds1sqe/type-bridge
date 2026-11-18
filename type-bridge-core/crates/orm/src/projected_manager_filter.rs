@@ -868,6 +868,14 @@ pub enum ProjectedManagerReadTerminal {
     Exists,
 }
 
+enum PreparedFilterRead {
+    Iid(Iid),
+    Match {
+        registry: Arc<crate::_registry::DescriptorRegistry>,
+        request: Box<ValidatedMatchRequest>,
+    },
+}
+
 /// Binding-neutral executor for exact generated-manager filters.
 pub struct ProjectedManagerFilterExecutor<'projection> {
     installed: &'projection InstalledRuntimeProjection,
@@ -880,17 +888,19 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         Self { installed }
     }
 
-    /// Inspect the complete terminal program using already captured target policy.
-    /// Does not open a transaction or fetch proxy capabilities.
-    pub fn explain_on_target(
+    fn prepare_filter_read(
         &self,
         target: crate::QueryTarget<'_>,
         filter: &ProjectedManagerFilter,
         terminal: ProjectedManagerReadTerminal,
         control: ProjectedManagerFilterInvocationControl,
-    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
-    {
-        use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
+    ) -> Result<
+        (
+            ProjectedManagerFilterInvocationControl,
+            Option<PreparedFilterRead>,
+        ),
+        crate::QueryTargetError,
+    > {
         let lowered = match terminal {
             ProjectedManagerReadTerminal::All => {
                 ManagerTerminal::all(&control, target.manager_item_limit())
@@ -907,33 +917,67 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         )?;
         target.require_manager_read_target()?;
         filter.require_boolean_predicates()?;
-        let limits = target.captured_manager_query_limits();
-        let diagnostic = |error| {
-            crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-        };
         if filter.matches_none {
-            return ExecutionProgramExplanation::from_steps(vec![]).map_err(diagnostic);
+            return Ok((control, None));
         }
         if terminal == ProjectedManagerReadTerminal::First
             && let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref()
         {
-            self.compatibility_preflight(filter.model(), &control)?;
-            let expressions = [crate::_dynamic::DynamicExpr::Iid {
-                iid: iid.as_str().to_owned(),
-            }];
-            let (_, program) = self.build_compatibility_fetch(
-                filter.model(),
-                &expressions,
-                filter.match_mode,
-                None,
-                limits.as_ref(),
-            )?;
-            return ExecutionProgram::Bound(program.plans())
-                .explain_for(target.captured_read_plan_inspector())
-                .map(|program| limits.annotate(program))
-                .map_err(diagnostic);
+            return Ok((control, Some(PreparedFilterRead::Iid(iid.clone()))));
         }
         let (registry, request) = self.build_request(filter, lowered)?;
+        Ok((
+            control,
+            Some(PreparedFilterRead::Match {
+                registry,
+                request: Box::new(request),
+            }),
+        ))
+    }
+
+    /// Inspect the complete terminal program using already captured target policy.
+    /// Does not open a transaction or fetch proxy capabilities.
+    pub fn explain_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        terminal: ProjectedManagerReadTerminal,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
+    {
+        use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
+        let (control, prepared) = self.prepare_filter_read(target, filter, terminal, control)?;
+        let limits = target.captured_manager_query_limits();
+        let diagnostic = |error| {
+            crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+        };
+        let (registry, request) = match prepared {
+            None => {
+                return ExecutionProgramExplanation::from_steps(vec![])
+                    .map(|program| limits.annotate(program))
+                    .map_err(diagnostic);
+            }
+            Some(PreparedFilterRead::Iid(iid)) => {
+                self.prepare_compatibility_input(target, filter.model(), control)?;
+                let expressions = [crate::_dynamic::DynamicExpr::Iid {
+                    iid: iid.as_str().to_owned(),
+                }];
+                let (_, program) = self.prepare_compatibility_program(
+                    target,
+                    filter.model(),
+                    &expressions,
+                    filter.match_mode,
+                    crate::plan_builders::manager::ReadTerminal::Fetch,
+                    None,
+                    limits.as_ref(),
+                )?;
+                return ExecutionProgram::Bound(program.plans())
+                    .explain_for(target.captured_read_plan_inspector())
+                    .map(|program| limits.annotate(program))
+                    .map_err(diagnostic);
+            }
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+        };
         crate::execution_program::explain_match_for(
             &registry,
             &request,
@@ -955,36 +999,31 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
     {
-        let control = control.constrained_by(target.answer_limits());
-        self.compatibility_preflight(model, &control)?;
-        target.require_manager_read_target()?;
+        self.prepare_compatibility_input(target, model, control)?;
         let limits = target.captured_manager_query_limits();
-        let program = match terminal {
-            ProjectedManagerReadTerminal::All | ProjectedManagerReadTerminal::First => {
-                self.build_compatibility_fetch(
-                    model,
-                    expressions,
-                    mode,
-                    (terminal == ProjectedManagerReadTerminal::First).then_some(1),
-                    limits.as_ref(),
-                )?
-                .1
+        let (kind, limit) = match terminal {
+            ProjectedManagerReadTerminal::All => {
+                (crate::plan_builders::manager::ReadTerminal::Fetch, None)
             }
-            ProjectedManagerReadTerminal::Count | ProjectedManagerReadTerminal::Exists => {
-                let terminal = if terminal == ProjectedManagerReadTerminal::Count {
-                    crate::plan_builders::manager::ReadTerminal::Count
-                } else {
-                    crate::plan_builders::manager::ReadTerminal::Exists
-                };
-                self.build_compatibility_scalar(
-                    model,
-                    expressions,
-                    terminal,
-                    mode,
-                    limits.as_ref(),
-                )?
+            ProjectedManagerReadTerminal::First => {
+                (crate::plan_builders::manager::ReadTerminal::Fetch, Some(1))
+            }
+            ProjectedManagerReadTerminal::Count => {
+                (crate::plan_builders::manager::ReadTerminal::Count, None)
+            }
+            ProjectedManagerReadTerminal::Exists => {
+                (crate::plan_builders::manager::ReadTerminal::Exists, None)
             }
         };
+        let (_, program) = self.prepare_compatibility_program(
+            target,
+            model,
+            expressions,
+            mode,
+            kind,
+            limit,
+            limits.as_ref(),
+        )?;
         crate::execution_program::ExecutionProgram::Bound(program.plans())
             .explain_for(target.captured_read_plan_inspector())
             .map(|program| limits.annotate(program))
@@ -1185,6 +1224,47 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         }
     }
 
+    fn prepare_compatibility_input(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<ProjectedManagerFilterInvocationControl, crate::QueryTargetError> {
+        let control = control.constrained_by(target.answer_limits());
+        self.compatibility_preflight(model, &control)?;
+        Ok(control)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "keyword reads retain their existing terminal and pagination inputs"
+    )]
+    fn prepare_compatibility_program(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        mode: MatchMode,
+        terminal: crate::plan_builders::manager::ReadTerminal,
+        limit: Option<u64>,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<
+        (
+            Arc<crate::_registry::DescriptorRegistry>,
+            crate::plan_builders::manager::ManagerRead,
+        ),
+        crate::QueryTargetError,
+    > {
+        let prepared = if matches!(terminal, crate::plan_builders::manager::ReadTerminal::Fetch) {
+            self.build_compatibility_fetch(model, expressions, mode, limit, limits)?
+        } else {
+            self.build_compatibility_scalar(model, expressions, terminal, mode, limits)?
+        };
+        // Execution admits the target after compiling the keyword plan.
+        target.require_manager_read_target()?;
+        Ok(prepared)
+    }
+
     fn compatibility_preflight(
         &self,
         model: &TypeId,
@@ -1212,14 +1292,20 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         terminal: crate::plan_builders::manager::ReadTerminal,
         mode: MatchMode,
         limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
-    ) -> Result<crate::plan_builders::manager::ManagerRead, crate::QueryTargetError> {
+    ) -> Result<
+        (
+            Arc<crate::_registry::DescriptorRegistry>,
+            crate::plan_builders::manager::ManagerRead,
+        ),
+        crate::QueryTargetError,
+    > {
         let mode = manager_read_mode(self.installed, model, mode);
         let registry = self
             .installed
             .manager_registry()
             .map_err(crate::QueryTargetError::Direct)?;
-        let plans =
-            crate::plan_builders::manager::ManagerPlans::new(registry).with_query_limits(limits);
+        let plans = crate::plan_builders::manager::ManagerPlans::new(Arc::clone(&registry))
+            .with_query_limits(limits);
         let program = plans.read(
             model.label().as_str(),
             mode == MatchMode::Exact,
@@ -1230,7 +1316,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             &[],
             terminal,
         )?;
-        Ok(program)
+        Ok((registry, program))
     }
 
     async fn compatibility_scalar_on_target(
@@ -1248,13 +1334,20 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         ),
         crate::QueryTargetError,
     > {
-        let control = control.constrained_by(target.answer_limits());
-        self.compatibility_preflight(model, &control)?;
+        let control = self.prepare_compatibility_input(target, model, control)?;
+
         let limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
-        let program =
-            self.build_compatibility_scalar(model, expressions, terminal, mode, limits.as_ref())?;
+        let (_, program) = self.prepare_compatibility_program(
+            target,
+            model,
+            expressions,
+            mode,
+            terminal,
+            None,
+            limits.as_ref(),
+        )?;
         let mut answers = target
             .execute_manager_read(
                 &program,
@@ -1312,14 +1405,21 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         limit: Option<u64>,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.compatibility_preflight(model, &control)?;
+        let control = self.prepare_compatibility_input(target, model, control)?;
+
         let mode = manager_read_mode(self.installed, model, mode);
         let limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
-        let (registry, program) =
-            self.build_compatibility_fetch(model, expressions, mode, limit, limits.as_ref())?;
+        let (registry, program) = self.prepare_compatibility_program(
+            target,
+            model,
+            expressions,
+            mode,
+            crate::plan_builders::manager::ReadTerminal::Fetch,
+            limit,
+            limits.as_ref(),
+        )?;
         let answers = target
             .execute_manager_read(
                 &program,
@@ -1399,15 +1499,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
-        let terminal = ManagerTerminal::all(&control, target.manager_item_limit());
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        target.require_manager_read_target()?;
-        filter.require_boolean_predicates()?;
-        if filter.matches_none {
-            return Ok(Vec::new());
-        }
-        let (registry, request) = self.build_request(filter, terminal)?;
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::All, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(Vec::new()),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
         let (request, result) = target
             .execute_manager_match(
                 &registry,
@@ -1498,38 +1596,36 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Option<Arc<ProjectedThing>>, crate::QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, true)?;
-        target.require_manager_read_target()?;
-        filter.require_boolean_predicates()?;
-        if filter.matches_none {
-            return Ok(None);
-        }
-        if let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref() {
-            let expressions = [crate::_dynamic::DynamicExpr::Iid {
-                iid: iid.as_str().to_owned(),
-            }];
-            let mut values = self
-                .compatibility_fetch_on_target(
-                    target,
-                    filter.model(),
-                    &expressions,
-                    filter.match_mode,
-                    None,
-                    control,
-                )
-                .await?;
-            if values.len() > 1 {
-                return Err(integrity(
-                    "manager_iid_cardinality_invalid",
-                    "A manager IID lookup returned multiple roots",
-                    type_path(filter.model()),
-                )
-                .into());
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::First, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(None),
+            Some(PreparedFilterRead::Iid(iid)) => {
+                let expressions = [crate::_dynamic::DynamicExpr::Iid {
+                    iid: iid.as_str().to_owned(),
+                }];
+                let mut values = self
+                    .compatibility_fetch_on_target(
+                        target,
+                        filter.model(),
+                        &expressions,
+                        filter.match_mode,
+                        None,
+                        control,
+                    )
+                    .await?;
+                if values.len() > 1 {
+                    return Err(integrity(
+                        "manager_iid_cardinality_invalid",
+                        "A manager IID lookup returned multiple roots",
+                        type_path(filter.model()),
+                    )
+                    .into());
+                }
+                return Ok(values.pop());
             }
-            return Ok(values.pop());
-        }
-        let (registry, request) = self.build_request(filter, ManagerTerminal::first())?;
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+        };
         let (request, result) = target
             .execute_manager_match(
                 &registry,
@@ -1626,14 +1722,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<u64, crate::QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        target.require_manager_read_target()?;
-        filter.require_boolean_predicates()?;
-        if filter.matches_none {
-            return Ok(0);
-        }
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Count)?;
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::Count, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(0),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
         let (request, result) = target
             .execute_manager_match(
                 &registry,
@@ -1722,14 +1817,17 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<bool, crate::QueryTargetError> {
-        let control = control.constrained_by(target.answer_limits());
-        self.preflight(filter, &control, false)?;
-        target.require_manager_read_target()?;
-        filter.require_boolean_predicates()?;
-        if filter.matches_none {
-            return Ok(false);
-        }
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Exists)?;
+        let (control, prepared) = self.prepare_filter_read(
+            target,
+            filter,
+            ProjectedManagerReadTerminal::Exists,
+            control,
+        )?;
+        let (registry, request) = match prepared {
+            None => return Ok(false),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
         let (request, result) = target
             .execute_manager_match(
                 &registry,

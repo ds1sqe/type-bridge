@@ -1066,7 +1066,11 @@ mod tests {
                 events.lock().unwrap().is_empty(),
                 "preparation and inspection must be silent"
             );
-            crate::execution_program::trace_program(|| original.explain());
+            crate::execution_program::trace_program(|| {
+                original
+                    .explain()
+                    .map_err(|error| error.code().as_str().to_owned())
+            });
             if !chain {
                 let lookup = original.next().unwrap().unwrap();
                 original

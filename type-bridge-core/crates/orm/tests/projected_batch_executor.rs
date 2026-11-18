@@ -4091,7 +4091,7 @@ async fn manager_read_explanations_match_recorded_dispatches() {
 }
 
 #[tokio::test]
-async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
+async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
     use type_bridge_contract::projection::ProjectedTokenIdentity;
     use type_bridge_orm::{
         ProjectedManagerComparison, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
@@ -4111,7 +4111,15 @@ async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
             &string_value(&installed, "identifier", "versionless-key"),
         )
         .unwrap();
-    for given in [false, true] {
+    for (version, given, borrowed) in
+        [None, Some(Version::new(3, 14, 0))]
+            .into_iter()
+            .flat_map(|version| {
+                [false, true].into_iter().flat_map(move |given| {
+                    [false, true].map(move |borrowed| (version, given, borrowed))
+                })
+            })
+    {
         let state = Arc::new(Mutex::new(State {
             allow_materializing: true,
             responses: VecDeque::from([Response::Documents(vec![])]),
@@ -4120,14 +4128,20 @@ async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
         let database = Database::with_backend(
             Box::new(RecordingBackend {
                 state: Arc::clone(&state),
-                version: None,
+                version,
                 given,
                 commit: CommitBehavior::Success,
             }),
             "versionless-read",
         );
-        let transaction = database.transaction_context(TxType::Read).await.unwrap();
-        let target = QueryTarget::Transaction(&transaction);
+        let transaction = if borrowed {
+            Some(database.transaction_context(TxType::Read).await.unwrap())
+        } else {
+            None
+        };
+        let target = transaction
+            .as_ref()
+            .map_or(QueryTarget::Database(&database), QueryTarget::Transaction);
         let invocation = || {
             ProjectedManagerFilterInvocationControl::capture(Default::default(), Default::default())
         };
@@ -4165,7 +4179,9 @@ async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
                 );
             }
         }
-        transaction.close().await.unwrap();
+        if let Some(transaction) = transaction {
+            transaction.close().await.unwrap();
+        }
     }
 }
 
@@ -4249,7 +4265,11 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             &string_value(&installed, "identifier", "before"),
         )
         .unwrap();
-    for update in [false, true] {
+    // General filtered execution retains its capability-aware admission; it has
+    // no extra batch-provider floor, even on a custom older backend.
+    for (update, version) in [false, true].into_iter().flat_map(|update| {
+        [Version::new(3, 11, 0), Version::new(3, 14, 0)].map(move |version| (update, version))
+    }) {
         let replacement = person_create(&installed, "after");
         let bytes = filter.resource_measure().bytes() as u64
             + if update {
@@ -4267,12 +4287,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
                 Default::default(),
             )
         };
-        let (database, state) = fixture(
-            vec![],
-            Version::new(3, 14, 0),
-            true,
-            CommitBehavior::Success,
-        );
+        let (database, state) = fixture(vec![], version, true, CommitBehavior::Success);
         let target = QueryTarget::Database(&database);
         let executor = ProjectedManagerFilterExecutor::new(&installed);
         let (inspected, executed) = if update {
@@ -4312,4 +4327,104 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
         );
         assert!(state.lock().unwrap().calls.is_empty());
     }
+}
+
+#[tokio::test]
+async fn batch_inspection_keeps_transaction_type_before_provider_floor() {
+    use type_bridge_orm::QueryTarget;
+    let installed = installed();
+    let model = type_id(TypeKind::Entity, "person");
+    let batch = ProjectedBatch::try_new(
+        &installed,
+        model,
+        ProjectedBatchOperation::Insert,
+        vec![ProjectedBatchRow::Create(person_create(
+            &installed,
+            "two-errors",
+        ))],
+    )
+    .unwrap();
+    let (database, state) = fixture(
+        vec![],
+        Version::new(3, 11, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let transaction = database.transaction_context(TxType::Read).await.unwrap();
+    let executor = ProjectedBatchExecutor::new(&installed);
+    let inspected = executor
+        .explain_on_target(QueryTarget::Transaction(&transaction), &batch, control())
+        .unwrap_err();
+    let executed = executor
+        .execute_in_transaction(&transaction, &batch, control())
+        .await
+        .unwrap_err();
+    assert_eq!(inspected.code().as_str(), "transaction_type_mismatch");
+    assert_eq!(inspected, executed);
+    assert!(state.lock().unwrap().calls.is_empty());
+    transaction.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn single_inspection_keeps_request_bytes_before_transaction_kind() {
+    use type_bridge_orm::{ProjectedCrudExecutor, QueryTarget};
+    let operation = type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write;
+    let installed = installed();
+    let executor = ProjectedCrudExecutor::new(&installed);
+    let batch = executor
+        .single_controlled_write_batch(
+            &type_id(TypeKind::Entity, "person"),
+            ProjectedBatchOperation::Insert,
+            ProjectedBatchRow::Create(person_create(&installed, "two-errors")),
+            &control(),
+        )
+        .unwrap();
+    let (database, state) = fixture(
+        vec![],
+        Version::new(3, 14, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let transaction = database.transaction_context(TxType::Read).await.unwrap();
+    let target = QueryTarget::Transaction(&transaction);
+    let invocation = || {
+        ProjectedBatchInvocationControl::capture(
+            QueryExecutionResourceLimits {
+                bytes: batch.resource_measure().bytes() + 1,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+    };
+    let inspected = executor
+        .explain_single_write_on_target(target, &batch, invocation())
+        .unwrap_err()
+        .into_diagnostic(operation);
+    let executed = executor
+        .execute_single_write_on_target(target, &batch, invocation(), Ok)
+        .await
+        .unwrap_err()
+        .into_diagnostic(operation);
+    assert_eq!(
+        inspected.code().as_str(),
+        "projected_batch_transport_byte_limit"
+    );
+    assert_eq!(inspected, executed);
+    let target_error = executor
+        .explain_single_write_on_target(target, &batch, control())
+        .unwrap_err()
+        .into_diagnostic(operation);
+    assert_eq!(target_error.code().as_str(), "transaction_state_invalid");
+    let executed_target_error = executor
+        .execute_single_write_on_target(target, &batch, control(), Ok)
+        .await
+        .unwrap_err()
+        .into_diagnostic(operation);
+    assert_eq!(target_error, executed_target_error);
+    {
+        let state = state.lock().unwrap();
+        assert_eq!(state.opens, [TxType::Read]);
+        assert!(state.calls.is_empty());
+    }
+    transaction.close().await.unwrap();
 }

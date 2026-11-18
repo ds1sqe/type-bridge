@@ -137,14 +137,9 @@ impl TransactionContextMutationLease {
         &self,
         plan: &type_bridge_contract::query_plan::QueryPlan,
     ) -> Result<super::staged::StagedQuery> {
-        self.check_plan_provider(plan)?;
-        let given = self.given_stage;
-        if given {
-            crate::query_plan_exec::staged_query(plan, true)
-        } else {
-            crate::query_plan_exec::staged_literal_query(plan)
-        }
-        .map_err(crate::query_plan_exec::plan_diagnostic_error)
+        self.plan_inspector()
+            .prepare_query(plan, true)
+            .map_err(crate::query_plan_exec::plan_diagnostic_error)
     }
 
     pub(crate) fn check_plan_provider(
@@ -419,12 +414,17 @@ impl TransactionContext {
     }
 
     /// Acquire the private whole-mutation lifecycle fence.
-    pub(crate) async fn acquire_mutation_lease(&self) -> Result<TransactionContextMutationLease> {
+    pub(crate) fn require_mutation_transaction(&self) -> Result<()> {
         if self.tx_type != TxType::Write {
             return Err(OrmError::Transaction(
                 "Projected batch mutations require a write transaction".into(),
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) async fn acquire_mutation_lease(&self) -> Result<TransactionContextMutationLease> {
+        self.require_mutation_transaction()?;
         let mut inner = Arc::clone(&self.inner).lock_owned().await;
         if inner.state == TransactionContextState::RolledBack {
             inner.state = TransactionContextState::Active;
@@ -532,12 +532,8 @@ impl TransactionContext {
         crate::query_plan_exec::check_provider(plan, self.server_version)
             .map_err(plan_diagnostic_error)?;
         let supports_given = self.supports_given_stage().await?;
-        let query = if supports_given {
-            crate::query_plan_exec::staged_query(plan, true)
-        } else {
-            crate::query_plan_exec::staged_literal_query(plan)
-        }
-        .map_err(plan_diagnostic_error)?;
+        let query = crate::query_plan_exec::prepare_statement(plan, supports_given, true)
+            .map_err(plan_diagnostic_error)?;
         self.check_schema_annotation_support(&query.typeql)?;
         Ok(query)
     }

@@ -351,48 +351,46 @@ impl ProjectedBatchExecutor<'_> {
         crate::execution_program::ExecutionProgramExplanation,
         SdkExecutionDiagnostic,
     > {
-        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                batch.model(),
-            ));
-        }
-        let prepared = PreparedProjectedBatchInvocation::try_new(
-            self.installed,
-            batch,
-            control.constrained_by(target.answer_limits()),
-        )?;
-        if !batch.is_empty() {
-            target.require_manager_write_provider()?;
-        }
+        use crate::projected_crud::ProjectedWriteTarget;
         let limits = target.captured_manager_query_limits();
-        let explanation = match target {
-            crate::QueryTarget::Database(database) => self.explain_prepared_native(
-                &prepared,
-                &database.execution_identity(),
-                database.shared_query_limits(),
-                target.captured_plan_inspector(),
-            ),
+        let native = match target {
+            crate::QueryTarget::Database(database) => {
+                Some(ProjectedWriteTarget::Database(database))
+            }
             crate::QueryTarget::Transaction(transaction) => {
-                if !batch.is_empty() && transaction.tx_type() != TxType::Write {
-                    return Err(invalid_at_type(
-                        "transaction_type_mismatch",
-                        "Projected batch execution requires a borrowed write transaction",
-                        batch.model(),
-                    ));
-                }
-                self.explain_prepared_native(
-                    &prepared,
-                    transaction.execution_identity(),
-                    transaction.shared_query_limits(),
-                    target.captured_plan_inspector(),
-                )
+                Some(ProjectedWriteTarget::Transaction(transaction))
             }
-            crate::QueryTarget::Proxy(proxy) => {
-                self.explain_prepared_proxy(&prepared, proxy.execution_identity(), limits.as_ref())
+            crate::QueryTarget::Proxy(_) => None,
+        };
+        let explanation = if let Some(native) = native {
+            let PreparedNativeBatch {
+                invocation,
+                program,
+            } = self.prepare_native_batch(native, batch, control)?;
+            if let Some((plan, _)) = program {
+                self.explain_native_plan(&plan, &invocation, target.captured_plan_inspector())?
+            } else {
+                crate::execution_program::ExecutionProgramExplanation::from_steps(vec![])
+                    .map_err(diagnostic)?
             }
-        }?;
+        } else {
+            if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+                return Err(invalid_at_type(
+                    "delete_returning_operation",
+                    "Deletion snapshots require a delete batch",
+                    batch.model(),
+                ));
+            }
+            let invocation = PreparedProjectedBatchInvocation::try_new(
+                self.installed,
+                batch,
+                control.constrained_by(target.answer_limits()),
+            )?;
+            let crate::QueryTarget::Proxy(proxy) = target else {
+                unreachable!()
+            };
+            self.explain_prepared_proxy(&invocation, proxy.execution_identity(), limits.as_ref())?
+        };
         Ok(limits.annotate(explanation))
     }
 
@@ -543,6 +541,7 @@ impl ProjectedBatchExecutor<'_> {
     /// and key-guard projection as owned/borrowed native execution. Given payloads
     /// are omitted; embedded literal operands retain their existing rendering. `query_limits` are the target's already captured
     /// limits; this method does not negotiate with a provider.
+    #[cfg(test)]
     fn explain_prepared_native(
         &self,
         prepared: &PreparedProjectedBatchInvocation<'_>,
@@ -731,6 +730,7 @@ impl ProjectedBatchExecutor<'_> {
         let mut staged = Self::prepare_proxy_write(&mut plan, &prepared)?;
         crate::execution_program::trace_program(|| {
             Self::explain_proxy_write(&staged, &plan.authority)
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let guard_contexts = staged.program.guard_contexts();
         prepared.check_control()?;
@@ -1024,6 +1024,7 @@ impl ProjectedBatchExecutor<'_> {
                 schema: plan.authority.declared(),
             }
             .explain()
+            .map_err(|error| error.code().as_str().to_owned())
         });
         prepared.check_control()?;
         proxy
@@ -1169,6 +1170,7 @@ impl ProjectedBatchExecutor<'_> {
         }
         crate::execution_program::trace_program(|| {
             self.explain_native_plan(plan, prepared, lease.plan_inspector())
+                .map_err(|error| error.code().as_str().to_owned())
         });
         if plan.operation != ProjectedBatchOperation::Delete {
             let (mut program, mut ledger) = plan

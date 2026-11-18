@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::query_plan::QueryPlan;
-use type_bridge_contract::query_remote::{
-    StagedPlan, StagedResultRef, validate_staged_result_refs,
-};
+use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
 use type_bridge_contract::schema::DeclaredSchema;
 
 use crate::plan_explain::PlanExplanation;
@@ -48,7 +46,7 @@ impl PlanInspector {
         supports_given: true,
     };
 
-    fn check(self, plan: &QueryPlan) -> Result<(), Diagnostic> {
+    pub(crate) fn check(self, plan: &QueryPlan) -> Result<(), Diagnostic> {
         if let Self::Native { version, .. } = self {
             crate::query_plan_exec::check_provider(plan, version)?;
         }
@@ -59,9 +57,17 @@ impl PlanInspector {
         self,
         plan: &QueryPlan,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
+        self.prepare_query(plan, false)
+    }
+
+    pub(crate) fn prepare_query(
+        self,
+        plan: &QueryPlan,
+        record_lowering: bool,
+    ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
         self.check(plan)?;
         let (Self::Transport { supports_given } | Self::Native { supports_given, .. }) = self;
-        inspect_statement_with_transport(plan, supports_given)
+        crate::query_plan_exec::prepare_statement(plan, supports_given, record_lowering)
     }
 }
 
@@ -113,14 +119,7 @@ pub(crate) fn lower_statement(
 pub(crate) fn inspect_statement(
     plan: &QueryPlan,
 ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
-    inspect_statement_with_transport(plan, true)
-}
-
-pub(crate) fn inspect_statement_with_transport(
-    plan: &QueryPlan,
-    supports_given: bool,
-) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
-    crate::query_plan_exec::staged_query_inner(plan, supports_given, None, None, !supports_given)
+    crate::query_plan_exec::prepare_statement(plan, true, false)
 }
 
 /// Versioned program description that omits Given payload values.
@@ -379,8 +378,15 @@ impl ExplainedStep {
         inspector: PlanInspector,
     ) -> Result<Self, Diagnostic> {
         let query = inspector.query(plan)?;
-        let plan = crate::plan_explain::describe_query(plan, &query)?;
-        let inlined_inputs = query.value_bearing_inputs.into_iter().collect();
+        Self::prepared(plan, &query)
+    }
+
+    pub(crate) fn prepared(
+        plan: &QueryPlan,
+        query: &crate::session::staged::StagedQuery,
+    ) -> Result<Self, Diagnostic> {
+        let plan = crate::plan_explain::describe_query(plan, query)?;
+        let inlined_inputs = query.value_bearing_inputs.iter().cloned().collect();
         let statement_kinds =
             std::iter::repeat_n(ProviderStatementKind::Read, plan.read_statements)
                 .chain(std::iter::repeat_n(
@@ -486,26 +492,27 @@ impl ExecutionProgram<'_> {
         self,
         inspector: PlanInspector,
     ) -> Result<ExecutionProgramExplanation, Diagnostic> {
+        self.prepare_with(inspector, false, || Ok(()), |error| error)?
+            .describe()
+    }
+}
+
+impl crate::query_plan_exec::PreparedPlanStack<'_> {
+    pub(crate) fn describe(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
         let mut steps = Vec::new();
         match self {
-            Self::Bound(plans) => {
-                for plan in plans {
-                    steps.push(ExplainedStep::bound_for(plan, inspector)?);
+            Self::Bound { plans, queries } => {
+                for (plan, query) in plans.as_slice().iter().zip(queries.as_slice()) {
+                    steps.push(ExplainedStep::prepared(plan, query)?);
                 }
             }
-            Self::Staged { entries, schema } => {
-                validate_staged_result_refs(entries, schema)?;
-                for entry in entries {
-                    let fingerprint = entry.plan().shape_fingerprint()?;
-                    if entry.result_refs().is_empty() {
-                        steps.push(ExplainedStep::bound_for(
-                            &entry.bound_plan(schema)?,
-                            inspector,
-                        )?);
+            Self::Staged {
+                entries, prepared, ..
+            } => {
+                for (entry, prepared) in entries.as_slice().iter().zip(prepared.as_slice()) {
+                    if let Some((plan, query)) = prepared {
+                        steps.push(ExplainedStep::prepared(plan, query)?);
                     } else {
-                        inspector.check(entry.plan())?;
-                        // The trusted unbound plan contains declarations/constants,
-                        // but none of the invocation rows held by StagedPlan.
                         let plan = serde_json::from_slice(&entry.plan().canonical_bytes()?)
                             .map_err(|_| {
                                 crate::plan_lowering::failure(
@@ -516,7 +523,7 @@ impl ExecutionProgram<'_> {
                             })?;
                         steps.push(ExplainedStep::ResultTemplate {
                             plan,
-                            fingerprint,
+                            fingerprint: entry.plan().shape_fingerprint()?,
                             result_refs: entry.result_refs().to_vec(),
                             dependency: None,
                             read_statements: entry.plan().statement_counts().0,
@@ -636,45 +643,39 @@ pub(crate) fn trace_returning_chunks<'a>(
         ),
     >,
 ) {
-    trace_program(|| explain_returning_chunks(chunks));
+    trace_program(|| {
+        explain_returning_chunks(chunks).map_err(|error| error.code().as_str().to_owned())
+    });
 }
 
-pub(crate) trait ProgramTraceDiagnostic {
-    fn trace_code(&self) -> &str;
+/// Prepare trace bytes without emitting an admitted-program event.
+pub(crate) fn prepare_program_trace(
+    explain: impl FnOnce() -> Result<ExecutionProgramExplanation, String>,
+) -> Option<Result<Vec<u8>, String>> {
+    tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE).then(|| {
+        explain().and_then(|program| {
+            program
+                .canonical_bytes()
+                .map_err(|error| error.code().as_str().to_owned())
+        })
+    })
 }
 
-impl ProgramTraceDiagnostic for Diagnostic {
-    fn trace_code(&self) -> &str {
-        self.code().as_str()
-    }
-}
-
-impl ProgramTraceDiagnostic for type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    fn trace_code(&self) -> &str {
-        self.code().as_str()
+pub(crate) fn emit_program_trace(prepared: Option<Result<Vec<u8>, String>>) {
+    match prepared {
+        Some(Ok(bytes)) => {
+            tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
+        }
+        Some(Err(error)) => {
+            tracing::trace!(target: "type_bridge.plan", refusal = error.as_str(), "type_bridge.plan.program")
+        }
+        None => {}
     }
 }
 
 /// Build a program only when its whole-call trace is enabled.
-pub(crate) fn trace_program<E: ProgramTraceDiagnostic>(
-    explain: impl FnOnce() -> Result<ExecutionProgramExplanation, E>,
-) {
-    if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE) {
-        match explain()
-            .map_err(|error| error.trace_code().to_owned())
-            .and_then(|program| {
-                program
-                    .canonical_bytes()
-                    .map_err(|error| error.code().as_str().to_owned())
-            }) {
-            Ok(bytes) => {
-                tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
-            }
-            Err(error) => {
-                tracing::trace!(target: "type_bridge.plan", refusal = error.as_str(), "type_bridge.plan.program")
-            }
-        }
-    }
+pub(crate) fn trace_program(explain: impl FnOnce() -> Result<ExecutionProgramExplanation, String>) {
+    emit_program_trace(prepare_program_trace(explain));
 }
 
 pub(crate) fn explain_mutation_program(
@@ -682,8 +683,18 @@ pub(crate) fn explain_mutation_program(
     plan: &crate::plan_builders::BuiltPlan,
     diagnostic: Option<&crate::plan_builders::BuiltPlan>,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    let query = target.captured_plan_inspector().query(plan.local())?;
+    describe_mutation_program(target, plan, &query, diagnostic)
+}
+
+pub(crate) fn describe_mutation_program(
+    target: crate::QueryTarget<'_>,
+    plan: &crate::plan_builders::BuiltPlan,
+    query: &crate::session::staged::StagedQuery,
+    diagnostic: Option<&crate::plan_builders::BuiltPlan>,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let inspector = target.captured_plan_inspector();
-    let mut steps = vec![ExplainedStep::bound_for(plan.local(), inspector)?];
+    let mut steps = vec![ExplainedStep::prepared(plan.local(), query)?];
     if let Some(diagnostic) = diagnostic {
         let check = ExplainedStep::Guard {
             condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
@@ -786,7 +797,8 @@ mod tests {
             )
             .unwrap();
             for given in [true, false] {
-                let mut mutation = inspect_statement_with_transport(&plan, given).unwrap();
+                let mut mutation =
+                    crate::query_plan_exec::prepare_statement(&plan, given, false).unwrap();
                 let inlined = !given || !negative;
                 let expected = if inlined {
                     vec!["wanted_iid".to_owned()]
