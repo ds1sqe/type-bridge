@@ -637,42 +637,43 @@ impl ProjectedBatchExecutor<'_> {
                 .execute_proxy_delete(proxy, &prepared, &plan, identity, mapper)
                 .await;
         }
-        let PreparedProxyWrite {
-            mut ledger,
-            mut program,
-            entries,
-            key_guard,
-            prefix,
-            postflight,
-        } = Self::prepare_proxy_write(&mut plan, &prepared)?;
-        let guard_contexts = program.guard_contexts();
+        let mut staged = Self::prepare_proxy_write(&mut plan, &prepared)?;
+        let guard_contexts = staged.program.guard_contexts();
         prepared.check_control()?;
         proxy
             .execute_write_stack_mapped(
-                entries,
+                std::mem::take(&mut staged.entries),
                 prepared.limits(),
                 prepared.cancellation(),
                 prepared.deadline(),
                 |mut answers| {
-                    let proof = if postflight { answers.pop() } else { None };
+                    let proof = if staged.postflight {
+                        answers.pop()
+                    } else {
+                        None
+                    };
                     let mut consumer = HydrationConsumer::new(self, &plan, identity)?;
                     for (_, row) in &plan.rows {
                         consumer
                             .targets
                             .push(row_iid(row).unwrap_or_default().to_owned());
                     }
-                    for answer in answers.into_iter().skip(prefix) {
-                        let step = program
+                    for answer in answers.into_iter().skip(staged.prefix) {
+                        let step = staged
+                            .program
                             .next()
                             .map_err(diagnostic)?
                             .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                         if plan.capture_role_snapshots
-                            && let Some(snapshots) = program.take_reference_snapshots()
+                            && let Some(snapshots) = staged.program.take_reference_snapshots()
                         {
                             consumer.resolved_references = Some(snapshots);
                         }
-                        let records_answers = program.records_answers();
-                        program.record_answer(&step, &answer).map_err(diagnostic)?;
+                        let records_answers = staged.program.records_answers();
+                        staged
+                            .program
+                            .record_answer(&step, &answer)
+                            .map_err(diagnostic)?;
                         if let Some(guard) = step
                             .reference_resolution
                             .as_ref()
@@ -701,7 +702,8 @@ impl ProjectedBatchExecutor<'_> {
                             .is_some_and(|resolution| resolution.guard.is_none())
                         {
                             let iids = step.reference_iids(&answer).map_err(diagnostic)?;
-                            program
+                            staged
+                                .program
                                 .accept_reference_iids(&step, iids)
                                 .map_err(diagnostic)?;
                         }
@@ -709,10 +711,13 @@ impl ProjectedBatchExecutor<'_> {
                             accept_hydration_answer(step.plan.local(), answer, &mut consumer)?;
                         } else if !records_answers {
                             let iid = step.identity(&answer).map_err(diagnostic)?;
-                            program.accept_identity(&step, iid).map_err(diagnostic)?;
+                            staged
+                                .program
+                                .accept_identity(&step, iid)
+                                .map_err(diagnostic)?;
                         }
                     }
-                    if program.next().map_err(diagnostic)?.is_some() {
+                    if staged.program.next().map_err(diagnostic)?.is_some() {
                         return Err(SdkExecutionDiagnostic::internal_failure());
                     }
                     let snapshots = consumer.resolved_references.take();
@@ -720,7 +725,10 @@ impl ProjectedBatchExecutor<'_> {
                     if things.items().is_empty()
                         && let Some(proof) = proof
                     {
-                        let guard = key_guard.as_ref().expect("postflight has a proof");
+                        let guard = staged
+                            .key_guard
+                            .as_ref()
+                            .expect("staged.postflight has a proof");
                         let proof = proof
                             .to_staged(guard.entries[0].plan())
                             .map_err(diagnostic)?;
@@ -740,7 +748,7 @@ impl ProjectedBatchExecutor<'_> {
                             )));
                         }
                     }
-                    ledger.charge_projected(things.items())?;
+                    staged.ledger.charge_projected(things.items())?;
                     for (thing, &index) in things.items().iter().zip(things.input_indexes()) {
                         validate_written_role_identities(
                             self.installed,
@@ -773,12 +781,12 @@ impl ProjectedBatchExecutor<'_> {
                         SdkDiagnosticDetailValue::Count(value) => usize::try_from(*value).ok(),
                         _ => None,
                     };
-                    if prefix > 0
-                        && coordinate("source_plan")? < prefix
+                    if staged.prefix > 0
+                        && coordinate("source_plan")? < staged.prefix
                         && coordinate("source_plan")? % 2 == 0
                         && coordinate("source_column")? == 2
                     {
-                        let guard = key_guard.as_ref()?;
+                        let guard = staged.key_guard.as_ref()?;
                         let offset = guard
                             .entries
                             .iter()
@@ -797,7 +805,7 @@ impl ProjectedBatchExecutor<'_> {
                         ));
                     }
                     let context = guard_contexts.get(&(
-                        coordinate("source_plan")?.checked_sub(prefix)?,
+                        coordinate("source_plan")?.checked_sub(staged.prefix)?,
                         u16::try_from(coordinate("source_column")?).ok()?,
                     ))?;
                     match context {
@@ -923,25 +931,19 @@ impl ProjectedBatchExecutor<'_> {
     where
         F: FnOnce(ProjectedBatchResult) -> Result<T, SdkExecutionDiagnostic>,
     {
-        let PreparedProxyDelete {
-            mut ledger,
-            plans,
-            iids,
-            entries,
-            resources,
-        } = self.prepare_proxy_delete(plan, prepared)?;
+        let mut staged = self.prepare_proxy_delete(plan, prepared)?;
         prepared.check_control()?;
         proxy
             .execute_write_stack_mapped(
-                entries,
-                resources,
+                std::mem::take(&mut staged.entries),
+                staged.resources,
                 prepared.cancellation(),
                 prepared.deadline(),
                 |answers| {
-                    if answers.len() != plans.len() {
+                    if answers.len() != staged.plans.len() {
                         return Err(SdkExecutionDiagnostic::internal_failure());
                     }
-                    let result = if let Some(iids) = &iids {
+                    let result = if let Some(iids) = &staged.iids {
                         let registry = self
                             .installed
                             .manager_registry()
@@ -949,7 +951,8 @@ impl ProjectedBatchExecutor<'_> {
                         let descriptor = registry
                             .descriptor_id(plan.model.id().label().as_str())
                             .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                        let rows = plans
+                        let rows = staged
+                            .plans
                             .iter()
                             .zip(answers)
                             .map(|(plan, answer)| {
@@ -963,7 +966,7 @@ impl ProjectedBatchExecutor<'_> {
                                     plan.local(),
                                     &documents,
                                     &descriptor,
-                                    resources,
+                                    staged.resources,
                                 )
                                 .map_err(|error| {
                                     lower_orm_error(&error, SdkProviderOperation::Read)
@@ -978,11 +981,11 @@ impl ProjectedBatchExecutor<'_> {
                         let rows = lower_deleted_rows(&registry, plan.model.id().kind(), &ordered)
                             .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
                         let things = self.project_deleted_rows(plan, rows, identity)?;
-                        ledger.charge_projected(things.items())?;
+                        staged.ledger.charge_projected(things.items())?;
                         ProjectedBatchResult::Things(things)
                     } else {
                         let mut identities = DeleteIdentityConsumer::new(plan.row_count)?;
-                        for (native, answer) in plans.iter().zip(answers) {
+                        for (native, answer) in staged.plans.iter().zip(answers) {
                             accept_native_answer(
                                 native.local(),
                                 answer,
@@ -2000,6 +2003,53 @@ async fn dispatch_query<R: FnMut(&AnswerItem) + Send>(
 mod native_input_tests {
     use super::*;
     use type_bridge_contract::limits::{MAX_CANONICAL_STRING_BYTES, MAX_INPUT_BYTES};
+
+    #[test]
+    fn proxy_preparation_does_not_duplicate_state_across_await() {
+        fn future_size<Args, F, R>(_: F) -> usize
+        where
+            F: FnOnce(Args) -> R,
+        {
+            std::mem::size_of::<R>()
+        }
+        let write = future_size(
+            |(executor, proxy, batch): (
+                &'static ProjectedBatchExecutor<'static>,
+                &'static crate::ProxyQueryConnection,
+                &'static ProjectedBatch,
+            )| {
+                executor.execute_on_proxy_mapped(
+                    proxy,
+                    batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                    (),
+                    |_| Ok(()),
+                )
+            },
+        );
+        let delete = future_size(
+            |(executor, proxy, prepared, plan, identity): (
+                &'static ProjectedBatchExecutor<'static>,
+                &'static crate::ProxyQueryConnection,
+                &'static PreparedProjectedBatchInvocation<'static>,
+                &'static BatchPlan<'static>,
+                &'static DatabaseExecutionIdentity,
+            )| {
+                executor.execute_proxy_delete(proxy, prepared, plan, identity, |_| Ok(()))
+            },
+        );
+        assert!(
+            write <= 5800,
+            "proxy write future is {write} bytes; find preparation state duplicated across an await"
+        );
+        assert!(
+            delete <= 4600,
+            "proxy delete future is {delete} bytes; find preparation state duplicated across an await"
+        );
+    }
 
     #[test]
     fn prepared_returning_explanations_preserve_native_and_proxy_chunk_schedules() {
