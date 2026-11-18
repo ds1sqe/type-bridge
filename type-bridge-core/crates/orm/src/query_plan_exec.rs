@@ -1151,6 +1151,7 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
 
 /// Render for inspection without recording a provider dispatch or tracing it.
 /// Execution and inspection retain the same renderer, validation and limits.
+#[cfg(test)]
 pub(crate) fn explanation_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
     crate::execution_program::inspect_statement(plan)
 }

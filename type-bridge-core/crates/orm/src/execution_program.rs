@@ -109,6 +109,7 @@ pub(crate) fn lower_statement(
     result
 }
 
+#[cfg(test)]
 pub(crate) fn inspect_statement(
     plan: &QueryPlan,
 ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {

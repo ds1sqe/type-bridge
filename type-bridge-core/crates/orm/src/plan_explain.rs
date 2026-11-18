@@ -74,7 +74,7 @@ impl PlanExplanation {
 
 /// Explain a trusted bound plan through the execution renderer and limits.
 pub fn explain(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
-    let query = crate::query_plan_exec::explanation_query(plan)?;
+    let query = crate::query_plan_exec::staged_query(plan, true)?;
     describe_query(plan, &query)
 }
 
@@ -220,5 +220,40 @@ mod tests {
             assert!(executed.typeql.contains("REGEX_SECRET_A"));
             assert!(executed.typeql.contains("REGEX_SECRET_B"));
         }
+    }
+    #[test]
+    fn public_explain_retains_lower_spans_without_polluting_program_inspection() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tracing_subscriber::{
+            Layer,
+            layer::{Context, SubscriberExt},
+        };
+        struct LowerSpans(Arc<AtomicUsize>);
+        impl<S: tracing::Subscriber> Layer<S> for LowerSpans {
+            fn on_new_span(
+                &self,
+                attributes: &tracing::span::Attributes<'_>,
+                _: &tracing::Id,
+                _: Context<'_, S>,
+            ) {
+                if attributes.metadata().name() == "type_bridge.plan.lower" {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        let count = Arc::new(AtomicUsize::new(0));
+        let subscriber = tracing_subscriber::registry().with(LowerSpans(Arc::clone(&count)));
+        tracing::subscriber::with_default(subscriber, || {
+            let plan = crate::query_plan_exec::race::purchase("buyer", "item", "account");
+            crate::execution_program::ExecutionProgram::Bound(std::slice::from_ref(&plan))
+                .explain()
+                .unwrap();
+            assert_eq!(count.load(Ordering::SeqCst), 0);
+            explain(&plan).unwrap();
+            assert_eq!(count.load(Ordering::SeqCst), 1);
+        });
     }
 }
