@@ -434,6 +434,7 @@ def test_completed_result_does_not_bypass_shutdown_budget(tmp_path, monkeypatch)
         def wait(self, timeout=None):
             waits.append(timeout)
             if self.returncode is None:
+                assert timeout is not None
                 assert timeout == 0.5
                 clock.now += timeout
                 raise scaling.subprocess.TimeoutExpired("worker", timeout)
