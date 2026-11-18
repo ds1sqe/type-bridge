@@ -1023,11 +1023,16 @@ impl Database {
 
 /// Whether the backend's transport and server both carry the `given` stage.
 pub(crate) fn backend_supports_given_stage(backend: &dyn DriverBackend) -> bool {
-    use type_bridge_core_lib::version::{Feature, check_feature_supported};
+    given_stage_supported(backend.server_version(), backend.supports_given_rows())
+}
 
-    backend.supports_given_rows()
-        && backend
-            .server_version()
+pub(super) fn given_stage_supported(
+    version: Option<type_bridge_core_lib::version::Version>,
+    transport: bool,
+) -> bool {
+    use type_bridge_core_lib::version::{Feature, check_feature_supported};
+    transport
+        && version
             .is_some_and(|server| check_feature_supported(Feature::GivenStage, &server).is_ok())
 }
 

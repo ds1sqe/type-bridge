@@ -97,6 +97,7 @@ pub struct TransactionContext {
     tx_type: TxType,
     match_capabilities: CapabilitySet,
     server_version: Option<Version>,
+    given_stage: bool,
     execution_identity: DatabaseExecutionIdentity,
     answer_limits: Option<QueryExecutionResourceLimits>,
     query_limits: Option<Arc<type_bridge_contract::limits::QueryLimits>>,
@@ -120,6 +121,7 @@ pub(crate) struct TransactionContextMutationLease {
     phase: MutationLeasePhase,
     exact_failure: Option<SdkExecutionDiagnostic>,
     server_version: Option<Version>,
+    given_stage: bool,
 }
 
 impl TransactionContextMutationLease {
@@ -128,13 +130,7 @@ impl TransactionContextMutationLease {
         plan: &type_bridge_contract::query_plan::QueryPlan,
     ) -> Result<super::staged::StagedQuery> {
         self.check_plan_provider(plan)?;
-        let given = self.server_version.is_some_and(|version| {
-            type_bridge_core_lib::version::check_feature_supported(
-                type_bridge_core_lib::version::Feature::GivenStage,
-                &version,
-            )
-            .is_ok()
-        }) && active_transaction_ref(&self.inner)?.supports_given_rows();
+        let given = self.given_stage;
         if given {
             crate::query_plan_exec::staged_query(plan, true)
         } else {
@@ -358,6 +354,12 @@ impl TransactionContext {
         execution_identity: DatabaseExecutionIdentity,
         answer_limits: Option<QueryExecutionResourceLimits>,
     ) -> Self {
+        let given_stage = super::database::given_stage_supported(
+            server_version,
+            inner
+                .provider_ref()
+                .is_ok_and(|provider| provider.supports_given_rows()),
+        );
         Self {
             owns_lifecycle: true,
             inner: Arc::new(Mutex::new(TransactionContextInner {
@@ -368,6 +370,7 @@ impl TransactionContext {
             tx_type,
             match_capabilities,
             server_version,
+            given_stage,
             execution_identity,
             answer_limits,
             query_limits: None,
@@ -427,6 +430,7 @@ impl TransactionContext {
             phase: MutationLeasePhase::PreDispatch,
             exact_failure: None,
             server_version: self.server_version,
+            given_stage: self.given_stage,
         })
     }
 
@@ -599,23 +603,16 @@ impl TransactionContext {
         tx.query_with_rows(typeql, rows).await
     }
 
-    /// Return whether this borrowed transaction can transport canonical given rows.
-    pub(crate) async fn supports_given_rows(&self) -> Result<bool> {
-        let guard = self.inner.lock().await;
-        let tx = active_transaction_ref(&guard)?;
-        Ok(tx.supports_given_rows())
-    }
-
     /// Return whether both the borrowed transaction transport and its
     /// authoritatively negotiated server can execute a `given` stage.
     pub(crate) async fn supports_given_stage(&self) -> Result<bool> {
-        use type_bridge_core_lib::version::{Feature, check_feature_supported};
+        let guard = self.inner.lock().await;
+        active_transaction_ref(&guard)?;
+        Ok(self.given_stage)
+    }
 
-        let server_supported = self
-            .server_version
-            .is_some_and(|server| check_feature_supported(Feature::GivenStage, &server).is_ok());
-        let transport_supported = self.supports_given_rows().await?;
-        Ok(server_supported && transport_supported)
+    pub(crate) const fn captured_given_stage(&self) -> bool {
+        self.given_stage
     }
 
     /// Commit the shared transaction.
@@ -861,6 +858,7 @@ impl TransactionContext {
                         phase: MutationLeasePhase::PreDispatch,
                         exact_failure: None,
                         server_version: self.server_version,
+                        given_stage: self.given_stage,
                     };
                     let given = lease.transaction()?.supports_given_rows();
                     let prepared = stack.prepare(given, || {
@@ -1072,6 +1070,7 @@ impl Clone for TransactionContext {
             tx_type: self.tx_type,
             match_capabilities: self.match_capabilities.clone(),
             server_version: self.server_version,
+            given_stage: self.given_stage,
             execution_identity: self.execution_identity.clone(),
             answer_limits: self.answer_limits,
             query_limits: self.query_limits.clone(),

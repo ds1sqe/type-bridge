@@ -56,6 +56,7 @@ plays:
 
 #[derive(Default)]
 struct State {
+    allow_materializing: bool,
     opens: Vec<TxType>,
     calls: Vec<(String, GivenRowsSpec)>,
     responses: VecDeque<Response>,
@@ -160,16 +161,34 @@ struct RecordingTransaction {
 }
 
 impl TransactionOps for RecordingTransaction {
-    fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-        Box::pin(async { panic!("projected batch used an unbounded/raw query seam") })
+    fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+        self.query_with_rows(
+            typeql,
+            GivenRowsSpec {
+                variables: vec![],
+                rows: vec![],
+            },
+        )
     }
 
     fn query_with_rows(
         &mut self,
-        _typeql: &str,
-        _rows: GivenRowsSpec,
+        typeql: &str,
+        rows: GivenRowsSpec,
     ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-        Box::pin(async { panic!("projected batch used a materializing Given seam") })
+        let result = {
+            let mut state = self.state.lock().unwrap();
+            assert!(
+                state.allow_materializing,
+                "projected batch used a materializing query seam"
+            );
+            state.calls.push((typeql.to_owned(), rows));
+            let Some(Response::Documents(documents)) = state.responses.pop_front() else {
+                panic!("materializing document response");
+            };
+            native_batch::result(typeql, QueryResult::Documents(documents))
+        };
+        Box::pin(async move { Ok(result) })
     }
 
     fn query_bounded<'a>(
@@ -3363,6 +3382,113 @@ async fn required_wide_fields_keep_a_same_plan_replacement_proof_and_roll_back_l
                 );
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn native_batch_inspection_matches_provider_admission_and_empty_noop() {
+    let installed = installed();
+    let person = type_id(TypeKind::Entity, "person");
+    let (database, state) = fixture(
+        vec![],
+        Version::new(3, 11, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let executor = ProjectedBatchExecutor::new(&installed);
+    for nonempty in [false, true] {
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            person.clone(),
+            ProjectedBatchOperation::Insert,
+            if nonempty {
+                vec![ProjectedBatchRow::Create(person_create(&installed, "key"))]
+            } else {
+                vec![]
+            },
+        )
+        .unwrap();
+        let inspected = executor.explain_on_target(
+            type_bridge_orm::QueryTarget::Database(&database),
+            &batch,
+            control(),
+        );
+        let executed = executor.execute(&database, &batch, control()).await;
+        if nonempty {
+            assert_eq!(inspected.unwrap_err(), executed.unwrap_err());
+        } else {
+            assert!(inspected.unwrap().steps.is_empty());
+            assert!(executed.is_ok());
+        }
+    }
+    let state = state.lock().unwrap();
+    assert!(state.opens.is_empty());
+    assert!(state.calls.is_empty());
+}
+
+#[tokio::test]
+async fn single_write_explanation_uses_the_recorded_native_transport() {
+    let installed = installed();
+    let person = type_id(TypeKind::Entity, "person");
+    for given in [false, true] {
+        let executor = type_bridge_orm::ProjectedCrudExecutor::new(&installed);
+        let batch = executor
+            .single_controlled_write_batch(
+                &person,
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchRow::Create(person_create(&installed, "caller-key")),
+                &control(),
+            )
+            .unwrap();
+        let (database, state) = fixture(
+            vec![Response::Documents(vec![
+                json!({"_iid":"0x10", "_type":"person", "attributes":{"identifier":"caller-key"}}),
+            ])],
+            Version::new(3, 14, 0),
+            given,
+            CommitBehavior::Success,
+        );
+        state.lock().unwrap().allow_materializing = true;
+        let explanation = executor
+            .explain_single_write_on_target(
+                type_bridge_orm::QueryTarget::Database(&database),
+                &batch,
+                control(),
+            )
+            .unwrap();
+        assert!(state.lock().unwrap().calls.is_empty());
+        let type_bridge_orm::execution_program::ExplainedStep::Bound {
+            plan,
+            inlined_inputs,
+            ..
+        } = &explanation.steps[0]
+        else {
+            panic!("bound");
+        };
+        assert_eq!(plan.given.row_count, usize::from(given));
+        assert_eq!(inlined_inputs.is_empty(), given);
+        let result = executor
+            .execute_single_write_on_target(
+                type_bridge_orm::QueryTarget::Database(&database),
+                &batch,
+                control(),
+                Ok,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.count(), 1);
+        let state = state.lock().unwrap();
+        assert_eq!(state.calls.len(), 1);
+        let (wire, rows) = &state.calls[0];
+        assert_eq!(rows.rows.is_empty(), !given);
+        if given {
+            assert_eq!(plan.statements, [wire.clone()]);
+        } else {
+            assert!(wire.contains("caller-key"));
+            assert!(!plan.statements[0].contains("caller-key"));
+            assert!(plan.statements[0].contains("<input>"));
+        }
+        assert_eq!((state.commits, state.rollbacks), (1, 0));
     }
 }
 

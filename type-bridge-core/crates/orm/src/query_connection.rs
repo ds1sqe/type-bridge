@@ -956,6 +956,14 @@ impl QueryTarget<'_> {
         }
     }
 
+    pub(crate) fn captured_given_stage(&self) -> bool {
+        match self {
+            Self::Database(database) => database.supports_given_stage(),
+            Self::Transaction(transaction) => transaction.captured_given_stage(),
+            Self::Proxy(_) => true,
+        }
+    }
+
     pub(crate) fn captured_manager_query_limits(&self) -> CapturedManagerQueryLimits {
         let limits = match self {
             Self::Proxy(proxy) => {

@@ -322,11 +322,17 @@ impl ProjectedBatchExecutor<'_> {
         )?;
         let limits = target.captured_manager_query_limits();
         let explanation = match target {
-            crate::QueryTarget::Database(database) => self.explain_prepared_native(
-                &prepared,
-                &database.execution_identity(),
-                database.shared_query_limits(),
-            ),
+            crate::QueryTarget::Database(database) => {
+                if !batch.is_empty() {
+                    super::require_native_provider(database.server_version())?;
+                }
+                self.explain_prepared_native(
+                    &prepared,
+                    &database.execution_identity(),
+                    database.shared_query_limits(),
+                    database.supports_given_stage(),
+                )
+            }
             crate::QueryTarget::Transaction(transaction) => {
                 if !batch.is_empty() && transaction.tx_type() != TxType::Write {
                     return Err(invalid_at_type(
@@ -335,10 +341,14 @@ impl ProjectedBatchExecutor<'_> {
                         batch.model(),
                     ));
                 }
+                if !batch.is_empty() {
+                    super::require_native_provider(transaction.server_version())?;
+                }
                 self.explain_prepared_native(
                     &prepared,
                     transaction.execution_identity(),
                     transaction.shared_query_limits(),
+                    transaction.captured_given_stage(),
                 )
             }
             crate::QueryTarget::Proxy(proxy) => {
@@ -489,6 +499,7 @@ impl ProjectedBatchExecutor<'_> {
         prepared: &PreparedProjectedBatchInvocation<'_>,
         identity: &DatabaseExecutionIdentity,
         query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+        supports_given: bool,
     ) -> std::result::Result<
         crate::execution_program::ExecutionProgramExplanation,
         SdkExecutionDiagnostic,
@@ -514,7 +525,9 @@ impl ProjectedBatchExecutor<'_> {
             query_limits,
         )?;
         if let Some((program, _)) = &plan.write_program {
-            let mut explanation = program.explain().map_err(diagnostic)?;
+            let mut explanation = program
+                .explain_with_transport(supports_given)
+                .map_err(diagnostic)?;
             if plan.operation == ProjectedBatchOperation::Update
                 && let Some(guard) =
                     super::key_guard::explain_postflight(&plan.authority, plan.model, &plan.rows)
@@ -556,7 +569,8 @@ impl ProjectedBatchExecutor<'_> {
             .into_iter()
             .map(|rows| {
                 let deletion = plan.native_delete(rows)?;
-                ExplainedStep::bound(deletion.local()).map_err(diagnostic)
+                ExplainedStep::bound_with_transport(deletion.local(), supports_given)
+                    .map_err(diagnostic)
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         ExecutionProgramExplanation::from_steps(steps).map_err(diagnostic)
@@ -2122,7 +2136,7 @@ mod native_input_tests {
         let limits = Arc::new(limits);
         let executor = ProjectedBatchExecutor::new(&installed).returning_deleted();
         let native = executor
-            .explain_prepared_native(&prepared, &identity, Some(&limits))
+            .explain_prepared_native(&prepared, &identity, Some(&limits), true)
             .unwrap();
         let proxy = executor
             .explain_prepared_proxy(&prepared, &identity, Some(&limits))
@@ -2256,7 +2270,7 @@ mod native_input_tests {
                 .unwrap();
                 let executor = ProjectedBatchExecutor::new(&installed);
                 let explanation = executor
-                    .explain_prepared_native(&prepared, &identity, None)
+                    .explain_prepared_native(&prepared, &identity, None, true)
                     .unwrap();
                 if operation != ProjectedBatchOperation::Update {
                     assert!(
@@ -2284,7 +2298,7 @@ mod native_input_tests {
                 if operation == ProjectedBatchOperation::Delete {
                     let returning = executor
                         .returning_deleted()
-                        .explain_prepared_native(&prepared, &identity, None)
+                        .explain_prepared_native(&prepared, &identity, None, true)
                         .unwrap();
                     assert!(matches!(
                         returning.steps.first(),

@@ -452,6 +452,19 @@ impl ProjectedCrudExecutor<'_> {
             .into());
         }
         prepared.check_control()?;
+        match target {
+            crate::QueryTarget::Database(database) => {
+                crate::projected_batch_executor::require_native_provider(database.server_version())?
+            }
+            crate::QueryTarget::Transaction(transaction) => {
+                crate::projected_batch_executor::require_native_provider(
+                    transaction.server_version(),
+                )?
+            }
+            crate::QueryTarget::Proxy(_) => {
+                single_write_replacement(batch)?;
+            }
+        }
         let identity = match target {
             crate::QueryTarget::Database(database) => database.execution_identity(),
             crate::QueryTarget::Transaction(transaction) => {
@@ -461,11 +474,6 @@ impl ProjectedCrudExecutor<'_> {
         };
         let limits = target.captured_manager_query_limits();
         if batch.operation() == ProjectedBatchOperation::Delete {
-            if matches!(target, crate::QueryTarget::Proxy(_)) {
-                return ProjectedBatchExecutor::new(self.installed)
-                    .explain_on_target(target, batch, prepared.into_control())
-                    .map_err(Into::into);
-            }
             let plan = self.prepare_controlled_delete_plan(batch)?;
             return crate::execution_program::explain_mutation_program(target, &plan, None)
                 .map(|program| limits.annotate(program))
@@ -1428,6 +1436,39 @@ mod tests {
             })
         }
     }
+    #[tokio::test]
+    async fn proxy_single_delete_inspection_matches_execution_refusal() {
+        let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
+        let (installed, proxy, transport) = single_proxy_fixture(model.clone(), 1, 1);
+        let control =
+            || ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
+        let executor = ProjectedCrudExecutor::new(&installed);
+        let batch = executor
+            .single_controlled_write_batch(
+                &model,
+                ProjectedBatchOperation::Delete,
+                ProjectedBatchRow::Delete { iid: "0x20".into() },
+                &control(),
+            )
+            .unwrap();
+        let inspected = executor
+            .explain_single_write_on_target(crate::QueryTarget::Proxy(&proxy), &batch, control())
+            .unwrap_err()
+            .into_diagnostic(SdkProviderOperation::Write);
+        let executed = executor
+            .execute_single_write_on_target(
+                crate::QueryTarget::Proxy(&proxy),
+                &batch,
+                control(),
+                Ok,
+            )
+            .await
+            .unwrap_err()
+            .into_diagnostic(SdkProviderOperation::Write);
+        assert_eq!(inspected, executed);
+        assert!(transport.seen.lock().unwrap().is_empty());
+    }
+
     fn single_proxy_fixture(
         model: TypeId,
         roots: usize,

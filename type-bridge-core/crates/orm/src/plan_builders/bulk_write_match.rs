@@ -15,15 +15,16 @@ pub(crate) struct MatchProgram {
 impl MatchProgram {
     pub(super) fn explain_steps(
         &self,
+        supports_given: bool,
     ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::ExplainedStep;
         let mut steps = self
             .probes
             .iter()
-            .map(|plan| ExplainedStep::bound(plan.local()))
+            .map(|plan| ExplainedStep::bound_with_transport(plan.local(), supports_given))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(selected) = &self.selected {
-            steps.extend(selected.explain_steps()?);
+            steps.extend(selected.explain_steps(supports_given)?);
         } else {
             let sources = (0..self.probes.len()).collect::<Vec<_>>();
             let on_hit = self.on_hit.as_ref().ok_or_else(identity_error)?;
@@ -31,7 +32,7 @@ impl MatchProgram {
             steps.push(ExplainedStep::Conditional {
                 condition: serde_json::json!({"kind":"candidate_intersection_empty", "source_steps":sources}),
                 known: None,
-                when_true: vec![ExplainedStep::Scope { steps: on_miss.explain_steps()? }],
+                when_true: vec![ExplainedStep::Scope { steps: on_miss.explain_steps(supports_given)? }],
                 when_false: vec![ExplainedStep::native_template(on_hit.local(), self.authority.declared(), serde_json::json!({"kind":"candidate_intersection_iids","source_steps":sources,"input":on_hit.local().inputs().first().map(|input|input.public_name().as_str())}))?],
             });
         }

@@ -1049,18 +1049,18 @@ canonical JSON. All four use the execution lowerer and renderer, without
 provider IO. A plan with declared inputs needs bound rows. Explanation can
 fail with the same lowering or resource-limit diagnostic as staging.
 
-Caller values transported in `given` rows never appear. Input-derived regex
-literals and correlation guards use `<input:column>` placeholders. Embedded plan
+Given payload cells are omitted. Regex literals and correlation guards inlined
+from those cells use `<input:column>` placeholders. Embedded plan
 constants are shown exactly as execution sends them. The `fingerprint` is a
 shape fingerprint: it uses the same canonical encoding with `given_rows`
 omitted, domain `typebridge.query.plan-shape`, canonicalization
 `typebridge.query-plan-c14n/v3`, SHA-256 and no outer semantic profile.
-It is independent of caller values and differs from the real plan fingerprint
+It omits Given payload values, while retaining embedded literal operands, and differs from the real plan fingerprint
 used to identify and verify invocations. `given` exposes counts only.
 
 | Member | Shape and meaning |
 | --- | --- |
-| `fingerprint` | Value-free plan-shape fingerprint object: `algorithm`, `canonicalization`, `domain`, `digest` |
+| `fingerprint` | Plan-shape fingerprint excluding Given payloads and retaining embedded literals: `algorithm`, `canonicalization`, `domain`, `digest` |
 | `format` | `typebridge.query-plan/v3` |
 | `required_capabilities` | Sorted syntax-derived capability strings the receiver must advertise |
 | `operation` | Plan terminal object (`rows`, `count`, `exists`, or `write` with `returns`) |
@@ -1141,19 +1141,25 @@ equality is to the renderer's redacted wire text. Recording tests separately
 check actual wire text through the shared renderer and redacted text through
 explanation/TRACE. The names do not enter the program shape fingerprint. This
 metadata and redaction rule also apply when more IID inputs are inlined.
-Invocation / Given input values never appear in explanations or TRACE. Authored
-literal-plan constants retain their existing rendering; this does not alter the
-separate `PlanExplanation` or its existing literal-plan contract. Literal
-constants remain part of plan shape, so a builder that authors a literal IID
-can produce a different plan and program shape fingerprint for each instance.
+Values held only in Given cells are omitted. Embedded literal operands are
+printed and enter the fingerprint, including caller-derived operands produced
+by manager builders. Today these include selected/diagnostic target IIDs,
+role-player and reference-probe IIDs, and concrete reference keys. A
+registry-backed dynamic entity or relation manager uses `ValueTransport::Literal`
+when its database provider lacks Given support: its filter comparisons and
+write values then become embedded operands too. They are not listed in
+`inlined_inputs`, which describes Given cells only. This behavior already
+exists in `PlanExplanation` and provider `type_bridge.io` TRACE; the new program
+description preserves it. Consequently a caller-derived literal can appear in
+explanation/TRACE and change both plan and program shape fingerprints.
 
 A `result_template` contains the trusted unbound plan and typed source-slot
 references. Runtime `given.row_count` and `given.canonical_bytes` are null,
 with the authored `template_rows` reported separately. It does not claim that
 runtime IIDs, transport expansion or concrete TypeQL are known before the
 source answer. Binding and rendering use the existing staged input binder and
-execution renderer. Neither ordinary invocation values nor substituted dummy
-provider answers appear in the template.
+execution renderer. Given payload cells and substituted dummy provider answers
+are not inserted into the template; embedded literal operands remain as above.
 
 Native CRUD programs retain their existing control-flow owner. `guard` steps
 validate evidence before further dispatch. `conditional` steps contain both
@@ -1175,11 +1181,40 @@ the physical statement is its capture read. The returning executor and the
 explanation share the phase splitter; treating these chunks as independent
 snapshot/delete pairs would describe a different order.
 
-Program fingerprints cover ordered plan shapes and dependency/control-flow
-metadata, excluding invocation values and measured transport sizes. They use
+Program fingerprints cover the concrete ordered plan and dependency/control-flow
+layout. They exclude Given payload values and measured transport sizes, but
+retain embedded literals, the number and order of chunks, per-row ordinal and
+field/type layouts, reference locations, and the `target_iid_present` /
+`iid_present` flags in deferred reference builders. The key-guard template
+retains one entry per checked ordinal. Batch size, IID presence, key/reference
+shape and policy-dependent splitting can therefore change the fingerprint;
+payload sizes can also change it when they force a different split. It is a
+fingerprint of the prepared program layout, not a batch-size-independent query
+family identifier. This retains the distinctions needed to describe the actual
+builder and schedule rather than collapsing different programs. They use
 `typebridge.execution-program-shape` with
 `typebridge.canonical-json/v1`. They are distinct from invocation fingerprints
 and do not replace any existing canonical plan, request or reply identity.
+
+The structured JSON values inside steps use these discriminators:
+
+| Member / `kind` | Fields and meaning |
+| --- | --- |
+| condition: `unchanged_update_keys` | `on_failure` names changed-key refusal. |
+| condition: `missing_update_output_ordinals` | `body_scope` identifies the preceding write scope whose missing ordinals need key proofs. |
+| condition: `empty_mutation_documents` | `source_step` identifies the mutation whose empty documents trigger a diagnostic read. |
+| condition: `reference_identity_evidence` | `on_failure` requires refusal before further dispatch. |
+| condition: `references_resolved_exactly_once` | `source_steps` identifies the required reference lookups. |
+| condition: `candidate_intersection_empty` | `source_steps` identifies full-match probes; true chooses allocation, false uses their common candidates. |
+| condition: `target_identity_present` | `source_step` identifies an optional identity source; absent identity skips its dependent target pieces. |
+| dependency: `target_identity` | `source_step` and `input` identify the source identity and receiving IID input. |
+| dependency: `candidate_intersection_iids` | `source_steps` and `input` identify candidate probes and the receiving input. |
+| template: `resolved_reference_write` | `operation`, type/field/key/role shape, per-row presence/type layout, `lookup_outputs` and `reference_locations` describe the builder after reference resolution. |
+| template: `update_key_guard` | `model`, checked `inputs` with ordinals and key types, `input_selection` and `on_mismatch` describe missing-output key checks. |
+
+Step identities are zero-based within their enclosing scope. A staged result
+template is still dispatched when its source answer binds zero Given rows;
+skippable native target pieces are represented by an explicit conditional.
 
 
 ## Registry-backed ORM managers

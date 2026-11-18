@@ -340,6 +340,7 @@ pub(crate) struct ReferenceProgram {
 impl ReferenceProgram {
     pub(super) fn explain_steps(
         &self,
+        supports_given: bool,
     ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::{ExplainedStep, StatementCountRange};
         if self.frozen {
@@ -347,16 +348,16 @@ impl ReferenceProgram {
                 .body
                 .as_ref()
                 .ok_or_else(identity_error)?
-                .explain_steps();
+                .explain_steps(supports_given);
         }
         let mut steps = self
             .lookups
             .iter()
-            .map(|(plan, _)| ExplainedStep::bound(plan.local()))
+            .map(|(plan, _)| ExplainedStep::bound_with_transport(plan.local(), supports_given))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(body) = &self.body {
             steps.push(ExplainedStep::Scope {
-                steps: body.explain_steps()?,
+                steps: body.explain_steps(supports_given)?,
             });
             return Ok(steps);
         }

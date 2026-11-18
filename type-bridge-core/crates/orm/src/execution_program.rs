@@ -1,7 +1,7 @@
 //! Ordered provider programs shared by execution and inspection.
 //!
-//! Invocation/Given values are omitted from inspection. Authored plan constants
-//! retain their existing rendering and shape-fingerprint behavior.
+//! Given payloads are omitted from inspection. Embedded literal operands retain
+//! their existing rendering and fingerprints, including caller data in literal plans.
 //!
 //! A result-dependent step retains its trusted plan template and typed input
 //! references. Inspection never opens a transaction or invents provider answers.
@@ -78,11 +78,18 @@ pub(crate) fn lower_statement(
 pub(crate) fn inspect_statement(
     plan: &QueryPlan,
 ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
-    crate::query_plan_exec::staged_query_inner(plan, true, None, None, false)
+    inspect_statement_with_transport(plan, true)
 }
 
-/// Versioned program description that omits invocation/Given values.
-/// Authored plan constants retain their existing rendering contract.
+pub(crate) fn inspect_statement_with_transport(
+    plan: &QueryPlan,
+    supports_given: bool,
+) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
+    crate::query_plan_exec::staged_query_inner(plan, supports_given, None, None, !supports_given)
+}
+
+/// Versioned program description that omits Given payload values.
+/// Embedded literal operands retain their existing rendering contract.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionProgramExplanation {
     /// Exact discriminator: `typebridge.execution-program-explanation/v1`.
@@ -91,7 +98,7 @@ pub struct ExecutionProgramExplanation {
     /// Present when proxy server policy has not been negotiated; no provider I/O is implied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisional: Option<ProvisionalProgram>,
-    /// Ordered plan shapes and dependency graph, excluding invocation values/sizes.
+    /// Ordered plan/control-flow layout, retaining row shape and embedded literals.
     pub fingerprint: Fingerprint,
     /// Provider steps in execution order; a plan can include a snapshot statement.
     pub steps: Vec<ExplainedStep>,
@@ -145,7 +152,7 @@ pub enum ExplainedStep {
     },
     /// An uninstantiated plan, not a claim about concrete runtime statements.
     ResultTemplate {
-        /// Value-free plan shape, including declarations and semantic authority.
+        /// Plan shape without Given rows; embedded literal operands remain.
         plan: serde_json::Value,
         /// Shape fingerprint of the plan before binding provider answers.
         fingerprint: Fingerprint,
@@ -329,8 +336,11 @@ impl ExplainedStep {
             }
         }
     }
-    pub(crate) fn bound(plan: &QueryPlan) -> Result<Self, Diagnostic> {
-        let query = crate::query_plan_exec::explanation_query(plan)?;
+    pub(crate) fn bound_with_transport(
+        plan: &QueryPlan,
+        supports_given: bool,
+    ) -> Result<Self, Diagnostic> {
+        let query = inspect_statement_with_transport(plan, supports_given)?;
         let plan = crate::plan_explain::describe_query(plan, &query)?;
         let inlined_inputs = query.value_bearing_inputs.into_iter().collect();
         let statement_kinds =
@@ -425,11 +435,18 @@ impl ExecutionProgramExplanation {
 impl ExecutionProgram<'_> {
     /// Inspect without provider I/O, using execution's renderer and input binder.
     pub fn explain(self) -> Result<ExecutionProgramExplanation, Diagnostic> {
+        self.explain_with_transport(true)
+    }
+
+    pub(crate) fn explain_with_transport(
+        self,
+        supports_given: bool,
+    ) -> Result<ExecutionProgramExplanation, Diagnostic> {
         let mut steps = Vec::new();
         match self {
             Self::Bound(plans) => {
                 for plan in plans {
-                    steps.push(ExplainedStep::bound(plan)?);
+                    steps.push(ExplainedStep::bound_with_transport(plan, supports_given)?);
                 }
             }
             Self::Staged { entries, schema } => {
@@ -437,7 +454,10 @@ impl ExecutionProgram<'_> {
                 for entry in entries {
                     let fingerprint = entry.plan().shape_fingerprint()?;
                     if entry.result_refs().is_empty() {
-                        steps.push(ExplainedStep::bound(&entry.bound_plan(schema)?)?);
+                        steps.push(ExplainedStep::bound_with_transport(
+                            &entry.bound_plan(schema)?,
+                            supports_given,
+                        )?);
                     } else {
                         // The trusted unbound plan contains declarations/constants,
                         // but none of the invocation rows held by StagedPlan.
@@ -583,12 +603,16 @@ pub(crate) fn explain_mutation_program(
     plan: &crate::plan_builders::BuiltPlan,
     diagnostic: Option<&crate::plan_builders::BuiltPlan>,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
-    let mut steps = vec![ExplainedStep::bound(plan.local())?];
+    let given = target.captured_given_stage();
+    let mut steps = vec![ExplainedStep::bound_with_transport(plan.local(), given)?];
     if let Some(diagnostic) = diagnostic {
         let check = ExplainedStep::Guard {
             condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
             known: None,
-            step: Box::new(ExplainedStep::bound(diagnostic.local())?),
+            step: Box::new(ExplainedStep::bound_with_transport(
+                diagnostic.local(),
+                given,
+            )?),
         };
         steps.push(if matches!(target, crate::QueryTarget::Proxy(_)) {
             check
@@ -616,8 +640,16 @@ pub fn explain_match(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    explain_match_with_transport(registry, request, true)
+}
+
+pub(crate) fn explain_match_with_transport(
+    registry: &crate::_registry::DescriptorRegistry,
+    request: &crate::match_request::ValidatedMatchRequest,
+    supports_given: bool,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let adapted = crate::match_request::plan_adapter::adapt_match_request(registry, request)?;
-    ExecutionProgram::Bound(&adapted.plans).explain()
+    ExecutionProgram::Bound(&adapted.plans).explain_with_transport(supports_given)
 }
 
 #[cfg(test)]
@@ -987,8 +1019,8 @@ mod tests {
     fn unknown_branches_report_ranges_instead_of_claiming_both_execute() {
         let explanation = ExecutionProgramExplanation::from_steps(vec![ExplainedStep::Conditional {
             condition: serde_json::json!({"kind":"candidate_intersection_empty","source_steps":[0]}), known:None,
-            when_true: vec![ExplainedStep::bound(&race::delete_doctors_returning()).unwrap()],
-            when_false: vec![ExplainedStep::bound(&race::purchase("private", "item", "account")).unwrap()],
+            when_true: vec![ExplainedStep::bound_with_transport(&race::delete_doctors_returning(), true).unwrap()],
+            when_false: vec![ExplainedStep::bound_with_transport(&race::purchase("private", "item", "account"), true).unwrap()],
         }]).unwrap();
         assert_eq!(
             explanation.read_statements,

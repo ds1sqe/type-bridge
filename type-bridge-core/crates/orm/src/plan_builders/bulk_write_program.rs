@@ -40,29 +40,41 @@ impl WriteProgram {
     pub(crate) fn explain(
         &self,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
-        crate::execution_program::ExecutionProgramExplanation::from_steps(self.explain_steps()?)
+        self.explain_with_transport(true)
     }
 
-    fn explain_steps(&self) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+    pub(crate) fn explain_with_transport(
+        &self,
+        supports_given: bool,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
+        crate::execution_program::ExecutionProgramExplanation::from_steps(
+            self.explain_steps(supports_given)?,
+        )
+    }
+
+    fn explain_steps(
+        &self,
+        supports_given: bool,
+    ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::ExplainedStep;
         match self {
             Self::Compact(plans) => plans
                 .iter()
-                .map(|plan| ExplainedStep::bound(plan.local()))
+                .map(|plan| ExplainedStep::bound_with_transport(plan.local(), supports_given))
                 .collect(),
             Self::Sequential(plans) => plans
                 .iter()
-                .map(|(plan, _)| ExplainedStep::bound(plan.local()))
+                .map(|(plan, _)| ExplainedStep::bound_with_transport(plan.local(), supports_given))
                 .collect(),
-            Self::Static(program) => program.explain_steps(),
-            Self::Split(program) => program.explain_steps(),
-            Self::MatchWide(program) => program.explain_steps(),
-            Self::References(program) => program.explain_steps(),
+            Self::Static(program) => program.explain_steps(supports_given),
+            Self::Split(program) => program.explain_steps(supports_given),
+            Self::MatchWide(program) => program.explain_steps(supports_given),
+            Self::References(program) => program.explain_steps(supports_given),
             Self::Chain(programs) => programs
                 .iter()
                 .map(|program| {
                     Ok(ExplainedStep::Scope {
-                        steps: program.explain_steps()?,
+                        steps: program.explain_steps(supports_given)?,
                     })
                 })
                 .collect(),
@@ -567,7 +579,10 @@ pub(crate) struct SplitProgram {
     identity: Option<String>,
 }
 impl SplitProgram {
-    fn explain_steps(&self) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+    fn explain_steps(
+        &self,
+        supports_given: bool,
+    ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
         use crate::execution_program::ExplainedStep;
         let mut steps = Vec::new();
         let mut source = None;
@@ -575,7 +590,8 @@ impl SplitProgram {
             match step {
                 Step::Ready(step) => {
                     let index = steps.len();
-                    let explanation = ExplainedStep::bound(step.plan.local())?;
+                    let explanation =
+                        ExplainedStep::bound_with_transport(step.plan.local(), supports_given)?;
                     steps.push(if step.reference_guard || step.reference_resolution.is_some() {
                         ExplainedStep::Guard {
                             condition: serde_json::json!({"kind":"reference_identity_evidence", "on_failure":"refuse_before_next_step"}),
