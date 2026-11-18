@@ -5,13 +5,20 @@ import asyncio
 import hashlib
 import importlib
 import json
+import runpy
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-sys.path.append(str(Path(__file__).resolve().parent))
-from scaling import NodeClient, bind, delete_owned, drain, exchange, start_proxy
+load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
+_scaling = load_module(Path(__file__).with_name("scaling.py"))
+NodeClient = _scaling.NodeClient
+bind = _scaling.bind
+delete_owned = _scaling.delete_owned
+drain = _scaling.drain
+exchange = _scaling.exchange
+start_proxy = _scaling.start_proxy
 
 
 def grouped_count(query, root, field, count, *, legacy):
@@ -26,18 +33,16 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     here = Path(config["fixture"])
-    sys.path.append(config["models"])
-    sys.path.append(str(here))
-    models = importlib.import_module("complex_models")
+    models = load_module(Path(config["models"]) / "complex_models", "complex_models")
     employment_type, person_type, aggregate = models.Employment, models.Person, models.aggregate
-    fixture = importlib.import_module("fixture")
+    fixture = load_module(here / "fixture.py")
     records, seed_queries, width_expected, width_query = (
         fixture.records,
         fixture.seed_queries,
         fixture.width_expected,
         fixture.width_query,
     )
-    queries = importlib.import_module("queries").queries
+    queries = load_module(here / "queries.py").queries
     from typedb.driver import (
         Credentials,
         DriverOptions,
@@ -97,7 +102,7 @@ def main():
                 args.config.parent,
                 importlib.import_module("complex_models._authority").SCHEMA_AUTHORITY_BYTES,
             )
-            connection = importlib.import_module("complex_models").connect_proxy(endpoint)
+            connection = models.connect_proxy(endpoint)
         else:
             connection = db
         try:

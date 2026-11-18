@@ -3,12 +3,15 @@
 import argparse
 import hashlib
 import json
-import sys
+import runpy
 import time
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent))
-from scaling import bind, drain, exchange
+load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
+_scaling = load_module(Path(__file__).with_name("scaling.py"))
+bind = _scaling.bind
+drain = _scaling.drain
+exchange = _scaling.exchange
 
 
 def normalize_roots(documents, selected_ids):

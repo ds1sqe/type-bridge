@@ -466,3 +466,47 @@ def test_completed_result_does_not_bypass_shutdown_budget(tmp_path, monkeypatch)
         assert worker.seconds == 0.5
     finally:
         worker.finish()
+
+
+def test_explicit_benchmark_modules_ignore_foreign_generic_imports(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    from perf.released.python import load_module
+
+    foreign = ModuleType("fixture")
+    foreign.__dict__["answer"] = "foreign"
+    monkeypatch.setitem(sys.modules, "fixture", foreign)
+    source = tmp_path / "fixture.py"
+    source.write_text("answer = 'selected'\n")
+    before = list(sys.path)
+    module = load_module(source)
+    assert module.answer == "selected"
+    assert sys.modules["fixture"] is foreign
+    assert sys.path == before
+    assert load_module(source) is module
+
+
+@pytest.mark.parametrize("tool", ["scaling", "complex_scaling"])
+def test_scaling_prefix_refuses_non_ascii_before_any_work(tool, tmp_path, monkeypatch):
+    import importlib
+    import sys
+
+    main = importlib.import_module(f"perf.harness.{tool}").main
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            tool,
+            "--out",
+            str(tmp_path / "out"),
+            "--cache-dir",
+            str(tmp_path / "cache"),
+            "--database-prefix",
+            "café_",
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert not (tmp_path / "out").exists()

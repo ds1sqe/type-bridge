@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import re
+import runpy
 import socket
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-sys.path.append(str(Path(__file__).resolve().parent))
+load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
 
 
 def exchange(value):
@@ -297,8 +298,7 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    sys.path.append(config["models"])
-    m = importlib.import_module("release_models")
+    m = load_module(Path(config["models"]) / "release_models", "release_models")
     from typedb.driver import (
         Credentials,
         DriverOptions,
@@ -988,7 +988,8 @@ def main():
                         raise RuntimeError("guard-off raw control changed hydrated answers")
             hand_elapsed = None
             if config.get("hand_control"):
-                from handwritten import control, normalize
+                handwritten = load_module(Path(__file__).with_name("handwritten.py"))
+                control, normalize = handwritten.control, handwritten.normalize
 
                 input_iids = [
                     value for key, value in substitutions.items() if key.startswith("iid-")

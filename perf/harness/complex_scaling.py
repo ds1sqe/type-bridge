@@ -111,7 +111,7 @@ def main():
     args = parser.parse_args()
     if args.max_load < 0:
         parser.error("max-load must be nonnegative")
-    if not args.database_prefix.replace("_", "").isalnum():
+    if not (args.database_prefix.isascii() and args.database_prefix.replace("_", "").isalnum()):
         parser.error("database prefix must be alphanumeric/underscore")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)

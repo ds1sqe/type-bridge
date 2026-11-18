@@ -17,7 +17,7 @@ def test_iid_proof_rejects_permuted_identities_even_when_the_sets_match():
         )
 
 
-def test_isolated_worker_can_import_its_control_module():
+def test_isolated_worker_loads_its_control_without_path_injection():
     import subprocess
     import sys
     from pathlib import Path
@@ -28,7 +28,7 @@ def test_isolated_worker_can_import_its_control_module():
             sys.executable,
             "-I",
             "-c",
-            "import runpy,sys; runpy.run_path(sys.argv[1], run_name='imported'); from handwritten import control; assert callable(control)",
+            "import runpy,sys; from pathlib import Path; worker=Path(sys.argv[1]); namespace=runpy.run_path(str(worker), run_name='imported'); control=namespace['load_module'](worker.with_name('handwritten.py')).control; assert callable(control); assert str(worker.parent) not in sys.path",
             str(worker),
         ],
         check=True,

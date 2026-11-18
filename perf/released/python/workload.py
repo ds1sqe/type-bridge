@@ -29,15 +29,17 @@ the standard library at import time, so the harness and its tests read
 """
 
 import argparse
-import importlib
 import json
 import os
+import runpy
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
 
 FORMAT = "type-bridge-perf-release/v1"
 SEEDED_ITEMS = 1_000
@@ -144,8 +146,7 @@ def handwritten_models() -> Models:
 
 
 def generated_models(directory: Path) -> Models:
-    sys.path.append(str(directory))
-    package = importlib.import_module(MODELS_PACKAGE)
+    package = load_module(directory / MODELS_PACKAGE, MODELS_PACKAGE)
     return Models(package.Item, package.ItemId, package.Stock, package.Price)
 
 

@@ -19,6 +19,23 @@ core wheel for the current checkout; Node measurements also require its release
 npm tarball. Worker environments and generated packages are isolated under the
 cache directory. Use disk-backed cache, output and temporary directories.
 
+These manual tools use fixed `admin` / `password` credentials with TLS disabled.
+The `--server` triple selects version, address and HTTP port; it has no credential
+or TLS override. Build the plain core wheel from the checkout with the pinned
+Maturin tool and default features, without enabling `perf-stages`:
+
+```bash
+mkdir -p "$HOME/.cache/perf-scaling/tmp" "$HOME/.cache/perf-scaling/wheels"
+(
+  cd type-bridge-core
+  TMPDIR="$HOME/.cache/perf-scaling/tmp" uvx --from maturin==1.14.1 maturin build \
+    --release --interpreter python3.13 --out "$HOME/.cache/perf-scaling/wheels"
+)
+```
+
+Pass the resulting `type_bridge_core-*.whl` file as `--core-wheel`. Record its
+source revision and build flags alongside the reports.
+
 `perf.harness.scaling` compares intent and outcome through each release's manager
 API. Its axes cover batch size, stored/returned rows, scalar width, predicates,
 roles, nested selection, subtypes and concurrency. `complex_scaling` reuses the
@@ -45,6 +62,7 @@ Both scaling CLIs accept `--cpu-set`, `--database-prefix` (default `tb_perf_`),
 four permitted CPUs. Choose available ports and a prefix you own on a shared
 server. Tap ports in 41720–41729 and proxy ports in 41730–41739 retry within
 those ranges when occupied; ports outside those ranges are used exactly.
+Complex scaling defaults to tap port 41726; ablation defaults to 41728.
 `--max-load` defaults to 0 (no pre-block load gate); set a nonzero threshold
 appropriate to the host when needed. Samples above the host CPU count are
 rejected independently of that setting.
@@ -136,6 +154,10 @@ same root page on this fixture; it is not a general pagination implementation.
 Each replay recreates consumed given rows outside timing. Removal shares can
 overlap and must not be added together. Reports retain actual sampling and budget
 settings; the CLIs do not expose programmatic calibration/sample-ceiling policies.
+A source report whose `config.sampling_policy` is nonempty selects ablation's
+`--large-widths` filter (default `2,10`) instead of `--widths`, and a 600-second
+point budget instead of 300 seconds. The source sampling policy is retained in
+the ablation report; this switch applies even when `--widths` is supplied.
 
 For the manager scaling tool, `--hand-control` adds independent Item write,
 manager read, value, role, nested and subtype controls. It proves returned fields
