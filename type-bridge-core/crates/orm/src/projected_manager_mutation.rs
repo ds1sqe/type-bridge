@@ -117,6 +117,173 @@ impl ProjectedManagerFilter {
 }
 
 impl ProjectedManagerFilterExecutor<'_> {
+    fn prepare_iid_delete(
+        &self,
+        filter: &ProjectedManagerFilter,
+        input_control: &crate::ProjectedBatchInvocationControl,
+    ) -> Result<Option<crate::ProjectedBatch>, QueryTargetError> {
+        let Some(iids) = filter
+            .exact_iids()
+            .or_else(|| filter.matches_none.then_some(&[]))
+        else {
+            return Ok(None);
+        };
+        let batch = if matches!(
+            filter.predicates.as_ref(),
+            [ProjectedManagerPredicate::Iid(_)]
+        ) {
+            crate::ProjectedBatch::try_single_delete(
+                self.installed,
+                filter.model().clone(),
+                iids[0].as_str().to_owned(),
+                input_control,
+            )?
+        } else {
+            crate::ProjectedBatch::try_new_for_invocation(
+                self.installed,
+                filter.model().clone(),
+                crate::ProjectedBatchOperation::Delete,
+                iids.iter()
+                    .map(|iid| crate::ProjectedBatchRow::Delete {
+                        iid: iid.as_str().to_owned(),
+                    })
+                    .collect(),
+                input_control,
+            )?
+        };
+        Ok(Some(batch))
+    }
+
+    fn prepare_filter_delete(
+        &self,
+        filter: &ProjectedManagerFilter,
+        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<crate::plan_builders::BuiltPlan, QueryTargetError> {
+        let registry = self.installed.manager_registry()?;
+        let plans = ManagerPlans::new(registry).with_query_limits(query_limits);
+        let expressions = filter.mutation_expressions();
+        Ok(plans.delete_matching(
+            filter.model().label().as_str(),
+            ManagerSelection::Filter(&expressions),
+            true,
+            false,
+        )?)
+    }
+
+    /// Inspect filtered deletion using the same IID batch or filter plan owner.
+    pub fn explain_delete_on_target(
+        &self,
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        let control = control.constrained_by(target.answer_limits());
+        self.preflight(filter, &control, false)?;
+        filter.require_exact_mutation()?;
+        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
+            control.limits,
+            control.deadline,
+            control.cancellation.clone(),
+        );
+        if let Some(batch) = self.prepare_iid_delete(filter, &input_control)? {
+            return crate::ProjectedBatchExecutor::new(self.installed)
+                .explain_on_target(target, &batch, input_control)
+                .map_err(Into::into);
+        }
+        Self::require_mutation_target(target, filter)?;
+        let limits = target.captured_manager_query_limits();
+        let plan = self.prepare_filter_delete(filter, limits.as_ref())?;
+        crate::execution_program::explain_mutation_program(target, &plan, None).map_err(|error| {
+            QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+        })
+    }
+
+    /// Inspect filtered replacement and its native conditional or proxy key check.
+    /// No transaction, binding hook or capability fetch is performed.
+    pub fn explain_update_on_target(
+        &self,
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        replacement: crate::ProjectedCreate,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        let control = control.constrained_by(target.answer_limits());
+        self.preflight(filter, &control, false)?;
+        filter.require_exact_mutation()?;
+        filter.require_boolean_predicates()?;
+        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
+            control.limits,
+            control.deadline,
+            control.cancellation.clone(),
+        );
+        let executor = crate::ProjectedCrudExecutor::new(self.installed);
+        if let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref() {
+            let batch = executor.single_controlled_write_batch(
+                filter.model(),
+                crate::ProjectedBatchOperation::Update,
+                crate::ProjectedBatchRow::Update {
+                    iid: iid.as_str().to_owned(),
+                    replacement,
+                },
+                &input_control,
+            )?;
+            return executor.explain_single_write_on_target(target, &batch, input_control);
+        }
+        crate::projected_batch::validate_filtered_replacement(
+            self.installed,
+            filter.model(),
+            &replacement,
+            &input_control,
+        )?;
+        let input_bytes = (filter.resource_measure().bytes() as u64)
+            .saturating_add(replacement.resource_measure().bytes() as u64);
+        ExecutionLedger::new(control.limits, input_bytes).charge_preflight(0, 1)?;
+        let identity = match target {
+            QueryTarget::Database(database) => database.execution_identity(),
+            QueryTarget::Transaction(transaction) => transaction.execution_identity().clone(),
+            QueryTarget::Proxy(proxy) => proxy.execution_identity().clone(),
+        };
+        crate::projected_batch_executor::validate_provider_create_input(&replacement, 0)?;
+        let model = executor.prepare_write_model(filter.model(), &replacement, &identity)?;
+        if filter.matches_none {
+            return crate::execution_program::ExecutionProgramExplanation::from_steps(vec![])
+                .map_err(|error| {
+                    QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+                });
+        }
+        Self::require_mutation_target(target, filter)?;
+        let limits = target.captured_manager_query_limits();
+        let authority = self
+            .installed
+            .plan_authority_with_query_limits(limits.as_ref())
+            .map_err(crate::plan_builders::manager::diagnostic)?;
+        let (prepared, diagnostic) =
+            executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
+        crate::execution_program::explain_mutation_program(
+            target,
+            &prepared.plan,
+            diagnostic.as_ref(),
+        )
+        .map_err(|error| QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error)))
+    }
+
+    fn require_mutation_target(
+        target: QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+    ) -> Result<(), QueryTargetError> {
+        if let QueryTarget::Transaction(transaction) = target
+            && transaction.tx_type() != TxType::Write
+        {
+            return Err(invalid_input(
+                "transaction_type_mismatch",
+                "Filtered mutations require a borrowed write transaction",
+                type_path(filter.model()),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// Delete every exact model matched by this filter in one transaction.
     /// Borrowed targets retain transaction ownership; owned targets commit once.
     #[doc(hidden)]
@@ -146,38 +313,12 @@ impl ProjectedManagerFilterExecutor<'_> {
         let control = control.constrained_by(target.answer_limits());
         self.preflight(filter, &control, false)?;
         filter.require_exact_mutation()?;
-        if let Some(iids) = filter
-            .exact_iids()
-            .or_else(|| filter.matches_none.then_some(&[]))
-        {
-            let input_control = crate::ProjectedBatchInvocationControl::from_parts(
-                control.limits,
-                control.deadline,
-                control.cancellation.clone(),
-            );
-            let batch = if matches!(
-                filter.predicates.as_ref(),
-                [ProjectedManagerPredicate::Iid(_)]
-            ) {
-                crate::ProjectedBatch::try_single_delete(
-                    self.installed,
-                    filter.model().clone(),
-                    iids[0].as_str().to_owned(),
-                    &input_control,
-                )?
-            } else {
-                crate::ProjectedBatch::try_new_for_invocation(
-                    self.installed,
-                    filter.model().clone(),
-                    crate::ProjectedBatchOperation::Delete,
-                    iids.iter()
-                        .map(|iid| crate::ProjectedBatchRow::Delete {
-                            iid: iid.as_str().to_owned(),
-                        })
-                        .collect(),
-                    &input_control,
-                )?
-            };
+        let input_control = crate::ProjectedBatchInvocationControl::from_parts(
+            control.limits,
+            control.deadline,
+            control.cancellation.clone(),
+        );
+        if let Some(batch) = self.prepare_iid_delete(filter, &input_control)? {
             let state = before_execute().await?;
             crate::ProjectedBatchExecutor::new(self.installed)
                 .execute_on_target_mapped(
@@ -197,15 +338,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         let query_limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
-        let registry = self.installed.manager_registry()?;
-        let plans = ManagerPlans::new(registry).with_query_limits(query_limits.as_ref());
-        let expressions = filter.mutation_expressions();
-        let plan = plans.delete_matching(
-            filter.model().label().as_str(),
-            ManagerSelection::Filter(&expressions),
-            true,
-            false,
-        )?;
+        let plan = self.prepare_filter_delete(filter, query_limits.as_ref())?;
         self.execute_mutation(
             target,
             filter,
@@ -334,21 +467,8 @@ impl ProjectedManagerFilterExecutor<'_> {
             .installed
             .plan_authority_with_query_limits(query_limits.as_ref())
             .map_err(crate::plan_builders::manager::diagnostic)?;
-        let prepared = executor.prepare_filtered_update(filter, model, &authority)?;
-        let diagnostic = if prepared.keys().is_empty() {
-            None
-        } else {
-            Some(
-                crate::plan_builders::write::mismatched_keys(
-                    &authority,
-                    crate::plan_builders::ValueTransport::Given,
-                    filter.model(),
-                    crate::plan_builders::write::UpdateSelection::Filter(filter),
-                    prepared.keys(),
-                )
-                .map_err(crate::plan_builders::manager::diagnostic)?,
-            )
-        };
+        let (prepared, diagnostic) =
+            executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
         let state = before_execute().await?;
         self.execute_mutation(
             target,

@@ -3580,7 +3580,9 @@ plays:
                     condition,
                     when_false,
                     ..
-                } if condition["kind"] == "missing_update_output_ordinals" => {
+                } if condition["kind"] == "missing_update_output_ordinals"
+                    || condition["kind"] == "empty_mutation_documents" =>
+                {
                     explained_successful_statements(when_false)
                 }
                 step => panic!("expected a statically bound CRUD body: {step:?}"),
@@ -3641,6 +3643,85 @@ plays:
                 let expected = explained_successful_statements(&explanation.steps);
                 executor
                     .execute(&database, &batch, control())
+                    .await
+                    .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
+                let state = state.lock().unwrap();
+                assert_eq!(expected, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn native_single_write_explanations_equal_recorded_provider_statements() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+                ProjectedBatchOperation::Update,
+            ] {
+                let input = allocation_create(&installed, kind);
+                let model = input.type_id().clone();
+                let row = match operation {
+                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Put => {
+                        ProjectedBatchRow::Create(input)
+                    }
+                    ProjectedBatchOperation::Update => ProjectedBatchRow::Update {
+                        iid: "0x20".into(),
+                        replacement: input,
+                    },
+                    ProjectedBatchOperation::Delete => {
+                        ProjectedBatchRow::Delete { iid: "0x20".into() }
+                    }
+                };
+                let crud = crate::ProjectedCrudExecutor::new(&installed);
+                let batch = crud
+                    .single_controlled_write_batch(
+                        &model,
+                        operation,
+                        row,
+                        &ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap();
+                let mut document = json!({"ordinal":0,"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
+                if kind == TypeKind::Relation {
+                    document["_role_0_players"] =
+                        json!([{"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}}]);
+                }
+                let state = Arc::new(Mutex::new(AllocationState {
+                    answers: VecDeque::from([vec![document]]),
+                    ..Default::default()
+                }));
+                let database = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::clone(&state),
+                    }),
+                    "crud-explain-recording",
+                );
+                let executor = crate::ProjectedCrudExecutor::new(&installed);
+                let control = || {
+                    ProjectedBatchInvocationControl::capture(Default::default(), Default::default())
+                };
+                let explanation = executor
+                    .explain_single_write_on_target(
+                        crate::QueryTarget::Database(&database),
+                        &batch,
+                        control(),
+                    )
+                    .unwrap();
+                assert_eq!(state.lock().unwrap().opens, 0);
+                let expected = explained_successful_statements(&explanation.steps);
+                executor
+                    .execute_single_write_on_target(
+                        crate::QueryTarget::Database(&database),
+                        &batch,
+                        control(),
+                        Ok,
+                    )
                     .await
                     .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
                 let state = state.lock().unwrap();

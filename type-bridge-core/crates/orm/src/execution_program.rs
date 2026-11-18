@@ -541,6 +541,32 @@ pub(crate) fn trace_returning_chunks<'a>(
     }
 }
 
+pub(crate) fn explain_mutation_program(
+    target: crate::QueryTarget<'_>,
+    plan: &crate::plan_builders::BuiltPlan,
+    diagnostic: Option<&crate::plan_builders::BuiltPlan>,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    let mut steps = vec![ExplainedStep::bound(plan.local())?];
+    if let Some(diagnostic) = diagnostic {
+        let check = ExplainedStep::Guard {
+            condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
+            known: None,
+            step: Box::new(ExplainedStep::bound(diagnostic.local())?),
+        };
+        steps.push(if matches!(target, crate::QueryTarget::Proxy(_)) {
+            check
+        } else {
+            ExplainedStep::Conditional {
+                condition: serde_json::json!({"kind":"empty_mutation_documents","source_step":0}),
+                known: None,
+                when_true: vec![check],
+                when_false: vec![],
+            }
+        });
+    }
+    ExecutionProgramExplanation::from_steps(steps)
+}
+
 /// Inspect every model selection/hydration plan in execution order.
 pub fn explain_stack(
     stack: &crate::match_request::PlanFetchStack,

@@ -145,24 +145,7 @@ impl ProjectedCrudExecutor<'_> {
             authority.declared(),
         )
         .map_err(|error| plan_build_failure(&error, batch.model()))?;
-        let diagnostic = if let Some((_, ProjectedBatchRow::Update { iid, .. })) = batch.row_at(0) {
-            if single.keys().is_empty() {
-                None
-            } else {
-                Some(
-                    crate::plan_builders::write::mismatched_keys(
-                        &authority,
-                        ValueTransport::Given,
-                        batch.model(),
-                        UpdateSelection::Iid(iid),
-                        single.keys(),
-                    )
-                    .map_err(|error| plan_build_failure(&error, batch.model()))?,
-                )
-            }
-        } else {
-            None
-        };
+        let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
         let mut entries = vec![entry];
         if let Some(diagnostic) = &diagnostic {
             entries.push(
@@ -441,6 +424,98 @@ impl ProjectedCrudExecutor<'_> {
         result.ok_or_else(|| single_batch_result_invalid(batch.model()))
     }
 
+    /// Inspect one manager write through its inline compiler or normal batch fallback.
+    /// Uses captured policy without opening a transaction or fetching capabilities.
+    pub fn explain_single_write_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        batch: &ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
+    {
+        if !batch.is_single_write() || batch.len() != 1 {
+            return Err(single_batch_result_invalid(batch.model()).into());
+        }
+        let prepared = PreparedProjectedBatchInvocation::try_new(
+            self.installed,
+            batch,
+            control.constrained_by(target.answer_limits()),
+        )?;
+        if let crate::QueryTarget::Transaction(transaction) = target
+            && transaction.tx_type() != TxType::Write
+        {
+            return Err(crate::projected_batch_executor::invalid_at_type(
+                "transaction_type_mismatch",
+                "Projected batch execution requires a borrowed write transaction",
+                batch.model(),
+            )
+            .into());
+        }
+        prepared.check_control()?;
+        let identity = match target {
+            crate::QueryTarget::Database(database) => database.execution_identity(),
+            crate::QueryTarget::Transaction(transaction) => {
+                transaction.execution_identity().clone()
+            }
+            crate::QueryTarget::Proxy(proxy) => proxy.execution_identity().clone(),
+        };
+        let limits = target.captured_manager_query_limits();
+        if batch.operation() == ProjectedBatchOperation::Delete {
+            if matches!(target, crate::QueryTarget::Proxy(_)) {
+                return ProjectedBatchExecutor::new(self.installed)
+                    .explain_on_target(target, batch, prepared.into_control())
+                    .map_err(Into::into);
+            }
+            let plan = self.prepare_controlled_delete_plan(batch)?;
+            return crate::execution_program::explain_mutation_program(target, &plan, None)
+                .map_err(|error| {
+                    crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(
+                        error,
+                    ))
+                });
+        }
+        let Some(single) = self.prepare_controlled_write(batch, &identity, limits.as_ref())? else {
+            return ProjectedBatchExecutor::new(self.installed)
+                .explain_on_target(target, batch, prepared.into_control())
+                .map_err(Into::into);
+        };
+        let authority = self
+            .installed
+            .plan_authority_with_query_limits(limits.as_ref())
+            .map_err(|error| plan_build_failure(&error, batch.model()))?;
+        let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
+        crate::execution_program::explain_mutation_program(
+            target,
+            &single.plan,
+            diagnostic.as_ref(),
+        )
+        .map_err(|error| {
+            crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+        })
+    }
+
+    fn single_update_diagnostic(
+        &self,
+        authority: &PlanAuthority,
+        batch: &ProjectedBatch,
+        single: &SingleWrite,
+    ) -> Result<Option<BuiltPlan>, SdkExecutionDiagnostic> {
+        if let Some((_, ProjectedBatchRow::Update { iid, .. })) = batch.row_at(0)
+            && !single.keys().is_empty()
+        {
+            return crate::plan_builders::write::mismatched_keys(
+                authority,
+                ValueTransport::Given,
+                batch.model(),
+                UpdateSelection::Iid(iid),
+                single.keys(),
+            )
+            .map(Some)
+            .map_err(|error| plan_build_failure(&error, batch.model()));
+        }
+        Ok(None)
+    }
+
     fn prepare_controlled_write(
         &self,
         batch: &ProjectedBatch,
@@ -474,6 +549,30 @@ impl ProjectedCrudExecutor<'_> {
             }
             _ => Err(single_batch_result_invalid(model)),
         }
+    }
+
+    pub(crate) fn prepare_filtered_update_with_diagnostic(
+        &self,
+        filter: &crate::ProjectedManagerFilter,
+        model: WriteModel,
+        authority: &PlanAuthority,
+    ) -> Result<(SingleWrite, Option<BuiltPlan>), crate::QueryTargetError> {
+        let prepared = self.prepare_filtered_update(filter, model, authority)?;
+        let diagnostic = if prepared.keys().is_empty() {
+            None
+        } else {
+            Some(
+                crate::plan_builders::write::mismatched_keys(
+                    authority,
+                    ValueTransport::Given,
+                    filter.model(),
+                    UpdateSelection::Filter(filter),
+                    prepared.keys(),
+                )
+                .map_err(crate::plan_builders::manager::diagnostic)?,
+            )
+        };
+        Ok((prepared, diagnostic))
     }
 
     pub(crate) fn prepare_filtered_update(
@@ -733,14 +832,9 @@ impl ProjectedCrudExecutor<'_> {
                     .installed
                     .plan_authority_with_query_limits(transaction.shared_query_limits())
                     .map_err(|error| plan_build_failure(&error, type_id))?;
-                let diagnostic = crate::plan_builders::write::mismatched_keys(
-                    &authority,
-                    ValueTransport::Given,
-                    type_id,
-                    UpdateSelection::Iid(iid),
-                    single.keys(),
-                )
-                .map_err(|error| plan_build_failure(&error, type_id))?;
+                let diagnostic = self
+                    .single_update_diagnostic(&authority, prepared.batch(), single)?
+                    .expect("checked update keys");
                 let query = lease.prepare_plan(diagnostic.local()).map_err(|error| {
                     mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
                 })?;
@@ -789,6 +883,24 @@ impl ProjectedCrudExecutor<'_> {
 }
 
 impl ProjectedCrudExecutor<'_> {
+    fn prepare_controlled_delete_plan(
+        &self,
+        batch: &ProjectedBatch,
+    ) -> Result<BuiltPlan, SdkExecutionDiagnostic> {
+        let Some((_, ProjectedBatchRow::Delete { iid })) = batch.row_at(0) else {
+            return Err(single_batch_result_invalid(batch.model()));
+        };
+        let plans = ManagerPlans::new(
+            self.installed
+                .manager_registry()
+                .map_err(|error| orm_at_type(error, SdkProviderOperation::Write, batch.model()))?,
+        );
+        let plan = plans
+            .delete(batch.model().label().as_str(), iid, true, false)
+            .map_err(|error| orm_at_type(error, SdkProviderOperation::Write, batch.model()))?;
+        Ok(plan)
+    }
+
     pub(super) async fn execute_controlled_delete(
         &self,
         target: WriteTarget<'_>,
@@ -818,17 +930,7 @@ impl ProjectedCrudExecutor<'_> {
             WriteTarget::Transaction(transaction) => transaction.server_version(),
         })?;
         prepared.check_control()?;
-        let Some((_, ProjectedBatchRow::Delete { iid })) = batch.row_at(0) else {
-            return Err(single_batch_result_invalid(batch.model()));
-        };
-        let plans = ManagerPlans::new(
-            self.installed
-                .manager_registry()
-                .map_err(|error| orm_at_type(error, SdkProviderOperation::Write, batch.model()))?,
-        );
-        let plan = plans
-            .delete(batch.model().label().as_str(), iid, true, false)
-            .map_err(|error| orm_at_type(error, SdkProviderOperation::Write, batch.model()))?;
+        let plan = self.prepare_controlled_delete_plan(batch)?;
         let query = crate::query_plan_exec::staged_query(plan.local(), true)
             .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let mut ledger = ExecutionLedger::new(prepared.limits(), batch.resource_measure().bytes());
@@ -2166,6 +2268,38 @@ mod tests {
         }
     }
 
+    fn explained_bound_text(steps: &[crate::execution_program::ExplainedStep]) -> Vec<String> {
+        use crate::execution_program::ExplainedStep;
+        steps
+            .iter()
+            .flat_map(|step| match step {
+                ExplainedStep::Bound { plan, .. }
+                | ExplainedStep::ProviderStatement { plan, .. } => plan.statements.clone(),
+                ExplainedStep::Guard { step, .. } => {
+                    explained_bound_text(std::slice::from_ref(step.as_ref()))
+                }
+                ExplainedStep::Scope { steps } => explained_bound_text(steps),
+                step => panic!("expected bound proxy program: {step:?}"),
+            })
+            .collect()
+    }
+
+    fn staged_bound_text(
+        request: &type_bridge_contract::query_remote::StagedRequest,
+        schema: &type_bridge_contract::schema::DeclaredSchema,
+    ) -> Vec<String> {
+        request
+            .plans()
+            .iter()
+            .flat_map(|entry| {
+                let plan = entry.bound_plan(schema).unwrap();
+                crate::plan_explain::explain_for_program(&plan)
+                    .unwrap()
+                    .statements
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn field_filter_update_hydrates_every_match_in_one_staged_write() {
         use crate::{
@@ -2197,6 +2331,18 @@ mod tests {
                     .unwrap()
                     .try_and(&installed, &token, ProjectedManagerComparison::Eq, &value)
                     .unwrap();
+                let explanation = ProjectedManagerFilterExecutor::new(&installed)
+                    .explain_update_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &filter,
+                        replacement.clone(),
+                        ProjectedManagerFilterInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap();
+                assert!(transport.seen.lock().unwrap().is_empty());
                 let result = ProjectedManagerFilterExecutor::new(&installed)
                     .update_on_target(
                         crate::QueryTarget::Proxy(&proxy),
@@ -2213,6 +2359,10 @@ mod tests {
                 let seen = transport.seen.lock().unwrap();
                 assert_eq!(seen.len(), 1);
                 assert_eq!(seen[0].plans().len(), 2);
+                assert_eq!(
+                    explained_bound_text(&explanation.steps),
+                    staged_bound_text(&seen[0], &transport.schema)
+                );
                 assert_eq!(
                     transport
                         .dispatched_writes
@@ -2254,6 +2404,17 @@ mod tests {
                 .unwrap()
                 .try_and(&installed, &token, ProjectedManagerComparison::Eq, &value)
                 .unwrap();
+            let explanation = ProjectedManagerFilterExecutor::new(&installed)
+                .explain_delete_on_target(
+                    crate::QueryTarget::Proxy(&proxy),
+                    &filter,
+                    ProjectedManagerFilterInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .unwrap();
+            assert!(transport.seen.lock().unwrap().is_empty());
             ProjectedManagerFilterExecutor::new(&installed)
                 .delete_on_target(
                     crate::QueryTarget::Proxy(&proxy),
@@ -2268,6 +2429,10 @@ mod tests {
             let seen = transport.seen.lock().unwrap();
             assert_eq!(seen.len(), 1);
             assert_eq!(seen[0].plans().len(), 1);
+            assert_eq!(
+                explained_bound_text(&explanation.steps),
+                staged_bound_text(&seen[0], &transport.schema)
+            );
             let expressions = [crate::_dynamic::DynamicExpr::Compare {
                 attr_name: "item-tag".into(),
                 operator: crate::_dynamic::DynamicComparisonOp::Eq,
@@ -2784,6 +2949,17 @@ mod tests {
                         let batch = executor
                             .single_controlled_write_batch(&model, operation, row, &control)
                             .unwrap();
+                        let explanation = executor
+                            .explain_single_write_on_target(
+                                crate::QueryTarget::Proxy(&proxy),
+                                &batch,
+                                ProjectedBatchInvocationControl::capture(
+                                    Default::default(),
+                                    Default::default(),
+                                ),
+                            )
+                            .unwrap();
+                        assert!(transport.seen.lock().unwrap().is_empty());
                         let inline = executor
                             .prepare_controlled_write(&batch, proxy.execution_identity(), None)
                             .unwrap()
@@ -2805,6 +2981,10 @@ mod tests {
                         let seen = transport.seen.lock().unwrap();
                         assert_eq!(seen.len(), 1);
                         if let Some(bytes) = inline {
+                            assert_eq!(
+                                explained_bound_text(&explanation.steps),
+                                staged_bound_text(&seen[0], &transport.schema)
+                            );
                             assert_eq!(
                                 seen[0].plans().len(),
                                 1 + usize::from(operation == ProjectedBatchOperation::Update)

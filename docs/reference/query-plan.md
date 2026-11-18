@@ -1105,8 +1105,13 @@ existing SDK `Plan.explain()` continues to return `PlanExplanation` unchanged.
 `ProjectedManagerFilterExecutor::explain_on_target` covers all, first, count and
 exists, including empty selections and the single-IID fetch path.
 `ProjectedBatchExecutor::explain_on_target` covers insert, put, update, delete
-and returning delete through the same native/proxy preparation owners. These
-entry points use already captured target policy without fetching capabilities
+and returning delete through the same native/proxy preparation owners.
+`ProjectedCrudExecutor::explain_single_write_on_target` retains the single-write
+inline compiler and its normal batch fallback. Filtered replacement/deletion
+use `explain_update_on_target` / `explain_delete_on_target` on the filter
+executor. Native single and filtered updates describe an empty-result key check
+as conditional; proxy programs retain their unconditional key-check statement.
+These entry points use already captured target policy without fetching capabilities
 or opening a transaction. Native returning deletes capture every chunk before
 mutating; proxy execution retains its existing capture/delete pairs per chunk.
 
