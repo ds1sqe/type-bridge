@@ -316,6 +316,27 @@ def native_limit_failure(stderr):
     return None
 
 
+def released_nested_failure(config: dict, stderr: str) -> str | None:
+    """Recognize the reproduced old Node nested-model hydration failure only."""
+    if (
+        config.get("version") != "2.3.3"
+        or config.get("sdk") != "node"
+        or config.get("axis") != "nesting"
+        or config.get("op") != "nested"
+        or config.get("size", 0) < 2
+        or "native projected wire is missing member itemId" not in stderr
+    ):
+        return None
+    for line in stderr.splitlines():
+        try:
+            diagnostic = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(diagnostic, dict) and diagnostic.get("error_type") == "TypeError":
+            return "2.3.3 Node nested typed rows fail hydration: missing member itemId"
+    return None
+
+
 class Worker:
     def __init__(self, python: Path, config: dict, directory: Path, tap: Tap, budget: float):
         directory.mkdir(parents=True, exist_ok=True)
@@ -505,6 +526,12 @@ class Worker:
                 self.report["unclassified_status"] = "error"
                 self.report["status"] = limit["status"]
                 self.report["native_limit"] = limit["diagnostic"]
+            elif self.report["status"] == "error":
+                reason = released_nested_failure(self.report["config"], stderr)
+                if reason is not None:
+                    self.report["unclassified_status"] = "error"
+                    self.report["status"] = "behaviour_differs"
+                    self.report["reason"] = reason
             progress = self.directory / "progress.jsonl"
             if progress.exists():
                 self.report["partial_samples"] = [

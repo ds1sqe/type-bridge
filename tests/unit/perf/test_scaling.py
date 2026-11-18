@@ -364,6 +364,22 @@ def test_insert_oracle_reads_actual_scalar_values_from_attribute_map():
         oracle_base_fields([{"attributes": {"stock": 0}}])
 
 
+def test_released_nested_failure_is_scoped_to_the_reproduced_sdk_error():
+    config = dict(version="2.3.3", sdk="node", axis="nesting", op="nested", size=3)
+    stderr = '{"error_type":"TypeError"}\nnative projected wire is missing member itemId\n'
+    assert scaling.released_nested_failure(config, stderr) is not None
+    for changed in (
+        dict(version="head"),
+        dict(sdk="python"),
+        dict(axis="roles"),
+        dict(op="filter"),
+        dict(size=1),
+    ):
+        assert scaling.released_nested_failure(config | changed, stderr) is None
+    assert scaling.released_nested_failure(config, stderr.replace("itemId", "price")) is None
+    assert scaling.released_nested_failure(config, stderr.replace("TypeError", "Error")) is None
+
+
 @pytest.mark.skipif(
     not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
     reason="scaling process pinning requires Linux taskset",
