@@ -69,7 +69,7 @@ def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE)
                     "typeCheckingMode": "standard",
                     "venvPath": str(ROOT),
                     "venv": ".venv",
-                    "extraPaths": [str(stage / "generated/python")],
+                    "extraPaths": [str(stage / "generated/python"), str(source.resolve())],
                 }
             )
         )
