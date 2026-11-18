@@ -17,7 +17,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 
 def exchange(value):
@@ -297,7 +297,7 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    sys.path.insert(0, config["models"])
+    sys.path.append(config["models"])
     m = importlib.import_module("release_models")
     from typedb.driver import (
         Credentials,

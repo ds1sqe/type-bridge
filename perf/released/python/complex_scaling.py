@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 from scaling import NodeClient, bind, delete_owned, drain, exchange, start_proxy
 
 
@@ -26,8 +26,8 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     here = Path(config["fixture"])
-    sys.path.insert(0, config["models"])
-    sys.path.insert(0, str(here))
+    sys.path.append(config["models"])
+    sys.path.append(str(here))
     models = importlib.import_module("complex_models")
     employment_type, person_type, aggregate = models.Employment, models.Person, models.aggregate
     fixture = importlib.import_module("fixture")

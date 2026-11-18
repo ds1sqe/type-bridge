@@ -99,9 +99,20 @@ def main():
     parser.add_argument("--budget", type=float, default=300)
     parser.add_argument("--max-load", type=float, default=0, help="wait before blocks; 0 disables")
     parser.add_argument("--tap-port", type=int, default=41726)
+    parser.add_argument("--database-prefix", default="tb_perf_")
+    parser.add_argument(
+        "--keep-databases",
+        action="store_true",
+        help="retain source fixtures for ablation; caller owns cleanup",
+    )
+    parser.add_argument(
+        "--cpu-set", default=",".join(map(str, sorted(os.sched_getaffinity(0))[-4:]))
+    )
     args = parser.parse_args()
     if args.max_load < 0:
         parser.error("max-load must be nonnegative")
+    if not args.database_prefix.replace("_", "").isalnum():
+        parser.error("database prefix must be alphanumeric/underscore")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     args.cache_dir = args.cache_dir.expanduser().resolve()
@@ -131,7 +142,9 @@ def main():
             stopped = set()
             width_ceiling, limit_ceiling, seed_ceiling = {}, {}, {}
             for stored in map(int, args.sizes.split(",")):
-                databases = {version: "tb270_p1_" + uuid.uuid4().hex[:16] for version in prepared}
+                databases = {
+                    version: args.database_prefix + uuid.uuid4().hex[:16] for version in prepared
+                }
                 try:
                     for width in map(int, args.widths.split(",")):
                         for limit in map(int, args.limits.split(",")):
@@ -191,9 +204,7 @@ def main():
                                     http_port=int(http_port),
                                     samples=args.samples,
                                     warmup=args.warmup,
-                                    cpu_set=",".join(
-                                        map(str, sorted(os.sched_getaffinity(0))[-4:])
-                                    ),
+                                    cpu_set=args.cpu_set,
                                     intent={
                                         "call": "generated typed query.rows(limit, order_by); second Person alias with equal unique identifier for the independent tag witness"
                                         if version == "2.3.3"
@@ -228,8 +239,13 @@ def main():
                                     limit_ceiling[version, stored, width] = limit
                             (args.out / "matrix.md").write_text(scaling.render(reports))
                 finally:
-                    for name in databases.values():
-                        scaling.cleanup(address, name)
+                    if args.keep_databases:
+                        print(
+                            "Retained databases:", json.dumps(databases, sort_keys=True), flush=True
+                        )
+                    else:
+                        for name in databases.values():
+                            scaling.cleanup(address, name)
         finally:
             tap.close()
 

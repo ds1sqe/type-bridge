@@ -270,12 +270,14 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--tap-port", type=int, default=41726)
-    parser.add_argument("--max-load", type=float, default=72)
+    parser.add_argument("--max-load", type=float, default=0, help="wait before blocks; 0 disables")
     parser.add_argument("--python", type=Path, default=Path(sys.executable))
     parser.add_argument(
         "--cpu-set", default=",".join(map(str, sorted(os.sched_getaffinity(0))[-4:]))
     )
     args = parser.parse_args()
+    if args.max_load < 0:
+        parser.error("max-load must be nonnegative")
     variants = [value for value in args.variants.split(",") if value]
     if any(
         value not in ("a", "b", "c", "d", "e", "f", "g", "h", "j", "hand") for value in variants
@@ -334,7 +336,7 @@ def main():
         relations = set(re.findall(r"\bisa!\s+([\w-]+)\s*,\s*links\b", all_text))
         component_queries = {}
         if "hand" in variants:
-            sys.path.insert(0, head["config"]["fixture"])
+            sys.path.append(head["config"]["fixture"])
             width_query = importlib.import_module("fixture").width_query
             component_queries["hand"] = [
                 handwritten_roots(width_query(width), head["config"]["result_limit"])
@@ -497,7 +499,7 @@ def render(reports: list[dict]) -> str:
                     )
     lines += [
         "",
-        "Independent removals interact; their shares are not additive. Shares describe this fixture and these exact inputs, not a general license to remove runtime checks. Large rows retain the explicit budget exception (lead, 2026-11-17); this is shared-host evidence, not CI acceptance.",
+        "Independent removals interact; their shares are not additive. Shares describe this fixture and these exact inputs, not a general license to remove runtime checks. Reports retain the source sampling policy and actual point budgets; this is shared-host evidence, not CI acceptance.",
     ]
     return "\n".join(lines) + "\n"
 

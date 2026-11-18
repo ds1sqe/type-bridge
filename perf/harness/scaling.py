@@ -848,7 +848,7 @@ def main():
     parser.add_argument("--budget", type=float, default=300)
     parser.add_argument("--max-load", type=float, default=0, help="wait before blocks; 0 disables")
     parser.add_argument("--tap-port", type=int, default=41720)
-    parser.add_argument("--database-prefix", default="tb270_p1_")
+    parser.add_argument("--database-prefix", default="tb_perf_")
     parser.add_argument(
         "--cpu-set", default=",".join(map(str, sorted(os.sched_getaffinity(0))[-4:]))
     )

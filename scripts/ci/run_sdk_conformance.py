@@ -1406,7 +1406,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--record-plan-candidates",
         action="store_true",
-        help="queries/models only: publish four-SDK-agreed candidate twins for review",
+        help="queries/models only: publish candidate twins agreed by the bindings declared for each coverage proof",
     )
     parser.add_argument(
         "--semantic-profile",

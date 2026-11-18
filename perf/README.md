@@ -1,129 +1,146 @@
 # perf
 
-- `harness/` and `schema/`: the perf result format, its validator, the
-  converters and the history store used by `.github/workflows/perf.yml`.
-- `*.md` and `raw/*.toml`: hand-run Python-vs-Rust reports from the 1.4.0
-  development line, kept as history. Nothing reads or updates them.
+`harness/` contains the result format, validation, converters and history tools
+used by `.github/workflows/perf.yml`, plus the manual scaling tools below.
+`schema/` defines result documents. The older Markdown reports and `raw/*.toml`
+are retained history from the 1.4.0 development line.
 
-Current numbers live at [/perf/](https://ds1sqe.github.io/type-bridge/perf/)
-on the docs site. To run the benchmarks locally or add a metric, see
-[Performance tracking](../docs/development/performance.md).
+Published results live at [/perf/](https://ds1sqe.github.io/type-bridge/perf/).
+See [Performance tracking](../docs/development/performance.md) for the workflow
+benchmarks and adding metrics.
 
 ## Released-version scaling
 
-`perf.harness.scaling` compares **intent and outcome**, with the generated
-manager API appropriate to each release. It measures batch size, stored row
-count, returned row count, scalar row width, predicate count and mixed-client
-concurrency. `perf.harness.complex_scaling` reuses the live `query_complex`
-schema, data generator, typed builders and independent raw oracle.
+Run from the repository root on Linux with `taskset` (util-linux), `uv`, npm,
+and a running supported TypeDB server. Install the repository's development
+Python dependencies as described in [DEVELOPMENT.md](../DEVELOPMENT.md).
+Network access is required to install 2.3.3 from PyPI/npm. Supply a plain release
+core wheel for the current checkout; Node measurements also require its release
+npm tarball. Worker environments and generated packages are isolated under the
+cache directory. Use disk-backed cache, output and temporary directories.
 
-Use disk-backed storage, a plain release wheel and a release Node tarball:
+`perf.harness.scaling` compares intent and outcome through each release's manager
+API. Its axes cover batch size, stored/returned rows, scalar width, predicates,
+roles, nested selection, subtypes and concurrency. `complex_scaling` reuses the
+live `query_complex` schema, generator, typed builders and independent raw oracle.
+These manual tools are not invoked by the Perf workflow.
 
 ```bash
-TMPDIR="$HOME/.cache/perf-scaling/tmp" python -m perf.harness.scaling \
+mkdir -p "$HOME/.cache/perf-scaling/tmp"
+TMPDIR="$HOME/.cache/perf-scaling/tmp" uv run python -m perf.harness.scaling \
   --cache-dir "$HOME/.cache/perf-scaling" \
-  --core-wheel /path/to/type_bridge_core.whl \
+  --core-wheel /path/to/release/type_bridge_core.whl \
   --server 3.14.0,127.0.0.1:1729,8000 --out tmp/scaling-python
 ```
 
-Run Node with `--sdk node --node-package /path/to/type-bridge-node.tgz`.
-`--axis`, `--op`, `--sizes`, `--samples` and `--warmup` select a reduced CI
-case. Use a fresh output directory for a changed harness or artifact: existing
-point reports are resumed. Keep the cache tied to the measured source revision;
-the isolated installed environments and generated packages are reused.
-`--mode proxy --server-binary /path/to/release/type-bridge-server` starts only
-an owned local proxy per point; released 2.3.3 managers have no proxy equivalent.
-Choose an available `--tap-port` and `--proxy-port`, and an owned
-`--database-prefix` when sharing a server.
+Add `--sdk node --node-package /path/to/release/type-bridge-node.tgz` for Node.
+Use `--axis`, `--op`, `--sizes`, `--samples` and `--warmup` to reduce the matrix.
+Use fresh output and cache directories when changing the harness, artifacts or
+source revision: saved point reports and installed environments are reused.
+`--mode proxy --server-binary /path/to/release/type-bridge-server` starts an owned
+local proxy per point; released 2.3.3 managers have no proxy equivalent.
 
-The recorder alternates versions for every sample, pins clients to a fixed CPU
-set (`--cpu-set`), records load averages and CPU count, and discards/retries
-interleaved rounds whose 1-minute load changed by more than 50%, when either
-endpoint or a sampled load reaches 25% of the host CPU count. Lower loads use
-the absolute limits alone. Any bad round rejects the whole point; reports retain
-the whole-point range and drift as context. The default is five warmup
-calls and 30 measured calls (five if a call exceeds 30 seconds), bounded by
-`--budget 300` active seconds per version and point. No own measurements run
-concurrently. Every size gets a new database; cleanup probes a fresh read
-transaction before deleting that exact name, with bounded retries for TypeDB's
-transient database-in-use refusal.
-`--max-load 72` can gate blocks on a shared 144-core host; samples collected
-above the host's CPU count are discarded. Budget expiry stops the worker
-immediately, before the next version runs, including its owned proxy/Node children.
+Both scaling CLIs accept `--cpu-set`, `--database-prefix` (default `tb_perf_`),
+`--tap-port`, `--proxy-port` and `--max-load`. CPU affinity defaults to the last
+four permitted CPUs. Choose available ports and a prefix you own on a shared
+server. Tap ports in 41720–41729 and proxy ports in 41730–41739 retry within
+those ranges when occupied; ports outside those ranges are used exactly.
+`--max-load` defaults to 0 (no pre-block load gate); set a nonzero threshold
+appropriate to the host when needed. Samples above the host CPU count are
+rejected independently of that setting.
 
-Each point records its intent, call, independent raw equivalence proof, raw
-samples, median/p95, exact emitted statement count and captured TypeQL/given
-rows. The same statements and inputs are replayed before the SDK operation;
-the next wire capture must agree, including destructive writes. Raw writes are
-rolled back so both paths start with identical rows and IIDs. Input binding is
-outside the raw timer. For serial operations the raw timer includes query and
-answer draining in a pre-opened transaction; the residual includes transaction
-lifecycle and commit, and is **not pure client CPU**. Concurrency instead records
-a parallel raw-driver transaction baseline, throughput and individual-operation
-p95; its raw writes roll back instead of committing. Neither baseline is pure
-server CPU. All local figures are shared-host diagnostics; acceptance belongs
-on the Perf runners.
+Versions alternate for each sample. The recorder captures load and discards a
+point when interleaved rounds drift by over 50% while an endpoint or sample is
+at least 25% of the host CPU count. It records whole-point load ranges too.
+Defaults are five warmups and 30 samples, reduced to five samples when a call
+exceeds 30 seconds, with `--budget 300` active seconds per version and point.
+Owned worker/proxy/Node processes stop on budget expiry before the next version.
+One matrix runs measurements serially; a paired axis stops when either version
+exhausts its point budget.
 
-The matrix reports adjacent-pair median and p05–p95 ratios and a least-squares
-ns/unit slope only after at least three completed points. A budget refusal,
-failed equivalence check or missing equivalent is explicit and has no accepted
-ratio. Statement payloads contain synthetic benchmark data only; credentials
-and server answer traffic are not retained by the TCP tap.
+Each point records intent, independent raw equivalence, samples, median/p95,
+statement count and exact TypeQL/given rows. Raw replay uses the same statements
+and inputs, then checks the next SDK wire capture, including destructive writes.
+Raw writes roll back so both paths start with identical rows and IIDs. Binding
+inputs is outside the raw timer. Serial raw timing includes draining answers in
+a pre-opened transaction; the SDK residual includes transaction lifecycle and
+commit, so it is not pure client CPU. Concurrency uses parallel raw-driver
+transactions and reports throughput and operation p95; raw writes still roll
+back. Neither raw baseline is pure server CPU.
 
-The scalar/role/value, subtype and explicit nested-selection axes use complete
-stored fields verified against independent raw reads. Nested keyed relation
-references are resolved from the explicitly selected complete models, rather
-than counted as hydrated children. Single-row insert/update and both missing-key
-and existing-key upserts are separate intents. Table-size points reuse each
-version's fresh baseline database across operations that restore it; complex
-read shapes reuse a fresh dataset per size, then delete it before advancing.
-A 2.3.3 complex-query adapter gives the second multi-valued tag predicate its
-own Person alias, equated through the unique identifier. This preserves the
-result and generated-model hydration while avoiding that release's reuse of
-one attribute variable for two independent witnesses. The call is recorded in
-the point intent; raw replay still uses that version's exact emitted queries.
-The legacy string-presence adapter uses an empty prefix test, which matches
-every present string and keeps the note bound outside nested negations.
-A paired axis stops when either version exhausts the point budget. The keyed
-proxy update control removes only diagnostic/gate reads, retains all DML and
-hydration, and requires identical hydrated raw answers before reporting a cost.
-The tap and proxy try another port in their default lane pools if an ephemeral
-outbound socket occupies the requested port; explicit ports outside those pools
-are used exactly as supplied.
+The matrix reports adjacent-pair median and p05–p95 ratios. A least-squares
+ns/unit slope requires at least three completed points. Failed proofs, budget
+refusals and missing equivalents have no accepted ratio. Captures contain
+synthetic benchmark statements and inputs; the tap retains neither credentials
+nor server answer traffic. Shared-host measurements need independent controlled
+runs before drawing performance conclusions.
 
-Controlled point configurations can select a shared sampling policy from the
-slower version's calibration and set an SDK sample ceiling. The local large
-complex-query sweep records its explicit budget exception: 10 pairs with two
-warmups, or five with one warmup above 10 seconds, a 600-second active point
-budget and a 120-second SDK ceiling. These reduced local rows are not CI
-acceptance. A timed-out worker stops before the next version runs.
+Stored fields, nested references, roles and subtypes are checked with independent
+raw reads. Single insert/update and missing/existing-key upserts are distinct
+intents. Table-size operations restore a fresh baseline database per version.
+Complex reads share a fresh dataset per size, then clean it up. Cleanup opens
+and closes a fresh read before deleting each exact owned name, with bounded
+retries for transient database-in-use refusals.
 
-`perf.harness.ablation` replays captured complex-read statements against the
-same retained, read-only dataset. Its source point reports must still name an
-existing database; the caller owns that dataset's final cleanup. It verifies
-limited root IIDs and complete hydrated attributes before timing each removal.
-For example, with the source workers configured to retain their shared fixture:
+The 2.3.3 complex adapter gives the second tag witness its own Person alias,
+equated through the unique identifier. This avoids that release's reused
+attribute variable while preserving results and hydration. Its string-presence
+adapter uses an empty prefix test and keeps the note outside nested negations.
+Raw replay still uses each version's exact statements. The keyed proxy update
+control removes diagnostic/gate reads while retaining DML and hydration, and
+requires identical hydrated raw answers before reporting cost.
+
+## Complex read ablation
+
+Retain a source fixture explicitly when preparing ablation input:
 
 ```bash
-python -m perf.harness.ablation --input-root tmp/complex-scaling \
-  --out tmp/raw-ablations --server 3.12.3,127.0.0.1:1729,8000 \
-  --widths 2,6,10 --large-widths 2,10 --cpu-set 0,1,2,3
+TMPDIR="$HOME/.cache/perf-scaling/tmp" uv run python -m perf.harness.complex_scaling \
+  --cache-dir "$HOME/.cache/perf-scaling" \
+  --core-wheel /path/to/release/type_bridge_core.whl \
+  --server 3.14.0,127.0.0.1:1729,8000 --out tmp/complex-scaling \
+  --sizes 1000 --widths 2,6,10 --limits 10 --keep-databases
+uv run python -m perf.harness.ablation --input-root tmp/complex-scaling \
+  --out tmp/raw-ablations --server 3.14.0,127.0.0.1:1729,8000 \
+  --widths 2,6,10 --variants a,b,c,d,e,f,g,h,j
 ```
 
-The default removes constructs a–g independently and together. `--variants h,j`
-measures the selection prefix alone and a select-once, IID-fed rematch/fetch
-control; full's individual statement timings provide component i. The latter
-retains helper IIDs through pagination and verifies the same root page on this
-fixture; it is not a general pagination implementation. Selection-only h is
-explicitly a component, not a complete-read performance comparison. Every raw
-replay recreates the driver's consumed given rows outside the timer. Individual
-removal shares can overlap and are not additive.
+`--keep-databases` prints the retained names and leaves cleanup to the caller,
+including when a point fails. Use a new output directory for a retained source
+run: resuming saved reports does not recreate their databases. Each source report also records `config.database`.
+After ablation, use the existing cleanup helper for each exact owned name:
 
-`--hand-control` adds an independent raw control for Item writes, manager reads,
-values, roles, nested reads and polymorphic reads. Each control proves the full
-returned fields and stored state before measured calls. It retains actual input
-IIDs for identity-selected work; receipt deletes check state only. Reports split
-raw emission cost (`raw - hand`) from the SDK residual (`SDK - raw`) and retain
-both statement programs. The third raw replay consumes the same point budget.
-Concurrency keeps its existing concurrent raw driver comparison. Use a fresh
-output directory when enabling controls; saved reports are resumed unchanged.
+```bash
+uv run python -c "from perf.harness.scaling import cleanup; cleanup('127.0.0.1:1729', 'tb_perf_REPLACE_WITH_OWNED_NAME')"
+```
+
+Ablation reads the retained head dataset, verifies the limited root IIDs and
+complete hydrated attributes, then times changes to captured statements:
+
+| Variant | Change or component |
+| --- | --- |
+| a | Remove the repeated match after root pagination. |
+| b | Remove optional attribute witnesses from the selection projection. |
+| c | Remove exact-type constraints on attributes and relation links. |
+| d | Remove guarded regex wrappers, keeping the regex comparison. |
+| e | Substitute given variables for forwarded input aliases. |
+| f | Keep only the first sort key. |
+| g | Apply a–f together. |
+| h | Time only the selection prefix; this is not a complete read. |
+| i | Record each whole statement in the full baseline separately; automatic, not a `--variants` option. |
+| j | Select IIDs once and feed them to the rematch/fetch control. |
+
+The default selects a–g; `--variants` also accepts `hand` for the independent raw
+control. The IID control retains helper IIDs through pagination and proves the
+same root page on this fixture; it is not a general pagination implementation.
+Each replay recreates consumed given rows outside timing. Removal shares can
+overlap and must not be added together. Reports retain actual sampling and budget
+settings; the CLIs do not expose programmatic calibration/sample-ceiling policies.
+
+For the manager scaling tool, `--hand-control` adds independent Item write,
+manager read, value, role, nested and subtype controls. It proves returned fields
+and stored state before timing, retaining supplied IIDs for identity-selected
+work. Receipt deletes check state only. Reports split `raw - hand` emission cost
+from `SDK - raw` residual and retain both programs. The extra replay uses the
+same point budget; concurrency retains its parallel raw baseline. Use a fresh
+output directory when enabling controls.

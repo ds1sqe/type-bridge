@@ -236,7 +236,7 @@ def test_budget_stops_worker_before_returning_to_next_version(tmp_path):
     tap.events, tap.errors = [], []
     worker = scaling.Worker(
         Path(sys.executable),
-        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        {"worker": str(script), "cpu_set": ",".join(map(str, sorted(os.sched_getaffinity(0))))},
         tmp_path / "point",
         tap,
         0.05,
@@ -266,7 +266,7 @@ def test_sdk_ceiling_stops_inflight_sample_before_point_budget(tmp_path):
         Path(sys.executable),
         {
             "worker": str(script),
-            "cpu_set": str(min(os.sched_getaffinity(0))),
+            "cpu_set": ",".join(map(str, sorted(os.sched_getaffinity(0)))),
             "sample_ceiling_ns": 50_000_000,
         },
         tmp_path / "point",
@@ -402,7 +402,7 @@ def test_completed_worker_shutdown_uses_remaining_point_budget(tmp_path, monkeyp
     tap.events, tap.errors = [], []
     worker = scaling.Worker(
         Path(sys.executable),
-        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        {"worker": str(script), "cpu_set": ",".join(map(str, sorted(os.sched_getaffinity(0))))},
         tmp_path / "point",
         tap,
         20,
@@ -416,21 +416,42 @@ def test_completed_worker_shutdown_uses_remaining_point_budget(tmp_path, monkeyp
         worker.finish()
 
 
-@pytest.mark.skipif(
-    not hasattr(os, "sched_getaffinity") or shutil.which("taskset") is None,
-    reason="scaling process pinning requires Linux taskset",
-)
-def test_completed_result_does_not_bypass_shutdown_budget(tmp_path):
-    script = tmp_path / "blocked_cleanup.py"
-    script.write_text(
-        'import time\nprint(\'{"result":{"samples":[1],"raw_query_samples":[1]}}\', '
-        "flush=True)\ntime.sleep(5)\n"
+def test_completed_result_does_not_bypass_shutdown_budget(tmp_path, monkeypatch):
+    from io import StringIO
+
+    clock = SimpleNamespace(now=0.0)
+    waits = []
+
+    class Process:
+        pid = 12345
+        returncode = None
+        stdin = StringIO()
+        stdout = StringIO('{"result":{"samples":[1],"raw_query_samples":[1]}}\n')
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            if self.returncode is None:
+                assert timeout == 0.5
+                clock.now += timeout
+                raise scaling.subprocess.TimeoutExpired("worker", timeout)
+            return self.returncode
+
+    process = Process()
+    selector = SimpleNamespace(
+        register=lambda *_: None, select=lambda **_: [True], close=lambda: None
     )
+    monkeypatch.setattr(scaling.subprocess, "Popen", lambda *_, **__: process)
+    monkeypatch.setattr(scaling.selectors, "DefaultSelector", lambda: selector)
+    monkeypatch.setattr(scaling, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(scaling.os, "killpg", lambda *_: setattr(process, "returncode", -15))
     tap = Tap.__new__(Tap)
     tap.events, tap.errors = [], []
     worker = scaling.Worker(
         Path(sys.executable),
-        {"worker": str(script), "cpu_set": str(min(os.sched_getaffinity(0)))},
+        {"cpu_set": "0"},
         tmp_path / "point",
         tap,
         0.5,
@@ -438,7 +459,9 @@ def test_completed_result_does_not_bypass_shutdown_budget(tmp_path):
     try:
         assert worker.report["status"] == "budget_exceeded"
         assert worker.report["phase"] == "worker_shutdown"
-        assert worker.process.poll() is not None
-        assert worker.seconds < 2
+        assert worker.report["phase_seconds"]["worker_shutdown"] == 0.5
+        assert worker.process.poll() == -15
+        assert waits == [0.5, 5]
+        assert worker.seconds == 0.5
     finally:
         worker.finish()

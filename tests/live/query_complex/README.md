@@ -175,6 +175,6 @@ acceptance. See the testing guide for the pytest command. Larger size values
 remain available to the scaling plan through the standalone runner/data generator.
 
 `queries.py` and `queries.ts` own the shared typed construction used by the
-correctness programs and perf scaling. The Python helper, like `python.py`,
-requires a staged generated package and is checked through the runner's staged
-Pyright project. The Node runner copies its helper alongside `program.ts`.
+correctness programs and perf scaling. Both Python files require a staged
+generated package; the runner explicitly invokes Pyright on `python.py` in its
+staged project. The Node runner copies its helper alongside `program.ts`.

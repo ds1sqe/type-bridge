@@ -144,7 +144,7 @@ def handwritten_models() -> Models:
 
 
 def generated_models(directory: Path) -> Models:
-    sys.path.insert(0, str(directory))
+    sys.path.append(str(directory))
     package = importlib.import_module(MODELS_PACKAGE)
     return Models(package.Item, package.ItemId, package.Stock, package.Price)
 
