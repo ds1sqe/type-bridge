@@ -295,7 +295,50 @@ struct PreparedProxyDelete {
     resources: QueryExecutionResourceLimits,
 }
 
+struct PreparedReturningBatch {
+    plans: crate::plan_builders::manager::ManagerPlans,
+    iids: Vec<String>,
+    policy: QueryExecutionResourceLimits,
+}
+
 impl ProjectedBatchExecutor<'_> {
+    fn prepare_returning_batch(
+        &self,
+        plan: &BatchPlan<'_>,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+    ) -> std::result::Result<PreparedReturningBatch, SdkExecutionDiagnostic> {
+        let registry = plan.installed.manager_registry().map_err(|error| {
+            at_type(
+                lower_orm_error(&error, SdkProviderOperation::Read),
+                plan.model.id(),
+            )
+        })?;
+        let plans = crate::plan_builders::manager::ManagerPlans::new(registry)
+            .with_query_limits(plan.authority.shared_query_limits());
+        let iids = plan
+            .rows
+            .iter()
+            .map(|(_, row)| row_iid(row).expect("normalized delete IID").to_owned())
+            .collect::<Vec<_>>();
+        let input_bytes = prepared.batch().resource_measure().bytes();
+        let mut deletion_policy = prepared.limits();
+        if input_bytes > deletion_policy.bytes {
+            return Err(resource_limit(
+                "projected_batch_transport_byte_limit",
+                "Deletion input exceeds the byte ceiling",
+                "bytes",
+                input_bytes,
+                deletion_policy.bytes,
+            ));
+        }
+        deletion_policy.bytes -= input_bytes;
+        Ok(PreparedReturningBatch {
+            plans,
+            iids,
+            policy: deletion_policy,
+        })
+    }
+
     /// Explain a normalized manager batch without opening a transaction or
     /// fetching proxy capabilities. Uses the target's already captured limits.
     /// Native and proxy schedules retain their existing guard and snapshot order.
@@ -536,27 +579,41 @@ impl ProjectedBatchExecutor<'_> {
             return Ok(explanation);
         }
         if self.return_deleted {
-            let managers = crate::plan_builders::manager::ManagerPlans::new(
-                self.installed
-                    .manager_registry()
-                    .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?,
+            let returning = self.prepare_returning_batch(&plan, prepared)?;
+            let map_error = |error: crate::error::OrmError| {
+                at_type(
+                    lower_orm_error(&error, SdkProviderOperation::Write),
+                    plan.model.id(),
+                )
+            };
+            let (_, deletions, mut remaining) = crate::_manager::returning::prepare_deletion(
+                &returning.plans,
+                plan.model.id().label().as_str(),
+                &crate::_manager::returning::DeleteSelection::Iids(&returning.iids),
+                true,
+                returning.policy,
             )
-            .with_query_limits(plan.authority.shared_query_limits());
-            let iids = plan
-                .rows
-                .iter()
-                .map(|(_, row)| row_iid(row).expect("normalized delete IID").to_owned())
-                .collect::<Vec<_>>();
-            let deletions = crate::_manager::returning::DeleteSelection::Iids(&iids)
-                .plans(&managers, plan.model.id().label().as_str(), true)
-                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?
-                .into_vec();
-            let plans = deletions
-                .iter()
-                .map(|plan| plan.local().clone())
-                .collect::<Vec<_>>();
-            return crate::execution_program::explain_returning_deletes(&plans, inspector)
-                .map_err(diagnostic);
+            .map_err(map_error)?;
+            let chunks = deletions
+                .into_vec()
+                .into_iter()
+                .map(|deletion| {
+                    let mut mutation = inspector
+                        .query(deletion.local())
+                        .map_err(crate::query_plan_exec::plan_diagnostic_error)
+                        .map_err(map_error)?;
+                    let capture =
+                        crate::_manager::returning::prepare_capture(&mut mutation, &mut remaining)
+                            .map_err(map_error)?;
+                    Ok((deletion, capture, mutation))
+                })
+                .collect::<std::result::Result<Vec<_>, SdkExecutionDiagnostic>>()?;
+            return crate::execution_program::explain_returning_chunks(
+                chunks
+                    .iter()
+                    .map(|(plan, capture, mutation)| (plan.local(), capture, mutation)),
+            )
+            .map_err(diagnostic);
         }
         let steps = plan
             .delete_chunks()?
@@ -1052,38 +1109,14 @@ impl ProjectedBatchExecutor<'_> {
         identity: &DatabaseExecutionIdentity,
     ) -> std::result::Result<ProjectedBatchResult, SdkExecutionDiagnostic> {
         if plan.operation == ProjectedBatchOperation::Delete && plan.return_deleted {
-            let registry = plan.installed.manager_registry().map_err(|error| {
-                at_type(
-                    lower_orm_error(&error, SdkProviderOperation::Read),
-                    plan.model.id(),
-                )
-            })?;
-            let plans = crate::plan_builders::manager::ManagerPlans::new(registry)
-                .with_query_limits(plan.authority.shared_query_limits());
-            let iids = plan
-                .rows
-                .iter()
-                .map(|(_, row)| row_iid(row).expect("normalized delete IID").to_owned())
-                .collect::<Vec<_>>();
-            let input_bytes = prepared.batch().resource_measure().bytes();
-            let mut deletion_policy = prepared.limits();
-            if input_bytes > deletion_policy.bytes {
-                return Err(resource_limit(
-                    "projected_batch_transport_byte_limit",
-                    "Deletion input exceeds the byte ceiling",
-                    "bytes",
-                    input_bytes,
-                    deletion_policy.bytes,
-                ));
-            }
-            deletion_policy.bytes -= input_bytes;
+            let returning = self.prepare_returning_batch(plan, prepared)?;
             let rows = crate::_manager::returning::delete_on_lease(
                 lease,
-                &plans,
+                &returning.plans,
                 plan.model.id().label().as_str(),
-                crate::_manager::returning::DeleteSelection::Iids(&iids),
+                crate::_manager::returning::DeleteSelection::Iids(&returning.iids),
                 true,
-                deletion_policy,
+                returning.policy,
                 prepared.cancellation(),
                 prepared.deadline(),
                 |registry, things, _, remaining| {

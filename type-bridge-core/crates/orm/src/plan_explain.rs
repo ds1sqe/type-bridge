@@ -74,7 +74,7 @@ impl PlanExplanation {
 
 /// Explain a trusted bound plan through the execution renderer and limits.
 pub fn explain(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
-    let query = crate::query_plan_exec::staged_query(plan, true)?;
+    let query = crate::query_plan_exec::explanation_query(plan)?;
     describe_query(plan, &query)
 }
 

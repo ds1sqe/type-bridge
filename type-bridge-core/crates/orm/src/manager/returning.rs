@@ -153,23 +153,17 @@ impl DeleteSelection<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn delete_on_lease<T>(
-    lease: &mut TransactionContextMutationLease,
+pub(crate) fn prepare_deletion(
     plans: &ManagerPlans,
     name: &str,
-    selection: DeleteSelection<'_>,
+    selection: &DeleteSelection<'_>,
     exact: bool,
     policy: QueryExecutionResourceLimits,
-    cancellation: &AnswerCancellation,
-    deadline: QueryExecutionDeadline,
-    materialize: impl FnOnce(
-        &DescriptorRegistry,
-        &[(usize, &HydratedThing)],
-        Vec<serde_json::Value>,
-        QueryExecutionResourceLimits,
-    ) -> Result<T>,
-) -> Result<T> {
+) -> Result<(
+    crate::match_request::DescriptorId,
+    DeletionPlans,
+    QueryExecutionResourceLimits,
+)> {
     let descriptor = plans.registry.descriptor_id(name).ok_or_else(|| {
         invalid(
             "manager_type_unknown",
@@ -193,6 +187,38 @@ pub(crate) async fn delete_on_lease<T>(
         )
         .into());
     }
+    Ok((descriptor, deletion_plans, policy))
+}
+
+pub(crate) fn prepare_capture(
+    mutation: &mut crate::session::staged::StagedQuery,
+    remaining: &mut QueryExecutionResourceLimits,
+) -> Result<crate::session::staged::StagedQuery> {
+    charge_request(mutation, remaining)?;
+    Ok(crate::execution_program::detach_returning_delete_capture(
+        mutation,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn delete_on_lease<T>(
+    lease: &mut TransactionContextMutationLease,
+    plans: &ManagerPlans,
+    name: &str,
+    selection: DeleteSelection<'_>,
+    exact: bool,
+    policy: QueryExecutionResourceLimits,
+    cancellation: &AnswerCancellation,
+    deadline: QueryExecutionDeadline,
+    materialize: impl FnOnce(
+        &DescriptorRegistry,
+        &[(usize, &HydratedThing)],
+        Vec<serde_json::Value>,
+        QueryExecutionResourceLimits,
+    ) -> Result<T>,
+) -> Result<T> {
+    let (descriptor, deletion_plans, policy) =
+        prepare_deletion(plans, name, &selection, exact, policy)?;
     let deletion = match deletion_plans {
         DeletionPlans::One(deletion) => deletion,
         DeletionPlans::Many(deletion_plans) => {
@@ -213,8 +239,7 @@ pub(crate) async fn delete_on_lease<T>(
     };
     let mut remaining = policy;
     let mut query = lease.prepare_plan(deletion.local())?;
-    charge_request(&query, &mut remaining)?;
-    let capture = crate::execution_program::detach_returning_delete_capture(&mut query);
+    let capture = prepare_capture(&mut query, &mut remaining)?;
     crate::execution_program::trace_returning_chunks([(deletion.local(), &capture, &query)]);
     let limits = query_plan_exec::plan_answer_limits(remaining, cancellation, deadline)?;
     let (answer, stats) = lease
@@ -269,9 +294,7 @@ async fn delete_chunks_on_lease<T>(
     let mut chunks = Vec::with_capacity(deletion_plans.len());
     for deletion in deletion_plans {
         let mut deletion_query = lease.prepare_plan(deletion.local())?;
-        charge_request(&deletion_query, &mut remaining)?;
-        let capture_query =
-            crate::execution_program::detach_returning_delete_capture(&mut deletion_query);
+        let capture_query = prepare_capture(&mut deletion_query, &mut remaining)?;
         chunks.push((deletion, capture_query, deletion_query));
     }
     crate::execution_program::trace_returning_chunks(

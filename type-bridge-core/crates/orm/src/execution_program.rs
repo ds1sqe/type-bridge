@@ -585,7 +585,8 @@ pub(crate) fn detach_returning_delete_capture(
 ///
 /// This differs from independently executing each snapshot/mutation plan pair.
 /// The existing returning executor and this entry use the same phase splitter.
-pub(crate) fn explain_returning_deletes(
+#[cfg(test)]
+fn explain_returning_deletes(
     plans: &[QueryPlan],
     inspector: PlanInspector,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {

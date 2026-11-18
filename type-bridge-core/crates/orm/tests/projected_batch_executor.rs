@@ -3386,6 +3386,58 @@ async fn required_wide_fields_keep_a_same_plan_replacement_proof_and_roll_back_l
 }
 
 #[tokio::test]
+async fn returning_delete_inspection_matches_execution_resource_refusals() {
+    let installed = installed();
+    for rows in [1, 65] {
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            type_id(TypeKind::Entity, "person"),
+            ProjectedBatchOperation::Delete,
+            (1..=rows)
+                .map(|iid| ProjectedBatchRow::Delete {
+                    iid: format!("0x{iid:04x}"),
+                })
+                .collect(),
+        )
+        .unwrap();
+        for limits in [
+            QueryExecutionResourceLimits {
+                statements: Some(if rows == 1 { 1 } else { 3 }),
+                ..Default::default()
+            },
+            QueryExecutionResourceLimits {
+                bytes: batch.resource_measure().bytes() + 1,
+                ..Default::default()
+            },
+        ] {
+            let (database, state) = fixture(
+                vec![],
+                Version::new(3, 14, 0),
+                true,
+                CommitBehavior::Success,
+            );
+            let executor = ProjectedBatchExecutor::new(&installed).returning_deleted();
+            let invocation =
+                || ProjectedBatchInvocationControl::capture(limits, AnswerCancellation::default());
+            let inspected = executor
+                .explain_on_target(
+                    type_bridge_orm::QueryTarget::Database(&database),
+                    &batch,
+                    invocation(),
+                )
+                .unwrap_err();
+            assert!(state.lock().unwrap().opens.is_empty());
+            let executed = executor
+                .execute(&database, &batch, invocation())
+                .await
+                .unwrap_err();
+            assert_eq!(inspected, executed, "rows={rows}, limits={limits:?}");
+            assert!(state.lock().unwrap().calls.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
 async fn native_batch_inspection_matches_provider_admission_and_empty_noop() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
