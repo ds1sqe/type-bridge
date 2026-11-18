@@ -83,7 +83,7 @@ pub(crate) fn describe_query(
     query: &crate::session::staged::StagedQuery,
 ) -> Result<PlanExplanation, Diagnostic> {
     let mut statements = Vec::new();
-    if let Some((snapshot, _)) = &query.snapshot {
+    if let Some((snapshot, _, _)) = query.snapshot.as_deref() {
         statements.push(query.redacted_snapshot.as_ref().unwrap_or(snapshot).clone());
     }
     statements.push(

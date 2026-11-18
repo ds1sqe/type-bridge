@@ -562,11 +562,10 @@ impl ExecutionProgramExplanation {
 pub(crate) fn detach_returning_delete_capture(
     mutation: &mut crate::session::staged::StagedQuery,
 ) -> crate::session::staged::StagedQuery {
-    let (source, _) = mutation
+    let (source, _, capture_inputs) = *mutation
         .snapshot
         .take()
         .expect("returning deletion snapshot");
-    let capture_inputs = std::mem::take(&mut mutation.snapshot_value_bearing_inputs);
     let mutation_inputs = std::mem::take(&mut mutation.value_bearing_inputs);
     let mut capture = mutation.clone();
     mutation.value_bearing_inputs = mutation_inputs;
@@ -1225,8 +1224,8 @@ mod tests {
             assert_eq!(explanation, &crate::plan_explain::explain(plan).unwrap());
             let query = staged_query(plan, true).unwrap();
             let mut statements = Vec::new();
-            if let Some((snapshot, _)) = query.snapshot {
-                statements.push(snapshot);
+            if let Some(snapshot) = query.snapshot {
+                statements.push(snapshot.0);
             }
             statements.push(query.typeql);
             assert_eq!(explanation.statements, statements);

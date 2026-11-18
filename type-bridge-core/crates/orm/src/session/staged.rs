@@ -138,10 +138,10 @@ pub struct StagedQuery {
     pub(crate) fingerprint: Option<String>,
     pub(crate) redacted_typeql: Option<String>,
     pub(crate) redacted_snapshot: Option<String>,
-    pub(crate) snapshot: Option<(String, PlanSource)>,
+    // Keep optional snapshot state out of ordinary query futures.
+    pub(crate) snapshot: Option<Box<(String, PlanSource, std::collections::BTreeSet<String>)>>,
     /// Given columns rendered into literal terms; explain and traces must redact them.
     pub value_bearing_inputs: std::collections::BTreeSet<String>,
-    pub(crate) snapshot_value_bearing_inputs: std::collections::BTreeSet<String>,
     /// Value-free schema context supplied by the plan lowering layer.
     pub failure_context: FailureContext,
 }
@@ -158,7 +158,6 @@ impl StagedQuery {
             redacted_snapshot: None,
             snapshot: None,
             value_bearing_inputs: Default::default(),
-            snapshot_value_bearing_inputs: Default::default(),
             failure_context: FailureContext::default(),
         }
     }
@@ -193,7 +192,7 @@ impl StagedQuery {
         use tracing::Instrument;
         let mut meter = (count || self.snapshot.is_some())
             .then(|| crate::answer_meter::AnswerMeter::new(&limits.answer));
-        let snapshot = if let Some((typeql, plan)) = &self.snapshot {
+        let snapshot = if let Some((typeql, plan, _)) = self.snapshot.as_deref() {
             let answer = if count && let Some(rows) = &self.rows {
                 tracing::trace!(target: "type_bridge.io", statement = self.redacted_snapshot.as_deref().unwrap_or(typeql), "type_bridge.io.provider.statement");
                 collect_counted_given(
@@ -4432,7 +4431,7 @@ mod tests {
         let source = Arc::new(crate::query_plan_exec::race::delete_doctors_returning());
         tx.stage_shared_plan(Arc::clone(&source), 0).unwrap();
         let item = &tx.stack.0[0];
-        let (_, capture) = item.query.as_ref().unwrap().snapshot.as_ref().unwrap();
+        let (_, capture, _) = item.query.as_ref().unwrap().snapshot.as_deref().unwrap();
         assert!(std::ptr::eq(capture.plan().unwrap(), source.as_ref()));
         let Slot::Plan { plan, .. } = &item.slot else {
             panic!("plan slot");

@@ -438,7 +438,7 @@ fn charge_request(
             query
                 .snapshot
                 .as_ref()
-                .map_or(0, |(source, _)| source.len() as u64),
+                .map_or(0, |snapshot| snapshot.0.len() as u64),
         )
         .saturating_add(rows.saturating_mul(statements));
     if bytes > remaining.bytes {

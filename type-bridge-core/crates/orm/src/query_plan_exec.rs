@@ -1225,12 +1225,13 @@ pub(crate) fn staged_query_inner(
                 "lowered snapshot TypeQL exceeds the canonical protocol byte ceiling",
             )));
         }
-        staged.snapshot = Some((
+        staged.snapshot = Some(Box::new((
             snapshot,
             source
                 .cloned()
                 .unwrap_or_else(|| PlanSource::Owned(std::sync::Arc::new(plan.clone()))),
-        ));
+            snapshot_value_bearing_inputs,
+        )));
     }
     if !value_bearing_inputs.is_empty() {
         let redacted = if inline_inputs {
@@ -1245,7 +1246,6 @@ pub(crate) fn staged_query_inner(
             .transpose()?;
     }
     staged.value_bearing_inputs = value_bearing_inputs;
-    staged.snapshot_value_bearing_inputs = snapshot_value_bearing_inputs;
     if let Some(rows) = given {
         staged = staged.with_rows(rows);
     }
