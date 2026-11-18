@@ -1,4 +1,7 @@
-//! Ordered provider programs shared by execution and value-free inspection.
+//! Ordered provider programs shared by execution and inspection.
+//!
+//! Invocation/Given values are omitted from inspection. Authored plan constants
+//! retain their existing rendering and shape-fingerprint behavior.
 //!
 //! A result-dependent step retains its trusted plan template and typed input
 //! references. Inspection never opens a transaction or invents provider answers.
@@ -78,7 +81,8 @@ pub(crate) fn inspect_statement(
     crate::query_plan_exec::staged_query_inner(plan, true, None, None, false)
 }
 
-/// Versioned, value-free description of an ordered execution program.
+/// Versioned program description that omits invocation/Given values.
+/// Authored plan constants retain their existing rendering contract.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionProgramExplanation {
     /// Exact discriminator: `typebridge.execution-program-explanation/v1`.

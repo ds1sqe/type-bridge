@@ -1157,7 +1157,8 @@ local zero-based identities. A `deferred_program` describes the native write
 builder's field/type/reference shape and statement bounds when lookup evidence
 must arrive before that builder can choose its plans. Its body is not rendered
 using invented IIDs. The `type_bridge.plan.program` TRACE event uses this same
-value-free inspection; inspection failures do not change execution outcomes.
+inspection that omits invocation/Given values; inspection failures do not
+change execution outcomes.
 
 Native returning manager deletion uses `explain_returning_deletes`: all capture reads
 precede every mutation, with capture proof validation between those phases.
