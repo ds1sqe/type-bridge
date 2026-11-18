@@ -985,6 +985,17 @@ impl QueryTarget<'_> {
         }
     }
 
+    pub(crate) fn captured_read_plan_inspector(&self) -> crate::execution_program::PlanInspector {
+        match self {
+            // Borrowed read stacks retain their existing transport-only decision.
+            Self::Transaction(transaction) => crate::execution_program::PlanInspector::Native {
+                supports_given: transaction.captured_given_transport(),
+                version: transaction.server_version(),
+            },
+            _ => self.captured_plan_inspector(),
+        }
+    }
+
     pub(crate) fn captured_manager_query_limits(&self) -> CapturedManagerQueryLimits {
         let limits = match self {
             Self::Proxy(proxy) => {

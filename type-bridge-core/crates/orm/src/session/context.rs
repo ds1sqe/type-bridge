@@ -98,6 +98,7 @@ pub struct TransactionContext {
     match_capabilities: CapabilitySet,
     server_version: Option<Version>,
     given_stage: bool,
+    given_transport: bool,
     execution_identity: DatabaseExecutionIdentity,
     answer_limits: Option<QueryExecutionResourceLimits>,
     query_limits: Option<Arc<type_bridge_contract::limits::QueryLimits>>,
@@ -361,12 +362,10 @@ impl TransactionContext {
         execution_identity: DatabaseExecutionIdentity,
         answer_limits: Option<QueryExecutionResourceLimits>,
     ) -> Self {
-        let given_stage = super::database::given_stage_supported(
-            server_version,
-            inner
-                .provider_ref()
-                .is_ok_and(|provider| provider.supports_given_rows()),
-        );
+        let given_transport = inner
+            .provider_ref()
+            .is_ok_and(|provider| provider.supports_given_rows());
+        let given_stage = super::database::given_stage_supported(server_version, given_transport);
         Self {
             owns_lifecycle: true,
             inner: Arc::new(Mutex::new(TransactionContextInner {
@@ -378,6 +377,7 @@ impl TransactionContext {
             match_capabilities,
             server_version,
             given_stage,
+            given_transport,
             execution_identity,
             answer_limits,
             query_limits: None,
@@ -616,6 +616,10 @@ impl TransactionContext {
         let guard = self.inner.lock().await;
         active_transaction_ref(&guard)?;
         Ok(self.given_stage)
+    }
+
+    pub(crate) const fn captured_given_transport(&self) -> bool {
+        self.given_transport
     }
 
     pub(crate) const fn captured_given_stage(&self) -> bool {
@@ -1078,6 +1082,7 @@ impl Clone for TransactionContext {
             match_capabilities: self.match_capabilities.clone(),
             server_version: self.server_version,
             given_stage: self.given_stage,
+            given_transport: self.given_transport,
             execution_identity: self.execution_identity.clone(),
             answer_limits: self.answer_limits,
             query_limits: self.query_limits.clone(),

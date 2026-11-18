@@ -122,7 +122,7 @@ enum CommitBehavior {
 
 struct RecordingBackend {
     state: Arc<Mutex<State>>,
-    version: Version,
+    version: Option<Version>,
     given: bool,
     commit: CommitBehavior,
 }
@@ -155,7 +155,7 @@ impl DriverBackend for RecordingBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        Some(self.version)
+        self.version
     }
 
     fn supports_given_rows(&self) -> bool {
@@ -349,7 +349,7 @@ fn fixture(
     }));
     let backend = RecordingBackend {
         state: Arc::clone(&state),
-        version,
+        version: Some(version),
         given,
         commit,
     };
@@ -385,6 +385,25 @@ fn installed_with_schema(schema: &str, handler: ProjectionHandler) -> InstalledR
         .unwrap(),
     )
     .unwrap()
+}
+
+fn installed_for_manager_reads() -> InstalledRuntimeProjection {
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("recorded-manager.yaml").unwrap(), SCHEMA)])
+            .unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let context = type_bridge_schema::ManagedDeltaContext::new(
+        type_bridge_contract::managed_scope::ManagedScopeId::new("recorded-manager").unwrap(),
+        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        type_bridge_schema::schema_authority_capability_vocabulary(),
+    );
+    let verified = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &context,
+    )
+    .unwrap();
+    installed().with_schema_authority(&verified)
 }
 
 fn installed_with_ordered_role() -> InstalledRuntimeProjection {
@@ -3718,22 +3737,7 @@ async fn manager_read_explanations_match_recorded_dispatches() {
         ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal as Terminal,
         QueryTarget,
     };
-    let documents =
-        SchemaDocumentSet::parse([(DocumentId::new("recorded-manager.yaml").unwrap(), SCHEMA)])
-            .unwrap();
-    let declared = normalize_documents(&documents).unwrap();
-    let context = type_bridge_schema::ManagedDeltaContext::new(
-        type_bridge_contract::managed_scope::ManagedScopeId::new("recorded-manager").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
-        type_bridge_schema::schema_authority_capability_vocabulary(),
-    );
-    let verified = type_bridge_schema::build_schema_authority(
-        &declared,
-        declared.required_capabilities(),
-        &context,
-    )
-    .unwrap();
-    let installed = installed().with_schema_authority(&verified);
+    let installed = installed_for_manager_reads();
     let person = type_id(TypeKind::Entity, "person");
     let empty = ProjectedManagerFilter::try_new(&installed, person.clone()).unwrap();
     let keyed = empty
@@ -3911,5 +3915,84 @@ async fn manager_read_explanations_match_recorded_dispatches() {
                 assert!(state.opens.is_empty());
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
+    use type_bridge_contract::projection::ProjectedTokenIdentity;
+    use type_bridge_orm::{
+        ProjectedManagerComparison, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal, QueryTarget,
+    };
+    let installed = installed_for_manager_reads();
+    let model = type_id(TypeKind::Entity, "person");
+    let filter = ProjectedManagerFilter::try_new(&installed, model.clone())
+        .unwrap()
+        .try_and(
+            &installed,
+            &ProjectedTokenIdentity::Field {
+                owner: model.clone(),
+                field: field(&model, "identifier"),
+            },
+            ProjectedManagerComparison::Eq,
+            &string_value(&installed, "identifier", "versionless-key"),
+        )
+        .unwrap();
+    for given in [false, true] {
+        let state = Arc::new(Mutex::new(State {
+            allow_materializing: true,
+            responses: VecDeque::from([Response::Documents(vec![])]),
+            ..Default::default()
+        }));
+        let database = Database::with_backend(
+            Box::new(RecordingBackend {
+                state: Arc::clone(&state),
+                version: None,
+                given,
+                commit: CommitBehavior::Success,
+            }),
+            "versionless-read",
+        );
+        let transaction = database.transaction_context(TxType::Read).await.unwrap();
+        let target = QueryTarget::Transaction(&transaction);
+        let invocation = || {
+            ProjectedManagerFilterInvocationControl::capture(Default::default(), Default::default())
+        };
+        let executor = ProjectedManagerFilterExecutor::new(&installed);
+        let explanation = executor
+            .explain_on_target(
+                target,
+                &filter,
+                ProjectedManagerReadTerminal::All,
+                invocation(),
+            )
+            .unwrap();
+        assert!(state.lock().unwrap().calls.is_empty());
+        assert!(
+            executor
+                .all_on_target(target, &filter, invocation())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let type_bridge_orm::execution_program::ExplainedStep::Bound { plan, .. } =
+            &explanation.steps[0]
+        else {
+            panic!("bound read");
+        };
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(state.calls.len(), 1);
+            assert_eq!(state.calls[0].1.rows.is_empty(), !given);
+            assert_eq!(plan.given.row_count, usize::from(given));
+            if given {
+                assert_eq!(
+                    plan.statements.as_slice(),
+                    std::slice::from_ref(&state.calls[0].0)
+                );
+            }
+        }
+        transaction.close().await.unwrap();
     }
 }

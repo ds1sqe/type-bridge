@@ -929,7 +929,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                 limits.as_ref(),
             )?;
             return ExecutionProgram::Bound(program.plans())
-                .explain_for(target.captured_plan_inspector())
+                .explain_for(target.captured_read_plan_inspector())
                 .map(|program| limits.annotate(program))
                 .map_err(diagnostic);
         }
@@ -937,7 +937,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         crate::execution_program::explain_match_for(
             &registry,
             &request,
-            target.captured_plan_inspector(),
+            target.captured_read_plan_inspector(),
         )
         .map(|program| limits.annotate(program))
         .map_err(diagnostic)
@@ -986,7 +986,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             }
         };
         crate::execution_program::ExecutionProgram::Bound(program.plans())
-            .explain_for(target.captured_plan_inspector())
+            .explain_for(target.captured_read_plan_inspector())
             .map(|program| limits.annotate(program))
             .map_err(|error| {
                 crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
