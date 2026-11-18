@@ -516,7 +516,7 @@ impl ProjectedCrudExecutor<'_> {
         Ok(None)
     }
 
-    fn prepare_controlled_write(
+    pub(crate) fn prepare_controlled_write(
         &self,
         batch: &ProjectedBatch,
         identity: &DatabaseExecutionIdentity,
@@ -2293,9 +2293,7 @@ mod tests {
             .iter()
             .flat_map(|entry| {
                 let plan = entry.bound_plan(schema).unwrap();
-                crate::plan_explain::explain_for_program(&plan)
-                    .unwrap()
-                    .statements
+                crate::plan_explain::explain(&plan).unwrap().statements
             })
             .collect()
     }

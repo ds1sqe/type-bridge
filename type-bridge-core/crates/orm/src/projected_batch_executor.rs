@@ -3641,12 +3641,63 @@ plays:
                     .unwrap();
                 assert_eq!(state.lock().unwrap().opens, 0);
                 let expected = explained_successful_statements(&explanation.steps);
+                let prepared =
+                    PreparedProjectedBatchInvocation::try_new(&installed, &batch, control())
+                        .unwrap();
+                let compiled = BatchPlan::compile(
+                    &installed,
+                    &prepared,
+                    &database.execution_identity(),
+                    false,
+                    None,
+                )
+                .unwrap();
+                let plans = if let Some((program, _)) = &compiled.write_program {
+                    program
+                        .staged_entries(&compiled.authority)
+                        .unwrap()
+                        .unwrap()
+                        .iter()
+                        .map(|entry| entry.bound_plan(compiled.authority.declared()).unwrap())
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![
+                        compiled
+                            .native_delete(compiled.delete_rows().unwrap())
+                            .unwrap()
+                            .local()
+                            .clone(),
+                    ]
+                };
+                let queries = plans
+                    .iter()
+                    .map(|plan| crate::query_plan_exec::explanation_query(plan).unwrap())
+                    .collect::<Vec<_>>();
+                let wire = queries
+                    .iter()
+                    .map(|query| query.typeql.clone())
+                    .collect::<Vec<_>>();
+                let redacted = queries
+                    .iter()
+                    .map(|query| {
+                        query
+                            .redacted_typeql
+                            .as_ref()
+                            .unwrap_or(&query.typeql)
+                            .clone()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(expected, redacted);
+                let (traced, dispatch) = crate::debug::capture_statements();
+                use tracing::instrument::WithSubscriber;
                 executor
                     .execute(&database, &batch, control())
+                    .with_subscriber(dispatch)
                     .await
                     .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
                 let state = state.lock().unwrap();
-                assert_eq!(expected, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!(expected, *traced.lock().unwrap(), "{kind:?}/{operation:?}");
                 assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
             }
         }
@@ -3687,7 +3738,7 @@ plays:
                         ),
                     )
                     .unwrap();
-                let mut document = json!({"ordinal":0,"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
+                let mut document = json!({"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
                 if kind == TypeKind::Relation {
                     document["_role_0_players"] =
                         json!([{"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}}]);
@@ -3715,6 +3766,16 @@ plays:
                     .unwrap();
                 assert_eq!(state.lock().unwrap().opens, 0);
                 let expected = explained_successful_statements(&explanation.steps);
+                let single = executor
+                    .prepare_controlled_write(&batch, &database.execution_identity(), None)
+                    .unwrap()
+                    .unwrap();
+                let query = crate::query_plan_exec::explanation_query(single.plan.local()).unwrap();
+                let wire = vec![query.typeql.clone()];
+                let redacted = vec![query.redacted_typeql.unwrap_or(query.typeql)];
+                assert_eq!(expected, redacted);
+                let (traced, dispatch) = crate::debug::capture_statements();
+                use tracing::instrument::WithSubscriber;
                 executor
                     .execute_single_write_on_target(
                         crate::QueryTarget::Database(&database),
@@ -3722,10 +3783,12 @@ plays:
                         control(),
                         Ok,
                     )
+                    .with_subscriber(dispatch)
                     .await
                     .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
                 let state = state.lock().unwrap();
-                assert_eq!(expected, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!(expected, *traced.lock().unwrap(), "{kind:?}/{operation:?}");
                 assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
             }
         }

@@ -103,11 +103,15 @@ pub enum ExplainedStep {
         plan: PlanExplanation,
         /// Physical kinds corresponding one for one with `plan.statements`.
         statement_kinds: Vec<ProviderStatementKind>,
+        /// Given input names whose wire literals are redacted in statement text.
+        inlined_inputs: Vec<String>,
     },
     /// One physical dispatch from a plan whose snapshot/mutation phases are separated.
     ProviderStatement {
         /// Physical provider operation, independent of the source plan's terminal.
         statement_kind: ProviderStatementKind,
+        /// Given input names whose wire literals are redacted in statement text.
+        inlined_inputs: Vec<String>,
         /// Source-plan metadata with exactly this dispatch's text and input sizes.
         plan: PlanExplanation,
     },
@@ -254,12 +258,14 @@ impl ExplainedStep {
             Self::Bound {
                 plan,
                 statement_kinds,
+                ..
             } => {
                 serde_json::json!({"kind":"bound", "plan":plan.fingerprint,"statement_kinds":statement_kinds})
             }
             Self::ProviderStatement {
                 statement_kind,
                 plan,
+                ..
             } => {
                 serde_json::json!({"kind":"provider_statement","statement_kind":statement_kind,"plan":plan.fingerprint})
             }
@@ -295,7 +301,9 @@ impl ExplainedStep {
         }
     }
     pub(crate) fn bound(plan: &QueryPlan) -> Result<Self, Diagnostic> {
-        let plan = crate::plan_explain::explain_for_program(plan)?;
+        let query = crate::query_plan_exec::explanation_query(plan)?;
+        let plan = crate::plan_explain::describe_query(plan, &query)?;
+        let inlined_inputs = query.value_bearing_inputs.into_iter().collect();
         let statement_kinds =
             std::iter::repeat_n(ProviderStatementKind::Read, plan.read_statements)
                 .chain(std::iter::repeat_n(
@@ -306,6 +314,7 @@ impl ExplainedStep {
         Ok(Self::Bound {
             plan,
             statement_kinds,
+            inlined_inputs,
         })
     }
     pub(crate) fn rendered(
@@ -314,6 +323,7 @@ impl ExplainedStep {
     ) -> Result<Self, Diagnostic> {
         debug_assert!(query.snapshot.is_none(), "one physical statement");
         Ok(Self::ProviderStatement {
+            inlined_inputs: query.value_bearing_inputs.iter().cloned().collect(),
             statement_kind: if query.writes {
                 ProviderStatementKind::Write
             } else {
@@ -587,6 +597,38 @@ pub fn explain_match(
 mod tests {
     use super::*;
     use crate::query_plan_exec::{race, staged_query};
+
+    #[test]
+    fn inlined_input_names_preserve_redaction_without_entering_the_shape_fingerprint() {
+        let plan = race::scoped_given_iid("0x10", false, false);
+        let query = crate::query_plan_exec::explanation_query(&plan).unwrap();
+        let program = ExecutionProgram::Bound(std::slice::from_ref(&plan))
+            .explain()
+            .unwrap();
+        let ExplainedStep::Bound {
+            inlined_inputs,
+            plan: explanation,
+            ..
+        } = &program.steps[0]
+        else {
+            panic!("bound")
+        };
+        assert_eq!(inlined_inputs, &["wanted_iid"]);
+        assert!(query.typeql.contains("0x10"));
+        assert!(!explanation.statements[0].contains("0x10"));
+        assert_eq!(explanation.statements, vec![query.redacted_typeql.unwrap()]);
+        let mut steps = program.steps.clone();
+        let ExplainedStep::Bound { inlined_inputs, .. } = &mut steps[0] else {
+            unreachable!()
+        };
+        inlined_inputs.clear();
+        assert_eq!(
+            ExecutionProgramExplanation::from_steps(steps)
+                .unwrap()
+                .fingerprint,
+            program.fingerprint
+        );
+    }
 
     #[derive(Default)]
     struct RecordingProvider {

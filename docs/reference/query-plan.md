@@ -1127,6 +1127,18 @@ rendered statements and value-free input sizes. `statement_kinds` identifies eac
 physical read/write in that list. Its snapshot capture precedes
 its mutation.
 
+A bound or physical-provider step also reports `inlined_inputs`: names of Given
+inputs whose values execution embeds in wire TypeQL. The explanation and TRACE
+retain the renderer's value-free placeholders for those names. Static text
+without inlined inputs equals the wire text exactly; with inlined inputs,
+equality is to the renderer's redacted wire text. Recording tests separately
+check actual wire text through the shared renderer and redacted text through
+explanation/TRACE. The names do not enter the program shape fingerprint. This
+metadata and redaction rule also apply when more IID inputs are inlined.
+Invocation / Given input values never appear in explanations or TRACE. Authored
+literal-plan constants retain their existing rendering; this does not alter the
+separate `PlanExplanation` or its existing literal-plan contract.
+
 A `result_template` contains the trusted unbound plan and typed source-slot
 references. Runtime `given.row_count` and `given.canonical_bytes` are null,
 with the authored `template_rows` reported separately. It does not claim that

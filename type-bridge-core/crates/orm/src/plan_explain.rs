@@ -78,11 +78,6 @@ pub fn explain(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
     describe_query(plan, &query)
 }
 
-pub(crate) fn explain_for_program(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
-    let query = crate::query_plan_exec::explanation_query(plan)?;
-    describe_query(plan, &query)
-}
-
 pub(crate) fn describe_query(
     plan: &QueryPlan,
     query: &crate::session::staged::StagedQuery,
