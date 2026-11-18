@@ -34,6 +34,27 @@ impl SingleWrite {
     }
 }
 
+fn native_single_query_ledger(
+    prepared: &PreparedProjectedBatchInvocation<'_>,
+    query: &crate::session::staged::StagedQuery,
+) -> Result<ExecutionLedger, SdkExecutionDiagnostic> {
+    let row_bytes = query
+        .rows
+        .as_ref()
+        .map(|rows| given_rows_bytes(&rows.rows))
+        .transpose()?
+        .unwrap_or(0);
+    let request_bytes = u64::try_from(query.typeql.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(row_bytes);
+    let mut ledger = ExecutionLedger::new(
+        prepared.limits(),
+        prepared.batch().resource_measure().bytes(),
+    );
+    ledger.charge_preflight(request_bytes, 1)?;
+    Ok(ledger)
+}
+
 impl ProjectedCrudExecutor<'_> {
     /// Validate and retain the one input of a controlled write before dispatch.
     #[doc(hidden)]
@@ -146,13 +167,6 @@ impl ProjectedCrudExecutor<'_> {
         )
         .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
-        crate::execution_program::trace_program(|| {
-            crate::execution_program::explain_mutation_program(
-                crate::QueryTarget::Proxy(proxy),
-                &single.plan,
-                diagnostic.as_ref(),
-            )
-        });
         let mut entries = vec![entry];
         if let Some(diagnostic) = &diagnostic {
             entries.push(
@@ -165,8 +179,18 @@ impl ProjectedCrudExecutor<'_> {
             );
         }
         let statement_count = entries.len();
-        let mut ledger = ExecutionLedger::new(prepared.limits(), batch.resource_measure().bytes());
-        ledger.charge_preflight(0, statement_count as u32)?;
+        let mut ledger = ExecutionLedger::for_inline_proxy_mutation(
+            prepared.limits(),
+            batch.resource_measure().bytes(),
+            diagnostic.is_some(),
+        )?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::explain_mutation_program(
+                crate::QueryTarget::Proxy(proxy),
+                &single.plan,
+                diagnostic.as_ref(),
+            )
+        });
         proxy
             .execute_write_stack_mapped(
                 entries,
@@ -319,6 +343,14 @@ impl ProjectedCrudExecutor<'_> {
             return Box::pin(self.execute_forced_single_write(target, batch, prepared, mapper))
                 .await;
         };
+        let query = if given {
+            crate::query_plan_exec::staged_query(single.plan.local(), true)
+        } else {
+            crate::query_plan_exec::staged_literal_query(single.plan.local())
+        }
+        .map_err(|error| plan_build_failure(&error, batch.model()))?;
+        let mut ledger = native_single_query_ledger(&prepared, &query)?;
+        prepared.check_control()?;
         crate::execution_program::trace_program(|| {
             let authority = self
                 .installed
@@ -338,24 +370,6 @@ impl ProjectedCrudExecutor<'_> {
             )
             .map_err(|error| plan_build_failure(&error, batch.model()))
         });
-        let query = if given {
-            crate::query_plan_exec::staged_query(single.plan.local(), true)
-        } else {
-            crate::query_plan_exec::staged_literal_query(single.plan.local())
-        }
-        .map_err(|error| plan_build_failure(&error, batch.model()))?;
-        let row_bytes = query
-            .rows
-            .as_ref()
-            .map(|rows| given_rows_bytes(&rows.rows))
-            .transpose()?
-            .unwrap_or(0);
-        let request_bytes = u64::try_from(query.typeql.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(row_bytes);
-        let mut ledger = ExecutionLedger::new(prepared.limits(), batch.resource_measure().bytes());
-        ledger.charge_preflight(request_bytes, 1)?;
-        prepared.check_control()?;
         match target {
             WriteTarget::Database(database) => {
                 let transaction = await_crud_controlled(
@@ -492,6 +506,11 @@ impl ProjectedCrudExecutor<'_> {
         let limits = target.captured_manager_query_limits();
         if batch.operation() == ProjectedBatchOperation::Delete {
             let plan = self.prepare_controlled_delete_plan(batch)?;
+            let query = target
+                .captured_plan_inspector()
+                .query(plan.local())
+                .map_err(|error| plan_build_failure(&error, batch.model()))?;
+            native_single_query_ledger(&prepared, &query)?;
             return crate::execution_program::explain_mutation_program(target, &plan, None)
                 .map(|program| limits.annotate(program))
                 .map_err(|error| {
@@ -510,6 +529,19 @@ impl ProjectedCrudExecutor<'_> {
             .plan_authority_with_query_limits(limits.as_ref())
             .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
+        if matches!(target, crate::QueryTarget::Proxy(_)) {
+            ExecutionLedger::for_inline_proxy_mutation(
+                prepared.limits(),
+                batch.resource_measure().bytes(),
+                diagnostic.is_some(),
+            )?;
+        } else {
+            let query = target
+                .captured_plan_inspector()
+                .query(single.plan.local())
+                .map_err(|error| plan_build_failure(&error, batch.model()))?;
+            native_single_query_ledger(&prepared, &query)?;
+        }
         crate::execution_program::explain_mutation_program(
             target,
             &single.plan,
@@ -958,6 +990,10 @@ impl ProjectedCrudExecutor<'_> {
         })?;
         prepared.check_control()?;
         let plan = self.prepare_controlled_delete_plan(batch)?;
+        let query = crate::query_plan_exec::staged_query(plan.local(), true)
+            .map_err(|error| plan_build_failure(&error, batch.model()))?;
+        let mut ledger = native_single_query_ledger(&prepared, &query)?;
+        prepared.check_control()?;
         crate::execution_program::trace_program(|| {
             let target = match target {
                 WriteTarget::Database(database) => crate::QueryTarget::Database(database),
@@ -967,11 +1003,6 @@ impl ProjectedCrudExecutor<'_> {
             };
             crate::execution_program::explain_mutation_program(target, &plan, None)
         });
-        let query = crate::query_plan_exec::staged_query(plan.local(), true)
-            .map_err(|error| plan_build_failure(&error, batch.model()))?;
-        let mut ledger = ExecutionLedger::new(prepared.limits(), batch.resource_measure().bytes());
-        ledger.charge_preflight(u64::try_from(query.typeql.len()).unwrap_or(u64::MAX), 1)?;
-        prepared.check_control()?;
         match target {
             WriteTarget::Database(database) => {
                 let transaction = await_crud_controlled(
@@ -3160,6 +3191,105 @@ mod tests {
             assert!(!seen[0].plans()[0].plan().writes());
             assert!(!seen[0].plans()[1].plan().writes());
             assert_eq!(seen[0].plans()[1].result_refs()[0].source_column, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn proxy_mutation_inspection_matches_guard_statement_admission() {
+        use crate::{ProjectedManagerFilterExecutor, ProjectedManagerFilterInvocationControl};
+        for filtered in [false, true] {
+            let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
+            let (installed, proxy, transport) = single_proxy_fixture(model.clone(), 0, 1);
+            let replacement = proxy_single_input(&installed, &model, 1);
+            let limits = crate::QueryExecutionResourceLimits {
+                statements: Some(1),
+                ..Default::default()
+            };
+            let (inspected, executed) = if filtered {
+                let filter = crate::ProjectedManagerFilter::try_new(&installed, model.clone())
+                    .unwrap()
+                    .try_and(
+                        &installed,
+                        &type_bridge_contract::projection::ProjectedTokenIdentity::Field {
+                            owner: model.clone(),
+                            field: OwnsFactId::new(
+                                model.clone(),
+                                AttributeId::new("item-tag").unwrap(),
+                            )
+                            .unwrap(),
+                        },
+                        crate::ProjectedManagerComparison::Eq,
+                        &ProjectedAttributeValue::try_new(
+                            &installed,
+                            TypeId::new(TypeKind::Attribute, "item-tag").unwrap(),
+                            CanonicalValue::String(CanonicalString::new("before").unwrap()),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                let executor = ProjectedManagerFilterExecutor::new(&installed);
+                let control =
+                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
+                (
+                    executor.explain_update_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &filter,
+                        replacement.clone(),
+                        control(),
+                    ),
+                    executor
+                        .update_on_target(
+                            crate::QueryTarget::Proxy(&proxy),
+                            &filter,
+                            replacement,
+                            control(),
+                        )
+                        .await
+                        .map(|_| ()),
+                )
+            } else {
+                let executor = ProjectedCrudExecutor::new(&installed);
+                let control =
+                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
+                let batch = executor
+                    .single_controlled_write_batch(
+                        &model,
+                        ProjectedBatchOperation::Update,
+                        ProjectedBatchRow::Update {
+                            iid: "0x20".into(),
+                            replacement,
+                        },
+                        &control(),
+                    )
+                    .unwrap();
+                (
+                    executor.explain_single_write_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &batch,
+                        control(),
+                    ),
+                    executor
+                        .execute_single_write_on_target(
+                            crate::QueryTarget::Proxy(&proxy),
+                            &batch,
+                            control(),
+                            |_| Ok(()),
+                        )
+                        .await,
+                )
+            };
+            let executed = executed
+                .unwrap_err()
+                .into_diagnostic(SdkProviderOperation::Write);
+            assert_eq!(executed.code().as_str(), "projected_batch_statement_limit");
+            assert_eq!(
+                inspected
+                    .unwrap_err()
+                    .into_diagnostic(SdkProviderOperation::Write),
+                executed,
+                "filtered={filtered}"
+            );
+            assert!(transport.seen.lock().unwrap().is_empty());
         }
     }
 

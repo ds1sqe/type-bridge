@@ -194,6 +194,13 @@ impl ProjectedManagerFilterExecutor<'_> {
         target.require_manager_write_provider()?;
         let limits = target.captured_manager_query_limits();
         let plan = self.prepare_filter_delete(filter, limits.as_ref())?;
+        Self::inspect_mutation_admission(
+            target,
+            &plan,
+            None,
+            control.limits,
+            filter.resource_measure().bytes() as u64,
+        )?;
         crate::execution_program::explain_mutation_program(target, &plan, None)
             .map(|program| limits.annotate(program))
             .map_err(|error| {
@@ -263,6 +270,13 @@ impl ProjectedManagerFilterExecutor<'_> {
             .map_err(crate::plan_builders::manager::diagnostic)?;
         let (prepared, diagnostic) =
             executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
+        Self::inspect_mutation_admission(
+            target,
+            &prepared.plan,
+            diagnostic.as_ref(),
+            control.limits,
+            input_bytes,
+        )?;
         crate::execution_program::explain_mutation_program(
             target,
             &prepared.plan,
@@ -270,6 +284,35 @@ impl ProjectedManagerFilterExecutor<'_> {
         )
         .map(|program| limits.annotate(program))
         .map_err(|error| QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error)))
+    }
+
+    fn native_mutation_ledger(
+        limits: QueryExecutionResourceLimits,
+        input_bytes: u64,
+        query: &crate::session::staged::StagedQuery,
+    ) -> Result<ExecutionLedger, SdkExecutionDiagnostic> {
+        let mut ledger = ExecutionLedger::new(limits, input_bytes);
+        ledger.charge_preflight(query.typeql.len() as u64, 1)?;
+        Ok(ledger)
+    }
+
+    fn inspect_mutation_admission(
+        target: QueryTarget<'_>,
+        plan: &crate::plan_builders::BuiltPlan,
+        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
+        limits: QueryExecutionResourceLimits,
+        input_bytes: u64,
+    ) -> Result<(), QueryTargetError> {
+        if matches!(target, QueryTarget::Proxy(_)) {
+            ExecutionLedger::for_inline_proxy_mutation(limits, input_bytes, diagnostic.is_some())?;
+        } else {
+            let query = target
+                .captured_plan_inspector()
+                .query(plan.local())
+                .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
+            Self::native_mutation_ledger(limits, input_bytes, &query)?;
+        }
+        Ok(())
     }
 
     fn require_mutation_target(
@@ -535,13 +578,13 @@ impl ProjectedManagerFilterExecutor<'_> {
         F: FnOnce(PlanAnswer, &mut ExecutionLedger) -> Result<T, SdkExecutionDiagnostic>,
     {
         control.checkpoint(filter.model())?;
-        crate::execution_program::trace_program(|| {
-            crate::execution_program::explain_mutation_program(target, plan, diagnostic)
-        });
         match target {
             QueryTarget::Proxy(proxy) => {
-                let mut ledger = ExecutionLedger::new(control.limits, input_bytes);
-                ledger.charge_preflight(0, 1 + u32::from(diagnostic.is_some()))?;
+                let mut ledger = ExecutionLedger::for_inline_proxy_mutation(
+                    control.limits,
+                    input_bytes,
+                    diagnostic.is_some(),
+                )?;
                 let authority = self
                     .installed
                     .plan_authority()
@@ -564,6 +607,9 @@ impl ProjectedManagerFilterExecutor<'_> {
                     );
                 }
                 let statement_count = entries.len();
+                crate::execution_program::trace_program(|| {
+                    crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+                });
                 proxy
                     .execute_write_stack_mapped(
                         entries,
@@ -644,14 +690,7 @@ impl ProjectedManagerFilterExecutor<'_> {
     where
         F: FnOnce(PlanAnswer, &mut ExecutionLedger) -> Result<T, SdkExecutionDiagnostic>,
     {
-        if transaction.tx_type() != TxType::Write {
-            return Err(invalid_input(
-                "transaction_type_mismatch",
-                "Filtered mutations require a borrowed write transaction",
-                type_path(filter.model()),
-            )
-            .into());
-        }
+        Self::require_mutation_target(QueryTarget::Transaction(transaction), filter)?;
         let limits = crate::query_plan_exec::plan_answer_limits(
             control.limits,
             &control.cancellation,
@@ -659,8 +698,14 @@ impl ProjectedManagerFilterExecutor<'_> {
         )?;
         let mut lease = bounded(&limits.answer, transaction.acquire_mutation_lease()).await?;
         let query = lease.prepare_plan(plan.local())?;
-        let mut ledger = ExecutionLedger::new(control.limits, input_bytes);
-        ledger.charge_preflight(query.typeql.len() as u64, 1)?;
+        let mut ledger = Self::native_mutation_ledger(control.limits, input_bytes, &query)?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::explain_mutation_program(
+                QueryTarget::Transaction(transaction),
+                plan,
+                diagnostic,
+            )
+        });
         let mut policy = control.limits;
         policy.bytes = ledger.remaining_bytes();
         let limits = crate::query_plan_exec::plan_answer_limits(

@@ -1128,6 +1128,10 @@ The separate program JSON has `format` equal to
 `steps`, and `read_statements` / `write_statements` ranges. A range is
 `{"min":0,"max":2}`; a null maximum means no static upper bound. The ranges
 describe declared control flow; an independent execution error can stop earlier.
+Single and filtered mutations share their initial request/statement admission
+with execution. Returning deletion also shares selection and capture admission.
+Inspection does not predict provider answers or later conditional, cancellation,
+deadline or response-budget failures.
 A bound step contains the existing per-plan explanation, including exact
 rendered statements and value-free input sizes. `statement_kinds` identifies each
 physical read/write in that list. Its snapshot capture precedes

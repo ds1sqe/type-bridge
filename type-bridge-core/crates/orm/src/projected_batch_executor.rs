@@ -1379,6 +1379,17 @@ impl ExecutionLedger {
         }
     }
 
+    /// One inline proxy mutation and its optional unconditional diagnostic.
+    pub(crate) fn for_inline_proxy_mutation(
+        limits: QueryExecutionResourceLimits,
+        input_bytes: u64,
+        has_diagnostic: bool,
+    ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
+        let mut ledger = Self::new(limits, input_bytes);
+        ledger.charge_preflight(0, 1 + u32::from(has_diagnostic))?;
+        Ok(ledger)
+    }
+
     pub(crate) fn charge_preflight(
         &mut self,
         request_bytes: u64,

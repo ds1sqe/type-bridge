@@ -3996,3 +3996,148 @@ async fn borrowed_read_inspection_keeps_versionless_provider_transport() {
         transaction.close().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn native_single_inspection_matches_request_byte_admission() {
+    let installed = installed();
+    for given in [false, true] {
+        let executor = type_bridge_orm::ProjectedCrudExecutor::new(&installed);
+        let batch = executor
+            .single_controlled_write_batch(
+                &type_id(TypeKind::Entity, "person"),
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchRow::Create(person_create(&installed, "byte-budget")),
+                &control(),
+            )
+            .unwrap();
+        let invocation = || {
+            ProjectedBatchInvocationControl::capture(
+                QueryExecutionResourceLimits {
+                    bytes: batch.resource_measure().bytes() + 1,
+                    ..Default::default()
+                },
+                Default::default(),
+            )
+        };
+        let (database, state) = fixture(
+            vec![],
+            Version::new(3, 14, 0),
+            given,
+            CommitBehavior::Success,
+        );
+        let inspected = executor.explain_single_write_on_target(
+            type_bridge_orm::QueryTarget::Database(&database),
+            &batch,
+            invocation(),
+        );
+        let executed = executor
+            .execute_single_write_on_target(
+                type_bridge_orm::QueryTarget::Database(&database),
+                &batch,
+                invocation(),
+                |_| Ok(()),
+            )
+            .await
+            .unwrap_err()
+            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
+        assert_eq!(
+            executed.code().as_str(),
+            "projected_batch_transport_byte_limit"
+        );
+        assert_eq!(
+            inspected
+                .unwrap_err()
+                .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write),
+            executed
+        );
+        let state = state.lock().unwrap();
+        assert!(state.opens.is_empty());
+        assert!(state.calls.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn native_filtered_inspection_matches_request_byte_admission() {
+    use type_bridge_contract::projection::ProjectedTokenIdentity;
+    use type_bridge_orm::{
+        ProjectedManagerComparison, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, QueryTarget,
+    };
+    let installed = installed_for_manager_reads();
+    let model = type_id(TypeKind::Entity, "person");
+    let filter = ProjectedManagerFilter::try_new(&installed, model.clone())
+        .unwrap()
+        .try_and(
+            &installed,
+            &ProjectedTokenIdentity::Field {
+                owner: model.clone(),
+                field: field(&model, "identifier"),
+            },
+            ProjectedManagerComparison::Eq,
+            &string_value(&installed, "identifier", "before"),
+        )
+        .unwrap();
+    for update in [false, true] {
+        let replacement = person_create(&installed, "after");
+        let bytes = filter.resource_measure().bytes() as u64
+            + if update {
+                replacement.resource_measure().bytes() as u64
+            } else {
+                0
+            }
+            + 1;
+        let invocation = || {
+            ProjectedManagerFilterInvocationControl::capture(
+                QueryExecutionResourceLimits {
+                    bytes,
+                    ..Default::default()
+                },
+                Default::default(),
+            )
+        };
+        let (database, state) = fixture(
+            vec![],
+            Version::new(3, 14, 0),
+            true,
+            CommitBehavior::Success,
+        );
+        let target = QueryTarget::Database(&database);
+        let executor = ProjectedManagerFilterExecutor::new(&installed);
+        let (inspected, executed) = if update {
+            (
+                executor.explain_update_on_target(
+                    target,
+                    &filter,
+                    replacement.clone(),
+                    invocation(),
+                ),
+                executor
+                    .update_on_target(target, &filter, replacement, invocation())
+                    .await
+                    .map(|_| ()),
+            )
+        } else {
+            (
+                executor.explain_delete_on_target(target, &filter, invocation()),
+                executor
+                    .delete_on_target(target, &filter, invocation())
+                    .await,
+            )
+        };
+        let executed = executed
+            .unwrap_err()
+            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
+        assert_eq!(
+            executed.code().as_str(),
+            "projected_batch_transport_byte_limit"
+        );
+        assert_eq!(
+            inspected
+                .unwrap_err()
+                .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write),
+            executed,
+            "update={update}"
+        );
+        assert!(state.lock().unwrap().calls.is_empty());
+    }
+}
