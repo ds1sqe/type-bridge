@@ -65,6 +65,7 @@ struct State {
 }
 
 enum Response {
+    Rows(Vec<Value>),
     ReferenceGuard(Vec<Value>),
     Documents(Vec<Value>),
     ProviderAfter(Vec<Value>),
@@ -127,6 +128,14 @@ struct RecordingBackend {
 }
 
 impl DriverBackend for RecordingBackend {
+    fn match_capabilities(&self) -> type_bridge_orm::CapabilitySet {
+        if self.state.lock().unwrap().allow_materializing {
+            type_bridge_orm::CapabilitySet::all()
+        } else {
+            type_bridge_orm::CapabilitySet::new()
+        }
+    }
+
     fn open_transaction(
         &self,
         _database: &str,
@@ -183,10 +192,13 @@ impl TransactionOps for RecordingTransaction {
                 "projected batch used a materializing query seam"
             );
             state.calls.push((typeql.to_owned(), rows));
-            let Some(Response::Documents(documents)) = state.responses.pop_front() else {
-                panic!("materializing document response");
-            };
-            native_batch::result(typeql, QueryResult::Documents(documents))
+            match state.responses.pop_front().expect("materializing response") {
+                Response::Documents(documents) => {
+                    native_batch::result(typeql, QueryResult::Documents(documents))
+                }
+                Response::Rows(rows) => QueryResult::Rows(rows),
+                _ => panic!("materializing response"),
+            }
         };
         Box::pin(async move { Ok(result) })
     }
@@ -247,6 +259,18 @@ impl TransactionOps for RecordingTransaction {
                 Ok(())
             };
             match response {
+                Response::Rows(rows) => {
+                    for row in rows {
+                        if reader.accept(
+                            type_bridge_orm::session::backend::AnswerItem::Row(row),
+                            consumer,
+                        )? == AnswerControl::Stop
+                        {
+                            break;
+                        }
+                    }
+                    Ok(reader.stats())
+                }
                 Response::ReferenceGuard(documents) => {
                     reader.accept(reference_proof_row(&source, &documents), consumer)?;
                     Ok(reader.stats())
@@ -3534,7 +3558,7 @@ async fn single_write_explanation_uses_the_recorded_native_transport() {
         let (wire, rows) = &state.calls[0];
         assert_eq!(rows.rows.is_empty(), !given);
         if given {
-            assert_eq!(plan.statements, [wire.clone()]);
+            assert_eq!(plan.statements.as_slice(), std::slice::from_ref(wire));
         } else {
             assert!(wire.contains("caller-key"));
             assert!(!plan.statements[0].contains("caller-key"));
@@ -3682,5 +3706,210 @@ async fn iid_batch_chunks_keep_global_order_and_rollback_the_last_chunk() {
             (state.commits, state.rollbacks),
             if fail_last { (0, 1) } else { (1, 0) }
         );
+    }
+}
+#[tokio::test]
+async fn manager_read_explanations_match_recorded_dispatches() {
+    use type_bridge_contract::projection::ProjectedTokenIdentity;
+    use type_bridge_orm::MatchMode;
+    use type_bridge_orm::execution_program::ExplainedStep;
+    use type_bridge_orm::{
+        ProjectedManagerComparison, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal as Terminal,
+        QueryTarget,
+    };
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("recorded-manager.yaml").unwrap(), SCHEMA)])
+            .unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let context = type_bridge_schema::ManagedDeltaContext::new(
+        type_bridge_contract::managed_scope::ManagedScopeId::new("recorded-manager").unwrap(),
+        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        type_bridge_schema::schema_authority_capability_vocabulary(),
+    );
+    let verified = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &context,
+    )
+    .unwrap();
+    let installed = installed().with_schema_authority(&verified);
+    let person = type_id(TypeKind::Entity, "person");
+    let empty = ProjectedManagerFilter::try_new(&installed, person.clone()).unwrap();
+    let keyed = empty
+        .try_and(
+            &installed,
+            &ProjectedTokenIdentity::Field {
+                owner: person.clone(),
+                field: field(&person, "identifier"),
+            },
+            ProjectedManagerComparison::Eq,
+            &string_value(&installed, "identifier", "read-key"),
+        )
+        .unwrap();
+    let iid = empty
+        .try_and_iid(
+            &installed,
+            &type_bridge_contract::id::Iid::new("0x10").unwrap(),
+        )
+        .unwrap();
+    let no_matches = empty.try_and_iids(&installed, &[]).unwrap();
+    let executor = ProjectedManagerFilterExecutor::new(&installed);
+    let invocation = || {
+        ProjectedManagerFilterInvocationControl::capture(
+            QueryExecutionResourceLimits::default(),
+            AnswerCancellation::default(),
+        )
+    };
+    // Filter reads, released keyword reads, and the distinct IID-first builder.
+    for (case, filter) in [
+        ("filter", &keyed),
+        ("keyword", &empty),
+        ("iid", &iid),
+        ("none", &no_matches),
+    ] {
+        for terminal in [
+            Terminal::All,
+            Terminal::First,
+            Terminal::Count,
+            Terminal::Exists,
+        ] {
+            if case == "iid" && terminal != Terminal::First {
+                continue;
+            }
+            let (database, state) = fixture(
+                vec![],
+                Version::new(3, 14, 0),
+                true,
+                CommitBehavior::Success,
+            );
+            state.lock().unwrap().allow_materializing = true;
+            let target = QueryTarget::Database(&database);
+            let explanation = if case == "keyword" {
+                executor
+                    .explain_compatibility_on_target(
+                        target,
+                        &person,
+                        &[],
+                        MatchMode::Exact,
+                        terminal,
+                        invocation(),
+                    )
+                    .unwrap()
+            } else {
+                executor
+                    .explain_on_target(target, filter, terminal, invocation())
+                    .unwrap()
+            };
+            assert!(
+                state.lock().unwrap().opens.is_empty(),
+                "inspection opened a transaction"
+            );
+            let mut expected = Vec::new();
+            for step in &explanation.steps {
+                let ExplainedStep::Bound { plan, .. } = step else {
+                    panic!("unexpected read step: {step:?}");
+                };
+                expected.extend(plan.statements.iter().cloned());
+            }
+            for statement in &expected {
+                let response = if statement.contains("reduce ") {
+                    let variable = statement
+                        .rsplit("select $")
+                        .next()
+                        .unwrap()
+                        .split(';')
+                        .next()
+                        .unwrap();
+                    let value = if terminal == Terminal::Exists {
+                        CanonicalValue::Boolean(false)
+                    } else {
+                        CanonicalValue::Long(0)
+                    };
+                    Response::Rows(vec![json!({variable: {"kind":"value", "value":value}})])
+                } else if statement.contains("fetch") {
+                    Response::Documents(vec![])
+                } else {
+                    Response::Rows(vec![])
+                };
+                state.lock().unwrap().responses.push_back(response);
+            }
+            if case == "keyword" {
+                match terminal {
+                    Terminal::All => {
+                        executor
+                            .compatibility_all_on_target(target, &person, &[], invocation())
+                            .await
+                            .unwrap();
+                    }
+                    Terminal::First => {
+                        executor
+                            .compatibility_first_on_target(target, &person, &[], invocation())
+                            .await
+                            .unwrap();
+                    }
+                    Terminal::Count => {
+                        assert_eq!(
+                            executor
+                                .compatibility_count_on_target(target, &person, &[], invocation())
+                                .await
+                                .unwrap(),
+                            0
+                        );
+                    }
+                    Terminal::Exists => {
+                        assert!(
+                            !executor
+                                .compatibility_exists_on_target(target, &person, &[], invocation())
+                                .await
+                                .unwrap()
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            } else {
+                match terminal {
+                    Terminal::All => {
+                        executor
+                            .all_on_target(target, filter, invocation())
+                            .await
+                            .unwrap();
+                    }
+                    Terminal::First => {
+                        executor
+                            .first_on_target(target, filter, invocation())
+                            .await
+                            .unwrap();
+                    }
+                    Terminal::Count => {
+                        assert_eq!(
+                            executor
+                                .count_on_target(target, filter, invocation())
+                                .await
+                                .unwrap(),
+                            0
+                        );
+                    }
+                    Terminal::Exists => {
+                        assert!(!executor.exists_on_target(target, filter, invocation()).await.unwrap_or_else(|error| panic!("{case} {terminal:?}: {error:?}; expected={expected:?}; calls={:?}", state.lock().unwrap().calls)));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            let state = state.lock().unwrap();
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .map(|(text, _)| text.clone())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{case} {terminal:?}"
+            );
+            assert!(state.responses.is_empty());
+            if case == "none" {
+                assert!(state.opens.is_empty());
+            }
+        }
     }
 }

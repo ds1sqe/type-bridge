@@ -2464,95 +2464,28 @@ mod target_tests {
         let no_matches = empty.try_and_iids(&installed, &[]).unwrap();
         // This proxy has no transport exchange: inspecting any terminal must
         // succeed from captured policy without contacting the server.
-        for (terminal, lowered) in [
-            (
-                ProjectedManagerReadTerminal::All,
-                ManagerTerminal::all(&control, None),
-            ),
-            (
-                ProjectedManagerReadTerminal::First,
-                ManagerTerminal::first(),
-            ),
-            (ProjectedManagerReadTerminal::Count, ManagerTerminal::Count),
-            (
-                ProjectedManagerReadTerminal::Exists,
-                ManagerTerminal::Exists,
-            ),
-        ] {
-            let fresh_control =
-                || ProjectedManagerFilterInvocationControl::capture(policy, Default::default());
-            let actual = executor
-                .explain_on_target(
-                    crate::QueryTarget::Proxy(&proxy),
-                    &filter,
-                    terminal,
-                    fresh_control(),
-                )
-                .unwrap();
-            let (registry, request) = executor.build_request(&filter, lowered).unwrap();
-            let expected = crate::execution_program::explain_match(&registry, &request).unwrap();
-            assert_eq!(actual, expected);
-            assert!(
-                executor
-                    .explain_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &no_matches,
-                        terminal,
-                        fresh_control()
-                    )
-                    .unwrap()
-                    .steps
-                    .is_empty()
-            );
-        }
-        let single_iid_filter = empty
-            .try_and_iid(&installed, &Iid::new("0xabcd").unwrap())
-            .unwrap();
         for terminal in [
             ProjectedManagerReadTerminal::All,
             ProjectedManagerReadTerminal::First,
             ProjectedManagerReadTerminal::Count,
             ProjectedManagerReadTerminal::Exists,
         ] {
-            let explanation = executor
-                .explain_compatibility_on_target(
-                    crate::QueryTarget::Proxy(&proxy),
-                    single_iid_filter.model(),
-                    &[],
-                    MatchMode::Exact,
-                    terminal,
-                    ProjectedManagerFilterInvocationControl::capture(policy, Default::default()),
-                )
-                .unwrap();
-            assert!(!explanation.steps.is_empty());
-            assert_eq!(explanation.write_statements.max, Some(0));
+            assert!(
+                executor
+                    .explain_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &no_matches,
+                        terminal,
+                        ProjectedManagerFilterInvocationControl::capture(
+                            policy,
+                            Default::default()
+                        ),
+                    )
+                    .unwrap()
+                    .steps
+                    .is_empty()
+            );
         }
-        let iid_explanation = executor
-            .explain_on_target(
-                crate::QueryTarget::Proxy(&proxy),
-                &single_iid_filter,
-                ProjectedManagerReadTerminal::First,
-                ProjectedManagerFilterInvocationControl::capture(policy, Default::default()),
-            )
-            .unwrap();
-        let expressions = [crate::_dynamic::DynamicExpr::Iid {
-            iid: "0xabcd".into(),
-        }];
-        let (_, iid_program) = executor
-            .build_compatibility_fetch(
-                single_iid_filter.model(),
-                &expressions,
-                single_iid_filter.match_mode,
-                None,
-                None,
-            )
-            .unwrap();
-        assert_eq!(
-            iid_explanation,
-            crate::execution_program::ExecutionProgram::Bound(iid_program.plans())
-                .explain()
-                .unwrap()
-        );
         let refusal = executor
             .explain_on_target(
                 crate::QueryTarget::Proxy(&proxy),
