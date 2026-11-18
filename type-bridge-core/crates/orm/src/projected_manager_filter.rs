@@ -937,10 +937,6 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
 
     /// Inspect keyword-based manager terminals, retaining their existing read builder.
     /// Mode and expressions also cover subtype associations and IID lookup reads.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Inspection retains the existing manager scope, terminal and invocation policy"
-    )]
     pub fn explain_compatibility_on_target(
         &self,
         target: crate::QueryTarget<'_>,
