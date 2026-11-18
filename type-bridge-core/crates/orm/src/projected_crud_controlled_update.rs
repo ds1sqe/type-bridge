@@ -826,7 +826,7 @@ impl ProjectedCrudExecutor<'_> {
 
             if documents.is_empty()
                 && !single.keys().is_empty()
-                && let Some((_, ProjectedBatchRow::Update { iid, .. })) = prepared.batch().row_at(0)
+                && let Some((_, ProjectedBatchRow::Update { .. })) = prepared.batch().row_at(0)
             {
                 let authority = self
                     .installed
