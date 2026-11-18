@@ -212,13 +212,10 @@ pub(crate) async fn delete_on_lease<T>(
         }
     };
     let mut remaining = policy;
-    let mut query = lease.prepare_plan(deletion.local())?;
+    let query = lease.prepare_plan(deletion.local())?;
     charge_request(&query, &mut remaining)?;
-    let (source, _) = query.snapshot.take().expect("returning deletion snapshot");
-    let mut capture = query.clone();
-    capture.typeql = source;
-    capture.writes = false;
-    capture.redacted_typeql = query.redacted_snapshot.take();
+    let (capture, query) = crate::execution_program::split_returning_delete_query(query);
+    crate::execution_program::trace_returning_chunks([(deletion.local(), &capture, &query)]);
     let limits = query_plan_exec::plan_answer_limits(remaining, cancellation, deadline)?;
     let (answer, stats) = lease
         .dispatch_plan_counted(capture, limits, Some(deletion.local()))
@@ -271,18 +268,17 @@ async fn delete_chunks_on_lease<T>(
     let mut remaining = policy;
     let mut chunks = Vec::with_capacity(deletion_plans.len());
     for deletion in deletion_plans {
-        let mut deletion_query = lease.prepare_plan(deletion.local())?;
+        let deletion_query = lease.prepare_plan(deletion.local())?;
         charge_request(&deletion_query, &mut remaining)?;
-        let (source, _) = deletion_query
-            .snapshot
-            .take()
-            .expect("returning deletion snapshot");
-        let mut capture_query = deletion_query.clone();
-        capture_query.typeql = source;
-        capture_query.writes = false;
-        capture_query.redacted_typeql = deletion_query.redacted_snapshot.take();
+        let (capture_query, deletion_query) =
+            crate::execution_program::split_returning_delete_query(deletion_query);
         chunks.push((deletion, capture_query, deletion_query));
     }
+    crate::execution_program::trace_returning_chunks(
+        chunks
+            .iter()
+            .map(|(plan, capture, mutation)| (plan.local(), capture, mutation)),
+    );
     let mut semantic = crate::answer_meter::PlanMeter::new(&query_plan_exec::plan_answer_limits(
         policy,
         cancellation,

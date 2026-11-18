@@ -920,6 +920,14 @@ impl QueryTarget<'_> {
         }
     }
 
+    pub(crate) fn captured_manager_query_limits(&self) -> Option<Arc<QueryLimits>> {
+        match self {
+            Self::Database(database) => database.shared_query_limits().cloned(),
+            Self::Transaction(transaction) => transaction.shared_query_limits().cloned(),
+            Self::Proxy(proxy) => proxy.shared_query_limits(),
+        }
+    }
+
     pub(crate) async fn manager_query_limits(
         &self,
         deadline: QueryExecutionDeadline,

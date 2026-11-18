@@ -1022,7 +1022,7 @@ mod tests {
         }
         assert!(encoded.contains("deferred_program"));
         assert!(encoded.contains("\"known\":null"));
-        let ExplainedStep::Bound { plan } = &explanation.steps[0] else {
+        let ExplainedStep::Bound { plan, .. } = &explanation.steps[0] else {
             panic!("lookup statement")
         };
         let initial_count = original.statement_count();

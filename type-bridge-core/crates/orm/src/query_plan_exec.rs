@@ -244,6 +244,16 @@ impl<'a> ExecutionProgram<'a> {
         supports_given: bool,
         check: impl Fn() -> crate::error::Result<()>,
     ) -> crate::error::Result<PreparedPlanStack<'a>> {
+        if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE) {
+            match self.explain().and_then(|program| program.canonical_bytes()) {
+                Ok(bytes) => {
+                    tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
+                }
+                Err(error) => {
+                    tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
+                }
+            }
+        }
         match self {
             Self::Bound(plans) => {
                 let queries = plans
@@ -1137,68 +1147,33 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
 /// Render for inspection without recording a provider dispatch or tracing it.
 /// Execution and inspection retain the same renderer, validation and limits.
 pub(crate) fn explanation_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
-    staged_query_inner(plan, true, None, None, false)
+    crate::execution_program::inspect_statement(plan)
 }
 
 pub(crate) fn staged_literal_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
-    staged_query_for_source(plan, false, None, true)
+    crate::execution_program::lower_statement(plan, false, None, true)
 }
 
 pub(crate) fn staged_query(
     plan: &QueryPlan,
     supports_given_rows: bool,
 ) -> Result<StagedQuery, Diagnostic> {
-    staged_query_for_source(plan, supports_given_rows, None, false)
+    crate::execution_program::lower_statement(plan, supports_given_rows, None, false)
 }
 
 pub(crate) fn staged_query_with_source(
     source: &PlanSource,
     supports_given_rows: bool,
 ) -> Result<StagedQuery, Diagnostic> {
-    staged_query_for_source(source.plan()?, supports_given_rows, Some(source), false)
-}
-
-fn staged_query_for_source(
-    plan: &QueryPlan,
-    supports_given_rows: bool,
-    source: Option<&PlanSource>,
-    inline_inputs: bool,
-) -> Result<StagedQuery, Diagnostic> {
-    let _performance = tracing::info_span!("tb.query.compile").entered();
-    let span = tracing::debug_span!(target: "type_bridge.plan", "type_bridge.plan.lower", fingerprint = tracing::field::Empty, stages = plan.pipeline().len(), writes = plan.writes(), statements = tracing::field::Empty, outcome = tracing::field::Empty, refusal = tracing::field::Empty);
-    let fingerprint = if span.is_disabled() {
-        None
-    } else {
-        let fingerprint = plan.shape_fingerprint()?.digest().to_hex();
-        span.record("fingerprint", &fingerprint);
-        Some(fingerprint)
-    };
-    let _entered = span.enter();
-    let result = staged_query_inner(
-        plan,
+    crate::execution_program::lower_statement(
+        source.plan()?,
         supports_given_rows,
-        fingerprint,
-        source,
-        inline_inputs,
-    );
-    if result.is_ok() {
-        #[cfg(type_bridge_test_plan_capture)]
-        if !span.is_disabled() {
-            crate::debug::plan_capture::record(plan);
-        }
-        span.record(
-            "statements",
-            plan.statement_counts().0 + plan.statement_counts().1,
-        );
-    }
-    span.record("outcome", if result.is_ok() { "ok" } else { "error" });
-    if let Err(error) = &result {
-        span.record("refusal", error.code().as_str());
-    }
-    result
+        Some(source),
+        false,
+    )
 }
 
-fn staged_query_inner(
+pub(crate) fn staged_query_inner(
     plan: &QueryPlan,
     supports_given_rows: bool,
     fingerprint: Option<String>,

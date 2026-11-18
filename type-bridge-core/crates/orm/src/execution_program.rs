@@ -28,6 +28,56 @@ pub enum ExecutionProgram<'a> {
     },
 }
 
+// All direct, staged, proxy and CRUD dispatch adapters enter this owner before
+// the shared plan AST renderer. Inspection skips dispatch tracing/capture only.
+pub(crate) fn lower_statement(
+    plan: &QueryPlan,
+    supports_given_rows: bool,
+    source: Option<&crate::session::staged::PlanSource>,
+    inline_inputs: bool,
+) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
+    let _performance =
+        tracing::info_span!(target: "type_bridge_orm::query_plan_exec", "tb.query.compile")
+            .entered();
+    let span = tracing::debug_span!(target: "type_bridge.plan", "type_bridge.plan.lower", fingerprint = tracing::field::Empty, stages = plan.pipeline().len(), writes = plan.writes(), statements = tracing::field::Empty, outcome = tracing::field::Empty, refusal = tracing::field::Empty);
+    let fingerprint = if span.is_disabled() {
+        None
+    } else {
+        let fingerprint = plan.shape_fingerprint()?.digest().to_hex();
+        span.record("fingerprint", &fingerprint);
+        Some(fingerprint)
+    };
+    let _entered = span.enter();
+    let result = crate::query_plan_exec::staged_query_inner(
+        plan,
+        supports_given_rows,
+        fingerprint,
+        source,
+        inline_inputs,
+    );
+    if result.is_ok() {
+        #[cfg(type_bridge_test_plan_capture)]
+        if !span.is_disabled() {
+            crate::debug::plan_capture::record(plan);
+        }
+        span.record(
+            "statements",
+            plan.statement_counts().0 + plan.statement_counts().1,
+        );
+    }
+    span.record("outcome", if result.is_ok() { "ok" } else { "error" });
+    if let Err(error) = &result {
+        span.record("refusal", error.code().as_str());
+    }
+    result
+}
+
+pub(crate) fn inspect_statement(
+    plan: &QueryPlan,
+) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
+    crate::query_plan_exec::staged_query_inner(plan, true, None, None, false)
+}
+
 /// Versioned, value-free description of an ordered execution program.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionProgramExplanation {
@@ -50,6 +100,15 @@ pub enum ExplainedStep {
     /// An exact rendered provider program, with existing input redaction.
     Bound {
         /// Existing per-plan explanation; its public shape is unchanged.
+        plan: PlanExplanation,
+        /// Physical kinds corresponding one for one with `plan.statements`.
+        statement_kinds: Vec<ProviderStatementKind>,
+    },
+    /// One physical dispatch from a plan whose snapshot/mutation phases are separated.
+    ProviderStatement {
+        /// Physical provider operation, independent of the source plan's terminal.
+        statement_kind: ProviderStatementKind,
+        /// Source-plan metadata with exactly this dispatch's text and input sizes.
         plan: PlanExplanation,
     },
     /// An uninstantiated plan, not a claim about concrete runtime statements.
@@ -105,6 +164,16 @@ pub enum ExplainedStep {
     },
 }
 
+/// The operation of one physical provider dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStatementKind {
+    /// A read-only capture or query.
+    Read,
+    /// A mutation pipeline.
+    Write,
+}
+
 /// Declared successful-path statement bounds; errors can stop a program earlier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatementCountRange {
@@ -145,7 +214,7 @@ fn counts(steps: &[ExplainedStep]) -> (StatementCountRange, StatementCountRange)
 impl ExplainedStep {
     fn counts(&self) -> (StatementCountRange, StatementCountRange) {
         match self {
-            Self::Bound { plan } => (
+            Self::Bound { plan, .. } | Self::ProviderStatement { plan, .. } => (
                 StatementCountRange::exact(plan.read_statements),
                 StatementCountRange::exact(plan.write_statements),
             ),
@@ -182,7 +251,18 @@ impl ExplainedStep {
     }
     fn shape(&self) -> serde_json::Value {
         match self {
-            Self::Bound { plan } => serde_json::json!({"kind":"bound", "plan":plan.fingerprint}),
+            Self::Bound {
+                plan,
+                statement_kinds,
+            } => {
+                serde_json::json!({"kind":"bound", "plan":plan.fingerprint,"statement_kinds":statement_kinds})
+            }
+            Self::ProviderStatement {
+                statement_kind,
+                plan,
+            } => {
+                serde_json::json!({"kind":"provider_statement","statement_kind":statement_kind,"plan":plan.fingerprint})
+            }
             Self::ResultTemplate {
                 fingerprint,
                 result_refs,
@@ -215,10 +295,34 @@ impl ExplainedStep {
         }
     }
     pub(crate) fn bound(plan: &QueryPlan) -> Result<Self, Diagnostic> {
+        let plan = crate::plan_explain::explain_for_program(plan)?;
+        let statement_kinds =
+            std::iter::repeat_n(ProviderStatementKind::Read, plan.read_statements)
+                .chain(std::iter::repeat_n(
+                    ProviderStatementKind::Write,
+                    plan.write_statements,
+                ))
+                .collect();
         Ok(Self::Bound {
-            plan: crate::plan_explain::explain(plan)?,
+            plan,
+            statement_kinds,
         })
     }
+    pub(crate) fn rendered(
+        plan: &QueryPlan,
+        query: &crate::session::staged::StagedQuery,
+    ) -> Result<Self, Diagnostic> {
+        debug_assert!(query.snapshot.is_none(), "one physical statement");
+        Ok(Self::ProviderStatement {
+            statement_kind: if query.writes {
+                ProviderStatementKind::Write
+            } else {
+                ProviderStatementKind::Read
+            },
+            plan: crate::plan_explain::describe_query(plan, query)?,
+        })
+    }
+
     pub(crate) fn native_template(
         plan: &QueryPlan,
         schema: &DeclaredSchema,
@@ -286,8 +390,7 @@ impl ExecutionProgram<'_> {
         match self {
             Self::Bound(plans) => {
                 for plan in plans {
-                    let explanation = crate::plan_explain::explain(plan)?;
-                    steps.push(ExplainedStep::Bound { plan: explanation });
+                    steps.push(ExplainedStep::bound(plan)?);
                 }
             }
             Self::Staged { entries, schema } => {
@@ -295,9 +398,7 @@ impl ExecutionProgram<'_> {
                 for entry in entries {
                     let fingerprint = entry.plan().shape_fingerprint()?;
                     if entry.result_refs().is_empty() {
-                        steps.push(ExplainedStep::Bound {
-                            plan: crate::plan_explain::explain(&entry.bound_plan(schema)?)?,
-                        });
+                        steps.push(ExplainedStep::bound(&entry.bound_plan(schema)?)?);
                     } else {
                         // The trusted unbound plan contains declarations/constants,
                         // but none of the invocation rows held by StagedPlan.
@@ -348,6 +449,95 @@ impl ExecutionProgramExplanation {
             read_statements,
             write_statements,
         })
+    }
+}
+
+/// Split a compiled returning delete without changing its provider text or rows.
+/// Capture evidence is validated by the existing returning owner before mutation.
+pub(crate) fn split_returning_delete_query(
+    mut mutation: crate::session::staged::StagedQuery,
+) -> (
+    crate::session::staged::StagedQuery,
+    crate::session::staged::StagedQuery,
+) {
+    let (source, _) = mutation
+        .snapshot
+        .take()
+        .expect("returning deletion snapshot");
+    let mut capture = mutation.clone();
+    capture.typeql = source;
+    capture.writes = false;
+    capture.redacted_typeql = mutation.redacted_snapshot.take();
+    (capture, mutation)
+}
+
+/// Inspect returning deletion's capture-all, validate, then mutate-all schedule.
+///
+/// This differs from independently executing each snapshot/mutation plan pair.
+/// The existing returning executor and this entry use the same phase splitter.
+pub fn explain_returning_deletes(
+    plans: &[QueryPlan],
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    let chunks = plans
+        .iter()
+        .map(|plan| {
+            let query = crate::query_plan_exec::explanation_query(plan)?;
+            if query.snapshot.is_none() {
+                return Err(crate::plan_lowering::failure(
+                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
+                    "execution_program_delete_snapshot",
+                    "returning deletion requires a snapshot plan",
+                ));
+            }
+            let (capture, mutation) = split_returning_delete_query(query);
+            Ok((plan, capture, mutation))
+        })
+        .collect::<Result<Vec<_>, Diagnostic>>()?;
+    explain_returning_chunks(
+        chunks
+            .iter()
+            .map(|(plan, capture, mutation)| (*plan, capture, mutation)),
+    )
+}
+
+pub(crate) fn explain_returning_chunks<'a>(
+    chunks: impl IntoIterator<
+        Item = (
+            &'a QueryPlan,
+            &'a crate::session::staged::StagedQuery,
+            &'a crate::session::staged::StagedQuery,
+        ),
+    >,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    let chunks = chunks.into_iter().collect::<Vec<_>>();
+    let mut steps = Vec::with_capacity(chunks.len().saturating_mul(2));
+    for (plan, capture, _) in &chunks {
+        steps.push(ExplainedStep::rendered(plan, capture)?);
+    }
+    for (plan, _, mutation) in &chunks {
+        steps.push(ExplainedStep::rendered(plan, mutation)?);
+    }
+    ExecutionProgramExplanation::from_steps(steps)
+}
+
+pub(crate) fn trace_returning_chunks<'a>(
+    chunks: impl IntoIterator<
+        Item = (
+            &'a QueryPlan,
+            &'a crate::session::staged::StagedQuery,
+            &'a crate::session::staged::StagedQuery,
+        ),
+    >,
+) {
+    if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE) {
+        match explain_returning_chunks(chunks).and_then(|program| program.canonical_bytes()) {
+            Ok(bytes) => {
+                tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
+            }
+            Err(error) => {
+                tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
+            }
+        }
     }
 }
 
@@ -419,6 +609,228 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn typed_terminal_explanations_match_recorded_provider_dispatch() {
+        use crate::match_request::{
+            BindingId, FetchShape, FetchSlot, MatchOperation, MatchRequest, ReduceTerm, Reduction,
+            Window, validate_match_request,
+        };
+        use crate::plan_adapter_tests::{
+            fetch_rows_operation, name_field, name_field_for, native_stack_answers, registry,
+            representative_plan,
+        };
+        use crate::query_plan_exec::PlanAnswer;
+        use crate::session::backend::QueryResult;
+        let registry = registry();
+        let root = BindingId::new(0);
+        let reducer = ReduceTerm {
+            reduction: Reduction::Count,
+            input: None,
+        };
+        let operations = [
+            fetch_rows_operation(),
+            MatchOperation::PageBy {
+                root,
+                output: FetchShape::Positional {
+                    slots: vec![FetchSlot::One { binding: root }],
+                },
+                order: vec![],
+                window: Window {
+                    offset: 0,
+                    limit: 2,
+                },
+                include_total: true,
+            },
+            MatchOperation::CountBy { root },
+            MatchOperation::ExistsBy { root },
+            MatchOperation::ReduceBy {
+                root,
+                group: None,
+                reducers: vec![reducer.clone()],
+            },
+            MatchOperation::ReduceBy {
+                root,
+                group: Some(BindingId::new(1)),
+                reducers: vec![reducer.clone()],
+            },
+            MatchOperation::ReduceByField {
+                root,
+                group: name_field(),
+                reducers: vec![reducer.clone()],
+            },
+            MatchOperation::ReduceByFields {
+                root,
+                groups: vec![name_field(), name_field_for(2)],
+                reducers: vec![reducer],
+            },
+        ];
+        for operation in operations {
+            let mut plan = representative_plan();
+            if matches!(operation, MatchOperation::ReduceByFields { .. }) {
+                use crate::match_request::{
+                    ComparisonOp, DescriptorId, MatchBinding, MatchExpr, MatchMode, ThingKind,
+                };
+                plan.bindings.push(MatchBinding {
+                    id: BindingId::new(2),
+                    descriptor: DescriptorId::new("entity:person"),
+                    thing_kind: ThingKind::Entity,
+                    match_mode: MatchMode::Subtypes,
+                });
+                let MatchExpr::And { expressions } = plan.predicate.as_mut().unwrap() else {
+                    panic!("fixture conjunction")
+                };
+                expressions.push(MatchExpr::FieldComparison {
+                    left: name_field(),
+                    operator: ComparisonOp::Equal,
+                    right: name_field_for(2),
+                });
+            }
+            let request =
+                validate_match_request(&registry, MatchRequest::v1(plan, operation)).unwrap();
+            let explanation = explain_match(&registry, &request).unwrap();
+            let adapted =
+                crate::match_request::plan_adapter::adapt_match_request(&registry, &request)
+                    .unwrap();
+            let answers = native_stack_answers(&adapted)
+                .into_iter()
+                .map(|answer| match answer {
+                    PlanAnswer::Rows(rows) => QueryResult::Rows(rows),
+                    PlanAnswer::Documents(documents) => QueryResult::Documents(documents),
+                    PlanAnswer::Exists(value) => QueryResult::Rows(if value {
+                        vec![serde_json::json!({})]
+                    } else {
+                        vec![]
+                    }),
+                    _ => panic!("unexpected fixture answer"),
+                })
+                .collect();
+            let mut provider = RecordingProvider {
+                answers,
+                ..Default::default()
+            };
+            let policy = crate::QueryExecutionResourceLimits::default()
+                .for_adapter_statements(adapted.plans.len());
+            crate::query_plan_exec::execute_plan_stack_counted::<false>(
+                &mut provider,
+                true,
+                ExecutionProgram::Bound(&adapted.plans),
+                policy,
+                &crate::session::backend::AnswerCancellation::default(),
+                crate::QueryExecutionDeadline::for_limits(policy),
+                None,
+            )
+            .await
+            .unwrap();
+            let expected = explanation
+                .steps
+                .into_iter()
+                .flat_map(|step| match step {
+                    ExplainedStep::Bound { plan, .. } => plan.statements,
+                    _ => panic!("static terminal"),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                provider
+                    .statements
+                    .iter()
+                    .map(|(text, _)| text)
+                    .collect::<Vec<_>>(),
+                expected.iter().collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn returning_delete_explanation_keeps_all_captures_before_any_mutation() {
+        use crate::session::backend::QueryResult;
+        let plans = [
+            race::delete_named_doctors_returning(&["Ada"]),
+            race::delete_named_doctors_returning(&["Bob"]),
+        ];
+        let explanation = explain_returning_deletes(&plans).unwrap();
+        let kinds = explanation
+            .steps
+            .iter()
+            .map(|step| match step {
+                ExplainedStep::ProviderStatement { statement_kind, .. } => *statement_kind,
+                _ => panic!("physical statement"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            [
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Write,
+                ProviderStatementKind::Write
+            ]
+        );
+        assert_eq!(explanation.read_statements, StatementCountRange::exact(2));
+        assert_eq!(explanation.write_statements, StatementCountRange::exact(2));
+        let chunks = plans
+            .iter()
+            .map(|plan| {
+                let (capture, mutation) =
+                    split_returning_delete_query(staged_query(plan, true).unwrap());
+                (plan, capture, mutation)
+            })
+            .collect::<Vec<_>>();
+        let mut provider = RecordingProvider { answers: [
+            QueryResult::Documents(vec![serde_json::json!({"_iid":"0x01","_type":"doctor","attributes":{"name":"Ada","on-call":true}})]),
+            QueryResult::Documents(vec![serde_json::json!({"_iid":"0x02","_type":"doctor","attributes":{"name":"Bob","on-call":false}})]),
+            QueryResult::Rows(vec![]), QueryResult::Rows(vec![]),
+        ].into(), ..Default::default() };
+        let policy = crate::QueryExecutionResourceLimits::default();
+        let limits = crate::query_plan_exec::plan_answer_limits(
+            policy,
+            &crate::session::backend::AnswerCancellation::default(),
+            crate::QueryExecutionDeadline::for_limits(policy),
+        )
+        .unwrap();
+        for (plan, capture, _) in &chunks {
+            let answer = capture
+                .execute(&mut provider, limits.clone())
+                .await
+                .unwrap();
+            crate::query_plan_exec::resolve_plan(plan, answer).unwrap();
+        }
+        for (_, _, mutation) in &chunks {
+            mutation
+                .execute(&mut provider, limits.clone())
+                .await
+                .unwrap();
+        }
+        let expected = explanation
+            .steps
+            .into_iter()
+            .map(|step| match step {
+                ExplainedStep::ProviderStatement { plan, .. } => {
+                    assert_eq!(plan.statements.len(), 1);
+                    plan.statements[0].clone()
+                }
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            provider
+                .statements
+                .iter()
+                .map(|(text, _)| text)
+                .collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>()
+        );
+        assert!(
+            provider.statements[..2]
+                .iter()
+                .all(|(text, _)| !text.contains("delete"))
+        );
+        assert!(
+            provider.statements[2..]
+                .iter()
+                .all(|(text, _)| text.contains("delete"))
+        );
+    }
+
     #[test]
     fn unknown_branches_report_ranges_instead_of_claiming_both_execute() {
         let explanation = ExecutionProgramExplanation::from_steps(vec![ExplainedStep::Conditional {
@@ -453,7 +865,10 @@ mod tests {
         let program = ExecutionProgram::Bound(&plans).explain().unwrap();
         assert_eq!(program.steps.len(), 2);
         for (plan, step) in plans.iter().zip(&program.steps) {
-            let ExplainedStep::Bound { plan: explanation } = step else {
+            let ExplainedStep::Bound {
+                plan: explanation, ..
+            } = step
+            else {
                 panic!("bound step")
             };
             assert_eq!(explanation, &crate::plan_explain::explain(plan).unwrap());
@@ -604,7 +1019,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(provider.statements.len(), 2);
-        let ExplainedStep::Bound { plan: first } = &explanation.steps[0] else {
+        let ExplainedStep::Bound { plan: first, .. } = &explanation.steps[0] else {
             panic!("bound source")
         };
         assert_eq!(provider.statements[0].0, first.statements[0]);

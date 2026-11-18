@@ -18,6 +18,13 @@ pub(super) fn build(
     model: &type_bridge_contract::projection::ModelProjection,
     rows: &[(usize, &ProjectedBatchRow)],
 ) -> std::result::Result<Option<KeyGuard>, SdkExecutionDiagnostic> {
+    build_checked(authority, model, checked_rows(model, rows))
+}
+
+fn checked_rows(
+    model: &type_bridge_contract::projection::ModelProjection,
+    rows: &[(usize, &ProjectedBatchRow)],
+) -> Vec<(usize, String, BTreeMap<OwnsFactId, CanonicalValue>)> {
     let mut checked = Vec::new();
     for &(ordinal, row) in rows {
         let ProjectedBatchRow::Update { iid, replacement } = row else {
@@ -44,7 +51,33 @@ pub(super) fn build(
         }
         checked.push((ordinal, iid.clone(), keys));
     }
-    build_checked(authority, model, checked)
+    checked
+}
+
+/// Describe the same checked-key projection without choosing missing rows.
+pub(super) fn explain_postflight(
+    model: &type_bridge_contract::projection::ModelProjection,
+    rows: &[(usize, &ProjectedBatchRow)],
+) -> Option<crate::execution_program::ExplainedStep> {
+    use crate::execution_program::{ExplainedStep, StatementCountRange};
+    let checked = checked_rows(model, rows);
+    if checked.is_empty() {
+        return None;
+    }
+    let inputs = checked.into_iter().map(|(ordinal, _, keys)| serde_json::json!({
+        "ordinal":ordinal,
+        "keys":keys.into_iter().map(|(field,value)| serde_json::json!({"field":field,"value_type":value.value_type()})).collect::<Vec<_>>(),
+    })).collect::<Vec<_>>();
+    Some(ExplainedStep::Conditional {
+        condition: serde_json::json!({"kind":"missing_update_output_ordinals","body_scope":0}),
+        known: None,
+        when_true: vec![ExplainedStep::DeferredProgram {
+            template: serde_json::json!({"kind":"update_key_guard","model":model.id(),"inputs":inputs,"input_selection":"missing_output_ordinals","on_mismatch":"refuse_changed_update_keys"}),
+            read_statements: StatementCountRange::exact(1),
+            write_statements: StatementCountRange::exact(0),
+        }],
+        when_false: vec![],
+    })
 }
 
 fn build_checked(

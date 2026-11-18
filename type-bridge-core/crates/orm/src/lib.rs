@@ -131,7 +131,7 @@ pub use projected_crud::{
 pub use projected_manager_filter::ProjectedManagerFilterInvocationControl;
 pub use projected_manager_filter::{
     ProjectedManagerComparison, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
-    ProjectedManagerFilterResourceMeasure,
+    ProjectedManagerFilterResourceMeasure, ProjectedManagerReadTerminal,
 };
 pub use projected_model::{
     MAX_PROJECTED_MODEL_BYTES, MAX_PROJECTED_MODEL_MEMBERS, ProjectedAttributeValue,

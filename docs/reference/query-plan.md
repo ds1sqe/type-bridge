@@ -1102,6 +1102,13 @@ staged execution consume this same representation. `explain_stack` covers all
 selection and hydration plans of a model fetch; `explain_match` uses the typed
 terminal's execution adapter. These are core inspection entry points; the
 existing SDK `Plan.explain()` continues to return `PlanExplanation` unchanged.
+`ProjectedManagerFilterExecutor::explain_on_target` covers all, first, count and
+exists, including empty selections and the single-IID fetch path.
+`ProjectedBatchExecutor::explain_on_target` covers insert, put, update, delete
+and returning delete through the same native/proxy preparation owners. These
+entry points use already captured target policy without fetching capabilities
+or opening a transaction. Native returning deletes capture every chunk before
+mutating; proxy execution retains its existing capture/delete pairs per chunk.
 
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
@@ -1109,7 +1116,8 @@ The separate program JSON has `format` equal to
 `{"min":0,"max":2}`; a null maximum means no static upper bound. The ranges
 describe declared control flow; an independent execution error can stop earlier.
 A bound step contains the existing per-plan explanation, including exact
-rendered statements and value-free input sizes. Its snapshot capture precedes
+rendered statements and value-free input sizes. `statement_kinds` identifies each
+physical read/write in that list. Its snapshot capture precedes
 its mutation.
 
 A `result_template` contains the trusted unbound plan and typed source-slot
@@ -1129,6 +1137,15 @@ builder's field/type/reference shape and statement bounds when lookup evidence
 must arrive before that builder can choose its plans. Its body is not rendered
 using invented IIDs. The `type_bridge.plan.program` TRACE event uses this same
 value-free inspection; inspection failures do not change execution outcomes.
+
+Native returning manager deletion uses `explain_returning_deletes`: all capture reads
+precede every mutation, with capture proof validation between those phases.
+Each `provider_statement` identifies its physical `statement_kind` (`read` or
+`write`) and carries the source plan's metadata with just that dispatch's text
+and input sizes. The source plan's terminal can still be a returning write when
+the physical statement is its capture read. The returning executor and the
+explanation share the phase splitter; treating these chunks as independent
+snapshot/delete pairs would describe a different order.
 
 Program fingerprints cover ordered plan shapes and dependency/control-flow
 metadata, excluding invocation values and measured transport sizes. They use

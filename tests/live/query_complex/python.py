@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 from datetime import datetime
+from typing import Any
 
 from complex_models import (
     Association,
@@ -28,11 +29,17 @@ from queries import queries
 from type_bridge import Database
 from type_bridge.plan import Count, Plan, PlanError
 
+programs: list[dict[str, Any]] = []
+provider_statements: list[str] = []
+
 
 class Statements(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         event = json.loads(record.getMessage())
+        if event.get("name") == "type_bridge.plan.program" and "program" in event["fields"]:
+            programs.append(json.loads(event["fields"]["program"]))
         if event.get("name") == "type_bridge.io.provider.statement":
+            provider_statements.append(event["fields"]["statement"])
             with open(os.environ["TYPE_BRIDGE_COMPLEX_TRACE"], "a") as trace:
                 trace.write(json.dumps(event["fields"]) + "\n")
 
@@ -40,6 +47,9 @@ class Statements(logging.Handler):
 logger = logging.getLogger("type_bridge.io")
 logger.setLevel(5)
 logger.addHandler(Statements(level=5))
+plan_logger = logging.getLogger("type_bridge.plan")
+plan_logger.setLevel(5)
+plan_logger.addHandler(Statements(level=5))
 
 
 async def main() -> None:
@@ -292,7 +302,22 @@ async def main() -> None:
         width = int(os.environ.get("TYPE_BRIDGE_COMPLEX_WIDTH", "12"))
         session, p, e, query, root_query = queries(db, width)
         sort = (p.field(Person.identifier).asc(), e.field(Employment.note).asc())
+        programs.clear()
+        provider_statements.clear()
         rows = await query.rows(limit=limit, sort=sort)
+        if width in (2, 10):
+            explained_statements: list[str] = []
+            for program in programs:
+                assert program["format"] == "typebridge.execution-program-explanation/v1"
+                for step in program["steps"]:
+                    assert step["kind"] == "bound", step
+                    explained_statements.extend(step["plan"]["statements"])
+            assert explained_statements, "core execution-program TRACE missing"
+            assert explained_statements == provider_statements
+            with open(
+                os.environ["TYPE_BRIDGE_COMPLEX_TRACE"] + f".explain-{width}.json", "w"
+            ) as proof:
+                json.dump({"programs": programs, "statements": provider_statements}, proof)
         first = await query.first(sort=sort)
 
         def encode(pair: tuple[Person, Employment]) -> list[str]:

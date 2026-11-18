@@ -367,7 +367,7 @@ async fn execution_program_explanation_matches_recorded_provider_statements() {
         .steps
         .into_iter()
         .flat_map(|step| match step {
-            ExplainedStep::Bound { plan } => plan.statements,
+            ExplainedStep::Bound { plan, .. } => plan.statements,
             _ => panic!("bound program"),
         })
         .collect::<Vec<_>>();

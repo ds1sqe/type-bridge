@@ -3237,6 +3237,7 @@ mod tests {
 
     #[derive(Default)]
     struct AllocationState {
+        opens: usize,
         answers: VecDeque<Vec<Value>>,
         statements: Vec<String>,
         calls: usize,
@@ -3255,6 +3256,7 @@ mod tests {
             _tx_type: TxType,
         ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>, OrmError>> {
             Box::pin(async move {
+                self.state.lock().unwrap().opens += 1;
                 Ok(Box::new(AllocationTransaction {
                     state: Arc::clone(&self.state),
                 }) as Box<dyn TransactionOps>)
@@ -3349,7 +3351,7 @@ mod tests {
         }
     }
 
-    fn allocation_installed() -> InstalledRuntimeProjection {
+    pub(super) fn allocation_installed() -> InstalledRuntimeProjection {
         let documents = SchemaDocumentSet::parse([(
             DocumentId::new("batch-executor-allocation.yaml").unwrap(),
             r#"format: typebridge.schema/v2
@@ -3389,7 +3391,7 @@ plays:
         .unwrap()
     }
 
-    fn allocation_value(
+    pub(super) fn allocation_value(
         installed: &InstalledRuntimeProjection,
         value: &str,
     ) -> ProjectedAttributeValue {
@@ -3401,7 +3403,7 @@ plays:
         .unwrap()
     }
 
-    fn allocation_create(
+    pub(super) fn allocation_create(
         installed: &InstalledRuntimeProjection,
         kind: TypeKind,
     ) -> ProjectedCreate {
@@ -3526,6 +3528,39 @@ plays:
                 }
             }
         }
+    }
+
+    #[test]
+    fn public_batch_explanation_never_opens_the_provider() {
+        let installed = allocation_installed();
+        let create = allocation_create(&installed, TypeKind::Entity);
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            create.type_id().clone(),
+            ProjectedBatchOperation::Insert,
+            vec![ProjectedBatchRow::Create(create)],
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(AllocationState::default()));
+        let database = Database::with_backend(
+            Box::new(AllocationBackend {
+                state: Arc::clone(&state),
+            }),
+            "explain-no-io",
+        );
+        let explanation = ProjectedBatchExecutor::new(&installed)
+            .explain_on_target(
+                crate::QueryTarget::Database(&database),
+                &batch,
+                ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
+            )
+            .unwrap();
+        assert!(!explanation.steps.is_empty());
+        let state = state.lock().unwrap();
+        assert_eq!(
+            (state.opens, state.calls, state.commits, state.rollbacks),
+            (0, 0, 0, 0)
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -278,7 +278,288 @@ impl BatchPlan<'_> {
     }
 }
 
+struct PreparedProxyWrite {
+    ledger: ExecutionLedger,
+    program: crate::plan_builders::bulk_write::WriteProgram,
+    entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
+    key_guard: Option<super::key_guard::KeyGuard>,
+    prefix: usize,
+    postflight: bool,
+}
+
+struct PreparedProxyDelete {
+    ledger: ExecutionLedger,
+    plans: Vec<BuiltPlan>,
+    iids: Option<Vec<String>>,
+    entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
+    resources: QueryExecutionResourceLimits,
+}
+
 impl ProjectedBatchExecutor<'_> {
+    /// Explain a normalized manager batch without opening a transaction or
+    /// fetching proxy capabilities. Uses the target's already captured limits.
+    /// Native and proxy schedules retain their existing guard and snapshot order.
+    pub fn explain_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        batch: &ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+    ) -> std::result::Result<
+        crate::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    > {
+        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+            return Err(invalid_at_type(
+                "delete_returning_operation",
+                "Deletion snapshots require a delete batch",
+                batch.model(),
+            ));
+        }
+        let prepared = PreparedProjectedBatchInvocation::try_new(
+            self.installed,
+            batch,
+            control.constrained_by(target.answer_limits()),
+        )?;
+        match target {
+            crate::QueryTarget::Database(database) => self.explain_prepared_native(
+                &prepared,
+                &database.execution_identity(),
+                database.shared_query_limits(),
+            ),
+            crate::QueryTarget::Transaction(transaction) => {
+                if !batch.is_empty() && transaction.tx_type() != TxType::Write {
+                    return Err(invalid_at_type(
+                        "transaction_type_mismatch",
+                        "Projected batch execution requires a borrowed write transaction",
+                        batch.model(),
+                    ));
+                }
+                self.explain_prepared_native(
+                    &prepared,
+                    transaction.execution_identity(),
+                    transaction.shared_query_limits(),
+                )
+            }
+            crate::QueryTarget::Proxy(proxy) => {
+                let limits = proxy.shared_query_limits();
+                self.explain_prepared_proxy(&prepared, proxy.execution_identity(), limits.as_ref())
+            }
+        }
+    }
+
+    fn prepare_proxy_write(
+        plan: &mut BatchPlan<'_>,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+    ) -> std::result::Result<PreparedProxyWrite, SdkExecutionDiagnostic> {
+        let (program, mut ledger) = plan
+            .write_program
+            .take()
+            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+        let mut entries = program
+            .staged_entries(&plan.authority)
+            .map_err(diagnostic)?
+            .ok_or_else(|| {
+                SdkExecutionDiagnostic::unsupported_capability(
+                    SdkDiagnosticCode::new("manager_proxy_dynamic_dependencies")
+                        .expect("static code"),
+                    SdkDiagnosticMessage::new(
+                        "The effective proxy query limits require an unsupported write dependency graph",
+                    )
+                    .expect("static message"),
+                )
+            })?;
+        let key_guard = if prepared.batch().operation() == ProjectedBatchOperation::Update {
+            super::key_guard::build(&plan.authority, plan.model, &plan.rows)?
+        } else {
+            None
+        };
+        let prefix = key_guard
+            .as_ref()
+            .filter(|_| !prepared.batch().is_single_write())
+            .map_or(0, |guard| guard.entries.len());
+        let postflight = key_guard.is_some() && prepared.batch().is_single_write();
+        if let Some(key_guard) = &key_guard {
+            if postflight {
+                entries.push(key_guard.entries[0].clone());
+            } else {
+                let mut guarded = key_guard.entries.clone();
+                for entry in entries {
+                    let mut refs = entry.result_refs().to_vec();
+                    for reference in &mut refs {
+                        reference.source_plan += prefix as u32;
+                    }
+                    guarded.push(
+                        type_bridge_contract::query_remote::StagedPlan::new_with_result_refs(
+                            entry.plan(),
+                            entry.rows().to_vec(),
+                            refs,
+                            plan.authority.declared(),
+                        )
+                        .map_err(diagnostic)?,
+                    );
+                }
+                entries = guarded;
+            }
+            ledger.limits = prepared.limits().for_adapter_statements(entries.len());
+            ledger.charge_preflight(0, entries.len() as u32)?;
+        }
+        Ok(PreparedProxyWrite {
+            ledger,
+            program,
+            entries,
+            key_guard,
+            prefix,
+            postflight,
+        })
+    }
+
+    /// Explain the actual staged proxy program without provider I/O.
+    ///
+    /// Effective query limits must already be captured by the caller. This
+    /// method uses the same dependency admission and key-guard ordering as
+    /// proxy execution, including its per-plan snapshot/mutation pairing.
+    fn explain_prepared_proxy(
+        &self,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+        identity: &DatabaseExecutionIdentity,
+        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> std::result::Result<
+        crate::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    > {
+        use crate::execution_program::{
+            ExecutionProgram, ExecutionProgramExplanation, ExplainedStep,
+        };
+        if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
+            return Err(invalid_at_type(
+                "delete_returning_operation",
+                "Deletion snapshots require a delete batch",
+                prepared.batch().model(),
+            ));
+        }
+        prepared.batch().validate_for(self.installed)?;
+        if prepared.batch().is_empty() {
+            return ExecutionProgramExplanation::from_steps(vec![]).map_err(diagnostic);
+        }
+        prepared.check_control()?;
+        let mut plan = BatchPlan::compile(
+            self.installed,
+            prepared,
+            identity,
+            self.return_deleted,
+            query_limits,
+        )?;
+        if prepared.batch().operation() == ProjectedBatchOperation::Delete {
+            let staged = self.prepare_proxy_delete(&plan, prepared)?;
+            return ExecutionProgram::Staged {
+                entries: &staged.entries,
+                schema: plan.authority.declared(),
+            }
+            .explain()
+            .map_err(diagnostic);
+        }
+        let staged = Self::prepare_proxy_write(&mut plan, prepared)?;
+        let mut explanation = ExecutionProgram::Staged {
+            entries: &staged.entries,
+            schema: plan.authority.declared(),
+        }
+        .explain()
+        .map_err(diagnostic)?;
+        for (index, step) in explanation.steps.iter_mut().enumerate() {
+            if index < staged.prefix || staged.postflight && index + 1 == staged.entries.len() {
+                *step = ExplainedStep::Guard {
+                    condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
+                    known: None,
+                    step: Box::new(step.clone()),
+                };
+            }
+        }
+        ExecutionProgramExplanation::from_steps(explanation.steps).map_err(diagnostic)
+    }
+
+    /// Explain a prepared native manager invocation without provider I/O.
+    ///
+    /// Uses the same batch compiler, deletion chunks, returning-delete phases,
+    /// and key-guard projection as owned/borrowed native execution. Input values
+    /// are never included. `query_limits` are the target's already captured
+    /// limits; this method does not negotiate with a provider.
+    fn explain_prepared_native(
+        &self,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+        identity: &DatabaseExecutionIdentity,
+        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> std::result::Result<
+        crate::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    > {
+        use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
+        if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
+            return Err(invalid_at_type(
+                "delete_returning_operation",
+                "Deletion snapshots require a delete batch",
+                prepared.batch().model(),
+            ));
+        }
+        prepared.batch().validate_for(self.installed)?;
+        if prepared.batch().is_empty() {
+            return ExecutionProgramExplanation::from_steps(vec![]).map_err(diagnostic);
+        }
+        prepared.check_control()?;
+        let plan = BatchPlan::compile(
+            self.installed,
+            prepared,
+            identity,
+            self.return_deleted,
+            query_limits,
+        )?;
+        if let Some((program, _)) = &plan.write_program {
+            let mut explanation = program.explain().map_err(diagnostic)?;
+            if plan.operation == ProjectedBatchOperation::Update
+                && let Some(guard) = super::key_guard::explain_postflight(plan.model, &plan.rows)
+            {
+                explanation = ExecutionProgramExplanation::from_steps(vec![
+                    ExplainedStep::Scope {
+                        steps: explanation.steps,
+                    },
+                    guard,
+                ])
+                .map_err(diagnostic)?;
+            }
+            return Ok(explanation);
+        }
+        if self.return_deleted {
+            let managers = crate::plan_builders::manager::ManagerPlans::new(
+                self.installed
+                    .manager_registry()
+                    .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?,
+            )
+            .with_query_limits(plan.authority.shared_query_limits());
+            let iids = plan
+                .rows
+                .iter()
+                .map(|(_, row)| row_iid(row).expect("normalized delete IID").to_owned())
+                .collect::<Vec<_>>();
+            let deletions = crate::_manager::returning::DeleteSelection::Iids(&iids)
+                .plans(&managers, plan.model.id().label().as_str(), true)
+                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?
+                .into_vec();
+            let plans = deletions
+                .iter()
+                .map(|plan| plan.local().clone())
+                .collect::<Vec<_>>();
+            return crate::execution_program::explain_returning_deletes(&plans).map_err(diagnostic);
+        }
+        let steps = plan
+            .delete_chunks()?
+            .into_iter()
+            .map(|rows| {
+                let deletion = plan.native_delete(rows)?;
+                ExplainedStep::bound(deletion.local()).map_err(diagnostic)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ExecutionProgramExplanation::from_steps(steps).map_err(diagnostic)
+    }
+
     pub(crate) async fn execute_single_on_proxy_mapped<T, F>(
         &self,
         proxy: &crate::ProxyQueryConnection,
@@ -356,58 +637,14 @@ impl ProjectedBatchExecutor<'_> {
                 .execute_proxy_delete(proxy, &prepared, &plan, identity, mapper)
                 .await;
         }
-        let (mut program, mut ledger) = plan
-            .write_program
-            .take()
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        let mut entries = program
-            .staged_entries(&plan.authority)
-            .map_err(diagnostic)?
-            .ok_or_else(|| {
-                SdkExecutionDiagnostic::unsupported_capability(
-                    SdkDiagnosticCode::new("manager_proxy_dynamic_dependencies")
-                        .expect("static code"),
-                    SdkDiagnosticMessage::new(
-                        "The effective proxy query limits require an unsupported write dependency graph",
-                    )
-                    .expect("static message"),
-                )
-            })?;
-        let key_guard = if batch.operation() == ProjectedBatchOperation::Update {
-            super::key_guard::build(&plan.authority, plan.model, &plan.rows)?
-        } else {
-            None
-        };
-        let prefix = key_guard
-            .as_ref()
-            .filter(|_| !batch.is_single_write())
-            .map_or(0, |guard| guard.entries.len());
-        let postflight = key_guard.is_some() && batch.is_single_write();
-        if let Some(key_guard) = &key_guard {
-            if postflight {
-                entries.push(key_guard.entries[0].clone());
-            } else {
-                let mut guarded = key_guard.entries.clone();
-                for entry in entries {
-                    let mut refs = entry.result_refs().to_vec();
-                    for reference in &mut refs {
-                        reference.source_plan += prefix as u32;
-                    }
-                    guarded.push(
-                        type_bridge_contract::query_remote::StagedPlan::new_with_result_refs(
-                            entry.plan(),
-                            entry.rows().to_vec(),
-                            refs,
-                            plan.authority.declared(),
-                        )
-                        .map_err(diagnostic)?,
-                    );
-                }
-                entries = guarded;
-            }
-            ledger.limits = prepared.limits().for_adapter_statements(entries.len());
-            ledger.charge_preflight(0, entries.len() as u32)?;
-        }
+        let PreparedProxyWrite {
+            mut ledger,
+            mut program,
+            entries,
+            key_guard,
+            prefix,
+            postflight,
+        } = Self::prepare_proxy_write(&mut plan, &prepared)?;
         let guard_contexts = program.guard_contexts();
         prepared.check_control()?;
         proxy
@@ -609,17 +846,11 @@ impl ProjectedBatchExecutor<'_> {
             .map_err(Into::into)
     }
 
-    async fn execute_proxy_delete<T, F>(
+    fn prepare_proxy_delete(
         &self,
-        proxy: &crate::ProxyQueryConnection,
-        prepared: &PreparedProjectedBatchInvocation<'_>,
         plan: &BatchPlan<'_>,
-        identity: &DatabaseExecutionIdentity,
-        mapper: F,
-    ) -> Result<T, crate::QueryTargetError>
-    where
-        F: FnOnce(ProjectedBatchResult) -> Result<T, SdkExecutionDiagnostic>,
-    {
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+    ) -> std::result::Result<PreparedProxyDelete, SdkExecutionDiagnostic> {
         let iids = self.return_deleted.then(|| {
             plan.rows
                 .iter()
@@ -672,6 +903,33 @@ impl ProjectedBatchExecutor<'_> {
                 .map_err(diagnostic)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        Ok(PreparedProxyDelete {
+            ledger,
+            plans,
+            iids,
+            entries,
+            resources,
+        })
+    }
+
+    async fn execute_proxy_delete<T, F>(
+        &self,
+        proxy: &crate::ProxyQueryConnection,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+        plan: &BatchPlan<'_>,
+        identity: &DatabaseExecutionIdentity,
+        mapper: F,
+    ) -> Result<T, crate::QueryTargetError>
+    where
+        F: FnOnce(ProjectedBatchResult) -> Result<T, SdkExecutionDiagnostic>,
+    {
+        let PreparedProxyDelete {
+            mut ledger,
+            plans,
+            iids,
+            entries,
+            resources,
+        } = self.prepare_proxy_delete(plan, prepared)?;
         prepared.check_control()?;
         proxy
             .execute_write_stack_mapped(
@@ -1742,6 +2000,216 @@ async fn dispatch_query<R: FnMut(&AnswerItem) + Send>(
 mod native_input_tests {
     use super::*;
     use type_bridge_contract::limits::{MAX_CANONICAL_STRING_BYTES, MAX_INPUT_BYTES};
+
+    #[test]
+    fn prepared_returning_explanations_preserve_native_and_proxy_chunk_schedules() {
+        use crate::execution_program::{ExplainedStep, ProviderStatementKind};
+        let installed = super::super::tests::allocation_installed();
+        let identity = DatabaseExecutionIdentity::isolated("explain-returning-schedule");
+        let model = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            model,
+            ProjectedBatchOperation::Delete,
+            ["0x20", "0x21", "0x22"]
+                .into_iter()
+                .map(|iid| ProjectedBatchRow::Delete { iid: iid.into() })
+                .collect(),
+        )
+        .unwrap();
+        let prepared = PreparedProjectedBatchInvocation::try_new(
+            &installed,
+            &batch,
+            ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
+        )
+        .unwrap();
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.input_rows = 2;
+        let limits = Arc::new(limits);
+        let executor = ProjectedBatchExecutor::new(&installed).returning_deleted();
+        let native = executor
+            .explain_prepared_native(&prepared, &identity, Some(&limits))
+            .unwrap();
+        let proxy = executor
+            .explain_prepared_proxy(&prepared, &identity, Some(&limits))
+            .unwrap();
+        let native_kinds = native
+            .steps
+            .iter()
+            .map(|step| match step {
+                ExplainedStep::ProviderStatement { statement_kind, .. } => *statement_kind,
+                _ => panic!("physical native phases"),
+            })
+            .collect::<Vec<_>>();
+        let proxy_kinds = proxy
+            .steps
+            .iter()
+            .flat_map(|step| match step {
+                ExplainedStep::Bound {
+                    statement_kinds, ..
+                } => statement_kinds.clone(),
+                _ => panic!("paired proxy plans"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            native_kinds,
+            [
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Write,
+                ProviderStatementKind::Write
+            ]
+        );
+        assert_eq!(
+            proxy_kinds,
+            [
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Write,
+                ProviderStatementKind::Read,
+                ProviderStatementKind::Write
+            ]
+        );
+        let native_text = native
+            .steps
+            .iter()
+            .map(|step| match step {
+                ExplainedStep::ProviderStatement { plan, .. } => plan.statements[0].clone(),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        let proxy_text = proxy
+            .steps
+            .iter()
+            .flat_map(|step| match step {
+                ExplainedStep::Bound { plan, .. } => plan.statements.clone(),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            native_text,
+            [
+                proxy_text[0].clone(),
+                proxy_text[2].clone(),
+                proxy_text[1].clone(),
+                proxy_text[3].clone()
+            ]
+        );
+    }
+
+    #[test]
+    fn prepared_native_explanation_covers_crud_and_unknown_key_postflight_without_io() {
+        use crate::execution_program::{ExplainedStep, ProviderStatementKind};
+        let installed = super::super::tests::allocation_installed();
+        let identity = DatabaseExecutionIdentity::isolated("explain-native-manager");
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            let template = super::super::tests::allocation_create(&installed, kind);
+            let create = ProjectedCreate::try_new(
+                &installed,
+                template.type_id().clone(),
+                template
+                    .fields()
+                    .keys()
+                    .map(|field| {
+                        (
+                            field.clone(),
+                            vec![super::super::tests::allocation_value(
+                                &installed,
+                                "PRIVATE_EXPLAIN_INPUT",
+                            )],
+                        )
+                    })
+                    .collect(),
+                template
+                    .roles()
+                    .iter()
+                    .map(|(role, players)| (role.clone(), players.clone()))
+                    .collect(),
+            )
+            .unwrap();
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+                ProjectedBatchOperation::Update,
+                ProjectedBatchOperation::Delete,
+            ] {
+                let row = match operation {
+                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Put => {
+                        ProjectedBatchRow::Create(create.clone())
+                    }
+                    ProjectedBatchOperation::Update => ProjectedBatchRow::Update {
+                        iid: "0x20".into(),
+                        replacement: create.clone(),
+                    },
+                    ProjectedBatchOperation::Delete => {
+                        ProjectedBatchRow::Delete { iid: "0x20".into() }
+                    }
+                };
+                let batch = ProjectedBatch::try_new(
+                    &installed,
+                    create.type_id().clone(),
+                    operation,
+                    vec![row],
+                )
+                .unwrap();
+                let prepared = PreparedProjectedBatchInvocation::try_new(
+                    &installed,
+                    &batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .unwrap();
+                let executor = ProjectedBatchExecutor::new(&installed);
+                let explanation = executor
+                    .explain_prepared_native(&prepared, &identity, None)
+                    .unwrap();
+                if operation != ProjectedBatchOperation::Update {
+                    assert!(
+                        explanation.write_statements.max.unwrap_or(0) >= 1,
+                        "{kind:?} {operation:?}"
+                    );
+                }
+                let proxy = executor
+                    .explain_prepared_proxy(&prepared, &identity, None)
+                    .unwrap();
+                assert!(
+                    !String::from_utf8(proxy.canonical_bytes().unwrap())
+                        .unwrap()
+                        .contains("PRIVATE_EXPLAIN_INPUT")
+                );
+                let encoded = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+                assert!(!encoded.contains("PRIVATE_EXPLAIN_INPUT"));
+                if operation == ProjectedBatchOperation::Update {
+                    assert!(encoded.contains("missing_update_output_ordinals"));
+                    assert!(encoded.contains("\"known\":null"));
+                    assert!(
+                        explanation.read_statements.max.unwrap() > explanation.read_statements.min
+                    );
+                }
+                if operation == ProjectedBatchOperation::Delete {
+                    let returning = executor
+                        .returning_deleted()
+                        .explain_prepared_native(&prepared, &identity, None)
+                        .unwrap();
+                    assert!(matches!(
+                        returning.steps.first(),
+                        Some(ExplainedStep::ProviderStatement {
+                            statement_kind: ProviderStatementKind::Read,
+                            ..
+                        })
+                    ));
+                    assert!(matches!(
+                        returning.steps.last(),
+                        Some(ExplainedStep::ProviderStatement {
+                            statement_kind: ProviderStatementKind::Write,
+                            ..
+                        })
+                    ));
+                }
+            }
+        }
+    }
 
     #[test]
     fn ordered_deletes_preserve_frozen_plans_and_matched_answers_in_all_projections() {

@@ -74,14 +74,33 @@ impl PlanExplanation {
 
 /// Explain a trusted bound plan through the execution renderer and limits.
 pub fn explain(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
+    let query = crate::query_plan_exec::staged_query(plan, true)?;
+    describe_query(plan, &query)
+}
+
+pub(crate) fn explain_for_program(plan: &QueryPlan) -> Result<PlanExplanation, Diagnostic> {
     let query = crate::query_plan_exec::explanation_query(plan)?;
+    describe_query(plan, &query)
+}
+
+pub(crate) fn describe_query(
+    plan: &QueryPlan,
+    query: &crate::session::staged::StagedQuery,
+) -> Result<PlanExplanation, Diagnostic> {
     let mut statements = Vec::new();
-    if let Some((snapshot, _)) = query.snapshot {
-        statements.push(query.redacted_snapshot.unwrap_or(snapshot));
+    if let Some((snapshot, _)) = &query.snapshot {
+        statements.push(query.redacted_snapshot.as_ref().unwrap_or(snapshot).clone());
     }
-    statements.push(query.redacted_typeql.unwrap_or(query.typeql));
-    let (read_statements, write_statements) = plan.statement_counts();
-    let given = match query.rows {
+    statements.push(
+        query
+            .redacted_typeql
+            .as_ref()
+            .unwrap_or(&query.typeql)
+            .clone(),
+    );
+    let read_statements = usize::from(query.snapshot.is_some()) + usize::from(!query.writes);
+    let write_statements = usize::from(query.writes);
+    let given = match &query.rows {
         Some(rows) => ExplainedGiven {
             row_count: rows.rows.len(),
             canonical_bytes: type_bridge_contract::codec::to_canonical_json(&rows.rows)?.len(),

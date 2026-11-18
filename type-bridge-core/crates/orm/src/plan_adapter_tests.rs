@@ -226,7 +226,7 @@ fn native_read_stacks_cover_rows_pages_counts_and_exists_without_compatibility()
     }
 }
 
-fn native_stack_answers(
+pub(crate) fn native_stack_answers(
     stack: &crate::match_request::plan_adapter::AdaptedMatchRequest,
 ) -> Vec<crate::query_plan_exec::PlanAnswer> {
     use crate::query_plan_exec::PlanAnswer;
@@ -244,7 +244,11 @@ fn native_stack_answers(
         let reduced = plan.pipeline().iter().any(|stage| matches!(stage, Stage::Reduce { .. }));
         let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = plan.output() else { panic!("rows"); };
         let row = columns.iter().map(|column| {
-            let value = if reduced { RemoteValue::Value { value: type_bridge_contract::value::CanonicalValue::Long(1) } }
+            let value = if reduced && plan.scalar_value_type(*column).is_some() { RemoteValue::Value { value: match plan.scalar_value_type(*column).unwrap() {
+                ValueTypeTag::String => type_bridge_contract::value::CanonicalValue::String(type_bridge_contract::value::CanonicalString::new("Alice").unwrap()),
+                ValueTypeTag::Long => type_bridge_contract::value::CanonicalValue::Long(1),
+                other => panic!("unexpected scalar fixture type: {other:?}"),
+            } } }
                 else { RemoteValue::Thing { iid: if column.get() == 0 { "0x01" } else { "0x02" }.into(), type_id: TypeId::new(if column.get() == 0 { TypeKind::Entity } else { TypeKind::Relation }, if column.get() == 0 { "person" } else { "employment" }).unwrap() } };
             (format!("b{}",column.get()), serde_json::to_value(value).unwrap())
         }).collect::<serde_json::Map<_,_>>();
