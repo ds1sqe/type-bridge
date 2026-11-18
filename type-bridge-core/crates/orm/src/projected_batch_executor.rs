@@ -3740,8 +3740,9 @@ plays:
                     .unwrap();
                 let mut document = json!({"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
                 if kind == TypeKind::Relation {
-                    document["_role_0_players"] =
-                        json!([{"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}}]);
+                    document["_role_0_iid"] = json!("0x10");
+                    document["_role_0_type"] = json!("person");
+                    document["_role_0_attributes"] = json!({"identifier":"key"});
                 }
                 let state = Arc::new(Mutex::new(AllocationState {
                     answers: VecDeque::from([vec![document]]),
