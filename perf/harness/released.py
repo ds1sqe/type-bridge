@@ -129,6 +129,11 @@ def install_command(
     ]
 
 
+def cli_command(python: Path, manifest: Path) -> list[str]:
+    """Keep the selected SDK's CLI isolated from source-tree Python imports."""
+    return [str(python), "-I", str(python.with_name("type-bridge")), "--manifest", str(manifest)]
+
+
 def manifest(database: str, address: str, http_port: int) -> str:
     return MANIFEST.format(
         profile=PROFILE,
@@ -240,7 +245,7 @@ def measure(
         (root / "typebridge.yaml").write_text(
             manifest(database, address, http_port), encoding="utf-8"
         )
-        cli = [str(venv / "bin" / "type-bridge"), "--manifest", str(root / "typebridge.yaml")]
+        cli = cli_command(python, root / "typebridge.yaml")
         steps = [["migration", "make", "--name", "initial"], ["schema", "generate"]]
         if selected.schema == "migration-apply":
             steps.append(["migration", "apply", "--environment", "perf"])

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,27 @@ import yaml
 from perf.harness import micro, released
 from perf.harness.validate import check_file
 from perf.released.python import workload
+
+
+def test_cli_ignores_inherited_source_imports(tmp_path, monkeypatch):
+    executable = tmp_path / "bin/python"
+    executable.parent.mkdir()
+    executable.symlink_to(sys.executable)
+    script = executable.with_name("type-bridge")
+    script.write_text('import json\nprint(json.dumps("isolated SDK"))\n')
+    poison = tmp_path / "poison"
+    poison.mkdir()
+    (poison / "json.py").write_text('raise RuntimeError("wrong SDK imported")\n')
+    monkeypatch.setenv("PYTHONPATH", str(poison))
+    result = subprocess.run(
+        released.cli_command(executable, tmp_path / "typebridge.yaml"),
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=poison,
+    )
+    assert json.loads(result.stdout) == "isolated SDK"
+
 
 SHA = "c7ee52d30dcea6358a8a6a8f1b023f9df7fb5e90"
 GITHUB = {

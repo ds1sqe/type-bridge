@@ -233,9 +233,7 @@ def prepare(
         )
         subprocess.run(
             [
-                str(venv / "bin/type-bridge"),
-                "--manifest",
-                str(root / "typebridge.yaml"),
+                *released.cli_command(python, root / "typebridge.yaml"),
                 "schema",
                 "generate",
             ],
@@ -288,7 +286,7 @@ def prepare_node(
         )
         venv = cache / ("head" if version == "head" else "233")
         subprocess.run(
-            [str(venv / "bin/type-bridge"), "--manifest", str(manifest), "schema", "generate"],
+            [*released.cli_command(venv / "bin/python", manifest), "schema", "generate"],
             check=True,
             stdout=subprocess.DEVNULL,
         )

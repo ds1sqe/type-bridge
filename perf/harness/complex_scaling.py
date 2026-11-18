@@ -32,7 +32,7 @@ def prepare(cache: Path, version: str, wheel: Path | None, profile=released.PROF
             .replace("directory: migrations\n", "directory: migrations/v2\n")
             + "bindings:\n  python: { output: generated/python/complex_models }\n  typescript: { output: generated/typescript }\n"
         )
-        cli = [str(python.parent / "type-bridge"), "--manifest", str(manifest)]
+        cli = released.cli_command(python, manifest)
         subprocess.run([*cli, "schema", "generate"], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(
             [*cli, "migration", "make", "--name", "initial"], check=True, stdout=subprocess.DEVNULL

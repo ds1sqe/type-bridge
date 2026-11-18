@@ -195,7 +195,7 @@ def measure(
     shutil.copytree(released.SCHEMA, root / "schema")
     (root / released.MIGRATION.parent).mkdir(parents=True)
     (root / "typebridge.yaml").write_text(manifest(database, address, http_port), encoding="utf-8")
-    cli = [str(venv / "bin" / "type-bridge"), "--manifest", str(root / "typebridge.yaml")]
+    cli = released.cli_command(python, root / "typebridge.yaml")
     subprocess.run([*cli, "schema", "generate"], check=True, stdout=subprocess.DEVNULL)
 
     # Beneath the prefix, so the package resolves @type-bridge/node from it.
