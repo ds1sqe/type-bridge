@@ -19,6 +19,7 @@ use crate::plan_explain::PlanExplanation;
 
 /// Ordered trusted plans, with invocation dependencies retained until execution.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub enum ExecutionProgram<'a> {
     /// Plans whose complete invocation inputs are already bound.
     Bound(&'a [QueryPlan]),
@@ -124,6 +125,7 @@ pub(crate) fn inspect_statement_with_transport(
 /// Versioned program description that omits Given payload values.
 /// Embedded literal operands retain their existing rendering contract.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExecutionProgramExplanation {
     /// Exact discriminator: `typebridge.execution-program-explanation/v1`.
     #[serde(deserialize_with = "deserialize_program_format")]
@@ -143,6 +145,7 @@ pub struct ExecutionProgramExplanation {
 
 /// Limits assumed by inspection before a proxy advertisement has been cached.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProvisionalProgram {
     /// Requested policy by `QueryLimits::FIELDS` name; execution may apply a stricter server ceiling.
     pub assumed_query_limits: std::collections::BTreeMap<String, usize>,
@@ -249,6 +252,7 @@ pub enum ProviderStatementKind {
 
 /// Conservative declared statement bounds; independent errors can stop earlier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StatementCountRange {
     /// Minimum over the statically possible branches.
     pub min: usize,
@@ -464,6 +468,7 @@ impl ExplainedStep {
 
 /// Unknown runtime transport sizes are distinct from an empty invocation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TemplateGiven {
     /// Number of authored invocation template rows, excluding future expansion.
     pub template_rows: usize,
