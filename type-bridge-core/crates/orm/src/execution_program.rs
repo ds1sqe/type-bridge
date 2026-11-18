@@ -1,0 +1,641 @@
+//! Ordered provider programs shared by execution and value-free inspection.
+//!
+//! A result-dependent step retains its trusted plan template and typed input
+//! references. Inspection never opens a transaction or invents provider answers.
+
+use serde::{Deserialize, Serialize};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
+use type_bridge_contract::query_plan::QueryPlan;
+use type_bridge_contract::query_remote::{
+    StagedPlan, StagedResultRef, validate_staged_result_refs,
+};
+use type_bridge_contract::schema::DeclaredSchema;
+
+use crate::plan_explain::PlanExplanation;
+
+/// Ordered trusted plans, with invocation dependencies retained until execution.
+#[derive(Clone, Copy)]
+pub enum ExecutionProgram<'a> {
+    /// Plans whose complete invocation inputs are already bound.
+    Bound(&'a [QueryPlan]),
+    /// Plans whose invocation inputs may refer to preceding answers.
+    Staged {
+        /// Ordered plan templates and their invocation rows/references.
+        entries: &'a [StagedPlan],
+        /// Schema authority used for input binding and dependency validation.
+        schema: &'a DeclaredSchema,
+    },
+}
+
+/// Versioned, value-free description of an ordered execution program.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionProgramExplanation {
+    /// Exact discriminator: `typebridge.execution-program-explanation/v1`.
+    pub format: String,
+    /// Ordered plan shapes and dependency graph, excluding invocation values/sizes.
+    pub fingerprint: Fingerprint,
+    /// Provider steps in execution order; a plan can include a snapshot statement.
+    pub steps: Vec<ExplainedStep>,
+    /// Read statements in the declared program, including snapshot reads.
+    pub read_statements: StatementCountRange,
+    /// Write statements in the declared program.
+    pub write_statements: StatementCountRange,
+}
+
+/// A bound step or a template that needs preceding provider evidence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExplainedStep {
+    /// An exact rendered provider program, with existing input redaction.
+    Bound {
+        /// Existing per-plan explanation; its public shape is unchanged.
+        plan: PlanExplanation,
+    },
+    /// An uninstantiated plan, not a claim about concrete runtime statements.
+    ResultTemplate {
+        /// Value-free plan shape, including declarations and semantic authority.
+        plan: serde_json::Value,
+        /// Shape fingerprint of the plan before binding provider answers.
+        fingerprint: Fingerprint,
+        /// Typed preceding-answer inputs; binding follows `StagedPlan` semantics.
+        result_refs: Vec<StagedResultRef>,
+        /// Runtime transport sizes are unknown until the source answer arrives.
+        given: TemplateGiven,
+        /// Additional dependency owned by a native conditional write program.
+        dependency: Option<serde_json::Value>,
+        /// Statements in one instantiation of this template.
+        read_statements: usize,
+        /// Statements in one instantiation of this template.
+        write_statements: usize,
+    },
+    /// A dispatched guard whose evidence must validate before the next step.
+    Guard {
+        /// Value-free evidence requirement; failure refuses subsequent dispatch.
+        condition: serde_json::Value,
+        /// Null means the provider evidence is statically unknown.
+        known: Option<bool>,
+        /// The exact statement or dependent template supplying the evidence.
+        step: Box<ExplainedStep>,
+    },
+    /// A nested program with local zero-based result-slot identities.
+    Scope {
+        /// Steps in this dependency scope.
+        steps: Vec<ExplainedStep>,
+    },
+    /// Provider evidence chooses one branch; it is not known during inspection.
+    Conditional {
+        /// Value-free condition and source-slot identities.
+        condition: serde_json::Value,
+        /// Null means the condition cannot be evaluated without provider I/O.
+        known: Option<bool>,
+        /// Steps that may execute when the condition holds.
+        when_true: Vec<ExplainedStep>,
+        /// Steps that may execute when the condition does not hold.
+        when_false: Vec<ExplainedStep>,
+    },
+    /// A native builder must consume lookup evidence before constructing plans.
+    DeferredProgram {
+        /// Value-free builder shape and typed source-slot mapping, not dummy SQL.
+        template: serde_json::Value,
+        /// Conservative read bounds until lookup evidence permits construction.
+        read_statements: StatementCountRange,
+        /// Conservative write bounds until lookup evidence permits construction.
+        write_statements: StatementCountRange,
+    },
+}
+
+/// Declared successful-path statement bounds; errors can stop a program earlier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatementCountRange {
+    /// Minimum over the statically possible branches.
+    pub min: usize,
+    /// Maximum over the branches; null means not statically bounded.
+    pub max: Option<usize>,
+}
+
+impl StatementCountRange {
+    pub(crate) fn exact(count: usize) -> Self {
+        Self {
+            min: count,
+            max: Some(count),
+        }
+    }
+    fn add(self, other: Self) -> Self {
+        Self {
+            min: self.min.saturating_add(other.min),
+            max: self.max.zip(other.max).and_then(|(a, b)| a.checked_add(b)),
+        }
+    }
+    fn either(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.zip(other.max).map(|(a, b)| a.max(b)),
+        }
+    }
+}
+
+fn counts(steps: &[ExplainedStep]) -> (StatementCountRange, StatementCountRange) {
+    steps.iter().map(ExplainedStep::counts).fold(
+        (StatementCountRange::exact(0), StatementCountRange::exact(0)),
+        |(ar, aw), (br, bw)| (ar.add(br), aw.add(bw)),
+    )
+}
+
+impl ExplainedStep {
+    fn counts(&self) -> (StatementCountRange, StatementCountRange) {
+        match self {
+            Self::Bound { plan } => (
+                StatementCountRange::exact(plan.read_statements),
+                StatementCountRange::exact(plan.write_statements),
+            ),
+            Self::ResultTemplate {
+                read_statements,
+                write_statements,
+                ..
+            } => (
+                StatementCountRange::exact(*read_statements),
+                StatementCountRange::exact(*write_statements),
+            ),
+            Self::Guard { step, .. } => step.counts(),
+            Self::Scope { steps } => counts(steps),
+            Self::Conditional {
+                known,
+                when_true,
+                when_false,
+                ..
+            } => {
+                let yes = counts(when_true);
+                let no = counts(when_false);
+                match known {
+                    Some(true) => yes,
+                    Some(false) => no,
+                    None => (yes.0.either(no.0), yes.1.either(no.1)),
+                }
+            }
+            Self::DeferredProgram {
+                read_statements,
+                write_statements,
+                ..
+            } => (*read_statements, *write_statements),
+        }
+    }
+    fn shape(&self) -> serde_json::Value {
+        match self {
+            Self::Bound { plan } => serde_json::json!({"kind":"bound", "plan":plan.fingerprint}),
+            Self::ResultTemplate {
+                fingerprint,
+                result_refs,
+                dependency,
+                ..
+            } => {
+                serde_json::json!({"kind":"result_template", "plan":fingerprint,"result_refs":result_refs,"dependency":dependency})
+            }
+            Self::Guard {
+                condition,
+                known,
+                step,
+            } => {
+                serde_json::json!({"kind":"guard","condition":condition,"known":known,"step":step.shape()})
+            }
+            Self::Scope { steps } => {
+                serde_json::json!({"kind":"scope", "steps":steps.iter().map(Self::shape).collect::<Vec<_>>()})
+            }
+            Self::Conditional {
+                condition,
+                known,
+                when_true,
+                when_false,
+            } => {
+                serde_json::json!({"kind":"conditional","condition":condition,"known":known,"when_true":when_true.iter().map(Self::shape).collect::<Vec<_>>(),"when_false":when_false.iter().map(Self::shape).collect::<Vec<_>>()})
+            }
+            Self::DeferredProgram { template, .. } => {
+                serde_json::json!({"kind":"deferred_program", "template":template})
+            }
+        }
+    }
+    pub(crate) fn bound(plan: &QueryPlan) -> Result<Self, Diagnostic> {
+        Ok(Self::Bound {
+            plan: crate::plan_explain::explain(plan)?,
+        })
+    }
+    pub(crate) fn native_template(
+        plan: &QueryPlan,
+        schema: &DeclaredSchema,
+        dependency: serde_json::Value,
+    ) -> Result<Self, Diagnostic> {
+        let template = QueryPlan::new_with_limits(
+            type_bridge_contract::query_plan::PlanSpec {
+                bindings: plan.bindings().to_vec(),
+                inputs: plan.inputs().to_vec(),
+                given_rows: None,
+                operation: plan.operation(),
+                pipeline: plan.pipeline().to_vec(),
+                output: plan.output().clone(),
+                managed_semantics: plan.managed_semantics().clone(),
+                functions: plan.functions().to_vec(),
+            },
+            schema,
+            plan.limits(),
+        )?;
+        let (read_statements, write_statements) = template.statement_counts();
+        Ok(Self::ResultTemplate {
+            plan: serde_json::from_slice(&template.canonical_bytes()?).map_err(|_| {
+                crate::plan_lowering::failure(
+                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+                    "execution_program_template_encoding",
+                    "trusted plan template could not be encoded",
+                )
+            })?,
+            fingerprint: template.shape_fingerprint()?,
+            result_refs: vec![],
+            given: TemplateGiven {
+                template_rows: plan.given_rows().map_or(0, |rows| rows.len()),
+                row_count: None,
+                canonical_bytes: None,
+            },
+            dependency: Some(dependency),
+            read_statements,
+            write_statements,
+        })
+    }
+}
+
+/// Unknown runtime transport sizes are distinct from an empty invocation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TemplateGiven {
+    /// Number of authored invocation template rows, excluding future expansion.
+    pub template_rows: usize,
+    /// Unknown until result binding; represented as JSON null.
+    pub row_count: Option<usize>,
+    /// Unknown until result binding; represented as JSON null.
+    pub canonical_bytes: Option<usize>,
+}
+
+impl ExecutionProgramExplanation {
+    /// Encode using the same bounded canonical codec as per-plan explanations.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, Diagnostic> {
+        type_bridge_contract::codec::to_canonical_json(self)
+    }
+}
+
+impl ExecutionProgram<'_> {
+    /// Inspect without provider I/O, using execution's renderer and input binder.
+    pub fn explain(self) -> Result<ExecutionProgramExplanation, Diagnostic> {
+        let mut steps = Vec::new();
+        match self {
+            Self::Bound(plans) => {
+                for plan in plans {
+                    let explanation = crate::plan_explain::explain(plan)?;
+                    steps.push(ExplainedStep::Bound { plan: explanation });
+                }
+            }
+            Self::Staged { entries, schema } => {
+                validate_staged_result_refs(entries, schema)?;
+                for entry in entries {
+                    let fingerprint = entry.plan().shape_fingerprint()?;
+                    if entry.result_refs().is_empty() {
+                        steps.push(ExplainedStep::Bound {
+                            plan: crate::plan_explain::explain(&entry.bound_plan(schema)?)?,
+                        });
+                    } else {
+                        // The trusted unbound plan contains declarations/constants,
+                        // but none of the invocation rows held by StagedPlan.
+                        let plan = serde_json::from_slice(&entry.plan().canonical_bytes()?)
+                            .map_err(|_| {
+                                crate::plan_lowering::failure(
+                                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+                                    "execution_program_template_encoding",
+                                    "trusted plan template could not be encoded",
+                                )
+                            })?;
+                        steps.push(ExplainedStep::ResultTemplate {
+                            plan,
+                            fingerprint,
+                            result_refs: entry.result_refs().to_vec(),
+                            dependency: None,
+                            read_statements: entry.plan().statement_counts().0,
+                            write_statements: entry.plan().statement_counts().1,
+                            given: TemplateGiven {
+                                template_rows: entry.rows().len(),
+                                row_count: None,
+                                canonical_bytes: None,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        ExecutionProgramExplanation::from_steps(steps)
+    }
+}
+
+impl ExecutionProgramExplanation {
+    pub(crate) fn from_steps(steps: Vec<ExplainedStep>) -> Result<Self, Diagnostic> {
+        let format = "typebridge.execution-program-explanation/v1".to_owned();
+        let shapes = steps.iter().map(ExplainedStep::shape).collect::<Vec<_>>();
+        let fingerprint = Fingerprint::compute(
+            FingerprintDomain::new("typebridge.execution-program-shape")?,
+            CanonicalizationVersion::new("typebridge.canonical-json/v1")?,
+            None,
+            &type_bridge_contract::codec::to_canonical_json(&(format.as_str(), shapes))?,
+        );
+        let (read_statements, write_statements) = counts(&steps);
+        Ok(Self {
+            format,
+            fingerprint,
+            steps,
+            read_statements,
+            write_statements,
+        })
+    }
+}
+
+/// Inspect every model selection/hydration plan in execution order.
+pub fn explain_stack(
+    stack: &crate::match_request::PlanFetchStack,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    ExecutionProgram::Bound(stack.plans()).explain()
+}
+
+/// Inspect a validated typed terminal through execution's match adapter.
+pub fn explain_match(
+    registry: &crate::_registry::DescriptorRegistry,
+    request: &crate::match_request::ValidatedMatchRequest,
+) -> Result<ExecutionProgramExplanation, Diagnostic> {
+    let adapted = crate::match_request::plan_adapter::adapt_match_request(registry, request)?;
+    ExecutionProgram::Bound(&adapted.plans).explain()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_plan_exec::{race, staged_query};
+
+    #[derive(Default)]
+    struct RecordingProvider {
+        statements: Vec<(String, Option<crate::session::backend::GivenRowsSpec>)>,
+        answers: std::collections::VecDeque<crate::session::backend::QueryResult>,
+    }
+    impl crate::session::backend::TransactionOps for RecordingProvider {
+        fn supports_given_rows(&self) -> bool {
+            true
+        }
+        fn query(
+            &mut self,
+            text: &str,
+        ) -> crate::session::backend::BoxFuture<
+            '_,
+            Result<crate::session::backend::QueryResult, crate::OrmError>,
+        > {
+            self.statements.push((text.to_owned(), None));
+            let answer = self.answers.pop_front().expect("one answer per statement");
+            Box::pin(async move { Ok(answer) })
+        }
+        fn query_with_rows(
+            &mut self,
+            text: &str,
+            rows: crate::session::backend::GivenRowsSpec,
+        ) -> crate::session::backend::BoxFuture<
+            '_,
+            Result<crate::session::backend::QueryResult, crate::OrmError>,
+        > {
+            self.statements.push((text.to_owned(), Some(rows)));
+            let answer = self.answers.pop_front().expect("one answer per statement");
+            Box::pin(async move { Ok(answer) })
+        }
+        fn commit(
+            &mut self,
+        ) -> crate::session::backend::BoxFuture<'_, Result<(), crate::OrmError>> {
+            panic!("caller owns the transaction")
+        }
+        fn rollback(
+            &mut self,
+        ) -> crate::session::backend::BoxFuture<'_, Result<(), crate::OrmError>> {
+            panic!("caller owns the transaction")
+        }
+        fn close(&mut self) -> crate::session::backend::BoxFuture<'_, Result<(), crate::OrmError>> {
+            panic!("caller owns the transaction")
+        }
+    }
+
+    #[test]
+    fn unknown_branches_report_ranges_instead_of_claiming_both_execute() {
+        let explanation = ExecutionProgramExplanation::from_steps(vec![ExplainedStep::Conditional {
+            condition: serde_json::json!({"kind":"candidate_intersection_empty","source_steps":[0]}), known:None,
+            when_true: vec![ExplainedStep::bound(&race::delete_doctors_returning()).unwrap()],
+            when_false: vec![ExplainedStep::bound(&race::purchase("private", "item", "account")).unwrap()],
+        }]).unwrap();
+        assert_eq!(
+            explanation.read_statements,
+            StatementCountRange {
+                min: 0,
+                max: Some(1)
+            }
+        );
+        assert_eq!(explanation.write_statements, StatementCountRange::exact(1));
+        let json = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+        assert!(json.contains("\"known\":null"));
+        assert!(!json.contains("private"));
+    }
+
+    #[test]
+    fn bound_program_keeps_snapshot_order_and_existing_plan_bytes() {
+        let plans = [
+            race::purchase("PRIVATE_ORDER", "PRIVATE_ITEM", "PRIVATE_ACCOUNT"),
+            race::delete_doctors_returning(),
+        ];
+        let bytes = plans
+            .iter()
+            .map(QueryPlan::canonical_bytes)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let program = ExecutionProgram::Bound(&plans).explain().unwrap();
+        assert_eq!(program.steps.len(), 2);
+        for (plan, step) in plans.iter().zip(&program.steps) {
+            let ExplainedStep::Bound { plan: explanation } = step else {
+                panic!("bound step")
+            };
+            assert_eq!(explanation, &crate::plan_explain::explain(plan).unwrap());
+            let query = staged_query(plan, true).unwrap();
+            let mut statements = Vec::new();
+            if let Some((snapshot, _)) = query.snapshot {
+                statements.push(snapshot);
+            }
+            statements.push(query.typeql);
+            assert_eq!(explanation.statements, statements);
+        }
+        assert_eq!(program.read_statements, StatementCountRange::exact(1));
+        assert_eq!(program.write_statements, StatementCountRange::exact(2));
+        assert_eq!(
+            plans
+                .iter()
+                .map(QueryPlan::canonical_bytes)
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
+            bytes
+        );
+        let json = String::from_utf8(program.canonical_bytes().unwrap()).unwrap();
+        assert!(!json.contains("PRIVATE_"));
+    }
+
+    #[test]
+    fn program_shape_is_order_sensitive_but_independent_of_caller_values_and_transport() {
+        let first = [race::purchase("one", "item", "buyer"), race::touch()];
+        let second = [
+            race::purchase("longer-private-value", "other-item", "other-buyer"),
+            race::touch(),
+        ];
+        let explained = ExecutionProgram::Bound(&first).explain().unwrap();
+        assert_eq!(
+            explained.fingerprint,
+            ExecutionProgram::Bound(&second)
+                .explain()
+                .unwrap()
+                .fingerprint
+        );
+        assert_ne!(
+            explained.fingerprint,
+            ExecutionProgram::Bound(&[first[1].clone(), first[0].clone()])
+                .explain()
+                .unwrap()
+                .fingerprint
+        );
+        let schema = race::schema();
+        let entries = first
+            .iter()
+            .map(|plan| {
+                StagedPlan::new(
+                    plan,
+                    plan.given_rows().unwrap_or_default().to_vec(),
+                    &schema,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            explained,
+            ExecutionProgram::Staged {
+                entries: &entries,
+                schema: &schema
+            }
+            .explain()
+            .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn unresolved_templates_keep_type_domains_and_do_not_invent_given_rows() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_plan::{InputColumnId, InputRow, PlanBuilder};
+        let schema = race::schema();
+        let authority = race::purchase_template().managed_semantics().clone();
+        let target = race::scoped_given_iid("0x1234", false, false);
+        // This fixture's source root is account, matching the IID predicate target.
+        let mut source = PlanBuilder::new();
+        let root = source.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+        source.returning(vec![root]);
+        let source = source.build(&schema, authority).unwrap();
+        let entry = StagedPlan::new_with_result_refs(
+            &target,
+            vec![InputRow::new(vec![None])],
+            vec![StagedResultRef {
+                input: InputColumnId::new(0),
+                source_plan: 0,
+                source_column: 0,
+                expected_types: vec![TypeId::new(TypeKind::Entity, "account").unwrap()],
+            }],
+            &schema,
+        )
+        .unwrap();
+        let entries = [StagedPlan::new(&source, vec![], &schema).unwrap(), entry];
+        let explanation = ExecutionProgram::Staged {
+            entries: &entries,
+            schema: &schema,
+        }
+        .explain()
+        .unwrap();
+        let ExplainedStep::ResultTemplate {
+            plan,
+            result_refs,
+            given,
+            ..
+        } = &explanation.steps[1]
+        else {
+            panic!("result template")
+        };
+        assert_eq!(result_refs, entries[1].result_refs());
+        assert_eq!(given.row_count, None);
+        assert_eq!(given.canonical_bytes, None);
+        assert!(!serde_json::to_string(plan).unwrap().contains("0x1234"));
+        use crate::session::backend::QueryResult;
+        use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
+        let account = TypeId::new(TypeKind::Entity, "account").unwrap();
+        let selected = RemoteValue::Thing {
+            iid: "0xabcd".to_owned(),
+            type_id: account,
+        };
+        let mut row = serde_json::Map::new();
+        row.insert(
+            source.bindings()[0].variable().as_str().to_owned(),
+            serde_json::to_value(&selected).unwrap(),
+        );
+        let mut provider = RecordingProvider {
+            answers: [
+                QueryResult::Rows(vec![serde_json::Value::Object(row)]),
+                QueryResult::Rows(vec![]),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let policy = crate::QueryExecutionResourceLimits::default();
+        crate::query_plan_exec::execute_plan_stack_counted::<false>(
+            &mut provider,
+            true,
+            ExecutionProgram::Staged {
+                entries: &entries,
+                schema: &schema,
+            },
+            policy,
+            &crate::session::backend::AnswerCancellation::default(),
+            crate::QueryExecutionDeadline::for_limits(policy),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(provider.statements.len(), 2);
+        let ExplainedStep::Bound { plan: first } = &explanation.steps[0] else {
+            panic!("bound source")
+        };
+        assert_eq!(provider.statements[0].0, first.statements[0]);
+        let branch = "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); $buyer iid 0xabcd;";
+        let expected = format!(
+            "given $wanted_iid: string; match $purchase isa! purchase; {{ {branch} }} or {{ {branch} }}; select $purchase; distinct; select $purchase;"
+        );
+        use type_bridge_core_lib::__internal as tql;
+        assert_eq!(
+            provider.statements[1].0,
+            tql::render(&tql::parse(&expected).unwrap()).unwrap()
+        );
+        let rows = provider.statements[1].1.as_ref().unwrap();
+        assert_eq!(rows.variables, ["wanted_iid"]);
+        assert_eq!(
+            rows.rows[0][0],
+            crate::session::backend::GivenValue::String("0xabcd".to_owned())
+        );
+        let wrong = StagedAnswer::Rows {
+            rows: vec![vec![RemoteValue::Thing {
+                iid: "0xabcd".to_owned(),
+                type_id: TypeId::new(TypeKind::Entity, "item").unwrap(),
+            }]],
+        };
+        assert_eq!(
+            entries[1]
+                .bind_source_result(&wrong, &schema)
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "query_stage_result_ref_answer"
+        );
+    }
+}

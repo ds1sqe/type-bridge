@@ -760,7 +760,7 @@ impl TransactionContext {
     ) -> impl std::future::Future<Output = Result<Vec<crate::session::staged::PlanAnswer>>> + 'a
     {
         self.execute_plan_stack(
-            crate::query_plan_exec::PlanExecutionStack::Bound(plans),
+            crate::execution_program::ExecutionProgram::Bound(plans),
             limits,
             cancellation,
             deadline,
@@ -781,7 +781,7 @@ impl TransactionContext {
         type_bridge_contract::query_remote::validate_staged_result_refs(entries, schema)
             .map_err(plan_diagnostic_error)?;
         self.execute_plan_stack(
-            crate::query_plan_exec::PlanExecutionStack::Staged { entries, schema },
+            crate::execution_program::ExecutionProgram::Staged { entries, schema },
             limits,
             cancellation,
             deadline,
@@ -791,7 +791,7 @@ impl TransactionContext {
 
     fn execute_plan_stack(
         &self,
-        stack: crate::query_plan_exec::PlanExecutionStack<'_>,
+        stack: crate::execution_program::ExecutionProgram<'_>,
         limits: &QueryExecutionResourceLimits,
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
@@ -816,7 +816,7 @@ impl TransactionContext {
     )]
     fn execute_plan_stack_inner(
         &self,
-        stack: crate::query_plan_exec::PlanExecutionStack<'_>,
+        stack: crate::execution_program::ExecutionProgram<'_>,
         limits: &QueryExecutionResourceLimits,
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,

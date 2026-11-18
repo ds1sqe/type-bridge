@@ -28,6 +28,8 @@ use type_bridge_contract::query_remote::{RemoteFieldValue, RemoteValue};
 use type_bridge_contract::sdk_diagnostic::FailureContext;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 
+use crate::execution_program::ExecutionProgram;
+
 use crate::plan_lowering::{
     ast, failure, given_rows_spec, local_variable, lower_functions, lower_operand,
     lower_scoped_patterns_with_values, reducer_keyword,
@@ -227,17 +229,7 @@ pub(crate) fn check_provider(
     Ok(())
 }
 
-/// A caller-owned stack uses the same lowering, answer meters and provider loop
-/// whether its invocation values are already bound or refer to preceding answers.
-#[derive(Clone, Copy)]
-pub(crate) enum PlanExecutionStack<'a> {
-    Bound(&'a [QueryPlan]),
-    Staged {
-        entries: &'a [type_bridge_contract::query_remote::StagedPlan],
-        schema: &'a type_bridge_contract::schema::DeclaredSchema,
-    },
-}
-impl<'a> PlanExecutionStack<'a> {
+impl<'a> ExecutionProgram<'a> {
     pub(crate) fn plans(&self) -> impl ExactSizeIterator<Item = &QueryPlan> {
         let (bound, staged) = match self {
             Self::Bound(plans) => (*plans, &[][..]),
@@ -399,7 +391,7 @@ pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
     execute_plan_stack_counted::<ALLOW_WRITES>(
         provider,
         supports_given,
-        PlanExecutionStack::Bound(plans),
+        ExecutionProgram::Bound(plans),
         policy,
         cancellation,
         deadline,
@@ -418,7 +410,7 @@ pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
 pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
     provider: &mut dyn crate::session::backend::TransactionOps,
     supports_given: bool,
-    stack: PlanExecutionStack<'_>,
+    stack: ExecutionProgram<'_>,
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
     deadline: crate::QueryExecutionDeadline,
@@ -471,7 +463,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         let mut meter = crate::answer_meter::AnswerMeter::new(&limits.answer);
         let mut semantic = crate::answer_meter::PlanMeter::new(&limits);
         let mut answers = Vec::with_capacity(stack.plans().len());
-        let retain_wire = matches!(stack, PlanExecutionStack::Staged { entries, .. } if entries.iter().any(|entry| !entry.result_refs().is_empty()));
+        let retain_wire = matches!(stack, ExecutionProgram::Staged { entries, .. } if entries.iter().any(|entry| !entry.result_refs().is_empty()));
         let mut wire_answers = if retain_wire {
             Vec::with_capacity(stack.plans().len())
         } else {
@@ -1140,6 +1132,12 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
         ValueTypeTag::Decimal => CanonicalValue::Decimal(DecimalValue::new("0dec")?),
         ValueTypeTag::Duration => CanonicalValue::Duration("P0D".parse()?),
     })
+}
+
+/// Render for inspection without recording a provider dispatch or tracing it.
+/// Execution and inspection retain the same renderer, validation and limits.
+pub(crate) fn explanation_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
+    staged_query_inner(plan, true, None, None, false)
 }
 
 pub(crate) fn staged_literal_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {

@@ -50,6 +50,8 @@ pub mod error;
 mod execution_diagnostic;
 /// Invocation-local phase diagnostics and tracing for engine execution.
 pub mod execution_phases;
+/// Shared ordered provider programs and their value-free explanations.
+pub mod execution_program;
 pub mod expr;
 pub mod filter;
 pub mod hooks;

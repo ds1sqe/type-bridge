@@ -338,6 +338,59 @@ pub(crate) struct ReferenceProgram {
     frozen: bool,
 }
 impl ReferenceProgram {
+    pub(super) fn explain_steps(
+        &self,
+    ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+        use crate::execution_program::{ExplainedStep, StatementCountRange};
+        if self.frozen {
+            return self
+                .body
+                .as_ref()
+                .ok_or_else(identity_error)?
+                .explain_steps();
+        }
+        let mut steps = self
+            .lookups
+            .iter()
+            .map(|(plan, _)| ExplainedStep::bound(plan.local()))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(body) = &self.body {
+            steps.push(ExplainedStep::Scope {
+                steps: body.explain_steps()?,
+            });
+            return Ok(steps);
+        }
+        // These non-frozen builders can change chunk/branch shape after lookup.
+        // Describe the real builder input contract; never run it with dummy IIDs.
+        let operation = match self.kind {
+            WriteKind::Insert => "insert",
+            WriteKind::Put => "put",
+            WriteKind::Update => "update",
+            WriteKind::Attach => "attach",
+            WriteKind::PartialUpdate => "partial_update",
+            WriteKind::PartialPut => "partial_put",
+            WriteKind::MatchPut => "match_put",
+            WriteKind::Delete => "delete",
+            WriteKind::DeleteReturning => "delete_returning",
+        };
+        let rows = self.rows.iter().map(|row| serde_json::json!({
+            "target_iid_present":row.iid.is_some(),
+            "fields":row.fields.iter().map(|(field,value)| serde_json::json!({"field":field,"value_type":value.value_type()})).collect::<Vec<_>>(),
+            "players":row.players.iter().map(|player| serde_json::json!({"role":player.role,"types":player.candidates,"key_attribute":player.key.as_ref().map(|(key,_)| key),"iid_present":player.iid.is_some()})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>();
+        let sources = (0..self.lookups.len()).collect::<Vec<_>>();
+        steps.push(ExplainedStep::Conditional {
+            condition: serde_json::json!({"kind":"references_resolved_exactly_once","source_steps":sources}), known: None,
+            when_true: vec![ExplainedStep::DeferredProgram {
+                template: serde_json::json!({"kind":"resolved_reference_write","operation":operation,"type_id":self.shape.type_id,"keys":self.shape.keys,"cleared_fields":self.shape.cleared_fields,"cleared_roles":self.shape.cleared_roles,"document_roles":self.shape.document_roles,"include_subtypes":self.shape.include_subtypes,"return_documents":self.shape.return_documents,"single_input":self.shape.single_input,"rows":rows,"lookup_outputs":self.lookups.iter().map(|(_,ordinals)|ordinals).collect::<Vec<_>>(),"reference_locations":self.locations}),
+                read_statements: StatementCountRange { min:0, max:Some(self.body_ceiling) },
+                write_statements: StatementCountRange { min:0, max:Some(self.body_ceiling) },
+            }],
+            when_false: vec![],
+        });
+        Ok(steps)
+    }
+
     pub(super) fn prepare_static(&mut self) -> Result<(), Diagnostic> {
         let supported = match self.kind {
             WriteKind::Update => self.rows.iter().all(|row| row.iid.is_some()),
@@ -956,6 +1009,43 @@ mod tests {
             }],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reference_program_explanation_is_value_free_and_does_not_consume_lookups() {
+        use crate::execution_program::ExplainedStep;
+        let mut original = program(false);
+        let explanation = original.explain().unwrap();
+        let encoded = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+        for private in ["new-key", "old-key", "v-299"] {
+            assert!(!encoded.contains(private), "{private}");
+        }
+        assert!(encoded.contains("deferred_program"));
+        assert!(encoded.contains("\"known\":null"));
+        let ExplainedStep::Bound { plan } = &explanation.steps[0] else {
+            panic!("lookup statement")
+        };
+        let initial_count = original.statement_count();
+        let lookup = original.next().unwrap().unwrap();
+        assert_eq!(
+            plan,
+            &crate::plan_explain::explain(lookup.plan.local()).unwrap()
+        );
+        original
+            .accept_reference_iids(&lookup, vec![(0, "0x1234".into())])
+            .unwrap();
+        let mut actual_writes = 0;
+        while let Some(step) = original.next().unwrap() {
+            actual_writes += usize::from(step.plan.local().writes());
+            if !step.complete {
+                original
+                    .accept_identity(&step, Some("0x01".into()))
+                    .unwrap();
+            }
+        }
+        assert_eq!(initial_count, 3);
+        assert!(actual_writes >= explanation.write_statements.min);
+        assert!(actual_writes <= explanation.write_statements.max.unwrap());
     }
 
     #[test]

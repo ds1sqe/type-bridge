@@ -36,12 +36,45 @@ pub(crate) enum WriteProgram {
     References(Box<references::ReferenceProgram>),
 }
 impl WriteProgram {
+    /// Inspect the same pending write state machine without consuming it.
+    pub(crate) fn explain(
+        &self,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
+        crate::execution_program::ExecutionProgramExplanation::from_steps(self.explain_steps()?)
+    }
+
+    fn explain_steps(&self) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+        use crate::execution_program::ExplainedStep;
+        match self {
+            Self::Compact(plans) => plans
+                .iter()
+                .map(|plan| ExplainedStep::bound(plan.local()))
+                .collect(),
+            Self::Sequential(plans) => plans
+                .iter()
+                .map(|(plan, _)| ExplainedStep::bound(plan.local()))
+                .collect(),
+            Self::Static(program) => program.explain_steps(),
+            Self::Split(program) => program.explain_steps(),
+            Self::MatchWide(program) => program.explain_steps(),
+            Self::References(program) => program.explain_steps(),
+            Self::Chain(programs) => programs
+                .iter()
+                .map(|program| {
+                    Ok(ExplainedStep::Scope {
+                        steps: program.explain_steps()?,
+                    })
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn compact(plans: Vec<BuiltPlan>) -> Self {
         Self::Compact(plans)
     }
     /// Freeze allocation dependencies before opening the manager transaction.
     pub(crate) fn prepare_static(self) -> Result<Self, Diagnostic> {
-        match self {
+        let result = match self {
             Self::Split(program)
                 if program
                     .steps
@@ -71,7 +104,23 @@ impl WriteProgram {
                 Ok(Self::References(program))
             }
             program => Ok(program),
+        };
+        if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE)
+            && let Ok(program) = &result
+        {
+            match program
+                .explain()
+                .and_then(|explanation| explanation.canonical_bytes())
+            {
+                Ok(bytes) => {
+                    tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
+                }
+                Err(error) => {
+                    tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
+                }
+            }
         }
+        result
     }
 
     pub(crate) fn records_answers(&self) -> bool {
@@ -518,6 +567,43 @@ pub(crate) struct SplitProgram {
     identity: Option<String>,
 }
 impl SplitProgram {
+    fn explain_steps(&self) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+        use crate::execution_program::ExplainedStep;
+        let mut steps = Vec::new();
+        let mut source = None;
+        for step in &self.steps {
+            match step {
+                Step::Ready(step) => {
+                    let index = steps.len();
+                    let explanation = ExplainedStep::bound(step.plan.local())?;
+                    steps.push(if step.reference_guard || step.reference_resolution.is_some() {
+                        ExplainedStep::Guard {
+                            condition: serde_json::json!({"kind":"reference_identity_evidence", "on_failure":"refuse_before_next_step"}),
+                            known: None, step: Box::new(explanation),
+                        }
+                    } else { explanation });
+                    if !step.complete
+                        && !step.reference_guard
+                        && !step.candidate_filter
+                        && step.reference_resolution.is_none()
+                    {
+                        source = Some(index);
+                    }
+                }
+                Step::Target { plan, .. } => {
+                    let source = source.ok_or_else(identity_error)?;
+                    steps.push(ExplainedStep::Conditional {
+                        condition: serde_json::json!({"kind":"target_identity_present", "source_step":source}),
+                        known: None,
+                        when_true: vec![ExplainedStep::native_template(plan.local(), self.authority.declared(), serde_json::json!({"kind":"target_identity", "source_step":source,"input":"target_iid"}))?],
+                        when_false: vec![],
+                    });
+                }
+            }
+        }
+        Ok(steps)
+    }
+
     pub(crate) fn next(&mut self) -> Result<Option<WriteStep>, Diagnostic> {
         let Some(step) = self.steps.pop_front() else {
             return Ok(None);

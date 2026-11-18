@@ -17,6 +17,7 @@ use type_bridge_orm::{Database, OrmError, QueryExecutionDeadline, QueryExecution
 #[derive(Default)]
 struct State {
     events: Vec<&'static str>,
+    statements: Vec<String>,
     answers: VecDeque<QueryResult>,
     cancel_after_query: Option<AnswerCancellation>,
 }
@@ -46,9 +47,10 @@ impl TransactionOps for Fake {
     fn supports_given_rows(&self) -> bool {
         true
     }
-    fn query(&mut self, _: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+    fn query(&mut self, query: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
         let mut state = self.0.lock().unwrap();
         state.events.push("query");
+        state.statements.push(query.to_owned());
         if let Some(cancellation) = &state.cancel_after_query {
             cancellation.cancel();
         }
@@ -337,4 +339,37 @@ async fn one_shot_reads_refuse_write_plans_without_dispatching_them() {
         "{error}"
     );
     assert_eq!(state.lock().unwrap().events, ["open", "close"]);
+}
+
+#[tokio::test]
+async fn execution_program_explanation_matches_recorded_provider_statements() {
+    use type_bridge_orm::execution_program::{ExecutionProgram, ExplainedStep};
+    let plans = [
+        race::stock_read(Operation::Count),
+        race::stock_read(Operation::Exists),
+    ];
+    let (db, state) = fixture(vec![row(), row()]);
+    let explanation = ExecutionProgram::Bound(&plans).explain().unwrap();
+    assert!(
+        state.lock().unwrap().events.is_empty(),
+        "explain must not open a transaction"
+    );
+    let policy = QueryExecutionResourceLimits::default();
+    db.execute_plans(
+        &plans,
+        &policy,
+        &AnswerCancellation::default(),
+        QueryExecutionDeadline::for_limits(policy),
+    )
+    .await
+    .unwrap();
+    let expected = explanation
+        .steps
+        .into_iter()
+        .flat_map(|step| match step {
+            ExplainedStep::Bound { plan } => plan.statements,
+            _ => panic!("bound program"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(state.lock().unwrap().statements, expected);
 }

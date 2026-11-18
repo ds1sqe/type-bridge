@@ -13,6 +13,31 @@ pub(crate) struct MatchProgram {
     ordinal: usize,
 }
 impl MatchProgram {
+    pub(super) fn explain_steps(
+        &self,
+    ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+        use crate::execution_program::ExplainedStep;
+        let mut steps = self
+            .probes
+            .iter()
+            .map(|plan| ExplainedStep::bound(plan.local()))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(selected) = &self.selected {
+            steps.extend(selected.explain_steps()?);
+        } else {
+            let sources = (0..self.probes.len()).collect::<Vec<_>>();
+            let on_hit = self.on_hit.as_ref().ok_or_else(identity_error)?;
+            let on_miss = self.on_miss.as_ref().ok_or_else(identity_error)?;
+            steps.push(ExplainedStep::Conditional {
+                condition: serde_json::json!({"kind":"candidate_intersection_empty", "source_steps":sources}),
+                known: None,
+                when_true: vec![ExplainedStep::Scope { steps: on_miss.explain_steps()? }],
+                when_false: vec![ExplainedStep::native_template(on_hit.local(), self.authority.declared(), serde_json::json!({"kind":"candidate_intersection_iids","source_steps":sources,"input":on_hit.local().inputs().first().map(|input|input.public_name().as_str())}))?],
+            });
+        }
+        Ok(steps)
+    }
+
     pub(super) fn records_answers(&self) -> bool {
         self.selected
             .as_ref()

@@ -20,6 +20,28 @@ pub(crate) struct StaticProgram {
     authority: PlanAuthority,
 }
 impl StaticProgram {
+    pub(super) fn explain_steps(
+        &self,
+    ) -> Result<Vec<crate::execution_program::ExplainedStep>, Diagnostic> {
+        use crate::execution_program::{ExecutionProgram, ExplainedStep};
+        let mut steps = ExecutionProgram::Staged {
+            entries: &self.entries,
+            schema: self.authority.declared(),
+        }
+        .explain()?
+        .steps;
+        for (step, metadata) in steps.iter_mut().zip(&self.steps) {
+            if metadata.reference_resolution.is_some() {
+                *step = ExplainedStep::Guard {
+                    condition: serde_json::json!({"kind":"reference_identity_evidence","on_failure":"refuse_before_next_step"}),
+                    known: None,
+                    step: Box::new(step.clone()),
+                };
+            }
+        }
+        Ok(steps)
+    }
+
     pub(super) fn new(program: SplitProgram) -> Result<Self, Diagnostic> {
         use type_bridge_contract::query_plan::QueryPlan;
         use type_bridge_contract::query_plan::{InputColumn, InputColumnId};

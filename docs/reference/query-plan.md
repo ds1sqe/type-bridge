@@ -1094,6 +1094,49 @@ neither stored order nor repeated-player ordinals. This limit lifts when a
 provider-admitted ordered fetch shape supplies those witnesses.
 
 
+### Explaining an execution program
+
+The ORM core's `ExecutionProgram` retains an ordered slice of bound plans or
+staged plan templates with typed references to preceding answers. Direct and
+staged execution consume this same representation. `explain_stack` covers all
+selection and hydration plans of a model fetch; `explain_match` uses the typed
+terminal's execution adapter. These are core inspection entry points; the
+existing SDK `Plan.explain()` continues to return `PlanExplanation` unchanged.
+
+The separate program JSON has `format` equal to
+`typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
+`steps`, and `read_statements` / `write_statements` ranges. A range is
+`{"min":0,"max":2}`; a null maximum means no static upper bound. The ranges
+describe declared control flow; an independent execution error can stop earlier.
+A bound step contains the existing per-plan explanation, including exact
+rendered statements and value-free input sizes. Its snapshot capture precedes
+its mutation.
+
+A `result_template` contains the trusted unbound plan and typed source-slot
+references. Runtime `given.row_count` and `given.canonical_bytes` are null,
+with the authored `template_rows` reported separately. It does not claim that
+runtime IIDs, transport expansion or concrete TypeQL are known before the
+source answer. Binding and rendering use the existing staged input binder and
+execution renderer. Neither ordinary invocation values nor substituted dummy
+provider answers appear in the template.
+
+Native CRUD programs retain their existing control-flow owner. `guard` steps
+validate evidence before further dispatch. `conditional` steps contain both
+possible branches and a `known` field: null means provider evidence is needed,
+so those statements **may** be sent. A `scope` gives nested result references
+local zero-based identities. A `deferred_program` describes the native write
+builder's field/type/reference shape and statement bounds when lookup evidence
+must arrive before that builder can choose its plans. Its body is not rendered
+using invented IIDs. The `type_bridge.plan.program` TRACE event uses this same
+value-free inspection; inspection failures do not change execution outcomes.
+
+Program fingerprints cover ordered plan shapes and dependency/control-flow
+metadata, excluding invocation values and measured transport sizes. They use
+`typebridge.execution-program-shape` with
+`typebridge.canonical-json/v1`. They are distinct from invocation fingerprints
+and do not replace any existing canonical plan, request or reply identity.
+
+
 ## Registry-backed ORM managers
 
 Rust dynamic and handwritten entity/relation managers expose `from_registry`
