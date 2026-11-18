@@ -37,6 +37,7 @@ pub(crate) enum WriteProgram {
 }
 impl WriteProgram {
     /// Inspect the same pending write state machine without consuming it.
+    #[cfg(test)]
     pub(crate) fn explain(
         &self,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
@@ -86,7 +87,7 @@ impl WriteProgram {
     }
     /// Freeze allocation dependencies before opening the manager transaction.
     pub(crate) fn prepare_static(self) -> Result<Self, Diagnostic> {
-        let result = match self {
+        match self {
             Self::Split(program)
                 if program
                     .steps
@@ -116,23 +117,7 @@ impl WriteProgram {
                 Ok(Self::References(program))
             }
             program => Ok(program),
-        };
-        if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE)
-            && let Ok(program) = &result
-        {
-            match program
-                .explain()
-                .and_then(|explanation| explanation.canonical_bytes())
-            {
-                Ok(bytes) => {
-                    tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
-                }
-                Err(error) => {
-                    tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
-                }
-            }
         }
-        result
     }
 
     pub(crate) fn records_answers(&self) -> bool {

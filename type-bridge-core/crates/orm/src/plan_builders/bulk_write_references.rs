@@ -1050,6 +1050,50 @@ mod tests {
     }
 
     #[test]
+    fn recursive_preparation_and_reference_reentry_emit_only_the_root_program() {
+        for chain in [false, true] {
+            let (events, dispatch) = crate::debug::capture_events();
+            let _subscriber = tracing::dispatcher::set_default(&dispatch);
+            let mut original = program(false);
+            if chain {
+                let lookup = original.next().unwrap().unwrap();
+                original =
+                    WriteProgram::Chain(VecDeque::from([WriteProgram::Compact(vec![lookup.plan])]));
+            }
+            let mut original = original.prepare_static().unwrap();
+            let explanation = original.explain().unwrap();
+            assert!(
+                events.lock().unwrap().is_empty(),
+                "preparation and inspection must be silent"
+            );
+            crate::execution_program::trace_program(|| original.explain());
+            if !chain {
+                let lookup = original.next().unwrap().unwrap();
+                original
+                    .accept_reference_iids(&lookup, vec![(0, "0x1234".into())])
+                    .unwrap();
+            }
+            while let Some(step) = original.next().unwrap() {
+                if !step.complete {
+                    original
+                        .accept_identity(&step, Some("0x01".into()))
+                        .unwrap();
+                }
+            }
+            let events = events.lock().unwrap();
+            let programs = events
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.program")
+                .collect::<Vec<_>>();
+            assert_eq!(programs.len(), 1);
+            assert_eq!(
+                programs[0].fields["program"],
+                String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn reference_snapshots_reject_missing_repeated_and_foreign_ordinals_before_writes() {
         for answers in [
             vec![],

@@ -641,13 +641,42 @@ pub(crate) fn trace_returning_chunks<'a>(
         ),
     >,
 ) {
+    trace_program(|| explain_returning_chunks(chunks));
+}
+
+pub(crate) trait ProgramTraceDiagnostic {
+    fn trace_code(&self) -> &str;
+}
+
+impl ProgramTraceDiagnostic for Diagnostic {
+    fn trace_code(&self) -> &str {
+        self.code().as_str()
+    }
+}
+
+impl ProgramTraceDiagnostic for type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
+    fn trace_code(&self) -> &str {
+        self.code().as_str()
+    }
+}
+
+/// Build a program only when its whole-call trace is enabled.
+pub(crate) fn trace_program<E: ProgramTraceDiagnostic>(
+    explain: impl FnOnce() -> Result<ExecutionProgramExplanation, E>,
+) {
     if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE) {
-        match explain_returning_chunks(chunks).and_then(|program| program.canonical_bytes()) {
+        match explain()
+            .map_err(|error| error.trace_code().to_owned())
+            .and_then(|program| {
+                program
+                    .canonical_bytes()
+                    .map_err(|error| error.code().as_str().to_owned())
+            }) {
             Ok(bytes) => {
                 tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
             }
             Err(error) => {
-                tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
+                tracing::trace!(target: "type_bridge.plan", refusal = error.as_str(), "type_bridge.plan.program")
             }
         }
     }

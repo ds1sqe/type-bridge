@@ -476,9 +476,7 @@ impl ProjectedBatchExecutor<'_> {
         crate::execution_program::ExecutionProgramExplanation,
         SdkExecutionDiagnostic,
     > {
-        use crate::execution_program::{
-            ExecutionProgram, ExecutionProgramExplanation, ExplainedStep,
-        };
+        use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
         if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
             return Err(invalid_at_type(
                 "delete_returning_operation",
@@ -508,12 +506,21 @@ impl ProjectedBatchExecutor<'_> {
             .map_err(diagnostic);
         }
         let staged = Self::prepare_proxy_write(&mut plan, prepared)?;
+        Self::explain_proxy_write(&staged, &plan.authority).map_err(diagnostic)
+    }
+
+    fn explain_proxy_write(
+        staged: &PreparedProxyWrite,
+        authority: &crate::plan_builders::authority::PlanAuthority,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
+        use crate::execution_program::{
+            ExecutionProgram, ExecutionProgramExplanation, ExplainedStep,
+        };
         let mut explanation = ExecutionProgram::Staged {
             entries: &staged.entries,
-            schema: plan.authority.declared(),
+            schema: authority.declared(),
         }
-        .explain()
-        .map_err(diagnostic)?;
+        .explain()?;
         for (index, step) in explanation.steps.iter_mut().enumerate() {
             if index < staged.prefix || staged.postflight && index + 1 == staged.entries.len() {
                 *step = ExplainedStep::Guard {
@@ -523,14 +530,14 @@ impl ProjectedBatchExecutor<'_> {
                 };
             }
         }
-        ExecutionProgramExplanation::from_steps(explanation.steps).map_err(diagnostic)
+        ExecutionProgramExplanation::from_steps(explanation.steps)
     }
 
     /// Explain a prepared native manager invocation without provider I/O.
     ///
     /// Uses the same batch compiler, deletion chunks, returning-delete phases,
-    /// and key-guard projection as owned/borrowed native execution. Input values
-    /// are never included. `query_limits` are the target's already captured
+    /// and key-guard projection as owned/borrowed native execution. Given payloads
+    /// are omitted; embedded literal operands retain their existing rendering. `query_limits` are the target's already captured
     /// limits; this method does not negotiate with a provider.
     fn explain_prepared_native(
         &self,
@@ -542,7 +549,7 @@ impl ProjectedBatchExecutor<'_> {
         crate::execution_program::ExecutionProgramExplanation,
         SdkExecutionDiagnostic,
     > {
-        use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
+        use crate::execution_program::ExecutionProgramExplanation;
         if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
             return Err(invalid_at_type(
                 "delete_returning_operation",
@@ -562,6 +569,19 @@ impl ProjectedBatchExecutor<'_> {
             self.return_deleted,
             query_limits,
         )?;
+        self.explain_native_plan(&plan, prepared, inspector)
+    }
+
+    fn explain_native_plan(
+        &self,
+        plan: &BatchPlan<'_>,
+        prepared: &PreparedProjectedBatchInvocation<'_>,
+        inspector: crate::execution_program::PlanInspector,
+    ) -> std::result::Result<
+        crate::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    > {
+        use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
         if let Some((program, _)) = &plan.write_program {
             let mut explanation = program.explain_for(inspector).map_err(diagnostic)?;
             if plan.operation == ProjectedBatchOperation::Update
@@ -579,7 +599,7 @@ impl ProjectedBatchExecutor<'_> {
             return Ok(explanation);
         }
         if self.return_deleted {
-            let returning = self.prepare_returning_batch(&plan, prepared)?;
+            let returning = self.prepare_returning_batch(plan, prepared)?;
             let map_error = |error: crate::error::OrmError| {
                 at_type(
                     lower_orm_error(&error, SdkProviderOperation::Write),
@@ -705,6 +725,9 @@ impl ProjectedBatchExecutor<'_> {
         }
         // Keep one preparation aggregate instead of duplicating fields across await.
         let mut staged = Self::prepare_proxy_write(&mut plan, &prepared)?;
+        crate::execution_program::trace_program(|| {
+            Self::explain_proxy_write(&staged, &plan.authority)
+        });
         let guard_contexts = staged.program.guard_contexts();
         prepared.check_control()?;
         proxy
@@ -996,6 +1019,13 @@ impl ProjectedBatchExecutor<'_> {
         F: FnOnce(ProjectedBatchResult) -> Result<T, SdkExecutionDiagnostic>,
     {
         let mut staged = self.prepare_proxy_delete(plan, prepared)?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::ExecutionProgram::Staged {
+                entries: &staged.entries,
+                schema: plan.authority.declared(),
+            }
+            .explain()
+        });
         prepared.check_control()?;
         proxy
             .execute_write_stack_mapped(
@@ -1138,6 +1168,9 @@ impl ProjectedBatchExecutor<'_> {
             prepared.check_control()?;
             return Ok(ProjectedBatchResult::Things(things));
         }
+        crate::execution_program::trace_program(|| {
+            self.explain_native_plan(plan, prepared, lease.plan_inspector())
+        });
         if plan.operation != ProjectedBatchOperation::Delete {
             let (mut program, mut ledger) = plan
                 .write_program

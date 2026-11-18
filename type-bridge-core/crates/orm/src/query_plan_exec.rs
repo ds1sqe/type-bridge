@@ -244,16 +244,9 @@ impl<'a> ExecutionProgram<'a> {
         supports_given: bool,
         check: impl Fn() -> crate::error::Result<()>,
     ) -> crate::error::Result<PreparedPlanStack<'a>> {
-        if tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE) {
-            match self.explain().and_then(|program| program.canonical_bytes()) {
-                Ok(bytes) => {
-                    tracing::trace!(target: "type_bridge.plan", program = %String::from_utf8_lossy(&bytes), "type_bridge.plan.program")
-                }
-                Err(error) => {
-                    tracing::trace!(target: "type_bridge.plan", refusal = error.code().as_str(), "type_bridge.plan.program")
-                }
-            }
-        }
+        crate::execution_program::trace_program(|| {
+            self.explain_for(crate::execution_program::PlanInspector::Transport { supports_given })
+        });
         match self {
             Self::Bound(plans) => {
                 let queries = plans

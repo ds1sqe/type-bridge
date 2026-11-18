@@ -535,6 +535,9 @@ impl ProjectedManagerFilterExecutor<'_> {
         F: FnOnce(PlanAnswer, &mut ExecutionLedger) -> Result<T, SdkExecutionDiagnostic>,
     {
         control.checkpoint(filter.model())?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+        });
         match target {
             QueryTarget::Proxy(proxy) => {
                 let mut ledger = ExecutionLedger::new(control.limits, input_bytes);

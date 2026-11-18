@@ -1169,10 +1169,13 @@ local zero-based identities. A `deferred_program` describes the native write
 builder's field/type/reference shape and statement bounds when lookup evidence
 must arrive before that builder can choose its plans. Its body is not rendered
 using invented IIDs. The `type_bridge.plan.program` TRACE event uses this same
-inspection that omits invocation/Given values; inspection failures do not
+inspection. Each prepared execution call emits one complete program, including
+guards and conditional diagnostics. Inspection itself emits no trace events.
+Given payload values are omitted as described above; inspection failures do not
 change execution outcomes.
 
-Native returning manager deletion uses `explain_returning_deletes`: all capture reads
+Native returning manager deletion shares preparation and phase splitting with
+inspection: all capture reads
 precede every mutation, with capture proof validation between those phases.
 Each `provider_statement` identifies its physical `statement_kind` (`read` or
 `write`) and carries the source plan's metadata with just that dispatch's text
@@ -1202,6 +1205,7 @@ The structured JSON values inside steps use these discriminators:
 | --- | --- |
 | condition: `unchanged_update_keys` | `on_failure` names changed-key refusal. |
 | condition: `missing_update_output_ordinals` | `body_scope` identifies the preceding write scope whose missing ordinals need key proofs. |
+| condition: `missing_completed_ordinal` | `ordinal` identifies a missing output in the preceding `source_step` scope whose key diagnostic may run. |
 | condition: `empty_mutation_documents` | `source_step` identifies the mutation whose empty documents trigger a diagnostic read. |
 | condition: `reference_identity_evidence` | `on_failure` requires refusal before further dispatch. |
 | condition: `references_resolved_exactly_once` | `source_steps` identifies the required reference lookups. |

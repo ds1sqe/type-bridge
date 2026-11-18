@@ -3649,9 +3649,20 @@ plays:
                 let control = || {
                     ProjectedBatchInvocationControl::capture(Default::default(), Default::default())
                 };
-                let explanation = executor
-                    .explain_on_target(crate::QueryTarget::Database(&database), &batch, control())
-                    .unwrap();
+                let (events, dispatch) = crate::debug::capture_events();
+                let explanation = tracing::dispatcher::with_default(&dispatch, || {
+                    executor
+                        .explain_on_target(
+                            crate::QueryTarget::Database(&database),
+                            &batch,
+                            control(),
+                        )
+                        .unwrap()
+                });
+                assert!(
+                    events.lock().unwrap().is_empty(),
+                    "inspection must be silent"
+                );
                 assert_eq!(state.lock().unwrap().opens, 0);
                 let expected = explained_successful_statements(&explanation.steps);
                 let prepared =
@@ -3701,7 +3712,6 @@ plays:
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(expected, redacted);
-                let (traced, dispatch) = crate::debug::capture_statements();
                 use tracing::instrument::WithSubscriber;
                 executor
                     .execute(&database, &batch, control())
@@ -3710,7 +3720,22 @@ plays:
                     .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
                 let state = state.lock().unwrap();
                 assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
-                assert_eq!(expected, *traced.lock().unwrap(), "{kind:?}/{operation:?}");
+                let events = events.lock().unwrap();
+                let statements = events
+                    .iter()
+                    .filter(|event| event.name == "type_bridge.io.provider.statement")
+                    .map(|event| event.fields["statement"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>();
+                assert_eq!(expected, statements, "{kind:?}/{operation:?}");
+                let programs = events
+                    .iter()
+                    .filter(|event| event.name == "type_bridge.plan.program")
+                    .collect::<Vec<_>>();
+                assert_eq!(programs.len(), 1, "{kind:?}/{operation:?}");
+                assert_eq!(
+                    programs[0].fields["program"],
+                    String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
+                );
                 assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
             }
         }

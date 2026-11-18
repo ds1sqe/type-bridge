@@ -24,7 +24,7 @@ pub struct DebugEvent {
     pub target: String,
     /// Rust tracing level.
     pub level: String,
-    /// Bounded metadata only; never transported input values.
+    /// Renderer metadata with existing redaction; embedded literal operands can remain.
     pub fields: BTreeMap<String, serde_json::Value>,
 }
 
@@ -214,6 +214,19 @@ pub(crate) fn capture_statements() -> (Arc<std::sync::Mutex<Vec<String>>>, traci
     }));
     (
         statements,
+        tracing::Dispatch::new(tracing_subscriber::registry().with(layer)),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn capture_events() -> (Arc<std::sync::Mutex<Vec<DebugEvent>>>, tracing::Dispatch) {
+    let programs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&programs);
+    let layer = DebugLayer(Arc::new(move |event| {
+        captured.lock().unwrap().push(event.clone());
+    }));
+    (
+        programs,
         tracing::Dispatch::new(tracing_subscriber::registry().with(layer)),
     )
 }

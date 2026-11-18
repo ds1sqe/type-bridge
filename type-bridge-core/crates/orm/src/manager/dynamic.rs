@@ -2208,6 +2208,26 @@ impl DynamicExecutionTarget<'_> {
         let cancellation = AnswerCancellation::default();
         let deadline = QueryExecutionDeadline::for_limits(policy);
         let given = tx.supports_given_stage().await?;
+        crate::execution_program::trace_program(|| {
+            use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
+            let inspector = crate::QueryTarget::Transaction(&tx).captured_plan_inspector();
+            let mut explanation = program.explain_for(inspector)?;
+            if !checks.is_empty() {
+                let mut steps = vec![ExplainedStep::Scope {
+                    steps: explanation.steps,
+                }];
+                for (ordinal, check) in &checks {
+                    steps.push(ExplainedStep::Conditional {
+                        condition: serde_json::json!({"kind":"missing_completed_ordinal","ordinal":ordinal,"source_step":0}),
+                        known: None,
+                        when_true: vec![ExplainedStep::bound_for(check.local(), inspector)?],
+                        when_false: vec![],
+                    });
+                }
+                explanation = ExecutionProgramExplanation::from_steps(steps)?;
+            }
+            Ok::<_, type_bridge_contract::diagnostic::Diagnostic>(explanation)
+        });
         let mut lease = tx.acquire_mutation_lease().await?;
         let result = async {
             if statement_count > policy.statement_limit() as usize {
@@ -2514,6 +2534,13 @@ async fn dispatch_manager_plan<T>(
     plan: &BuiltPlan,
     map: impl FnOnce(PlanAnswer) -> Result<T>,
 ) -> Result<T> {
+    crate::execution_program::trace_program(|| {
+        crate::execution_program::explain_mutation_program(
+            crate::QueryTarget::Transaction(tx),
+            plan,
+            None,
+        )
+    });
     let policy = tx
         .answer_limits()
         .unwrap_or_default()

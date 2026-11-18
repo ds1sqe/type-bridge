@@ -125,6 +125,13 @@ pub(crate) struct TransactionContextMutationLease {
 }
 
 impl TransactionContextMutationLease {
+    pub(crate) fn plan_inspector(&self) -> crate::execution_program::PlanInspector {
+        crate::execution_program::PlanInspector::Native {
+            supports_given: self.given_stage,
+            version: self.server_version,
+        }
+    }
+
     pub(crate) fn prepare_plan(
         &self,
         plan: &type_bridge_contract::query_plan::QueryPlan,

@@ -146,6 +146,13 @@ impl ProjectedCrudExecutor<'_> {
         )
         .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
+        crate::execution_program::trace_program(|| {
+            crate::execution_program::explain_mutation_program(
+                crate::QueryTarget::Proxy(proxy),
+                &single.plan,
+                diagnostic.as_ref(),
+            )
+        });
         let mut entries = vec![entry];
         if let Some(diagnostic) = &diagnostic {
             entries.push(
@@ -312,6 +319,25 @@ impl ProjectedCrudExecutor<'_> {
             return Box::pin(self.execute_forced_single_write(target, batch, prepared, mapper))
                 .await;
         };
+        crate::execution_program::trace_program(|| {
+            let authority = self
+                .installed
+                .plan_authority_with_query_limits(query_limits)
+                .map_err(|error| plan_build_failure(&error, batch.model()))?;
+            let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
+            let target = match target {
+                WriteTarget::Database(database) => crate::QueryTarget::Database(database),
+                WriteTarget::Transaction(transaction) => {
+                    crate::QueryTarget::Transaction(transaction)
+                }
+            };
+            crate::execution_program::explain_mutation_program(
+                target,
+                &single.plan,
+                diagnostic.as_ref(),
+            )
+            .map_err(|error| plan_build_failure(&error, batch.model()))
+        });
         let query = if given {
             crate::query_plan_exec::staged_query(single.plan.local(), true)
         } else {
@@ -932,6 +958,15 @@ impl ProjectedCrudExecutor<'_> {
         })?;
         prepared.check_control()?;
         let plan = self.prepare_controlled_delete_plan(batch)?;
+        crate::execution_program::trace_program(|| {
+            let target = match target {
+                WriteTarget::Database(database) => crate::QueryTarget::Database(database),
+                WriteTarget::Transaction(transaction) => {
+                    crate::QueryTarget::Transaction(transaction)
+                }
+            };
+            crate::execution_program::explain_mutation_program(target, &plan, None)
+        });
         let query = crate::query_plan_exec::staged_query(plan.local(), true)
             .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let mut ledger = ExecutionLedger::new(prepared.limits(), batch.resource_measure().bytes());
@@ -3071,7 +3106,10 @@ mod tests {
                 ],
             )
             .unwrap();
-            let error = ProjectedBatchExecutor::new(&installed)
+            let (events, dispatch) = crate::debug::capture_events();
+            use tracing::instrument::WithSubscriber;
+            let executor = ProjectedBatchExecutor::new(&installed);
+            let error = executor
                 .execute_on_target_mapped(
                     crate::QueryTarget::Proxy(&proxy),
                     &batch,
@@ -3082,9 +3120,32 @@ mod tests {
                     (),
                     |_| Ok(()),
                 )
+                .with_subscriber(dispatch.clone())
                 .await
                 .unwrap_err()
                 .into_diagnostic(SdkProviderOperation::Write);
+            let explanation = tracing::dispatcher::with_default(&dispatch, || {
+                executor
+                    .explain_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap()
+            });
+            let events = events.lock().unwrap();
+            let programs = events
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.program")
+                .collect::<Vec<_>>();
+            assert_eq!(programs.len(), 1);
+            assert_eq!(
+                programs[0].fields["program"],
+                String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
+            );
             assert_eq!(error.code().as_str(), "query_plan_key_update");
             assert_eq!(error.message().as_str(), "IID not found or key differs");
             assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(1)));
@@ -3124,6 +3185,24 @@ mod tests {
                     &control,
                 )
                 .unwrap();
+            let (events, dispatch) = crate::debug::capture_events();
+            let _provisional = tracing::dispatcher::with_default(&dispatch, || {
+                executor
+                    .explain_single_write_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap()
+            });
+            assert!(
+                events.lock().unwrap().is_empty(),
+                "inspection must be silent"
+            );
+            use tracing::instrument::WithSubscriber;
             let result = executor
                 .execute_single_write_on_target(
                     crate::QueryTarget::Proxy(&proxy),
@@ -3131,7 +3210,30 @@ mod tests {
                     control,
                     Ok,
                 )
+                .with_subscriber(dispatch.clone())
                 .await;
+            let explanation = tracing::dispatcher::with_default(&dispatch, || {
+                executor
+                    .explain_single_write_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap()
+            });
+            let events = events.lock().unwrap();
+            let programs = events
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.program")
+                .collect::<Vec<_>>();
+            assert_eq!(programs.len(), 1);
+            assert_eq!(
+                programs[0].fields["program"],
+                String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
+            );
             if roots == 0 && mismatch {
                 assert_eq!(
                     result
