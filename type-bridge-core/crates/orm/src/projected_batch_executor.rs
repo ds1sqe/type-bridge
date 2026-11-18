@@ -399,9 +399,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {
             return Ok(());
         };
-        let mut checked = 0;
-        // Each proof is followed by its proxy-only dependency gate.
-        for entry in guard.entries.iter().step_by(2) {
+        for (entry, expected) in guard.proofs() {
             let proof = entry
                 .bound_plan(plan.authority.declared())
                 .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
@@ -426,15 +424,18 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             else {
                 return Err(SdkExecutionDiagnostic::internal_failure());
             };
-            if rows.len() != entry.rows().len() {
+            if rows.len() != expected.len() {
                 return Err(SdkExecutionDiagnostic::internal_failure());
             }
-            let end = checked + rows.len();
-            let expected = guard
-                .rows
-                .get(checked..end)
-                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
             for (values, (ordinal, iid)) in rows.iter().zip(expected) {
+                if !matches!(
+                    values.first(),
+                    Some(type_bridge_contract::query_remote::RemoteValue::Value {
+                        value: CanonicalValue::Long(actual),
+                    }) if usize::try_from(*actual).ok() == Some(*ordinal)
+                ) {
+                    return Err(SdkExecutionDiagnostic::internal_failure());
+                }
                 if matches!(
                     values.get(1),
                     Some(type_bridge_contract::query_remote::RemoteValue::Thing { .. })
@@ -450,10 +451,6 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                     ));
                 }
             }
-            checked = end;
-        }
-        if checked != guard.rows.len() {
-            return Err(SdkExecutionDiagnostic::internal_failure());
         }
         Ok(())
     }

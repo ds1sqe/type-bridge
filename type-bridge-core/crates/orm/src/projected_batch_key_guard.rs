@@ -1,4 +1,4 @@
-//! One proxy batch proof, checked before any write through IID dependencies.
+//! Key proofs shared by native postflight and proxy dependency gates.
 use super::*;
 use crate::plan_builders::{ValueTransport, authority::PlanAuthority};
 use type_bridge_contract::migration_assertion::ValueComparator;
@@ -10,7 +10,23 @@ use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
 
 pub(super) struct KeyGuard {
     pub(super) entries: Vec<StagedPlan>,
-    pub(super) rows: Vec<(usize, String)>,
+    rows: Vec<(usize, String)>,
+    proofs: Vec<(usize, std::ops::Range<usize>)>,
+}
+
+impl KeyGuard {
+    pub(super) fn proofs(&self) -> impl Iterator<Item = (&StagedPlan, &[(usize, String)])> {
+        self.proofs
+            .iter()
+            .map(|(entry, rows)| (&self.entries[*entry], &self.rows[rows.clone()]))
+    }
+
+    pub(super) fn proof(&self, entry: usize) -> Option<(&StagedPlan, &[(usize, String)])> {
+        self.proofs
+            .iter()
+            .find(|(index, _)| *index == entry)
+            .map(|(index, rows)| (&self.entries[*index], &self.rows[rows.clone()]))
+    }
 }
 
 type CheckedRow = (usize, String, BTreeMap<OwnsFactId, CanonicalValue>);
@@ -24,6 +40,9 @@ fn checked_chunks<'a>(
         .structural
         .input_rows
         .clamp(1, crate::plan_builders::bulk_write::INDEXED_IID_ROWS);
+    // Current projected replacements supply every key. Keep the partition for
+    // legacy partial maps if guard ownership merges; nonadjacent sets would then
+    // need grouping to avoid one proof per row.
     checked
         .chunk_by(|left, right| left.2.keys().eq(right.2.keys()))
         .flat_map(move |group| group.chunks(limit))
@@ -114,7 +133,7 @@ fn build_checked(
     let build = |checked: &[CheckedRow],
                  source_plan: usize|
      -> std::result::Result<
-        Vec<StagedPlan>,
+        (StagedPlan, StagedPlan),
         type_bridge_contract::diagnostic::Diagnostic,
     > {
         let fields = &checked[0].2;
@@ -242,17 +261,21 @@ fn build_checked(
             }],
             authority.declared(),
         )?;
-        Ok(vec![proof, gate])
+        Ok((proof, gate))
     };
     let mut entries = Vec::new();
+    let mut proofs = Vec::new();
+    let mut offset = 0;
     for chunk in checked_chunks(&checked, authority) {
-        entries.extend(
-            build(chunk, entries.len())
-                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?,
-        );
+        let (proof, gate) = build(chunk, entries.len())
+            .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+        proofs.push((entries.len(), offset..offset + chunk.len()));
+        entries.extend([proof, gate]);
+        offset += chunk.len();
     }
     Ok(Some(KeyGuard {
         entries,
+        proofs,
         rows: checked
             .into_iter()
             .map(|(ordinal, iid, _)| (ordinal, iid))
@@ -264,7 +287,7 @@ fn build_checked(
 mod tests {
     use super::*;
     #[test]
-    fn composite_key_guards_allow_different_supplied_parts_in_each_row_and_chunk() {
+    fn synthetic_partial_key_maps_cover_partition_helper() {
         use type_bridge_contract::fingerprint::SemanticProfileId;
         use type_bridge_contract::projection::{
             BindingTarget, ProjectionConfig, ProjectionHandler,
@@ -327,6 +350,7 @@ mod tests {
                 .unwrap(),
             })
             .collect::<Vec<_>>();
+        // Helper coverage only: public ProjectedCreate requires both keys.
         let checked = rows
             .iter()
             .enumerate()
@@ -352,7 +376,8 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(guard.entries.len(), 8);
-        for proof in guard.entries.iter().step_by(2) {
+        for (proof, expected) in guard.proofs() {
+            assert_eq!(proof.rows().len(), expected.len());
             assert_eq!(proof.plan().inputs().len(), 3);
             assert!(
                 proof

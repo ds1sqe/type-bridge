@@ -3634,13 +3634,17 @@ async fn missing_keyed_updates_check_every_proof_chunk() {
                 control(),
             )
             .unwrap();
+        assert_eq!(explanation.read_statements.min, 0);
         assert_eq!(explanation.read_statements.max, Some(2));
         if changed_last {
             let error = result.unwrap_err();
             assert_eq!(error.code().as_str(), "query_plan_key_update");
             assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(64)));
         } else if fail_last {
-            assert!(result.is_err());
+            assert_eq!(
+                result.unwrap_err().code().as_str(),
+                "provider_operation_failed"
+            );
         } else {
             let ProjectedBatchResult::Things(things) = result.unwrap() else {
                 panic!("things");
@@ -3660,6 +3664,174 @@ async fn missing_keyed_updates_check_every_proof_chunk() {
             } else {
                 (1, 0)
             }
+        );
+    }
+}
+
+fn installed_with_composite_key() -> InstalledRuntimeProjection {
+    let schema = SCHEMA
+        .replacen(
+            "  tag: { value: string }",
+            "  other: { value: string }\n  tag: { value: string }",
+            1,
+        )
+        .replacen(
+            "      identifier: { key: true }",
+            "      identifier: { key: true }\n      other: { key: true }",
+            1,
+        );
+    installed_with_schema(&schema, ProjectionHandler::python_v1())
+}
+
+#[test]
+fn composite_key_replacements_require_every_key() {
+    let installed = installed_with_composite_key();
+    let person = type_id(TypeKind::Entity, "person");
+    for supplied in ["identifier", "other"] {
+        let error = ProjectedCreate::try_new(
+            &installed,
+            person.clone(),
+            vec![(
+                field(&person, supplied),
+                vec![string_value(&installed, supplied, "key")],
+            )],
+            vec![],
+        )
+        .unwrap_err();
+        assert_eq!(error.code().as_str(), "missing_required_field");
+    }
+}
+
+#[tokio::test]
+async fn composite_missing_updates_validate_three_proof_chunks_and_stop_early() {
+    use type_bridge_orm::execution_program::ExplainedStep;
+    let installed = installed_with_composite_key();
+    let person = type_id(TypeKind::Entity, "person");
+    let batch = ProjectedBatch::try_new(
+        &installed,
+        person.clone(),
+        ProjectedBatchOperation::Update,
+        (0..129)
+            .map(|ordinal| ProjectedBatchRow::Update {
+                iid: format!("0x{:04x}", ordinal + 16),
+                replacement: ProjectedCreate::try_new(
+                    &installed,
+                    person.clone(),
+                    ["identifier", "other", "tag"]
+                        .into_iter()
+                        .map(|name| {
+                            (
+                                field(&person, name),
+                                vec![string_value(&installed, name, &format!("{name}-{ordinal}"))],
+                            )
+                        })
+                        .collect(),
+                    vec![],
+                )
+                .unwrap(),
+            })
+            .collect(),
+    )
+    .unwrap();
+    for case in [
+        "missing",
+        "changed_last",
+        "provider_last",
+        "changed_middle",
+        "wrong_ordinal",
+    ] {
+        let mut responses = (0..3)
+            .map(|_| Response::Documents(vec![]))
+            .collect::<Vec<_>>();
+        for start in [0, 64, 128] {
+            let mut rows = (start..(start + 64).min(129))
+                .map(|ordinal| json!({"ordinal":ordinal}))
+                .collect::<Vec<_>>();
+            if (case == "changed_last" && start == 128) || (case == "changed_middle" && start == 64)
+            {
+                rows[0]["actual"] = json!({"kind":"thing","iid":format!("0x{:04x}",start+16),"type_id":{"kind":"entity","label":"person"}});
+            }
+            if case == "wrong_ordinal" && start == 64 {
+                rows[0]["ordinal"] = json!(999);
+            }
+            responses.push(if case == "provider_last" && start == 128 {
+                Response::Error("last composite key proof")
+            } else {
+                Response::Documents(rows)
+            });
+        }
+        let (database, state) = fixture(
+            responses,
+            Version::new(3, 14, 0),
+            true,
+            CommitBehavior::Success,
+        );
+        let executor = ProjectedBatchExecutor::new(&installed);
+        let explanation = executor
+            .explain_on_target(
+                type_bridge_orm::QueryTarget::Database(&database),
+                &batch,
+                control(),
+            )
+            .unwrap();
+        assert_eq!(explanation.read_statements.min, 0);
+        assert_eq!(explanation.read_statements.max, Some(3));
+        let proof_range = explanation
+            .steps
+            .iter()
+            .find_map(|step| {
+                let ExplainedStep::Conditional { when_true, .. } = step else {
+                    return None;
+                };
+                when_true.iter().find_map(|step| {
+                    let ExplainedStep::DeferredProgram {
+                        template,
+                        read_statements,
+                        ..
+                    } = step
+                    else {
+                        return None;
+                    };
+                    (template["kind"] == "update_key_guard").then_some(read_statements)
+                })
+            })
+            .expect("native conditional key proof");
+        assert_eq!(proof_range.min, 1);
+        assert_eq!(proof_range.max, Some(3));
+        let result = executor.execute(&database, &batch, control()).await;
+        match case {
+            "missing" => {
+                let ProjectedBatchResult::Things(things) = result.unwrap() else {
+                    panic!("things");
+                };
+                assert!(things.items().is_empty());
+            }
+            "provider_last" => assert_eq!(
+                result.unwrap_err().code().as_str(),
+                "provider_operation_failed"
+            ),
+            "wrong_ordinal" => assert_eq!(result.unwrap_err().code().as_str(), "internal_failure"),
+            _ => {
+                let error = result.unwrap_err();
+                assert_eq!(error.code().as_str(), "query_plan_key_update");
+                assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(
+                    if case == "changed_last" { 128 } else { 64 }
+                )));
+            }
+        }
+        let state = state.lock().unwrap();
+        let early = matches!(case, "changed_middle" | "wrong_ordinal");
+        assert_eq!(state.calls.len(), if early { 5 } else { 6 });
+        assert_eq!(state.responses.len(), usize::from(early));
+        assert_eq!(state.calls[3].1.rows.len(), 64);
+        assert_eq!(state.calls[4].1.rows.len(), 64);
+        assert_eq!(state.calls[3].1.variables.len(), 4); // ordinal, IID and both keys
+        if !early {
+            assert_eq!(state.calls[5].1.rows.len(), 1);
+        }
+        assert_eq!(
+            (state.commits, state.rollbacks),
+            if case == "missing" { (1, 0) } else { (0, 1) }
         );
     }
 }

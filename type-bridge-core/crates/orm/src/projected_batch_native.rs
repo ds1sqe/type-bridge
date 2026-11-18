@@ -429,7 +429,11 @@ impl ProjectedBatchExecutor<'_> {
         let postflight = key_guard.is_some() && prepared.batch().is_single_write();
         if let Some(key_guard) = &key_guard {
             if postflight {
-                entries.push(key_guard.entries[0].clone());
+                let (proof, _) = key_guard
+                    .proofs()
+                    .next()
+                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                entries.push(proof.clone());
             } else {
                 let mut guarded = key_guard.entries.clone();
                 for entry in entries {
@@ -816,9 +820,11 @@ impl ProjectedBatchExecutor<'_> {
                         && let Some(proof) = proof
                     {
                         let guard = staged.key_guard.as_ref().expect("postflight has a proof");
-                        let proof = proof
-                            .to_staged(guard.entries[0].plan())
-                            .map_err(diagnostic)?;
+                        let (entry, expected) = guard
+                            .proofs()
+                            .next()
+                            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                        let proof = proof.to_staged(entry.plan()).map_err(diagnostic)?;
                         if let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } =
                             proof
                             && rows.iter().any(|row| {
@@ -826,7 +832,9 @@ impl ProjectedBatchExecutor<'_> {
                                     && matches!(row.get(2), Some(RemoteValue::Absent))
                             })
                         {
-                            let (row, iid) = &guard.rows[0];
+                            let (row, iid) = expected
+                                .first()
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                             return Ok(Err(crate::projected_crud::key_update_refused_at_row(
                                 batch.model(),
                                 *row,
@@ -870,20 +878,11 @@ impl ProjectedBatchExecutor<'_> {
                     };
                     if staged.prefix > 0
                         && coordinate("source_plan")? < staged.prefix
-                        && coordinate("source_plan")? % 2 == 0
                         && coordinate("source_column")? == 2
                     {
                         let guard = staged.key_guard.as_ref()?;
-                        let offset = guard
-                            .entries
-                            .iter()
-                            .take(coordinate("source_plan")?)
-                            .step_by(2)
-                            .map(|entry| entry.rows().len())
-                            .sum::<usize>();
-                        let (row, iid) = guard
-                            .rows
-                            .get(offset + coordinate("source_row").unwrap_or(0))?;
+                        let (_, expected) = guard.proof(coordinate("source_plan")?)?;
+                        let (row, iid) = expected.get(coordinate("source_row").unwrap_or(0))?;
                         return Some(crate::projected_crud::key_update_refused_at_row(
                             batch.model(),
                             *row,
