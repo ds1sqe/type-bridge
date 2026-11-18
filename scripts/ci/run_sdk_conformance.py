@@ -1366,11 +1366,23 @@ def execute(
     files = {f"{binding}.json": path for binding, path in zip(BINDINGS, reports, strict=True)}
     if suite in {"queries", "models"}:
         paths = {binding: directory / f"plans/{binding}.json" for binding in BINDINGS}
-        summary = plan_parity.compare_twins(
-            suite,
-            environment[profile_matrix.SEMANTIC_PROFILE_ENV],
-            paths,
-        )
+        profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+        if arguments.record_plan_candidates:
+            stacks = plan_parity.agreed_plan_stacks(suite, profile, paths)
+            candidates = directory / "plan-candidates"
+            candidates.mkdir()
+            for call, stack in stacks.items():
+                path = candidates / f"{call}.json"
+                path.write_bytes(plan_parity.canonical_json_bytes(stack))
+                files[f"plan-candidates/{profile.replace('/', '_')}/{call}.json"] = path
+            summary = {
+                "bindings": list(BINDINGS),
+                "calls": len(stacks),
+                "semantic_profile": profile,
+                "committed_twins_checked": False,
+            }
+        else:
+            summary = plan_parity.compare_twins(suite, profile, paths)
         summary_path = directory / "plan-parity.json"
         summary_path.write_bytes(plan_parity.canonical_json_bytes(summary))
         files |= {f"plans/{binding}.json": path for binding, path in paths.items()}
@@ -1391,6 +1403,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--address", default="127.0.0.1:1729")
     parser.add_argument("--http-port", default="8000")
+    parser.add_argument(
+        "--record-plan-candidates",
+        action="store_true",
+        help="queries/models only: publish four-SDK-agreed candidate twins for review",
+    )
     parser.add_argument(
         "--semantic-profile",
         help=(
@@ -1418,6 +1435,8 @@ def main(argv: list[str] | None = None) -> int:
         help="writes only: compare plan bytes without a TypeDB server",
     )
     arguments = parser.parse_args(argv)
+    if arguments.record_plan_candidates and arguments.suite not in {"queries", "models"}:
+        parser.error("--record-plan-candidates is only valid for queries and models")
     if arguments.offline and arguments.suite != "writes":
         parser.error("--offline is only valid for the writes suite")
     if arguments.suite == "artifacts":

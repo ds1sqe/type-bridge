@@ -556,10 +556,10 @@ def merge_witnesses(
         destination.write(canonical_json_bytes(value))
 
 
-def compare_twins(
+def agreed_plan_stacks(
     suite: str, profile: str, paths: dict[str, Path], *, root: Path = ROOT
 ) -> dict[str, Any]:
-    """Require every binding's actual stacks to equal each other and the committed twin bytes."""
+    """Validate coverage and require all exposed bindings to agree on each actual stack."""
     if set(paths) != set(BINDINGS):
         _fail("plan_witness_bindings", "plan parity requires exactly the four SDK bindings")
     calls = {
@@ -650,6 +650,14 @@ def compare_twins(
                     "plan_binding_drift",
                     f"{suite}/{profile} {binding}/{call} plan stack differs from {reference}",
                 )
+    return expected
+
+
+def compare_twins(
+    suite: str, profile: str, paths: dict[str, Path], *, root: Path = ROOT
+) -> dict[str, Any]:
+    """Require every binding's actual stacks to equal each other and the committed twin bytes."""
+    expected = agreed_plan_stacks(suite, profile, paths, root=root)
     directory = root / f"tests/contracts/sdk_conformance/{suite}/plans" / profile.replace("/", "_")
     if set(path.stem for path in directory.glob("*.json")) != set(expected):
         _fail("plan_twin_inventory", f"{suite}/{profile} twin files differ from the measured calls")

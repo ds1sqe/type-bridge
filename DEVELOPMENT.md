@@ -122,6 +122,27 @@ The retained TypeDB transport graph requires rustls-pemfile 2.2.0 through
 tonic 0.12.3. RUSTSEC-2025-0134 reports it unmaintained, not vulnerable; that
 informational finding remains visible without an advisory ignore.
 
+The models and queries SDK conformance runners compare captured native plans
+across their exposed bindings and against committed plan twins. To review an
+intentional plan change, record candidates into a new directory outside the
+checkout:
+
+```bash
+uv run python scripts/ci/run_sdk_conformance.py models \
+  --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.14.0 \
+  --address localhost:1729 --http-port 8000 \
+  --record-plan-candidates --output "$HOME/.cache/typebridge-model-plan-candidates"
+```
+
+This runs the same runtime, answer, coverage and cross-binding checks, then
+publishes `plan-candidates/typedb-3.13.6_v1/` alongside the reports and witnesses.
+It refuses candidates when bindings disagree and never updates committed twins.
+Review each changed candidate and its cause before copying it to the suite's
+`tests/contracts/sdk_conformance/<suite>/plans/` profile directory; rerun without
+`--record-plan-candidates` to check the committed bytes. The profile name describes
+shared semantics: TypeDB 3.14.0 uses `typedb-3.13.6/v1`, while the reports retain
+the actual server version separately.
+
 Facade builds validate metadata in the exact digest-verified PyPI publisher
 image with networking disabled before cross-registry publication. PyPI uses
 the pinned metadata-2.5-compatible publisher with Trusted Publishing and

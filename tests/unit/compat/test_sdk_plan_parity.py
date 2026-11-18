@@ -377,7 +377,14 @@ def test_plan_comparator_requires_every_binding_and_the_exact_committed_bytes(
     (twins / "terminals.one.json").write_text("[]\n")
     with pytest.raises(parity.ContractError, match="plan_twin_drift"):
         parity.compare_twins(suite, profile, paths, root=tmp_path)
+    assert parity.agreed_plan_stacks(suite, profile, paths, root=tmp_path) == {
+        "terminals.one": canonical
+    }
     value = json.loads(paths["node"].read_text())
+    value["calls"]["terminals.one"]["plans"][0]["output"]["columns"] = []
+    paths["node"].write_text(json.dumps(value))
+    with pytest.raises(parity.ContractError, match="plan_binding_drift"):
+        parity.agreed_plan_stacks(suite, profile, paths, root=tmp_path)
     value["calls"]["terminals.one"]["plans"][0]["pipeline"][0]["patterns"][0]["iid"] = "0x99"
     paths["node"].write_text(json.dumps(value))
     with pytest.raises(parity.ContractError, match="plan_unknown_iid"):

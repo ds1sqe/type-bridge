@@ -250,9 +250,16 @@ def test_c_consumer_is_bound_only_to_query_artifacts() -> None:
     ],
 )
 @pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("record_candidates", [False, True])
 def test_suite_runs_in_order_and_publishes_only_validated_reports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str, stages: tuple[str, ...], fail: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suite: str,
+    stages: tuple[str, ...],
+    fail: bool,
+    record_candidates: bool,
 ) -> None:
+    record_candidates = record_candidates and suite in {"queries", "models"}
     calls: list[str] = []
     scratch: list[Path] = []
     names = [f"{binding}.json" for binding in RUNNER.BINDINGS]
@@ -261,6 +268,12 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
         published_names += [f"plans/{name}" for name in names] + ["plans/summary.json"]
     monkeypatch.setattr(RUNNER, "run", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(RUNNER.plan_parity, "compare_twins", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        RUNNER.plan_parity, "agreed_plan_stacks", lambda *_args, **_kwargs: {"terminals.one": []}
+    )
+    candidate_name = "plan-candidates/typedb-3.12.1_v1/terminals.one.json"
+    if record_candidates:
+        published_names.append(candidate_name)
 
     def stage(name: str) -> Any:
         def produce(directory: Path, *_args: Any) -> tuple[Path, ...]:
@@ -292,6 +305,8 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
         monkeypatch.setattr(RUNNER, name, stage(name))
     output = tmp_path / "published"
     argv = [suite, "--output", str(output)]
+    if record_candidates:
+        argv.append("--record-plan-candidates")
     if suite == "artifacts":
         argv += [
             item
@@ -316,12 +331,48 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
         ) == sorted(published_names)
         for name in published_names:
             if name == "plans/summary.json":
-                assert json.loads((output / name).read_bytes()) == {}
+                expected = (
+                    {
+                        "bindings": list(RUNNER.BINDINGS),
+                        "calls": 1,
+                        "semantic_profile": "typedb-3.12.1/v1",
+                        "committed_twins_checked": False,
+                    }
+                    if record_candidates
+                    else {}
+                )
+                assert json.loads((output / name).read_bytes()) == expected
+                continue
+            if name == candidate_name:
+                assert (output / name).read_bytes() == b"[]\n"
                 continue
             assert (output / name).read_bytes() == name.encode()
 
 
-@pytest.mark.parametrize("argv", [["artifacts"], ["queries", "--cli", "unused"]])
+def test_candidate_disagreement_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("model_projections", "model_artifacts", "model_proofs", "model_live"):
+        monkeypatch.setattr(RUNNER, name, lambda *_args: None)
+    monkeypatch.setattr(
+        RUNNER,
+        "assemble_models",
+        lambda *_args: tuple(tmp_path / f"{binding}.json" for binding in RUNNER.BINDINGS),
+    )
+
+    def disagree(*_args: Any) -> None:
+        raise RUNNER.plan_parity.ContractError("plan_binding_drift", "different actual stacks")
+
+    monkeypatch.setattr(RUNNER.plan_parity, "agreed_plan_stacks", disagree)
+    output = tmp_path / "published"
+    assert RUNNER.main(["models", "--record-plan-candidates", "--output", str(output)]) == 1
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["artifacts"], ["queries", "--cli", "unused"], ["writes", "--record-plan-candidates"]],
+)
 def test_invalid_artifact_arguments_fail_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
 ) -> None:
