@@ -1127,7 +1127,8 @@ The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
 `steps`, and `read_statements` / `write_statements` ranges. A range is
 `{"min":0,"max":2}`; a null maximum means no static upper bound. The ranges
-describe declared control flow; an independent execution error can stop earlier.
+describe the statements sent on successful calls through declared control flow.
+An execution error may stop earlier; error prefixes are outside these bounds.
 Single and filtered mutations share their initial request/statement admission
 with execution. Returning deletion also shares selection and capture admission.
 Inspection does not predict provider answers or later conditional, cancellation,
@@ -1222,8 +1223,9 @@ The structured JSON values inside steps use these discriminators:
 
 Step identities are zero-based within their enclosing scope. A result template's
 read/write counts describe one valid instantiation. Binding an empty required
-source refuses with `query_stage_result_ref_missing` before dispatch, so the
-program-level range includes a zero lower bound for unresolved dependencies.
+source refuses with `query_stage_result_ref_missing` before dispatch. This error
+prefix is outside successful-call counts; unresolved references alone do not
+lower the template's statement minimum.
 Native target pieces whose absence is an allowed no-op use an explicit
 conditional; required target pieces remain unconditional on successful paths.
 

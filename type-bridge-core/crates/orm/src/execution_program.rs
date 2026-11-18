@@ -296,23 +296,13 @@ impl ExplainedStep {
                 StatementCountRange::exact(plan.write_statements),
             ),
             Self::ResultTemplate {
-                result_refs,
                 read_statements,
                 write_statements,
                 ..
-            } => {
-                let range = |count| {
-                    if result_refs.is_empty() {
-                        StatementCountRange::exact(count)
-                    } else {
-                        StatementCountRange {
-                            min: 0,
-                            max: Some(count),
-                        }
-                    }
-                };
-                (range(*read_statements), range(*write_statements))
-            }
+            } => (
+                StatementCountRange::exact(*read_statements),
+                StatementCountRange::exact(*write_statements),
+            ),
             Self::Guard { step, .. } => step.counts(),
             Self::Scope { steps } => counts(steps),
             Self::Conditional {
@@ -1422,13 +1412,7 @@ mod tests {
         assert_eq!(error.code().as_str(), "query_stage_result_ref_missing");
         assert_eq!(empty_provider.statements.len(), 1);
         assert_eq!(empty_provider.answers.len(), 1);
-        assert_eq!(
-            explanation.read_statements,
-            StatementCountRange {
-                min: 1,
-                max: Some(2)
-            }
-        );
+        assert_eq!(explanation.read_statements, StatementCountRange::exact(2));
         let wrong = StagedAnswer::Rows {
             rows: vec![vec![RemoteValue::Thing {
                 iid: "0xabcd".to_owned(),
