@@ -935,6 +935,59 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         crate::execution_program::explain_match(&registry, &request).map_err(diagnostic)
     }
 
+    /// Inspect keyword-based manager terminals, retaining their existing read builder.
+    /// Mode and expressions also cover subtype associations and IID lookup reads.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Inspection retains the existing manager scope, terminal and invocation policy"
+    )]
+    pub fn explain_compatibility_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        mode: MatchMode,
+        terminal: ProjectedManagerReadTerminal,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
+    {
+        let control = control.constrained_by(target.answer_limits());
+        self.compatibility_preflight(model, &control)?;
+        target.require_manager_read_target()?;
+        let limits = target.captured_manager_query_limits();
+        let program = match terminal {
+            ProjectedManagerReadTerminal::All | ProjectedManagerReadTerminal::First => {
+                self.build_compatibility_fetch(
+                    model,
+                    expressions,
+                    mode,
+                    (terminal == ProjectedManagerReadTerminal::First).then_some(1),
+                    limits.as_ref(),
+                )?
+                .1
+            }
+            ProjectedManagerReadTerminal::Count | ProjectedManagerReadTerminal::Exists => {
+                let terminal = if terminal == ProjectedManagerReadTerminal::Count {
+                    crate::plan_builders::manager::ReadTerminal::Count
+                } else {
+                    crate::plan_builders::manager::ReadTerminal::Exists
+                };
+                self.build_compatibility_scalar(
+                    model,
+                    expressions,
+                    terminal,
+                    mode,
+                    limits.as_ref(),
+                )?
+            }
+        };
+        crate::execution_program::ExecutionProgram::Bound(program.plans())
+            .explain()
+            .map_err(|error| {
+                crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+            })
+    }
+
     /// Preserve keyword-filter selection while using the native plan and hydration owners.
     #[doc(hidden)]
     pub async fn compatibility_all_on_target(
@@ -1147,6 +1200,34 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         control.checkpoint(model)
     }
 
+    fn build_compatibility_scalar(
+        &self,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        terminal: crate::plan_builders::manager::ReadTerminal,
+        mode: MatchMode,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<crate::plan_builders::manager::ManagerRead, crate::QueryTargetError> {
+        let mode = manager_read_mode(self.installed, model, mode);
+        let registry = self
+            .installed
+            .manager_registry()
+            .map_err(crate::QueryTargetError::Direct)?;
+        let plans =
+            crate::plan_builders::manager::ManagerPlans::new(registry).with_query_limits(limits);
+        let program = plans.read(
+            model.label().as_str(),
+            mode == MatchMode::Exact,
+            expressions,
+            &[],
+            None,
+            None,
+            &[],
+            terminal,
+        )?;
+        Ok(program)
+    }
+
     async fn compatibility_scalar_on_target(
         &self,
         target: crate::QueryTarget<'_>,
@@ -1164,26 +1245,11 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
     > {
         let control = control.constrained_by(target.answer_limits());
         self.compatibility_preflight(model, &control)?;
-        let mode = manager_read_mode(self.installed, model, mode);
         let limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
-        let registry = self
-            .installed
-            .manager_registry()
-            .map_err(crate::QueryTargetError::Direct)?;
-        let plans = crate::plan_builders::manager::ManagerPlans::new(registry)
-            .with_query_limits(limits.as_ref());
-        let program = plans.read(
-            model.label().as_str(),
-            mode == MatchMode::Exact,
-            expressions,
-            &[],
-            None,
-            None,
-            &[],
-            terminal,
-        )?;
+        let program =
+            self.build_compatibility_scalar(model, expressions, terminal, mode, limits.as_ref())?;
         let mut answers = target
             .execute_manager_read(
                 &program,
@@ -2437,6 +2503,25 @@ mod target_tests {
         let single_iid_filter = empty
             .try_and_iid(&installed, &Iid::new("0xabcd").unwrap())
             .unwrap();
+        for terminal in [
+            ProjectedManagerReadTerminal::All,
+            ProjectedManagerReadTerminal::First,
+            ProjectedManagerReadTerminal::Count,
+            ProjectedManagerReadTerminal::Exists,
+        ] {
+            let explanation = executor
+                .explain_compatibility_on_target(
+                    crate::QueryTarget::Proxy(&proxy),
+                    single_iid_filter.model(),
+                    &[],
+                    MatchMode::Exact,
+                    terminal,
+                    ProjectedManagerFilterInvocationControl::capture(policy, Default::default()),
+                )
+                .unwrap();
+            assert!(!explanation.steps.is_empty());
+            assert_eq!(explanation.write_statements.max, Some(0));
+        }
         let iid_explanation = executor
             .explain_on_target(
                 crate::QueryTarget::Proxy(&proxy),

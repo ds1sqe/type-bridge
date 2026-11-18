@@ -1103,7 +1103,9 @@ selection and hydration plans of a model fetch; `explain_match` uses the typed
 terminal's execution adapter. These are core inspection entry points; the
 existing SDK `Plan.explain()` continues to return `PlanExplanation` unchanged.
 `ProjectedManagerFilterExecutor::explain_on_target` covers all, first, count and
-exists, including empty selections and the single-IID fetch path.
+exists, including empty selections and the single-IID fetch path. Its
+`explain_compatibility_on_target` counterpart preserves keyword-based manager
+reads and subtype/IID associations through their existing read builders.
 `ProjectedBatchExecutor::explain_on_target` covers insert, put, update, delete
 and returning delete through the same native/proxy preparation owners.
 `ProjectedCrudExecutor::explain_single_write_on_target` retains the single-write
