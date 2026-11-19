@@ -4,7 +4,7 @@ use super::*;
 use crate::_dynamic::{DynamicComparisonOp, DynamicExpr};
 use crate::execution_diagnostic::lower_orm_error;
 use crate::plan_builders::manager::{ManagerPlans, ManagerSelection};
-use crate::projected_batch_executor::ExecutionLedger;
+use crate::projected_batch_executor::{ExecutionLedger, native_request_bytes};
 use crate::query_plan_exec::PlanAnswer;
 use crate::session::staged::bounded;
 use crate::{QueryTarget, QueryTargetError, TxType};
@@ -355,7 +355,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         query: &crate::session::staged::StagedQuery,
     ) -> Result<ExecutionLedger, SdkExecutionDiagnostic> {
         let mut ledger = ExecutionLedger::new(limits, input_bytes);
-        ledger.charge_preflight(query.typeql.len() as u64, 1)?;
+        ledger.charge_preflight(native_request_bytes(query)?, 1)?;
         Ok(ledger)
     }
 
@@ -452,6 +452,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 false,
             )?;
             crate::execution_program::describe_mutation_program(target, plan, &query, diagnostic)
+                .map(|program| program.with_statement_limit(control.limits.statements))
         };
         program.map_err(|error| {
             QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
@@ -806,6 +807,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 &query,
                 diagnostic,
             )
+            .map(|program| program.with_statement_limit(control.limits.statements))
             .map_err(|error| error.code().as_str().to_owned())
         });
         let result = async {
@@ -823,7 +825,8 @@ impl ProjectedManagerFilterExecutor<'_> {
                 let query = lease
                     .prepare_plan(diagnostic.local())
                     .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-                ledger.charge_preflight(query.typeql.len() as u64, 1)?;
+                ledger.admit_additional_statements(1, control.limits)?;
+                let limits = ledger.proof_answer_limits(&query, limits)?;
                 let (checked, stats) = lease
                     .dispatch_plan_counted(query, limits, Some(diagnostic.local()))
                     .await

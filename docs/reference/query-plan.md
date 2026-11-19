@@ -1113,6 +1113,9 @@ inline compiler and its normal batch fallback. Filtered replacement/deletion
 use `explain_update_on_target` / `explain_delete_on_target` on the filter
 executor. Native single and filtered updates describe an empty-result key check
 as conditional; proxy programs retain their unconditional key-check statement.
+When conditional key reads could exceed a native update's statement ceiling,
+the explanation records that ceiling in `possible_statement_limit_refusal`
+and execution charges the reads only when the mutation result requires them.
 These entry points use already captured target policy without fetching capabilities
 or opening a transaction. Before a proxy's staged advertisement is cached,
 the program includes `provisional.assumed_query_limits`, a map using the

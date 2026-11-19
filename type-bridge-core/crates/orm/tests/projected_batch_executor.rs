@@ -56,6 +56,7 @@ plays:
 
 #[derive(Default)]
 struct State {
+    dispatched_limits: Vec<(u64, u64)>,
     allow_materializing: bool,
     opens: Vec<TxType>,
     calls: Vec<(String, GivenRowsSpec)>,
@@ -229,6 +230,9 @@ impl TransactionOps for RecordingTransaction {
     ) -> BoxFuture<'a, Result<BoundedAnswerStats, OrmError>> {
         let response = {
             let mut state = self.state.lock().unwrap();
+            state
+                .dispatched_limits
+                .push((limits.max_items, limits.max_bytes));
             state.calls.push((typeql.to_owned(), rows));
             if typeql.contains("$reference_ordinal") {
                 let Some(Response::ReferenceGuard(documents)) = state.responses.front() else {
@@ -4324,6 +4328,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
     };
     let installed = installed_for_manager_reads();
     let model = type_id(TypeKind::Entity, "person");
+    let filter_value = "x".repeat(16384);
     let filter = ProjectedManagerFilter::try_new(&installed, model.clone())
         .unwrap()
         .try_and(
@@ -4333,7 +4338,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
                 field: field(&model, "identifier"),
             },
             ProjectedManagerComparison::Eq,
-            &string_value(&installed, "identifier", "before"),
+            &string_value(&installed, "identifier", &filter_value),
         )
         .unwrap();
     // General filtered execution retains its capability-aware admission; it has
@@ -4389,6 +4394,21 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             executed.code().as_str(),
             "projected_batch_transport_byte_limit"
         );
+        if version == Version::new(3, 14, 0) {
+            use type_bridge_contract::sdk_diagnostic::{
+                SdkDiagnosticDetailValue, SdkDiagnosticName,
+            };
+            let Some(SdkDiagnosticDetailValue::ByteCount(actual)) = executed
+                .details()
+                .get(&SdkDiagnosticName::new("actual_bytes").unwrap())
+            else {
+                panic!("request size")
+            };
+            assert!(
+                *actual >= bytes - 1 + filter_value.len() as u64,
+                "typed filter input and dispatched Given row must both be counted: {executed:?}"
+            );
+        }
         assert_eq!(
             inspected
                 .unwrap_err()
@@ -5003,4 +5023,254 @@ async fn execution_diagnostic_matrix_native_budgets() {
         actual.join("\n") + "\n",
         include_str!("support/execution_diagnostic_native_budgets.txt")
     );
+}
+
+#[tokio::test]
+async fn conditional_key_proofs_charge_the_actual_chunk_count() {
+    let installed = installed();
+    let model = type_id(TypeKind::Entity, "person");
+    let batch = ProjectedBatch::try_new(
+        &installed,
+        model,
+        ProjectedBatchOperation::Update,
+        (0..65)
+            .map(|ordinal| ProjectedBatchRow::Update {
+                iid: format!("0x{:04x}", ordinal + 16),
+                replacement: person_create(&installed, &format!("key-{ordinal}")),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let documents = |start, end| {
+        (start..end)
+            .map(|ordinal| {
+                person_document(
+                    ordinal,
+                    &format!("0x{:04x}", ordinal + 16),
+                    &format!("key-{ordinal}"),
+                )
+            })
+            .collect()
+    };
+    let (db, state) = fixture(
+        vec![
+            Response::Documents(documents(0, 64)),
+            Response::Documents(documents(64, 65)),
+        ],
+        Version::new(3, 14, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let body_only = QueryExecutionResourceLimits {
+        statements: Some(2),
+        ..Default::default()
+    };
+    ProjectedBatchExecutor::new(&installed)
+        .execute(
+            &db,
+            &batch,
+            ProjectedBatchInvocationControl::capture(body_only, Default::default()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(state.lock().unwrap().calls.len(), 2);
+
+    for (statements, borrowed) in [(3, false), (3, true), (4, false), (5, false)] {
+        let invocation = || {
+            ProjectedBatchInvocationControl::capture(
+                QueryExecutionResourceLimits {
+                    statements: Some(statements),
+                    ..Default::default()
+                },
+                Default::default(),
+            )
+        };
+        let (db, state) = fixture(
+            vec![
+                Response::Documents(vec![]),
+                Response::Documents(vec![]),
+                Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
+                Response::Documents(vec![json!({"ordinal":64})]),
+            ],
+            Version::new(3, 14, 0),
+            true,
+            CommitBehavior::Success,
+        );
+        let executor = ProjectedBatchExecutor::new(&installed);
+        let explanation = executor
+            .explain_on_target(
+                type_bridge_orm::QueryTarget::Database(&db),
+                &batch,
+                invocation(),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(explanation)
+                .unwrap()
+                .get("possible_statement_limit_refusal")
+                .is_some(),
+            statements < 4
+        );
+        let tx = if borrowed {
+            Some(db.transaction_context(TxType::Write).await.unwrap())
+        } else {
+            None
+        };
+        let result = if let Some(tx) = &tx {
+            executor
+                .execute_in_transaction(tx, &batch, invocation())
+                .await
+        } else {
+            executor.execute(&db, &batch, invocation()).await
+        };
+        if statements < 4 {
+            let err = result.unwrap_err();
+            assert_eq!(err.code().as_str(), "projected_batch_statement_limit");
+            assert_eq!(state.lock().unwrap().calls.len(), 2);
+            if let Some(tx) = tx {
+                assert_eq!(tx.rollback_only_cause().await, Some(err));
+                tx.rollback().await.unwrap();
+            } else {
+                assert_eq!(state.lock().unwrap().rollbacks, 1);
+            }
+        } else {
+            result.unwrap();
+            let state = state.lock().unwrap();
+            assert_eq!(state.calls.len(), 4);
+            let [(first_items, first_bytes), (last_items, last_bytes)] =
+                state.dispatched_limits[2..]
+            else {
+                panic!("two proof reads")
+            };
+            assert_eq!(last_items, first_items - 64);
+            assert!(last_bytes < first_bytes - state.calls[3].0.len() as u64);
+        }
+    }
+    // The final proof has only one item left. A second provider row must
+    // hit the cumulative limit before ordinal validation.
+    let (db, state) = fixture(
+        vec![
+            Response::Documents(vec![]),
+            Response::Documents(vec![]),
+            Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
+            Response::Documents(vec![json!({"ordinal":64}), json!({"ordinal":64})]),
+        ],
+        Version::new(3, 14, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let limits = QueryExecutionResourceLimits {
+        items: 65,
+        ..Default::default()
+    };
+    let result = ProjectedBatchExecutor::new(&installed)
+        .execute(
+            &db,
+            &batch,
+            ProjectedBatchInvocationControl::capture(limits, Default::default()),
+        )
+        .await;
+    assert_eq!(result.unwrap_err().code().as_str(), "processed_item_limit");
+    let state = state.lock().unwrap();
+    assert_eq!(state.calls.len(), 4);
+    assert_eq!(state.rollbacks, 1);
+}
+
+#[tokio::test]
+async fn conditional_inline_and_filtered_key_reads_add_to_the_write() {
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    use type_bridge_orm::{
+        ProjectedCrudExecutor, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, QueryTarget,
+    };
+    let installed = installed_for_manager_reads();
+    let model = type_id(TypeKind::Entity, "person");
+    let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
+    let crud = ProjectedCrudExecutor::new(&installed);
+    let manager = ProjectedManagerFilterExecutor::new(&installed);
+    for filtered in [false, true] {
+        for (statements, matched) in [(1, false), (2, false), (1, true)] {
+            let doc = json!({"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}});
+            let (db, state) = fixture(
+                vec![
+                    Response::Documents(if matched { vec![doc] } else { vec![] }),
+                    Response::Rows(vec![]),
+                ],
+                Version::new(3, 14, 0),
+                true,
+                CommitBehavior::Success,
+            );
+            state.lock().unwrap().allow_materializing = true;
+            let limits = QueryExecutionResourceLimits {
+                statements: Some(statements),
+                ..Default::default()
+            };
+            let target = QueryTarget::Database(&db);
+            let (inspected, result) = if filtered {
+                let control =
+                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
+                (
+                    manager.explain_update_on_target(
+                        target,
+                        &filter,
+                        person_create(&installed, "key"),
+                        control(),
+                    ),
+                    manager
+                        .update_on_target(
+                            target,
+                            &filter,
+                            person_create(&installed, "key"),
+                            control(),
+                        )
+                        .await
+                        .map(|_| ()),
+                )
+            } else {
+                let control =
+                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
+                let batch = crud
+                    .single_controlled_write_batch(
+                        &model,
+                        ProjectedBatchOperation::Update,
+                        ProjectedBatchRow::Update {
+                            iid: "0x10".into(),
+                            replacement: person_create(&installed, "key"),
+                        },
+                        &control(),
+                    )
+                    .unwrap();
+                (
+                    crud.explain_single_write_on_target(target, &batch, control()),
+                    crud.execute_single_write_on_target(target, &batch, control(), Ok)
+                        .await
+                        .map(|_| ()),
+                )
+            };
+            assert_eq!(
+                serde_json::to_value(inspected.unwrap())
+                    .unwrap()
+                    .get("possible_statement_limit_refusal")
+                    .is_some(),
+                statements == 1
+            );
+            if !matched && statements == 1 {
+                assert_eq!(
+                    result
+                        .unwrap_err()
+                        .into_diagnostic(SdkProviderOperation::Write)
+                        .code()
+                        .as_str(),
+                    "projected_batch_statement_limit"
+                );
+                assert_eq!(state.lock().unwrap().rollbacks, 1);
+            } else {
+                result.unwrap();
+            }
+            assert_eq!(
+                state.lock().unwrap().calls.len(),
+                if matched || statements == 1 { 1 } else { 2 }
+            );
+        }
+    }
 }

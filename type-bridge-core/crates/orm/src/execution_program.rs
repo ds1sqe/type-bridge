@@ -136,6 +136,9 @@ pub struct ExecutionProgramExplanation {
     pub provisional: Option<ProvisionalProgram>,
     /// Ordered plan/control-flow layout, retaining row shape and embedded literals.
     pub fingerprint: Fingerprint,
+    /// Explicit statement ceiling that only a conditional branch could exceed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub possible_statement_limit_refusal: Option<u32>,
     /// Provider steps in execution order; a plan can include a snapshot statement.
     pub steps: Vec<ExplainedStep>,
     /// Read statements in the declared program, including snapshot reads.
@@ -477,6 +480,15 @@ pub struct TemplateGiven {
 }
 
 impl ExecutionProgramExplanation {
+    pub(crate) fn with_statement_limit(mut self, ceiling: Option<u32>) -> Self {
+        let total = self.read_statements.add(self.write_statements);
+        self.possible_statement_limit_refusal = ceiling.filter(|limit| {
+            let limit = *limit as usize;
+            total.min <= limit && total.max.is_none_or(|max| limit < max)
+        });
+        self
+    }
+
     /// Encode using the same bounded canonical codec as per-plan explanations.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, Diagnostic> {
         type_bridge_contract::codec::to_canonical_json(self)
@@ -558,6 +570,7 @@ impl ExecutionProgramExplanation {
         Ok(Self {
             format,
             provisional: None,
+            possible_statement_limit_refusal: None,
             fingerprint,
             steps,
             read_statements,

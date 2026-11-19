@@ -572,7 +572,7 @@ impl ProjectedBatchExecutor<'_> {
                 ])
                 .map_err(diagnostic)?;
             }
-            return Ok(explanation);
+            return Ok(explanation.with_statement_limit(prepared.limits().statements));
         }
         if self.return_deleted {
             let returning = self.prepare_returning_batch(plan, prepared)?;
@@ -1386,6 +1386,8 @@ impl ProjectedBatchExecutor<'_> {
             }
 
             prepared.check_control()?;
+            self.refuse_changed_update_keys(lease, prepared, plan, &things, &mut ledger)
+                .await?;
             return Ok(ProjectedBatchResult::Things(things));
         }
         let authority = Arc::clone(&plan.authority);

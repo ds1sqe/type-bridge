@@ -3,7 +3,7 @@
 use super::*;
 use crate::plan_builders::BuiltPlan;
 use crate::projected_batch::PreparedProjectedBatchInvocation;
-use crate::projected_batch_executor::{ExecutionLedger, given_rows_bytes};
+use crate::projected_batch_executor::{ExecutionLedger, native_request_bytes};
 
 /// Direct target for one controlled single-input write.
 #[doc(hidden)]
@@ -45,20 +45,11 @@ fn native_single_query_ledger(
     prepared: &PreparedProjectedBatchInvocation<'_>,
     query: &crate::session::staged::StagedQuery,
 ) -> Result<ExecutionLedger, SdkExecutionDiagnostic> {
-    let row_bytes = query
-        .rows
-        .as_ref()
-        .map(|rows| given_rows_bytes(&rows.rows))
-        .transpose()?
-        .unwrap_or(0);
-    let request_bytes = u64::try_from(query.typeql.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(row_bytes);
     let mut ledger = ExecutionLedger::new(
         prepared.limits(),
         prepared.batch().resource_measure().bytes(),
     );
-    ledger.charge_preflight(request_bytes, 1)?;
+    ledger.charge_preflight(native_request_bytes(query)?, 1)?;
     Ok(ledger)
 }
 
@@ -622,7 +613,9 @@ impl ProjectedCrudExecutor<'_> {
             &query,
             diagnostic.as_ref(),
         )
-        .map(|program| limits.annotate(program))
+        .map(|program| {
+            limits.annotate(program.with_statement_limit(invocation.limits().statements))
+        })
         .map_err(|error| {
             crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
         })
@@ -950,6 +943,7 @@ impl ProjectedCrudExecutor<'_> {
                     &query,
                     diagnostic.as_ref(),
                 )
+                .map(|program| program.with_statement_limit(prepared.limits().statements))
                 .map_err(|error| plan_build_failure(&error, type_id))
             })()
             .map_err(|error| error.code().as_str().to_owned())
@@ -986,7 +980,8 @@ impl ProjectedCrudExecutor<'_> {
                 let query = lease.prepare_plan(diagnostic.local()).map_err(|error| {
                     mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
                 })?;
-                ledger.charge_preflight(query.typeql.len() as u64, 1)?;
+                ledger.admit_additional_statements(1, prepared.limits())?;
+                let limits = ledger.proof_answer_limits(&query, limits)?;
                 let (answer, stats) = lease
                     .dispatch_plan_counted(query, limits, Some(diagnostic.local()))
                     .await
@@ -3557,6 +3552,13 @@ mod tests {
             let executed = executed
                 .unwrap_err()
                 .into_diagnostic(SdkProviderOperation::Write);
+            // Native learns that the same second statement is needed after the write.
+            let mut native = ExecutionLedger::new(limits, 0);
+            native.charge_preflight(0, 1).unwrap();
+            assert_eq!(
+                native.admit_additional_statements(1, limits).unwrap_err(),
+                executed
+            );
             assert_eq!(executed.code().as_str(), "projected_batch_statement_limit");
             assert_eq!(
                 inspected

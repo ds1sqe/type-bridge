@@ -414,14 +414,12 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         lease: &mut TransactionContextMutationLease,
         prepared: &PreparedProjectedBatchInvocation<'_>,
         plan: &BatchPlan<'_>,
-        result: &ProjectedBatchResult,
+        things: &crate::BatchWriteResult<ProjectedThing>,
+        ledger: &mut ExecutionLedger,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         if prepared.batch().operation() != ProjectedBatchOperation::Update {
             return Ok(());
         }
-        let ProjectedBatchResult::Things(things) = result else {
-            return Ok(());
-        };
         if things.input_indexes().len() == plan.rows.len() {
             return Ok(());
         }
@@ -439,23 +437,27 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {
             return Ok(());
         };
+        ledger.admit_additional_statements(guard.proofs().count(), prepared.limits())?;
+        let limits = crate::query_plan_exec::plan_answer_limits(
+            prepared.limits(),
+            prepared.cancellation(),
+            prepared.deadline(),
+        )
+        .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
         for (entry, expected) in guard.proofs() {
+            prepared.check_control()?;
             let proof = entry
                 .bound_plan(plan.authority.declared())
                 .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
             let query = lease
                 .prepare_plan(&proof)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            let limits = crate::query_plan_exec::plan_answer_limits(
-                prepared.limits(),
-                prepared.cancellation(),
-                prepared.deadline(),
-            )
-            .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            let (answer, _) = lease
+            let limits = ledger.proof_answer_limits(&query, limits.clone())?;
+            let (answer, stats) = lease
                 .dispatch_plan_counted(query, limits, Some(&proof))
                 .await
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
+            ledger.record_reply(stats)?;
             let answer = TransactionContext::resolve_plan(&proof, answer)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
             let proof_answer = answer
@@ -493,23 +495,14 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             .await
         {
             Err(diagnostic) => Err(MappedExecutionFailure::Diagnostic(diagnostic)),
-            Ok(batch_result) => {
-                if let Err(diagnostic) = self
-                    .refuse_changed_update_keys(&mut lease, prepared, &plan, &batch_result)
-                    .await
-                {
-                    lease.record_failure(&diagnostic);
-                    return Err(MappedExecutionFailure::Diagnostic(diagnostic));
-                }
-                match catch_unwind(AssertUnwindSafe(|| mapper(batch_result))) {
-                    Ok(Err(diagnostic)) => Err(MappedExecutionFailure::Diagnostic(diagnostic)),
-                    Ok(Ok(value)) => prepared
-                        .check_control()
-                        .map(|()| value)
-                        .map_err(MappedExecutionFailure::Diagnostic),
-                    Err(payload) => Err(MappedExecutionFailure::Panic(payload)),
-                }
-            }
+            Ok(batch_result) => match catch_unwind(AssertUnwindSafe(|| mapper(batch_result))) {
+                Ok(Err(diagnostic)) => Err(MappedExecutionFailure::Diagnostic(diagnostic)),
+                Ok(Ok(value)) => prepared
+                    .check_control()
+                    .map(|()| value)
+                    .map_err(MappedExecutionFailure::Diagnostic),
+                Err(payload) => Err(MappedExecutionFailure::Panic(payload)),
+            },
         };
         match result {
             Ok(value) => {
@@ -1400,6 +1393,31 @@ impl ExecutionLedger {
         let mut ledger = Self::new(limits, input_bytes);
         ledger.charge_preflight(0, 1 + u32::from(has_diagnostic))?;
         Ok(ledger)
+    }
+
+    /// Admit conditional statements once the mutation has established the actual work.
+    pub(crate) fn admit_additional_statements(
+        &mut self,
+        count: usize,
+        policy: QueryExecutionResourceLimits,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        let total = self
+            .statements
+            .checked_add(u32::try_from(count).map_err(|_| complexity_overflow())?)
+            .ok_or_else(complexity_overflow)?;
+        self.limits = policy.for_adapter_statements(total as usize);
+        self.charge_preflight(0, total)
+    }
+
+    pub(crate) fn proof_answer_limits(
+        &mut self,
+        query: &crate::session::staged::StagedQuery,
+        mut limits: AnswerLimits,
+    ) -> std::result::Result<AnswerLimits, SdkExecutionDiagnostic> {
+        self.charge_preflight(native_request_bytes(query)?, self.statements)?;
+        limits.answer.max_items = self.remaining_items();
+        limits.answer.max_bytes = self.remaining_bytes();
+        Ok(limits)
     }
 
     pub(crate) fn charge_preflight(
@@ -2563,6 +2581,18 @@ fn source_bytes(source: &str) -> std::result::Result<u64, SdkExecutionDiagnostic
     u64::try_from(source.len()).map_err(|_| complexity_overflow())
 }
 
+pub(crate) fn native_request_bytes(
+    query: &crate::session::staged::StagedQuery,
+) -> std::result::Result<u64, SdkExecutionDiagnostic> {
+    let rows = query
+        .rows
+        .as_ref()
+        .map(|rows| given_rows_bytes(&rows.rows))
+        .transpose()?
+        .unwrap_or(0);
+    checked_add_u64(source_bytes(&query.typeql)?, rows)
+}
+
 pub(crate) fn given_rows_bytes(
     rows: &impl serde::Serialize,
 ) -> std::result::Result<u64, SdkExecutionDiagnostic> {
@@ -3310,6 +3340,58 @@ mod tests {
         fn supports_given_rows(&self) -> bool {
             true
         }
+    }
+
+    #[test]
+    fn conditional_proof_requests_and_replies_share_one_byte_ceiling() {
+        let mut query = crate::session::staged::StagedQuery::new("proof", false);
+        let rows = vec![vec![GivenValue::Integer(7)]];
+        let row_bytes = serde_json::to_vec(&rows).unwrap().len() as u64;
+        query.rows = Some(GivenRowsSpec {
+            variables: vec!["key".into()],
+            rows,
+        });
+        let limits = QueryExecutionResourceLimits {
+            bytes: 21 + 2 * row_bytes,
+            ..Default::default()
+        };
+        let mut ledger = ExecutionLedger::new(limits, 4);
+        ledger.admit_additional_statements(2, limits).unwrap();
+        let first = ledger
+            .proof_answer_limits(&query, Default::default())
+            .unwrap();
+        assert_eq!(first.answer.max_bytes, 12 + row_bytes);
+        ledger
+            .record_reply(BoundedAnswerStats {
+                response_bytes: 7,
+                processed_items: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        let second = ledger
+            .proof_answer_limits(&query, Default::default())
+            .unwrap();
+        assert_eq!(second.answer.max_bytes, 0);
+        assert_eq!(second.answer.max_items, limits.items - 1);
+        assert_eq!(
+            ledger
+                .record_reply(BoundedAnswerStats {
+                    response_bytes: 1,
+                    ..Default::default()
+                })
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "projected_batch_reply_byte_limit"
+        );
+        assert_eq!(
+            ledger
+                .proof_answer_limits(&query, Default::default())
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "projected_batch_transport_byte_limit"
+        );
     }
 
     pub(super) fn allocation_database(name: &str) -> Database {
