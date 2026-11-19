@@ -9,7 +9,6 @@ from decimal import Decimal
 from enum import Enum, StrEnum
 from typing import (
     TYPE_CHECKING,
-    Any,
     ClassVar,
     Literal,
     Never,
@@ -202,7 +201,13 @@ class FunctionRef:
 
 
 _function_refs = {}
-CREATE_ABSENT: Any = object()
+
+
+class CreateAbsent(Enum):
+    ABSENT = 0
+
+
+CREATE_ABSENT = CreateAbsent.ABSENT
 
 
 def function_ref_for_projection(

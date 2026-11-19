@@ -2,19 +2,25 @@
 
 from typing import Any, assert_type
 
-import type_bridge_core
 from generated_package import (
-    Employment,
     Page,
     Person,
     ProjectedModelManager,
-    Robot,
     Score,
     ValBool,
     aggregate,
     open_migration_catalog,
 )
-from type_bridge_core import MigrationCatalog, PlanAuthority, Transaction, blocking
+from type_bridge_core import (
+    JsonValue,
+    MigrationCancellation,
+    MigrationCatalog,
+    PlanAuthority,
+    PyManagedDatabaseDeletionPlan,
+    Rows,
+    Transaction,
+    blocking,
+)
 
 from type_bridge import (
     BatchWriteResult,
@@ -22,12 +28,10 @@ from type_bridge import (
     CommitOutcomeUnknown,
     CommitRejected,
     Connection,
-    Credentials,
     Database,
     Failure,
     Iid,
     Plan,
-    PlanBuilder,
     PlanExplanation,
     RawQueryError,
     RawTransaction,
@@ -35,9 +39,11 @@ from type_bridge import (
     StagedResultRef,
     TransactionContext,
     WriteResult,
-    create_driver_options,
 )
-from type_bridge.typedb_driver import DriverOptions
+from type_bridge.migration import MigrationTransaction
+from type_bridge.plan import Handle, Value
+from type_bridge.plan.core import PlanBuilder, PlanThing
+from type_bridge.typedb_driver import Credentials, DriverOptions, create_driver_options
 
 
 async def public_surface(
@@ -63,10 +69,23 @@ async def public_surface(
     assert_type(rejected.failure, Failure)
     assert_type(raw.code, str)
     assert_type(raw.details, dict[str, str | int | bool] | None)
-    assert_type(db.raw_transaction().execute_query("match $x isa thing;"), dict[str, Any])
+    assert_type(db.raw_transaction().execute_query("match $x isa thing;"), dict[str, JsonValue])
+    assert_type(db.plan_database_delete(), PyManagedDatabaseDeletionPlan)
     catalog = open_migration_catalog()
     assert_type(catalog, MigrationCatalog)
     assert_type(catalog.fingerprint_json(), str)
+
+    def forward(transaction: MigrationTransaction) -> None:
+        assert_type(transaction.execute_query("match $x isa thing;"), dict[str, JsonValue])
+
+    assert_type(catalog.register("typing", forward), None)
+    assert_type(
+        db.plan_database_delete_controlled(cancellation=MigrationCancellation()),
+        PyManagedDatabaseDeletionPlan,
+    )
+    assert_type(Plan.builder().exact(Person), PlanThing[Person])
+    assert_type(Plan.builder().insert(Person).thing(), PlanThing[Person])
+    assert_type(Rows([{"nested": [None, {"value": 3}]}]).rows, list[dict[str, JsonValue]])
     assert_type(Person.manager(db), ProjectedModelManager[Person])
     assert_type(Person.manager(db).insert(person), WriteResult[Person])
     assert_type(Person.manager(db).insert_many([person]), BatchWriteResult[Person])
@@ -96,15 +115,21 @@ async def public_surface(
         pending = staged.stage(plan)
         staged.commit()
         assert_type(pending.result(), int)
+        assert_type(pending.documents(), list[dict[str, JsonValue]])
 
     # Move a fixed rejected-call probe into negative.py.
     # Expected holes: narrowing these results or rejecting these calls retires the probe.
     assert_type(blocking(session), Any)  # known-gap: blocking-result
-    assert_type(db.plan_database_delete(), Any)  # known-gap: planned-deletion
     Person.manager(db).filter(nonexistent_field=1)  # known-gap: unknown-filter
     root.field(Person.score).contains(Score(1))  # known-gap: integer-contains
     root.field(Person.val_bool).lt(ValBool(True))  # known-gap: boolean-order
-    session.exact(Employment).role(Employment.employee).links(
-        session.exact(Robot)
-    )  # known-gap: inline-role
-    assert_type(type_bridge_core.typo_in_public_name, Any)  # known-gap: native-module-typo
+
+
+def heterogeneous_plan_rows(
+    plan: Plan[int], person: Handle[Person], score: Value[int], flag: Value[bool], name: Value[str]
+) -> None:
+    assert_type(plan.returning(person, score, flag, name), Plan[list[tuple[object, ...]]])
+    builder = Plan.builder()
+    count_input = builder.input("count", "long")
+    text_input = builder.input("text", "string")
+    assert_type(builder.row([count_input.value(1), text_input.value("a")]), PlanBuilder)

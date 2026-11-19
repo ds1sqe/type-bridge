@@ -42,6 +42,7 @@ from type_bridge_core import (
     PlanAnswer,
     PlanAuthority,
     PlanError,
+    PyRuntimeProjection,
     QueryLimits,
     Rows,
     StagedPlan,
@@ -115,7 +116,7 @@ class _FieldToken(Protocol):
     """A generated field token, such as ``Item.stock``."""
 
     @property
-    def owner(self) -> type[Any]: ...
+    def owner(self) -> type[object]: ...
     @property
     def fact(self) -> Mapping[str, object]: ...
 
@@ -124,7 +125,7 @@ class _RoleToken(Protocol):
     """A generated role token, such as ``Purchase.buyer``."""
 
     @property
-    def owner(self) -> type[Any]: ...
+    def owner(self) -> type[object]: ...
     @property
     def fact(self) -> Mapping[str, object]: ...
 
@@ -163,9 +164,7 @@ def _iid_value(value: object) -> Iid:
     return value
 
 
-def _literal_parts(
-    value: _Scalar, value_type: PlanValueType | None
-) -> tuple[PlanValueType, object]:
+def _literal_parts(value: object, value_type: PlanValueType | None) -> tuple[PlanValueType, object]:
     if value_type == "iid":
         return "string", _iid_value(value)
     if isinstance(value, PlanLiteral):
@@ -268,12 +267,12 @@ class _Comparable:
         return PlanExpr._arith("mod", self, other)
 
 
-class PlanThing(_Handle):
+class PlanThing[M](_Handle):
     """A matched, inserted or put thing of ``model``."""
 
     __slots__ = ("model",)
 
-    def __init__(self, owner: PlanBuilder, index: int, model: type[Any]) -> None:
+    def __init__(self, owner: PlanBuilder, index: int, model: type[M]) -> None:
         super().__init__(owner, index)
         self.model = model
 
@@ -309,7 +308,7 @@ class StagedResultRef:
     input: PlanInput[Iid]
     source_plan: int
     source_column: int
-    expected_types: Sequence[type[Any]]
+    expected_types: Sequence[type[object]]
 
     def __post_init__(self) -> None:
         if self.input.value_type != "iid":
@@ -342,12 +341,19 @@ class PlanCondition:
         raise TypeError("plan conditions must be passed to where() or require()")
 
 
+type _ExprNode = (
+    tuple[Literal["operand"], _Operand]
+    | tuple[Literal["arith"], str, PlanExpr, PlanExpr]
+    | tuple[Literal["call"], str, tuple[PlanExpr, ...]]
+)
+
+
 class PlanExpr[T]:
     """An arithmetic or builtin expression; bind it with ``let``."""
 
     __slots__ = ("_node",)
 
-    def __init__(self, node: tuple[Any, ...]) -> None:
+    def __init__(self, node: _ExprNode) -> None:
         self._node = node
 
     @staticmethod
@@ -410,12 +416,12 @@ class PlanExpr[T]:
         return PlanExpr._call("length", value)
 
 
-class PlanNewThing:
+class PlanNewThing[M]:
     """An inserted or put thing; give it fields and players."""
 
     __slots__ = ("_builder", "_thing")
 
-    def __init__(self, builder: PlanBuilder, thing: PlanThing) -> None:
+    def __init__(self, builder: PlanBuilder, thing: PlanThing[M]) -> None:
         self._builder = builder
         self._thing = thing
 
@@ -435,12 +441,12 @@ class PlanNewThing:
         )
         return self
 
-    def thing(self) -> PlanThing:
+    def thing(self) -> PlanThing[M]:
         """The thing's handle, for later stages and ``returning``."""
         return self._thing
 
 
-def _type_json(model: type[Any]) -> str:
+def _type_json(model: type[object]) -> str:
     identity = getattr(model, "__type_id__", None)
     if not isinstance(identity, str):
         raise TypeError("plan models must be generated model classes with __type_id__")
@@ -501,11 +507,11 @@ class PlanBuilder:
             return self._native.expr_arith(node[1], self._expr(node[2]), self._expr(node[3]))
         return self._native.expr_call(node[1], [self._expr(arg) for arg in node[2]])
 
-    def exact(self, model: type[Any]) -> PlanThing:
+    def exact[M](self, model: type[M]) -> PlanThing[M]:
         """Match things of exactly ``model``."""
         return PlanThing(self, self._native.exact(_type_json(model)), model)
 
-    def subtypes(self, model: type[Any]) -> PlanThing:
+    def subtypes[M](self, model: type[M]) -> PlanThing[M]:
         """Match things of ``model`` or any subtype."""
         return PlanThing(self, self._native.subtypes(_type_json(model)), model)
 
@@ -583,12 +589,12 @@ class PlanBuilder:
         )
         return self
 
-    def insert(self, model: type[Any]) -> PlanNewThing:
+    def insert[M](self, model: type[M]) -> PlanNewThing[M]:
         """Create a thing of ``model``."""
         index = self._native.insert(_type_json(model))
         return PlanNewThing(self, PlanThing(self, index, model))
 
-    def put(self, model: type[Any]) -> PlanNewThing:
+    def put[M](self, model: type[M]) -> PlanNewThing[M]:
         """Match a thing with the given fields and players, or create it."""
         index = self._native.put(_type_json(model))
         return PlanNewThing(self, PlanThing(self, index, model))
@@ -783,7 +789,7 @@ class FieldToken[T](_Comparable):
     """A generated field used relative to the handle receiving ``where``."""
 
     __slots__ = ()
-    owner: type[Any]
+    owner: type[object]
     fact: Mapping[str, object]
 
 
@@ -797,12 +803,12 @@ class Value[T](PlanValue):
         self._site = site
 
 
-class Handle[M](PlanThing):
+class Handle[M](PlanThing[M]):
     """A generated model binding in the current plan context."""
 
     __slots__ = ("_context", "_values")
 
-    def __init__(self, context: Plan[Any], index: int, model: type[M]) -> None:
+    def __init__(self, context: Plan[object], index: int, model: type[M]) -> None:
         super().__init__(context._builder, index, model)
         self._context = context
         self._values: dict[str, Value[Any]] = {}
@@ -840,7 +846,7 @@ class Handle[M](PlanThing):
             self._owner.update(self, token, operand)
         return self._context._project(self)
 
-    def unset(self, field: FieldToken[Any]) -> Plan[list[M]]:
+    def unset[T](self, field: FieldToken[T]) -> Plan[list[M]]:
         self._check_open()
         self._owner._check_field(self, field)
         self._owner.delete_field(self, field)
@@ -967,7 +973,7 @@ class Plan[R](_Plan):
             )
         return plan
 
-    def _use_package(self, authority: PlanAuthority, projection: Any) -> None:
+    def _use_package(self, authority: PlanAuthority, projection: PyRuntimeProjection) -> None:
         if self._authority is not None and self._authority is not authority:
             raise _context_error(
                 "plan_schema_mismatch", "one plan uses one generated schema package"
@@ -991,14 +997,14 @@ class Plan[R](_Plan):
         result._deleted = deleted
         return result
 
-    def _bound_value(self, value: _Scalar, site: tuple[int, str]) -> _Operand:
+    def _bound_value(self, value: object, site: tuple[int, str]) -> _Operand:
         if self._template and isinstance(value, PlanLiteral):
             return value
         kind, host = _literal_parts(value, None)
         index = self._builder._native.bind_value(site[0], site[1], kind, host)
         return PlanInput(self._builder, index, kind)
 
-    def _resolve(self, value: Any, handle: Handle[Any] | None) -> Any:
+    def _resolve(self, value: _Operand, handle: Handle[Any] | None) -> _Operand:
         if isinstance(value, FieldToken):
             if handle is None:
                 raise TypeError(
@@ -1019,7 +1025,7 @@ class Plan[R](_Plan):
                     right = self._bound_value(right, site_value._site)
             self._builder.where(Condition(left, condition.comparator, right))
 
-    def _assignment(self, value: Any, site: tuple[int, str]) -> _Operand:
+    def _assignment(self, value: _ExprLike, site: tuple[int, str]) -> _Operand:
         if isinstance(value, PlanExpr):
 
             def resolve(expr: PlanExpr) -> PlanExpr:
@@ -1050,7 +1056,7 @@ class Plan[R](_Plan):
         """Select the matched count as an integer."""
         return self._result("count")
 
-    def returning(self, *values: Value[Any] | Handle[Any]) -> Plan[list[tuple[Any, ...]]]:
+    def returning(self, *values: PlanValue | PlanThing[object]) -> Plan[list[tuple[object, ...]]]:
         """Select model or scalar values as tuples in argument order."""
         result = self._result("rows")
         result._columns = tuple(self._builder._own(value) for value in values)
@@ -1144,18 +1150,18 @@ class PlanTemplate(Plan[Matched]):
 
 
 def _match[H: Handle[Any]](
-    model: type[Any],
+    model: type[object],
     handle: type[H],
     authority: PlanAuthority,
     key_field: str | None,
-    key: Any,
+    key: object,
     fields: Mapping[str, Any],
     *,
     subtypes: bool = False,
     iid: Iid | None = None,
 ) -> H:
     context = Plan._current()
-    context._use_package(authority, model.__runtime_projection__)
+    context._use_package(authority, getattr(model, "__runtime_projection__"))
     builder = context._builder
     thing = builder.subtypes(model) if subtypes else builder.exact(model)
     bound = handle(context, thing._index, model)

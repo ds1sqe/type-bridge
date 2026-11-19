@@ -22,7 +22,14 @@ def test_integers_beyond_two_to_the_53_round_trip_exactly(clean_db: Database) ->
     rows = clean_db.execute_query("match $p isa p, has n $n; select $n;", "read")
     documents = clean_db.execute_query("match $p isa p; fetch { 'n': $p.n };", "read")
 
-    assert [row["data"]["n"]["value"] for row in rows["answers"]] == [BEYOND_F64]
+    answers = rows["answers"]
+    assert isinstance(answers, list) and len(answers) == 1
+    row = answers[0]
+    assert isinstance(row, dict)
+    data = row["data"]
+    assert isinstance(data, dict)
+    cell = data["n"]
+    assert isinstance(cell, dict) and cell["value"] == BEYOND_F64
     assert documents["answers"] == [{"n": BEYOND_F64}]
 
 

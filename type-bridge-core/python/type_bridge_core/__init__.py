@@ -4,6 +4,7 @@
 
 from . import type_bridge_core
 from ._blocking import blocking as blocking
+from .json_types import JsonValue as JsonValue
 from .type_bridge_core import *  # noqa: F403  (re-export the compiled extension's public API)
 from .write_result import BatchWriteResult as BatchWriteResult
 from .write_result import WriteResult as WriteResult
@@ -54,6 +55,7 @@ __all__ = [
     "DynamicValue",
     "Exists",
     "Iid",
+    "JsonValue",
     "InvalidQueryRequestError",
     "MatchBindingHandle",
     "MatchFieldHandle",

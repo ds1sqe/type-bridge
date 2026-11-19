@@ -3386,6 +3386,7 @@ def test_named_zone_filters_match_raw_typeql_live(
             literal = "2024-01-01T00:00:00 Asia/Seoul" if text.endswith("]") else text
             raw = f'match $p isa person, has val_datetime_tz $a; $a == {literal}; fetch {{"iid": iid($p)}};'
             expected = clean_db.execute_query(raw)["answers"]
+            assert isinstance(expected, list)
             actual = people.filter(val_datetime_tz=attribute).all()
             session = generated.Person.query(clean_db)
             bound = session.exact(generated.Person)
@@ -5984,7 +5985,8 @@ def test_generated_raw_pair_live(
     with clean_db.raw_transaction("write") as tx:
         tx.execute_query("insert $x isa raw-atomic;")
         tx.execute_query("insert $x isa raw-atomic;")
-        assert len(tx.execute_query(fetch_atomic)["answers"]) == 2
+        answers = tx.execute_query(fetch_atomic)["answers"]
+        assert isinstance(answers, list) and len(answers) == 2
         tx.rollback()
     assert clean_db.execute_query(fetch_atomic)["answers"] == []
     with pytest.raises(RuntimeError, match="rollback context"):
@@ -6079,7 +6081,8 @@ def test_generated_raw_pair_live(
                         tx.rollback()
                     assert refused.value.code == "raw_transaction_already_committed"
                 assert requests() == before + 1
-                assert len(clean_db.execute_query(fetch_atomic)["answers"]) == 1
+                answers = clean_db.execute_query(fetch_atomic)["answers"]
+                assert isinstance(answers, list) and len(answers) == 1
                 with proxy.raw_transaction("read") as tx:
                     tx.execute_query(fetch_atomic)
                     tx.commit()

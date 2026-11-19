@@ -759,7 +759,7 @@ For example, given an `earlier` entry selecting one `Item` IID in column zero,
 Python authors the later entry as follows:
 
 ```python
-from type_bridge import PlanBuilder, StagedResultRef
+from type_bridge.plan.core import PlanBuilder, StagedResultRef
 
 builder = PlanBuilder()
 iid = builder.input("target_iid", "string")

@@ -32,6 +32,7 @@ PUBLIC_EXPORTS = (
     "Exists",
     "Iid",
     "InvalidQueryRequestError",
+    "JsonValue",
     "MatchBindingHandle",
     "MatchFieldHandle",
     "MatchFunctionArgumentHandle",

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from type_bridge import _native
+
+if TYPE_CHECKING:
+    from type_bridge_core import _MigrationStateDescriptor
 
 
 @dataclass(frozen=True)
@@ -23,18 +26,18 @@ class MigrationStateSchema:
     roles: frozenset[str]
 
 
-def migration_state_schema() -> dict[str, Any]:
+def migration_state_schema() -> _MigrationStateDescriptor:
     """Return the frozen legacy ledger descriptor from the canonical Rust importer."""
     return _native.migration_state_schema()
 
 
-def _label_projection(schema: dict[str, Any]) -> MigrationStateSchema:
-    entities = frozenset(str(label) for label in schema.get("entities", {}))
-    relations = frozenset(str(label) for label in schema.get("relations", {}))
-    attributes = frozenset(str(label) for label in schema.get("attributes", {}))
+def _label_projection(schema: _MigrationStateDescriptor) -> MigrationStateSchema:
+    entities = frozenset(str(label) for label in schema["entities"])
+    relations = frozenset(str(label) for label in schema["relations"])
+    attributes = frozenset(str(label) for label in schema["attributes"])
 
     roles: set[str] = set()
-    for relation_label, relation in schema.get("relations", {}).items():
+    for relation_label, relation in schema["relations"].items():
         for role in relation.get("roles", []):
             roles.add(f"{relation_label}:{role['role_name']}")
 

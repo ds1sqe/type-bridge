@@ -168,7 +168,7 @@ stubs. Reject role players that have neither identity form.
 Reuse a caller-owned transaction for atomic multi-model work:
 
 ```python
-from type_bridge import TransactionType
+from type_bridge.typedb_driver import TransactionType
 
 with db.transaction(TransactionType.WRITE) as tx:
     Person.manager(tx).put(person)

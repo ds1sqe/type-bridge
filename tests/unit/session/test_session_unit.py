@@ -138,7 +138,9 @@ class TestDatabaseConfiguration:
         controlled_deletion = object()
         native.plan_database_delete.return_value = deletion
         native.plan_database_delete_controlled.return_value = controlled_deletion
-        cancellation = object()
+        from type_bridge_core import MigrationCancellation
+
+        cancellation = MigrationCancellation()
         database = database_from_core("localhost:1729", "generated", native)
 
         assert database.inspect_database_pair() == "owned_pair"

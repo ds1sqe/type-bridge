@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from typing import Any, ClassVar, Literal, Never, TypedDict, Unpack, overload
+from typing import ClassVar, Literal, Never, TypedDict, Unpack, overload
 
 from type_bridge_core import (
     Iid,
@@ -47,7 +47,10 @@ class _CanonicalCodecOptions(TypedDict, total=False):
     max_depth: int | None
     max_members: int | None
 
-CREATE_ABSENT: Any
+class CreateAbsent(Enum):
+    ABSENT = 0
+
+CREATE_ABSENT = CreateAbsent.ABSENT
 
 class FieldToken[OwnerT: ModelBase, AttributeT: AttributeBase]:
     owner: type[OwnerT]

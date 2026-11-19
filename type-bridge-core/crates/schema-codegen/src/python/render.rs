@@ -519,6 +519,7 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     }
     if body.contains("_CREATE_ABSENT") {
         runtime.push("CREATE_ABSENT as _CREATE_ABSENT");
+        runtime.push("CreateAbsent as _CreateAbsent");
     }
     if body.contains("_initialize_attribute(") {
         runtime.push("initialize_attribute as _initialize_attribute");
@@ -839,7 +840,12 @@ fn render_constructor(
         } else {
             default_value(field.multiplicity())
         };
-        parameters.push(format!("{name}: {annotation}{default}"));
+        let absent = if default == " = _CREATE_ABSENT" {
+            " | _CreateAbsent"
+        } else {
+            ""
+        };
+        parameters.push(format!("{name}: {annotation}{absent}{default}"));
         names.push((name, default == " = _CREATE_ABSENT"));
     }
     for (id, role) in model.create().roles() {
@@ -857,7 +863,12 @@ fn render_constructor(
         } else {
             default_value(role.multiplicity())
         };
-        parameters.push(format!("{name}: {annotation}{default}"));
+        let absent = if default == " = _CREATE_ABSENT" {
+            " | _CreateAbsent"
+        } else {
+            ""
+        };
+        parameters.push(format!("{name}: {annotation}{absent}{default}"));
         names.push((name, default == " = _CREATE_ABSENT"));
     }
     let signature = if parameters.is_empty() {
@@ -1306,7 +1317,9 @@ fn compatible_role_bindings(
             .models()
             .get(player)
             .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
+        if !projected.declaration().is_abstract() {
+            bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
+        }
         bindings.insert(format!(
             "_SubtypeBoundVar[{}]",
             projected.target_name().as_str()
@@ -1320,9 +1333,6 @@ fn compatible_role_bindings(
                 "_SubtypeBoundVar[{}]",
                 ancestor.target_name().as_str()
             ));
-            if ancestor.declaration().is_abstract() {
-                bindings.insert(format!("_BoundVar[{}]", ancestor.target_name().as_str()));
-            }
         }
     }
     if bindings.is_empty() {

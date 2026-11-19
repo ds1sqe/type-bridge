@@ -384,7 +384,7 @@ list contracts.
 | `ValidatedQuery`, `validate_query_plan`, `validate_query_local_function` | Native plan construction performs validation |
 | ORM `query_v2`, `query_v2_builder`, `query_v2_prepared`, `query_v2_remote` and the old integration adapter | Native builders, `plan_explain::explain`, and staged execution |
 | `ProxyHttpClient` / `ProxyHttpTransport` `capabilities` and `exchange` | `staged_capabilities` and `exchange_staged` |
-| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | `PlanBuilder` and `Plan` from `type_bridge.plan` / `@type-bridge/node` |
+| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python `Plan` from `type_bridge` and `PlanBuilder` from `type_bridge.plan.core`; Node from `@type-bridge/node` |
 | `AuthoredQueryPlan`, `AuthoredQueryInvocation`, `PendingQueryV2Remote`, `QueryV2RemoteLimits` | Built native `Plan`, staged pending answers, and transaction resource limits |
 | Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Native direct/proxy staged transactions |
 | Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | Native direct/proxy staged transactions |
@@ -976,3 +976,17 @@ A physical split refusal previously called `batch_statement_limit` now uses `sta
 If the staged HTTP body reader fails without observing a byte-limit violation, it retains the legacy `query_remote_envelope_oversized` refusal. Capability advertisements retain their independent `proxy_response_too_large` handshake refusal. The embedded-plan byte ceiling uses `request_byte_limit`. Invalid hexadecimal encoding still reports `query_remote_plan_bytes`.
 
 Older proxies pass their diagnostic codes through unmapped. Rust callers matching `ProxyHttpError` must handle `AdvertisementTooLarge`. Callers constructing `RawQueryError` must supply its new optional `details` field.
+
+### Python imports and raw query answers
+
+Import the low-level `PlanBuilder` from `type_bridge.plan.core`. The high-level
+`Plan` remains available from `type_bridge`. Driver-specific imports now live
+in `type_bridge.typedb_driver`.
+
+| Previous import from `type_bridge` | Replacement module |
+| --- | --- |
+| `PlanBuilder` | `type_bridge.plan.core` |
+| `TypeDB`, `Credentials`, `TransactionType`, `create_driver_options` | `type_bridge.typedb_driver` |
+
+Raw query answers are typed as `dict[str, JsonValue]`. Import `JsonValue` from
+`type_bridge_core` and narrow recursively when reading lists or nested objects.

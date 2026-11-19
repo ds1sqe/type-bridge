@@ -2,6 +2,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import type_bridge_core
 from generated_package import (
     Actor,
     BoundVar,
@@ -36,6 +37,7 @@ from generated_package import (
 from type_bridge_core import DynamicExpr
 from type_bridge_core import Transaction as StagedTransaction
 
+import type_bridge
 from type_bridge import Iid
 from type_bridge.session import Database
 
@@ -223,3 +225,13 @@ person_manager.filter(_iid__eq="0xa1")  # E: keyword_alias_eq_string_iid:reportA
 person_manager.filter(_iid__in=["0xa1"])  # E: keyword_alias_string_iids:reportArgumentType
 
 DynamicExpr.iid("0xa1")  # E: dynamic_string_iid:reportArgumentType
+
+type_bridge_core.typo_in_public_name  # E: native_module_typo:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.PlanBuilder  # E: root_plan_builder:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.TypeDB  # E: root_driver:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.Credentials  # E: root_credentials:reportUnknownMemberType,reportAttributeAccessIssue
+employment_var.role(Employment.employee).links(
+    query_session.exact(Robot)  # E: inline_wrong_role:reportArgumentType
+)
+type_bridge.TransactionType  # E: root_transaction_type:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.create_driver_options  # E: root_driver_options:reportUnknownMemberType,reportAttributeAccessIssue

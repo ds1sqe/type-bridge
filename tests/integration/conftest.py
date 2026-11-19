@@ -12,7 +12,8 @@ from tests.utils.typedb_lifecycle import (
     start_typedb_container,
     stop_typedb_container,
 )
-from type_bridge import Credentials, Database, TypeDB, create_driver_options
+from type_bridge import Database
+from type_bridge.typedb_driver import Credentials, TypeDB, create_driver_options
 
 
 def _database(database: str) -> Database:

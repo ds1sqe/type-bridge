@@ -10,7 +10,7 @@ from pathlib import Path
 from fixture import ORIGINAL_SORTED_RAW_QUERY, SORTED_RAW_QUERY, width_query
 from typedb.driver import Credentials, TransactionType, TypeDB
 
-from type_bridge import create_driver_options
+from type_bridge.typedb_driver import create_driver_options
 
 
 def main() -> None:

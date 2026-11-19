@@ -47,11 +47,15 @@ import {
   QueryExecutionResourceLimits,
   connectProxy,
   schemaAuthority,
+  SEMANTIC_SCHEMA_FINGERPRINT,
+  PROJECTION_FINGERPRINT,
 } from "./generated_package/src/index.js";
 import { Plan, type Pending, type Database, type StagedTransaction } from "@type-bridge/node";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
+type SemanticFingerprintAlgorithm = Assert<Equal<typeof SEMANTIC_SCHEMA_FINGERPRINT.algorithm, "sha256">>;
+type ProjectionFingerprintDomain = Assert<Equal<typeof PROJECTION_FINGERPRINT.domain, "typebridge.binding.projection">>;
 type PersonManager = OrderedProjectedModelManager<Person, '{"kind":"entity","label":"person"}'>;
 
 const identifier = Identifier.create("person-1");

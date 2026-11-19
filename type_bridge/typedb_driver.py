@@ -1,14 +1,6 @@
 """TypeDB driver compatibility helpers.
 
-This module re-exports the TypeDB driver components so users can import everything
-from type_bridge instead of mixing imports from typedb.driver.
-
-Example:
-    from type_bridge import Database, Credentials, TypeDB
-
-    # Instead of:
-    # from typedb.driver import Credentials, TypeDB
-    # from type_bridge import Database
+Import driver-specific types from this module when using the optional Python driver.
 """
 
 from __future__ import annotations
@@ -17,7 +9,7 @@ import importlib.metadata
 import os
 import sys
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Never
 
 import type_bridge_core as _core
 
@@ -32,7 +24,7 @@ _MISSING_DRIVER_MESSAGE = (
 )
 
 if TYPE_CHECKING:
-    from typedb.driver import Credentials, DriverOptions, TypeDB
+    from typedb.driver import Credentials, DriverOptions, DriverTlsConfig, TypeDB
 
     class TransactionType(Enum):
         """Stable static surface for the optional driver's transaction enum."""
@@ -53,16 +45,16 @@ else:
             SCHEMA = "schema"
 
         class _UnavailableDriverClass:
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
+            def __init__(self, *args: object, **kwargs: object) -> None:
                 del args, kwargs
                 raise_missing_typedb_driver()
 
-            def __getattr__(self, name: str) -> Any:
+            def __getattr__(self, name: str) -> Never:
                 del name
                 raise_missing_typedb_driver()
 
         class _UnavailableTypeDB:
-            def __getattr__(self, name: str) -> Any:
+            def __getattr__(self, name: str) -> Never:
                 del name
                 raise_missing_typedb_driver()
 
@@ -71,12 +63,12 @@ else:
         TypeDB = _UnavailableTypeDB()
 
 
-def raise_missing_typedb_driver() -> None:
+def raise_missing_typedb_driver() -> Never:
     """Raise the optional-driver error for direct Python driver use."""
     raise ImportError(_MISSING_DRIVER_MESSAGE)
 
 
-def _load_tls_config() -> Any:
+def _load_tls_config() -> type[DriverTlsConfig]:
     """Import and return ``DriverTlsConfig`` from a supported typedb driver.
 
     Isolated so tests can patch ``type_bridge.typedb_driver._load_tls_config``

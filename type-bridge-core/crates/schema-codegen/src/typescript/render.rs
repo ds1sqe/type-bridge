@@ -863,7 +863,7 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let runtime = canonical_text!(projection);
     let _ = writeln!(
         output,
-        "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = {};\nexport const PROJECTION_FINGERPRINT_JSON = {};\nexport const RUNTIME_PROJECTION_JSON = {};\nexport const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze(JSON.parse(SEMANTIC_SCHEMA_FINGERPRINT_JSON));\nexport const PROJECTION_FINGERPRINT = Object.freeze(JSON.parse(PROJECTION_FINGERPRINT_JSON));",
+        "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = {};\nexport const PROJECTION_FINGERPRINT_JSON = {};\nexport const RUNTIME_PROJECTION_JSON = {};\nexport const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({semantic} as const);\nexport const PROJECTION_FINGERPRINT = Object.freeze({binding} as const);",
         js_string(&semantic)?,
         js_string(&binding)?,
         js_string(&runtime)?

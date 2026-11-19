@@ -15,7 +15,9 @@ STAGE = CORE / "target" / "schema-codegen-python-acceptance"
 DOCUMENTED_EXAMPLES = (
     ROOT / "tests" / "contracts" / "typed_query" / "python" / "documented_examples.py"
 )
-MARKER = re.compile(r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+)$")
+MARKER = re.compile(
+    r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+(?:,report[A-Za-z]+)*)$"
+)
 
 
 def command(
@@ -81,7 +83,7 @@ def check_negative(report: dict[str, object], path: Path) -> None:
     if set(actual) != set(expected):
         raise AssertionError(f"diagnostic lines differ: expected {expected}, actual {actual}")
     for line, (marker, rule) in expected.items():
-        if actual[line] != [rule]:
+        if sorted(actual[line]) != sorted(rule.split(",")):
             raise AssertionError(
                 f"marker {marker} expected exactly {rule}, received {actual[line]}"
             )

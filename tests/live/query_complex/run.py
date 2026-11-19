@@ -34,7 +34,7 @@ from typedb.driver import (
     TypeDB,
 )
 
-from type_bridge import create_driver_options
+from type_bridge.typedb_driver import create_driver_options
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent

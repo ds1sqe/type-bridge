@@ -2,13 +2,41 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
 
 if TYPE_CHECKING:
-    from type_bridge_core import PyDatabase, PyTransactionContext, QueryLimits
+    from type_bridge_core import (
+        PyDatabase,
+        PyRuntimeProjection,
+        PyTransactionContext,
+        QueryLimits,
+        _MigrationStateDescriptor,
+    )
+
+    from type_bridge.session import Database
 
 
-def core_module() -> Any:
+class _NativeModule(Protocol):
+    @property
+    def PyDatabase(self) -> type[PyDatabase]: ...
+    @property
+    def PyRuntimeProjection(self) -> type[PyRuntimeProjection]: ...
+    def migration_state_schema(self) -> _MigrationStateDescriptor: ...
+    def applied_migration_entity_label(self) -> str: ...
+    def is_migration_state_type(self, kind: str, label: str) -> bool: ...
+    def _derived_journal_database_name(self, database_name: str) -> str: ...
+    def run_cli(self, arguments: list[str]) -> int: ...
+
+
+class _ConnectOptions(TypedDict):
+    http_port: int
+    server_version: NotRequired[str]
+    tls: NotRequired[bool]
+    tls_root_ca: NotRequired[str]
+    query_limits: NotRequired[QueryLimits]
+
+
+def core_module() -> _NativeModule:
     """Import the native extension or report that it is missing."""
     try:
         import type_bridge_core
@@ -17,7 +45,7 @@ def core_module() -> Any:
     return type_bridge_core
 
 
-def migration_state_schema() -> dict[str, Any]:
+def migration_state_schema() -> _MigrationStateDescriptor:
     """Return the canonical Rust-owned migration-state schema descriptor."""
     return core_module().migration_state_schema()
 
@@ -32,12 +60,12 @@ def is_migration_state_type(kind: str, label: str) -> bool:
     return bool(core_module().is_migration_state_type(kind, label))
 
 
-def schema_text(connection: Any) -> str:
+def schema_text(connection: object) -> str:
     """Export the live TypeDB schema as TypeQL text through the Rust driver."""
     return core_database_for(connection).schema_text()
 
 
-def core_database_for(connection: Any) -> PyDatabase:
+def core_database_for(connection: object) -> PyDatabase:
     """Return or create a Rust database handle for a Python Database object."""
     from type_bridge.session import Database, TransactionContext
 
@@ -57,7 +85,7 @@ def core_database_for(connection: Any) -> PyDatabase:
         try:
             prepared = connection._prepared_connection_options()
             identity = prepared.identity
-            connect_kwargs: dict[str, object] = {"http_port": identity.http_port}
+            connect_kwargs: _ConnectOptions = {"http_port": identity.http_port}
             if identity.server_version is not None:
                 connect_kwargs["server_version"] = identity.server_version
             if identity.tls_argument is not None:
@@ -92,7 +120,7 @@ def database_from_core(
     http_port: int = 8000,
     username: str | None = None,
     password: str | None = None,
-) -> Any:
+) -> Database:
     """Wrap one package-owned native database without reconnecting."""
     from type_bridge.session import Database
 
@@ -109,7 +137,7 @@ def database_from_core(
     return database
 
 
-def core_transaction_for(connection: Any) -> PyTransactionContext | None:
+def core_transaction_for(connection: object) -> PyTransactionContext | None:
     """Return the native adapter for an ordinary or migration transaction."""
     from type_bridge.migration.transaction import MigrationTransaction
     from type_bridge.session import TransactionContext

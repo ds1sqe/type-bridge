@@ -1,6 +1,6 @@
 """Canonical workspace migration CLI and migration-state schema helpers."""
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from type_bridge.migration.state_schema import (
@@ -20,7 +20,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     """Keep state-schema projection work off the CLI startup path."""
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

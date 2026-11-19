@@ -3,10 +3,7 @@
 Hand-maintained to mirror the PyO3 bindings in
 ``crates/python/src/lib.rs``. Shipped with the package
 (``py.typed``) so downstream consumers and this repo share one source of type
-truth for the extension. Only the symbols imported directly by Python source
-carry precise signatures; the remaining extension classes and functions are
-reached dynamically and stay visible through the module-level ``__getattr__``
-fallback rather than being enumerated here.
+truth for the extension.
 
 ``_ArchivedTypeSchema``'s ``entities`` / ``relations`` / ``attributes`` / ``functions`` /
 ``structs`` are PyO3 ``#[getter]`` properties, so they are declared with
@@ -16,10 +13,36 @@ fallback rather than being enumerated here.
 
 from collections.abc import Callable, Mapping, Sequence
 from os import PathLike
+from types import ModuleType as _ModuleType
+from types import TracebackType
 from typing import Any, Final, Literal, Never, Self, TypedDict, final, overload
 
+from type_bridge.migration.transaction import MigrationTransaction as _MigrationTransaction
+
+from .json_types import JsonValue as JsonValue
 from .write_result import BatchWriteResult as BatchWriteResult
 from .write_result import WriteResult as WriteResult
+
+__all__: list[str]
+type_bridge_core: _ModuleType
+
+def _archived_generate_define_block(py_info: Mapping[str, object]) -> str: ...
+
+class _MigrationRole(TypedDict):
+    role_name: str
+
+class _MigrationRelation(TypedDict):
+    roles: list[_MigrationRole]
+
+class _MigrationStateDescriptor(TypedDict):
+    entities: dict[str, dict[str, JsonValue]]
+    relations: dict[str, _MigrationRelation]
+    attributes: dict[str, dict[str, JsonValue]]
+
+def migration_state_schema() -> _MigrationStateDescriptor: ...
+def applied_migration_entity_label() -> str: ...
+def is_migration_state_type(kind: str, label: str) -> bool: ...
+def _derived_journal_database_name(database_name: str) -> str: ...
 
 class _ArchivedTypeSchema:
     @staticmethod
@@ -176,7 +199,7 @@ class PyDatabase:
     def raw_transaction(
         self, kind: Literal["read", "write", "schema"] = "read", *, commit_on_exit: bool = True
     ) -> RawTransaction: ...
-    def execute_query(self, query: str, kind: str = "read") -> dict[str, Any]: ...
+    def execute_query(self, query: str, kind: str = "read") -> dict[str, JsonValue]: ...
     @staticmethod
     def connect(
         address: str,
@@ -190,6 +213,11 @@ class PyDatabase:
         query_limits: QueryLimits | None = ...,
     ) -> PyDatabase: ...
     def close(self) -> None: ...
+    def check_schema_annotation_support(self, typeql: str) -> None: ...
+    def supports_given_stage(self) -> bool: ...
+    def schema_text(self) -> str: ...
+    def is_connected(self) -> bool: ...
+    def introspect_schema(self) -> dict[str, JsonValue]: ...
     def database_exists(self) -> bool: ...
     def database_exists_controlled(
         self,
@@ -239,7 +267,6 @@ class PyDatabase:
         timeout_milliseconds: int | None = None,
         collect_phase_timestamps: bool = False,
     ) -> Transaction: ...
-    def __getattr__(self, name: str) -> Any: ...
 
 class PyManagedDatabaseDeletionPlan:
     """Owned single-use pair-aware managed database deletion plan."""
@@ -270,8 +297,11 @@ class PyManagedDatabaseDeletionPlan:
 
 class PyTransactionContext:
     """Rust-backed TypeDB transaction context."""
-    def execute_query(self, query: str) -> Any: ...
-    def __getattr__(self, name: str) -> Any: ...
+    def transaction_type(self) -> Literal["read", "write", "schema"]: ...
+    def commit(self) -> None: ...
+    def rollback(self) -> None: ...
+    def close(self) -> None: ...
+    def execute_query(self, query: str) -> dict[str, JsonValue]: ...
 
 # Internal native typed-match seam. Public authoring types live in the
 # generated package; these classes intentionally expose no state getters.
@@ -313,6 +343,7 @@ class QueryLimits:
 
 # Direct answer-policy defaults: what a `QueryExecutionResourceLimits()`
 # dimension takes when omitted, and what a direct session runs at.
+DEFAULT_HTTP_PORT: Final[int]
 DEFAULT_DIRECT_QUERY_TIMEOUT_MILLISECONDS: Final[int]
 DEFAULT_DIRECT_QUERY_ITEMS: Final[int]
 DEFAULT_DIRECT_QUERY_BYTES: Final[int]
@@ -949,7 +980,7 @@ class ProxyConnection:
     ) -> RawTransaction: ...
     def execute_query(
         self, query: str, kind: Literal["read", "write", "schema"] = "read"
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, JsonValue]: ...
     def __new__(cls) -> Never: ...
     @staticmethod
     def connect(
@@ -1013,7 +1044,7 @@ class Transaction:
 class Pending[R]:
     def __new__(cls) -> Never: ...
     def result(self) -> R: ...
-    def documents(self) -> list[dict[str, Any]]:
+    def documents(self) -> list[dict[str, JsonValue]]:
         """Raw documents of this execution after commit; no query or hydration."""
         ...
 
@@ -1026,15 +1057,15 @@ class PlanAnswer:
 class Rows(PlanAnswer):
     __match_args__ = ("rows",)
     @property
-    def rows(self) -> list[dict[str, Any]]: ...
-    def __new__(cls, rows: list[dict[str, Any]]) -> Rows: ...
+    def rows(self) -> list[dict[str, JsonValue]]: ...
+    def __new__(cls, rows: list[dict[str, JsonValue]]) -> Rows: ...
 
 @final
 class Documents(PlanAnswer):
     __match_args__ = ("documents",)
     @property
-    def documents(self) -> list[dict[str, object]]: ...
-    def __new__(cls, documents: list[dict[str, object]]) -> Documents: ...
+    def documents(self) -> list[dict[str, JsonValue]]: ...
+    def __new__(cls, documents: list[dict[str, JsonValue]]) -> Documents: ...
 
 @final
 class Count(PlanAnswer):
@@ -1399,8 +1430,8 @@ class MigrationCatalog:
     def register(
         self,
         step_id: str,
-        forward: Callable[[Any], None],
-        reverse: Callable[[Any], None] | None = ...,
+        forward: Callable[[_MigrationTransaction], None],
+        reverse: Callable[[_MigrationTransaction], None] | None = ...,
     ) -> None: ...
     def fingerprint_json(self) -> str: ...
     def __len__(self) -> int: ...
@@ -1425,7 +1456,6 @@ def open_migration_catalog(
     history_bundle: bytes,
 ) -> MigrationCatalog: ...
 def blocking(target: object) -> Any: ...
-def __getattr__(name: str) -> Any: ...
 def _query_plan_round_trip(plan_bytes: bytes, schema_bytes: bytes) -> tuple[bytes, str]:
     """Validate and re-encode a canonical query plan through Rust, returning its digest."""
     ...
@@ -1483,7 +1513,7 @@ class RawQueryError(RuntimeError):
 class RawTransaction:
     """Unchecked direct transaction or single-query proxy context."""
     def __new__(cls) -> Never: ...
-    def execute_query(self, query: str) -> dict[str, Any]:
+    def execute_query(self, query: str) -> dict[str, JsonValue]:
         """Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
         to TypeDB as written, and TypeDB's output comes back as it
         answered, in this SDK's native data types. TypeBridge adds no
@@ -1501,4 +1531,9 @@ class RawTransaction:
     def rollback(self) -> None: ...
     def close(self) -> None: ...
     def __enter__(self) -> RawTransaction: ...
-    def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> bool: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool: ...

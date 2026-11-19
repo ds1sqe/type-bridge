@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from type_bridge import Credentials, Database, TypeDB, create_driver_options
+from type_bridge import Database
+from type_bridge.typedb_driver import Credentials, TypeDB, create_driver_options
 
 pytestmark = [
     pytest.mark.integration,

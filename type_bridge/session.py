@@ -8,7 +8,7 @@ import threading
 import warnings
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 import type_bridge.typedb_driver as typedb_driver
 import type_bridge.version as version
@@ -21,14 +21,22 @@ from type_bridge.typedb_driver import (
 )
 
 if TYPE_CHECKING:
-    from type_bridge_core import QueryLimits, RawTransaction
+    from type_bridge_core import (
+        JsonValue,
+        MigrationCancellation,
+        PyManagedDatabaseDeletionPlan,
+        PyTransactionContext,
+        QueryLimits,
+        RawTransaction,
+        _CustomRootCaSnapshot,
+    )
     from type_bridge_core import Transaction as StagedTransaction
     from typedb.driver import Driver
 
 logger = logging.getLogger(__name__)
 
 
-def _snapshot_tls_root_ca(path: str) -> tuple[Any, str]:
+def _snapshot_tls_root_ca(path: str) -> tuple[_CustomRootCaSnapshot, str]:
     """Capture one Rust-validated, same-handle CA snapshot."""
     import type_bridge_core
 
@@ -170,7 +178,7 @@ class Database:
         # exited early, including the fail-closed TLS checks below.
         self._driver: Driver | None = driver
         self._owns_driver: bool = driver is None
-        self._tls_root_ca_snapshot: Any | None = None
+        self._tls_root_ca_snapshot: _CustomRootCaSnapshot | None = None
         self._tls_root_ca_snapshot_path: str | None = None
         self._transport_lock = threading.RLock()
         self._prepared_connection: _PreparedConnection | None = None
@@ -452,7 +460,7 @@ class Database:
         if first_error is not None:
             raise first_error
 
-    def __getstate__(self) -> dict[str, Any]:
+    def __getstate__(self) -> dict[str, object]:
         """Preserve released pickling for pristine connection configs."""
         with self._transport_lock:
             if self._prepared_connection is not None:
@@ -465,7 +473,7 @@ class Database:
             state.pop("_transport_lock", None)
             return state
 
-    def __setstate__(self, state: dict[str, Any]) -> None:
+    def __setstate__(self, state: dict[str, object]) -> None:
         limits = state.setdefault("query_limits", None)
         if isinstance(limits, dict):
             from type_bridge_core import QueryLimits
@@ -631,7 +639,7 @@ class Database:
         self,
         *,
         timeout_milliseconds: int | None = None,
-        cancellation: Any | None = None,
+        cancellation: MigrationCancellation | None = None,
     ) -> Literal[
         "absent", "standalone_managed", "owned_pair", "owned_journal_orphan", "import_pending"
     ]:
@@ -652,7 +660,7 @@ class Database:
             ),
         )
 
-    def plan_database_delete(self) -> Any:
+    def plan_database_delete(self) -> PyManagedDatabaseDeletionPlan:
         """Create a single-use, pair-aware managed database deletion plan."""
         from type_bridge._native import core_database_for
 
@@ -662,8 +670,8 @@ class Database:
         self,
         *,
         timeout_milliseconds: int | None = None,
-        cancellation: Any | None = None,
-    ) -> Any:
+        cancellation: MigrationCancellation | None = None,
+    ) -> PyManagedDatabaseDeletionPlan:
         """Create a managed deletion plan under explicit execution controls."""
         from type_bridge._native import core_database_for
 
@@ -756,7 +764,7 @@ class Database:
 
     def execute_query(
         self, query: str, transaction_type: str | TransactionType = "read"
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
         to TypeDB as written, and TypeDB's output comes back as it
         answered, in this SDK's native data types. TypeBridge adds no
@@ -848,7 +856,7 @@ class TransactionContext:
     def __init__(self, db: Database, tx_type: TransactionType):
         self.db = db
         self.tx_type = tx_type
-        self._native_tx: Any | None = None
+        self._native_tx: PyTransactionContext | None = None
         self._native_finalized = False
 
     def __enter__(self) -> TransactionContext:
