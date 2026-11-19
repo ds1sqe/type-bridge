@@ -168,11 +168,17 @@ impl MatchExecutionLimits {
             .policy
             .refusal_details(AnswerTransport::Direct, error.code().as_str())
         {
-            Some((limit, maximum, source)) => error
-                .with_detail("limit", limit)
-                .with_detail("maximum", maximum)
-                .with_detail("source", source)
-                .into(),
+            Some((limit, maximum, source)) => {
+                let error = if error.details().contains_key("maximum") {
+                    error
+                } else {
+                    error.with_detail("maximum", maximum)
+                };
+                error
+                    .with_detail("limit", limit)
+                    .with_detail("source", source)
+                    .into()
+            }
             None => error.into(),
         }
     }
@@ -443,8 +449,13 @@ impl<'a> SelectedResultExecutor<'a> {
         {
             return Err(MatchError::new(
                 MatchErrorCategory::ResourceLimit,
-                "statement_count_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 "plan stack exceeds the provider-statement ceiling",
+            )
+            .measurement(
+                "provider_statement",
+                stack.plans.len() as u64,
+                u64::from(self.limits.policy.statement_limit()),
             )
             .into());
         }
@@ -542,10 +553,14 @@ impl<'a> SelectedResultExecutor<'a> {
             ));
         }
         if self.limits.policy.statement_limit() == 0 {
-            return Err(resource_error(
-                "statement_count_limit",
-                "match execution requires at least one provider statement",
-            ));
+            return Err(MatchError::new(
+                MatchErrorCategory::ResourceLimit,
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                "Statement count limit exceeded",
+            )
+            .at(MatchErrorPathSegment::ProviderEvidence)
+            .measurement("provider_statement", 1, 0)
+            .into());
         }
         Ok(())
     }
@@ -820,8 +835,8 @@ fn sanitized_provider_statement_error(error: MatchError) -> Option<OrmError> {
         "hydrated_role_player_limit",
         "hydrated_thing_limit",
         "processed_item_counter_overflow",
-        "processed_item_limit",
-        "response_byte_limit",
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
         "transaction_deadline_exceeded",
     ];
     const CANCELLED_CODES: &[&str] = &["provider_cancelled"];
@@ -881,11 +896,21 @@ fn sanitized_provider_statement_error(error: MatchError) -> Option<OrmError> {
         ),
         _ => return None,
     };
-    Some(
-        MatchError::new(category, code.to_owned(), message)
-            .at(MatchErrorPathSegment::ProviderEvidence)
-            .into(),
-    )
+    let mut sanitized = MatchError::new(category, code.to_owned(), message)
+        .at(MatchErrorPathSegment::ProviderEvidence);
+    if type_bridge_contract::execution_limits::message(code).is_some() {
+        use crate::match_request::MatchErrorDetailValue;
+        if let (
+            Some(MatchErrorDetailValue::Unsigned(actual)),
+            Some(MatchErrorDetailValue::Unsigned(maximum)),
+        ) = (
+            error.details().get("actual"),
+            error.details().get("maximum"),
+        ) {
+            sanitized = sanitized.measurement("answer_stream", *actual, *maximum);
+        }
+    }
+    Some(sanitized.into())
 }
 
 #[cfg(test)]
@@ -2890,7 +2915,10 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(match_code(&error), "statement_count_limit");
+        assert_eq!(
+            match_code(&error),
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        );
         assert_eq!(events.lock().unwrap().opens, 0);
         let page = validate_match_request(&registry, person_page_request(&registry, true)).unwrap();
         let stack =

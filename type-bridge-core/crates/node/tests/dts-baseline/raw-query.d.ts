@@ -3,6 +3,12 @@ export type RawValue = null | boolean | string | number | bigint | RawValue[] | 
     [key: string]: RawValue;
 };
 interface RawErrorFields {
+    details: {
+        scope: "http_request" | "raw_reply";
+        actual: number;
+        maximum: number;
+        actual_is_lower_bound: boolean;
+    } | null;
     code: string;
     message: string;
     status: number;
@@ -13,6 +19,7 @@ interface RawErrorFields {
 export declare class RawQueryError extends Error {
     readonly code: string;
     readonly status: number;
+    readonly details: RawErrorFields["details"];
     readonly providerCode: string | null;
     readonly commitOutcome: "definitely_aborted" | "unknown" | null;
     /** @internal */

@@ -45,6 +45,7 @@ pub trait ProxyExchange: Send + Sync + 'static {
                 code: "raw_unsupported".into(),
                 message: "this proxy exchange does not support raw queries".into(),
                 status: 400,
+                details: None,
                 provider_code: None,
                 commit_outcome: None,
             })

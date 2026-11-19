@@ -244,13 +244,23 @@ impl MatchError {
         code: impl Into<String>,
         message: impl Into<String>,
     ) -> Self {
+        let code = code.into();
+        let message = type_bridge_contract::execution_limits::message(&code)
+            .map(str::to_owned)
+            .unwrap_or_else(|| message.into());
         Self {
             category,
             code: MatchErrorCode::new(code),
-            message: message.into(),
+            message,
             path: MatchErrorPath::new(),
             details: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn measurement(self, scope: &'static str, actual: u64, maximum: u64) -> Self {
+        self.with_detail("scope", scope)
+            .with_detail("actual", actual)
+            .with_detail("maximum", maximum)
     }
 
     /// Attach a complete typed path.

@@ -208,6 +208,7 @@ impl TypeBridgeDatabase {
                 code: error.code().as_str().to_owned(),
                 message: error.message().as_str().to_owned(),
                 status: 500,
+                details: None,
                 provider_code: None,
                 commit_outcome: None,
             }
@@ -615,9 +616,14 @@ fn resource_limit(code_value: &'static str, message_value: &'static str) -> SdkE
 }
 
 fn lifecycle_statement_limit() -> SdkExecutionDiagnostic {
-    resource_limit(
-        "provider_statement_limit",
-        "The transaction lifecycle operation exceeds its provider dispatch ceiling",
+    type_bridge_contract::execution_limits::with_measurement(
+        resource_limit(
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            "The transaction lifecycle operation exceeds its provider dispatch ceiling",
+        ),
+        "provider_statement",
+        1,
+        0,
     )
 }
 
@@ -3200,7 +3206,7 @@ entities:
         assert_eq!(state.connects.load(Ordering::Acquire), 1);
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "provider_statement_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
 
@@ -3867,7 +3873,7 @@ entities:
         assert_eq!(state.opens.load(Ordering::Acquire), opens_before);
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "provider_statement_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(
@@ -4254,7 +4260,7 @@ entities:
         assert_eq!(state.commits.load(Ordering::Acquire), 0);
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "provider_statement_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(

@@ -4541,10 +4541,15 @@ fn remote_advertisement_limit() -> SdkExecutionDiagnostic {
     )
 }
 
-fn remote_response_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        code("c_query_remote_response_limit_exceeded"),
-        message("Remote typed-query reply exceeds the authenticated snapshot ceiling"),
+fn remote_response_limit(actual: usize, maximum: usize) -> SdkExecutionDiagnostic {
+    type_bridge_contract::execution_limits::with_measurement(
+        SdkExecutionDiagnostic::resource_limit(
+            code(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT),
+            message("Response byte limit exceeded"),
+        ),
+        "authenticated_snapshot",
+        actual as u64,
+        maximum as u64,
     )
 }
 
@@ -5508,7 +5513,10 @@ pub unsafe extern "C" fn type_bridge_query_remote_claim_decode(
             if let Err(error) = take_remote_claim(claim) {
                 return return_execution_error(error, out_diagnostics);
             }
-            return return_execution_error(remote_response_limit(), out_diagnostics);
+            return return_execution_error(
+                remote_response_limit(response.length, claim.response_snapshot_limit),
+                out_diagnostics,
+            );
         }
         let reservation = match ReservedBox::try_new(AllocationSite::QueryResultHandle) {
             Ok(value) => value,
@@ -8449,9 +8457,9 @@ mod tests {
             assert_eq!(
                 code,
                 if statements {
-                    "statement_count_limit"
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
                 } else {
-                    "processed_item_limit"
+                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
                 }
             );
             unsafe {
@@ -13253,7 +13261,7 @@ mod tests {
         assert!(result.is_null());
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "statement_count_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(database.events.opens.load(Ordering::Acquire), 0);
@@ -13283,7 +13291,7 @@ mod tests {
         assert!(result.is_null());
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "statement_count_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(
@@ -13428,7 +13436,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "statement_count_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(database.events.opens.load(Ordering::Acquire), 0);
@@ -14872,7 +14880,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "c_query_remote_response_limit_exceeded"
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(

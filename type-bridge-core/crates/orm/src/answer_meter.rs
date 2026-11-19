@@ -49,7 +49,7 @@ impl AnswerMeter {
             })?;
         if items > self.max_items {
             return Err(limit(
-                "processed_item_limit",
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 "provider answer exceeded the processed-item ceiling",
                 items,
                 self.max_items,
@@ -77,7 +77,7 @@ impl AnswerMeter {
             })?;
         if bytes > self.max_bytes {
             return Err(limit(
-                "response_byte_limit",
+                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
                 "provider answer exceeded the response-byte ceiling",
                 bytes,
                 self.max_bytes,
@@ -97,7 +97,13 @@ impl AnswerMeter {
 }
 
 fn limit(code: &'static str, message: &'static str, actual: u64, maximum: u64) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+    let error = MatchError::new(MatchErrorCategory::ResourceLimit, code, message);
+    let error = if type_bridge_contract::execution_limits::message(code).is_some() {
+        error.with_detail("scope", "answer_stream")
+    } else {
+        error
+    };
+    error
         .at(MatchErrorPathSegment::ProviderEvidence)
         .with_detail("actual", actual)
         .with_detail("maximum", maximum)

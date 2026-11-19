@@ -904,10 +904,16 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             }
         };
         if next_items > self.max_items {
-            return Ok(self.reject(provider_resource_error(
-                "processed_item_limit",
-                "provider answer exceeded the processed-item ceiling",
-            )));
+            return Ok(self.reject(
+                MatchError::new(
+                    MatchErrorCategory::ResourceLimit,
+                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                    "Provider answer exceeded its bound",
+                )
+                .at(MatchErrorPathSegment::ProviderEvidence)
+                .measurement("answer_stream", next_items, self.max_items)
+                .into(),
+            ));
         }
         let item_bytes = match item.encoded_bytes() {
             Ok(item_bytes) => item_bytes,
@@ -923,10 +929,16 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             }
         };
         if next_bytes > self.max_bytes {
-            return Ok(self.reject(provider_resource_error(
-                "response_byte_limit",
-                "provider answer exceeded the response-byte ceiling",
-            )));
+            return Ok(self.reject(
+                MatchError::new(
+                    MatchErrorCategory::ResourceLimit,
+                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    "Provider answer exceeded its bound",
+                )
+                .at(MatchErrorPathSegment::ProviderEvidence)
+                .measurement("answer_stream", next_bytes, self.max_bytes)
+                .into(),
+            ));
         }
         self.processed_items = next_items;
         self.response_bytes = next_bytes;
@@ -1092,8 +1104,15 @@ impl From<runtime::RuntimeError> for OrmError {
                 maximum,
             } => MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
                 .at(MatchErrorPathSegment::ProviderEvidence)
-                .with_detail("actual", actual)
-                .with_detail("maximum", maximum)
+                .measurement(
+                    if code == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT {
+                        "provider_statement"
+                    } else {
+                        "answer_stream"
+                    },
+                    actual,
+                    maximum,
+                )
                 .into(),
             runtime::RuntimeError::AnswerConsumer => {
                 Self::QueryExecution("answer consumer rejected provider data".into())

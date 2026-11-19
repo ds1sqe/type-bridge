@@ -2214,8 +2214,13 @@ impl DynamicExecutionTarget<'_> {
             if statement_count > policy.statement_limit() as usize {
                 return Err(crate::match_request::MatchError::new(
                     crate::match_request::MatchErrorCategory::ResourceLimit,
-                    "projected_batch_statement_limit",
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                     "Manager batch exceeds the provider statement ceiling",
+                )
+                .measurement(
+                    "provider_statement",
+                    statement_count as u64,
+                    u64::from(policy.statement_limit()),
                 )
                 .into());
             }
@@ -2260,8 +2265,13 @@ impl DynamicExecutionTarget<'_> {
                 if executed > policy.statement_limit() as usize {
                     return Err(crate::match_request::MatchError::new(
                         crate::match_request::MatchErrorCategory::ResourceLimit,
-                        "projected_batch_statement_limit",
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                         "Manager batch exceeds the provider statement ceiling",
+                    )
+                    .measurement(
+                        "provider_statement",
+                        executed as u64,
+                        u64::from(policy.statement_limit()),
                     )
                     .into());
                 }
@@ -2282,9 +2292,10 @@ impl DynamicExecutionTarget<'_> {
                 if request_bytes > remaining.bytes {
                     return Err(crate::match_request::MatchError::new(
                         crate::match_request::MatchErrorCategory::ResourceLimit,
-                        "projected_batch_transport_byte_limit",
-                        "Manager batch exceeds the captured byte ceiling",
+                        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                        "Request byte limit exceeded",
                     )
+                    .measurement("provider_request", request_bytes, remaining.bytes)
                     .into());
                 }
                 remaining.bytes -= request_bytes;
@@ -2350,8 +2361,13 @@ impl DynamicExecutionTarget<'_> {
                 if executed > policy.statement_limit() as usize {
                     return Err(crate::match_request::MatchError::new(
                         crate::match_request::MatchErrorCategory::ResourceLimit,
-                        "projected_batch_statement_limit",
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                         "Manager key diagnostic exceeds the provider statement ceiling",
+                    )
+                    .measurement(
+                        "provider_statement",
+                        executed as u64,
+                        u64::from(policy.statement_limit()),
                     )
                     .into());
                 }
@@ -2370,9 +2386,10 @@ impl DynamicExecutionTarget<'_> {
                 if bytes > remaining.bytes {
                     return Err(crate::match_request::MatchError::new(
                         crate::match_request::MatchErrorCategory::ResourceLimit,
-                        "projected_batch_transport_byte_limit",
-                        "Manager key diagnostic exceeds the captured byte ceiling",
+                        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                        "Request byte limit exceeded",
                     )
+                    .measurement("provider_request", bytes, remaining.bytes)
                     .into());
                 }
                 remaining.bytes -= bytes;
@@ -2546,9 +2563,10 @@ async fn dispatch_manager_plan<T>(
     if policy.statement_limit() < 1 {
         return Err(crate::match_request::MatchError::new(
             crate::match_request::MatchErrorCategory::ResourceLimit,
-            "statement_count_limit",
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             "Manager write exceeds the provider statement ceiling",
         )
+        .measurement("provider_statement", 1, u64::from(policy.statement_limit()))
         .into());
     }
     let cancellation = AnswerCancellation::default();
@@ -2572,9 +2590,10 @@ async fn dispatch_manager_plan<T>(
         if request_bytes > policy.bytes {
             return Err(crate::match_request::MatchError::new(
                 crate::match_request::MatchErrorCategory::ResourceLimit,
-                "projected_batch_transport_byte_limit",
-                "Manager write exceeds the captured byte ceiling",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                "Request byte limit exceeded",
             )
+            .measurement("provider_request", request_bytes, policy.bytes)
             .into());
         }
         let remaining = QueryExecutionResourceLimits {

@@ -596,6 +596,9 @@ impl SdkExecutionDiagnostic {
         code: SdkDiagnosticCode,
         message: SdkDiagnosticMessage,
     ) -> Self {
+        let message = crate::execution_limits::message(code.as_str())
+            .and_then(|value| SdkDiagnosticMessage::new(value).ok())
+            .unwrap_or(message);
         Self {
             failure: None,
             version: SdkDiagnosticVersion::CURRENT,

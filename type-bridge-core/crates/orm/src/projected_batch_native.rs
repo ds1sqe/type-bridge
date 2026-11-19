@@ -324,7 +324,7 @@ impl ProjectedBatchExecutor<'_> {
         let mut deletion_policy = prepared.limits();
         if input_bytes > deletion_policy.bytes {
             return Err(resource_limit(
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "Deletion input exceeds the byte ceiling",
                 "bytes",
                 input_bytes,
@@ -1897,7 +1897,7 @@ async fn dispatch<R: FnMut(&AnswerItem) + Send>(
     let Some(rows) = query.rows.take() else {
         ledger.charge_bytes(
             source_bytes(&query.typeql)?,
-            "projected_batch_transport_byte_limit",
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
         )?;
         return dispatch_query(
             lease,
@@ -1913,7 +1913,7 @@ async fn dispatch<R: FnMut(&AnswerItem) + Send>(
     };
     ledger.charge_bytes(
         checked_add_u64(source_bytes(&query.typeql)?, given_rows_bytes(&rows)?)?,
-        "projected_batch_transport_byte_limit",
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
     )?;
     let chunks = if lookup {
         split_lookups(&query.typeql, rows, SplitLimits::CANONICAL)?

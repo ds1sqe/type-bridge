@@ -20,7 +20,7 @@ pub(crate) fn raw_error(error: RawQueryError) -> napi::Error {
         "typebridge.raw:{}",
         serde_json::json!({
             "code":error.code, "message":error.message, "status":error.status,
-            "providerCode":error.provider_code, "commitOutcome":outcome,
+            "details":error.details, "providerCode":error.provider_code, "commitOutcome":outcome,
         })
     ))
 }

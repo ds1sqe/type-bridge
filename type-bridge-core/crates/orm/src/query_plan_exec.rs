@@ -481,8 +481,13 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         if stack.plans().len() > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
                 crate::match_request::MatchErrorCategory::ResourceLimit,
-                "statement_count_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 "plan stack exceeds the provider-statement ceiling",
+            )
+            .measurement(
+                "provider_statement",
+                stack.plans().len() as u64,
+                u64::from(policy.statement_limit()),
             )
             .into());
         }
@@ -504,8 +509,13 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         if statements > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
                 crate::match_request::MatchErrorCategory::ResourceLimit,
-                "statement_count_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 "plan stack exceeds the provider-statement ceiling",
+            )
+            .measurement(
+                "provider_statement",
+                statements as u64,
+                u64::from(policy.statement_limit()),
             )
             .into());
         }

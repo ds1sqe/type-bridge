@@ -10,6 +10,8 @@ use crate::CommitFailureCertainty;
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct RawQueryError {
+    /// Observed byte count and ceiling for a raw execution budget refusal.
+    pub details: Option<type_bridge_contract::execution_limits::RawByteMeasurement>,
     /// Provider code or stable TypeBridge refusal code.
     pub code: String,
     /// Provider message, retained verbatim when available.
@@ -28,6 +30,7 @@ impl RawQueryError {
             code: code.into(),
             message: message.into(),
             status: 400,
+            details: None,
             provider_code: None,
             commit_outcome: None,
         }
@@ -58,6 +61,7 @@ impl From<type_bridge_typedb_runtime::raw::RawQueryError> for RawQueryError {
             code: error.code,
             message: error.message,
             status: error.status,
+            details: error.details,
             provider_code: None,
             commit_outcome: error.commit_outcome.map(|certainty| match certainty {
                 RuntimeCertainty::DefinitelyAborted => CommitFailureCertainty::DefinitelyAborted,
@@ -230,6 +234,7 @@ impl RawTransaction {
                 code: "raw_answer_encoding".into(),
                 message: error.to_string(),
                 status: 502,
+                details: None,
                 provider_code: None,
                 commit_outcome: None,
             };
@@ -416,6 +421,16 @@ pub(super) fn proxy_answer(
             "the proxy cannot establish whether the raw query committed",
         )
         .unknown(),
+        Some(code) if type_bridge_contract::execution_limits::message(code).is_some() => {
+            let mut error = RawQueryError::refusal(
+                code,
+                type_bridge_contract::execution_limits::message(code).unwrap(),
+            );
+            error.details = value
+                .get("details")
+                .and_then(|details| serde_json::from_value(details.clone()).ok());
+            error
+        }
         Some(code) => RawQueryError::refusal(code, code),
         None => invalid_proxy_answer(kind),
     };
@@ -857,6 +872,22 @@ mod tests {
             );
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn proxy_budget_refusal_preserves_raw_measurement() {
+        use type_bridge_contract::execution_limits::{REQUEST_BYTE_LIMIT, RawByteScope};
+        use type_bridge_core_lib::proxy_http::RawHttpResponse;
+        let body = serde_json::to_vec(&serde_json::json!({
+            "error": REQUEST_BYTE_LIMIT,
+            "details": {"scope":"http_request","actual":33,"maximum":32,"actual_is_lower_bound":true}
+        })).unwrap();
+        let error = proxy_answer(RawHttpResponse { status: 400, body }, TxType::Read).unwrap_err();
+        let measurement = error.details.unwrap();
+        assert!(matches!(measurement.scope, RawByteScope::HttpRequest));
+        assert_eq!((measurement.actual, measurement.maximum), (33, 32));
+        assert!(measurement.actual_is_lower_bound);
+        assert_eq!(error.message, "Request byte limit exceeded");
     }
 
     #[test]

@@ -66,12 +66,12 @@ pub(crate) fn chunks_with_row_limit<R>(
                         MAX_INPUT_BYTES as u64,
                     )
                 }
-                _ => resource_limit(
-                    "batch_statement_limit",
-                    "One complete input ordinal exceeds the statement ceiling",
-                    "rows",
-                    rows.len() as u64,
-                    max_rows as u64,
+                other => super::batch::statement_size_refusal(
+                    other,
+                    2,
+                    &units,
+                    SplitLimits::new(max_rows, MAX_INPUT_BYTES),
+                    None,
                 ),
             }
         })?;

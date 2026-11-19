@@ -2498,7 +2498,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                 };
                 assert_eq!(
                     result.unwrap_err().code().as_str(),
-                    "projected_batch_statement_limit"
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
                 );
                 let observed = log.lock().unwrap();
                 assert!(observed.statements.is_empty());

@@ -455,7 +455,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
             ledger.charge_bytes(
                 native_request_bytes(&query)?,
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
             )?;
             let limits = ledger.remaining_answer_limits(limits.clone());
             let (answer, stats) = lease
@@ -1441,7 +1441,7 @@ impl ExecutionLedger {
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         if statements > self.limits.statement_limit() {
             return Err(resource_limit(
-                "projected_batch_statement_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 "Projected batch execution exceeds the provider statement ceiling",
                 "statements",
                 u64::from(statements),
@@ -1450,7 +1450,7 @@ impl ExecutionLedger {
         }
         let total = self.bytes.checked_add(request_bytes).ok_or_else(|| {
             resource_limit(
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "Projected batch transport byte accounting overflowed",
                 "bytes",
                 u64::MAX,
@@ -1459,7 +1459,7 @@ impl ExecutionLedger {
         })?;
         if total > self.limits.bytes {
             return Err(resource_limit(
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "Projected batch request transport exceeds the byte ceiling",
                 "bytes",
                 total,
@@ -1478,7 +1478,7 @@ impl ExecutionLedger {
         let items = self.items.saturating_add(stats.processed_items);
         if items > self.limits.items {
             return Err(resource_limit(
-                "projected_batch_reply_item_limit",
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 "Projected batch cumulative provider answers exceed the item ceiling",
                 "items",
                 items,
@@ -1486,7 +1486,10 @@ impl ExecutionLedger {
             ));
         }
         self.items = items;
-        self.charge_bytes(stats.response_bytes, "projected_batch_reply_byte_limit")
+        self.charge_bytes(
+            stats.response_bytes,
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+        )
     }
 
     pub(crate) fn remaining_bytes(&self) -> u64 {
@@ -3248,6 +3251,14 @@ pub(crate) fn resource_limit(
             SdkDiagnosticPathSegment::Argument(name(dimension)),
         ],
     );
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            "batch_execution",
+            actual,
+            maximum,
+        );
+    }
     if dimension == "bytes" {
         diagnostic
             .try_with_detail(
@@ -3396,7 +3407,7 @@ mod tests {
                 .unwrap_err()
                 .code()
                 .as_str(),
-            "projected_batch_reply_byte_limit"
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
         );
         assert_eq!(
             ledger
@@ -3404,7 +3415,7 @@ mod tests {
                 .unwrap_err()
                 .code()
                 .as_str(),
-            "projected_batch_transport_byte_limit"
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
         );
     }
 

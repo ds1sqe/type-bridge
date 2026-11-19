@@ -647,10 +647,17 @@ pub(crate) fn preflight_signed_reply_size(
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= caller_max_bytes {
         return Ok(());
     }
-    if caller_max_bytes < u64::try_from(MAX_REMOTE_ENVELOPE_BYTES).unwrap_or(u64::MAX) {
-        return Err(remote_response_oversized());
-    }
-    Err(remote_envelope_too_large())
+    let scope = if caller_max_bytes < MAX_REMOTE_ENVELOPE_BYTES as u64 {
+        "caller_reply"
+    } else {
+        "signed_reply"
+    };
+    Err(crate::execution_limits::diagnostic(
+        crate::execution_limits::RESPONSE_BYTE_LIMIT,
+        scope,
+        bytes.len() as u64,
+        caller_max_bytes,
+    ))
 }
 
 fn verify_signed_reply<'wire>(
@@ -740,10 +747,11 @@ fn encode_signed_reply_bounded(
 ) -> Result<Vec<u8>, Diagnostic> {
     let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
     if encoded.len() > max_bytes {
-        return Err(envelope_failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_remote_envelope_too_large",
-            "remote reply exceeds the envelope byte ceiling",
+        return Err(crate::execution_limits::diagnostic(
+            crate::execution_limits::RESPONSE_BYTE_LIMIT,
+            "signed_reply",
+            encoded.len() as u64,
+            max_bytes as u64,
         ));
     }
     Ok(encoded)
@@ -851,22 +859,6 @@ pub fn remote_signature_invalid() -> Diagnostic {
         DiagnosticCategory::Integrity,
         "query_remote_signature_invalid",
         "remote reply signature or trusted executor binding is invalid",
-    )
-}
-
-fn remote_response_oversized() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_response_oversized",
-        "response envelope exceeds the caller byte budget",
-    )
-}
-
-fn remote_envelope_too_large() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_envelope_too_large",
-        "remote reply exceeds the envelope byte ceiling",
     )
 }
 

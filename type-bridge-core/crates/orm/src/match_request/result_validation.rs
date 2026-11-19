@@ -2415,7 +2415,7 @@ mod tests {
             .unwrap_err()
             .code()
             .as_str(),
-            "processed_item_limit"
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
         );
     }
 

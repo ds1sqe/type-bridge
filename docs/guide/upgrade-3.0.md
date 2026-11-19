@@ -753,7 +753,7 @@ spelling; they are not active diagnostic producers.
 | `query_remote_v3_answer_count` | `query_remote_answer_count` |
 | `query_remote_v3_answer_dimensions` | `query_remote_answer_dimensions` |
 | `query_remote_v3_answer_invalid` | `query_remote_answer_invalid` |
-| `query_remote_v3_answer_items` | `query_remote_answer_items` |
+| `query_remote_v3_answer_items` | `processed_item_limit` |
 | `query_remote_v3_answer_kind` | `query_remote_answer_kind` |
 | `query_remote_v3_binding_mismatch` | `query_remote_binding_mismatch` |
 | `query_remote_v3_diagnostic` | `query_remote_diagnostic` |
@@ -779,12 +779,12 @@ spelling; they are not active diagnostic producers.
 | `query_remote_v3_plan_bytes` | `query_remote_plan_bytes` |
 | `query_remote_v3_plan_limit` | `query_remote_plan_limit` |
 | `query_remote_v3_query_limits` | `query_remote_query_limits` |
-| `query_remote_v3_reply_bytes` | `query_remote_reply_bytes` |
+| `query_remote_v3_reply_bytes` | `response_byte_limit` |
 | `query_remote_v3_failure_binding` | `query_remote_failure_binding` |
 | `query_remote_v3_failure_unexpected_binding` | `query_remote_failure_unexpected_binding` |
 | `query_remote_v3_failure_wire_mismatch` | `query_remote_failure_wire_mismatch` |
 | `query_remote_v3_reply_shape` | `query_remote_reply_shape` |
-| `query_remote_v3_statement_limit` | `query_remote_statement_limit` |
+| `query_remote_v3_statement_limit` | `statement_count_limit` |
 | `query_remote_v3_time` | `query_remote_time` |
 | `query_remote_v3_unexpected_rows` | `query_remote_unexpected_rows` |
 | `query_v2_adapter_collection_order_proof` | `query_adapter_collection_order_proof` |
@@ -807,7 +807,7 @@ spelling; they are not active diagnostic producers.
 | `query_v2_host_string_unicode` | `query_host_string_unicode` |
 | `query_v2_missing_input_value` | `query_missing_input_value` |
 | `query_v2_model_attribute_limit` | `query_model_attribute_limit` |
-| `query_v2_model_byte_limit` | `query_model_byte_limit` |
+| `query_v2_model_byte_limit` | `response_byte_limit` |
 | `query_v2_model_collection_limit` | `query_model_collection_limit` |
 | `query_v2_model_complete_rows_exceeded` | `query_model_complete_rows_exceeded` |
 | `query_v2_model_contract_missing` | `query_model_contract_missing` |
@@ -831,7 +831,7 @@ spelling; they are not active diagnostic producers.
 | `query_v2_model_hydration_unexpected` | `query_model_hydration_unexpected` |
 | `query_v2_model_hydration_value_order` | `query_model_hydration_value_order` |
 | `query_v2_model_hydration_value_type` | `query_model_hydration_value_type` |
-| `query_v2_model_item_limit` | `query_model_item_limit` |
+| `query_v2_model_item_limit` | `processed_item_limit` |
 | `query_v2_model_order_missing` | `query_model_order_missing` |
 | `query_v2_model_order_non_scalar` | `query_model_order_non_scalar` |
 | `query_v2_model_order_value_type` | `query_model_order_value_type` |
@@ -861,7 +861,7 @@ spelling; they are not active diagnostic producers.
 | `query_v2_model_solution_binding` | `query_model_solution_binding` |
 | `query_v2_model_solution_duplicate_binding` | `query_model_solution_duplicate_binding` |
 | `query_v2_model_solution_kind` | `query_model_solution_kind` |
-| `query_v2_model_solution_limit` | `query_model_solution_limit` |
+| `query_v2_model_solution_limit` | `processed_item_limit` |
 | `query_v2_model_solution_malformed` | `query_model_solution_malformed` |
 | `query_v2_model_solution_malformed_iid` | `query_model_solution_malformed_iid` |
 | `query_v2_model_solution_unknown_binding` | `query_model_solution_unknown_binding` |
@@ -934,3 +934,43 @@ Use these unversioned Rust names; conversion behavior and wire bytes are unchang
 
 Direct native callers should replace `type_bridge_core.run_v2_cli` with
 `type_bridge_core.run_cli`. Console command arguments and exit codes are unchanged.
+
+## Execution budget diagnostics
+
+Python, TypeScript, Rust and C report the same four codes for execution budgets. The diagnostic identifies the scope and the observed and maximum counts. A streaming refusal may report a lower bound for the observed size.
+
+| Previous execution code | 3.0 code |
+| --- | --- |
+| `projected_batch_transport_byte_limit` | `request_byte_limit` |
+| `projected_crud_transport_byte_limit` | `request_byte_limit` |
+| `batch_byte_limit` | `request_byte_limit` |
+| `manager_filter_byte_limit` | `request_byte_limit` |
+| `canonical_json_too_large` (staged request body) | `request_byte_limit` |
+| `raw_request_invalid` (raw request body over its byte ceiling) | `request_byte_limit` |
+| `query_remote_envelope_oversized` | `request_byte_limit` |
+| `query_remote_plan_bytes` | `request_byte_limit` |
+| `projected_batch_reply_byte_limit` | `response_byte_limit` |
+| `projected_crud_reply_byte_limit` | `response_byte_limit` |
+| `query_remote_reply_bytes` | `response_byte_limit` |
+| `query_remote_response_oversized` | `response_byte_limit` |
+| `query_remote_envelope_too_large` | `response_byte_limit` |
+| `proxy_response_too_large` | `response_byte_limit` |
+| `c_query_remote_response_limit_exceeded` | `response_byte_limit` |
+| `raw_answer_byte_limit` | `response_byte_limit` |
+| `query_model_byte_limit` | `response_byte_limit` |
+| `projected_batch_reply_item_limit` | `processed_item_limit` |
+| `projected_crud_reply_item_limit` | `processed_item_limit` |
+| `query_remote_answer_items` | `processed_item_limit` |
+| `solution_scan_limit` | `processed_item_limit` |
+| `query_model_solution_limit` | `processed_item_limit` |
+| `query_model_item_limit` | `processed_item_limit` |
+| `projected_batch_statement_limit` | `statement_count_limit` |
+| `projected_crud_statement_limit` | `statement_count_limit` |
+| `batch_statement_limit` (logical admission) | `statement_count_limit` |
+| `batch_statement_limit` (physical split) | `statement_size_limit` |
+| `query_remote_statement_limit` | `statement_count_limit` |
+| `provider_statement_limit` | `statement_count_limit` |
+
+A physical split refusal previously called `batch_statement_limit` now uses `statement_size_limit`. Its `dimension` is `rows` or `plan_bytes`, and its details include the input ordinal when known.
+
+If the staged HTTP body reader fails without observing a byte-limit violation, it retains the legacy `query_remote_envelope_oversized` refusal. Capability advertisements retain their independent `proxy_response_too_large` handshake refusal. The embedded-plan byte ceiling uses `request_byte_limit`. Invalid hexadecimal encoding still reports `query_remote_plan_bytes`.

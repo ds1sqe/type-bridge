@@ -576,7 +576,10 @@ fn binding_budget_resource_crossing_precedes_duplicate_only_before_retention() {
     budget.try_add_row(&installed, &row).unwrap();
     let retained_measure = budget.resource_measure();
     let crossing = budget.try_add_row(&installed, &row).unwrap_err();
-    assert_eq!(crossing.code().as_str(), "batch_byte_limit");
+    assert_eq!(
+        crossing.code().as_str(),
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+    );
     assert_eq!(budget.len(), 1);
     assert_eq!(budget.resource_measure(), retained_measure);
 
@@ -626,7 +629,7 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
             ),
         ),
         (
-            "batch_byte_limit",
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -740,7 +743,10 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
         &full_control,
     )
     .unwrap_err();
-    assert_eq!(full_error.code().as_str(), "batch_statement_limit");
+    assert_eq!(
+        full_error.code().as_str(),
+        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+    );
     let incremental_control =
         ProjectedBatchInvocationControl::capture(statement_limits, AnswerCancellation::default());
     let mut budget = ProjectedBatchBindingBudget::try_new_for_invocation(
@@ -1476,7 +1482,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            "batch_byte_limit",
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1541,7 +1547,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            "batch_statement_limit",
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1560,7 +1566,9 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
         assert_eq!(error.code().as_str(), code);
         let (dimension, actual, maximum) = match code {
             "batch_item_limit" => ("items", measure.items(), measure.items() - 1),
-            "batch_byte_limit" => ("bytes", measure.bytes(), measure.bytes() - 1),
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT => {
+                ("bytes", measure.bytes(), measure.bytes() - 1)
+            }
             "batch_graph_node_limit" => (
                 "graph_nodes",
                 measure.graph_nodes(),
@@ -1581,7 +1589,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
                 measure.role_players(),
                 measure.role_players() - 1,
             ),
-            "batch_statement_limit" => (
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
                 "statements",
                 u64::from(measure.statements()),
                 u64::from(measure.statements() - 1),
@@ -1595,14 +1603,17 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
                 SdkDiagnosticPathSegment::Argument(name(dimension)),
             ]
         );
-        assert_eq!(error.details().len(), 2);
-        if code == "batch_byte_limit" {
+        assert_eq!(
+            error.details().len(),
+            2 + usize::from(type_bridge_contract::execution_limits::message(code).is_some())
+        );
+        if code == type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT {
             assert_eq!(
-                error.details().get(&name("actual_bytes")),
+                error.details().get(&name("actual")),
                 Some(&SdkDiagnosticDetailValue::ByteCount(measure.bytes()))
             );
             assert_eq!(
-                error.details().get(&name("maximum_bytes")),
+                error.details().get(&name("maximum")),
                 Some(&SdkDiagnosticDetailValue::ByteCount(measure.bytes() - 1))
             );
             assert_eq!(actual, measure.bytes());
@@ -1805,7 +1816,10 @@ fn plain_constructor_rejects_a_non_item_hard_limit() {
         rows,
     )
     .unwrap_err();
-    assert_eq!(error.code().as_str(), "batch_byte_limit");
+    assert_eq!(
+        error.code().as_str(),
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+    );
     assert_eq!(
         error.path(),
         [

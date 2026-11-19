@@ -1740,9 +1740,13 @@ pub(crate) fn validate_plan_documents(
     limits: crate::QueryExecutionResourceLimits,
 ) -> ExecResult<()> {
     if documents.len() as u64 > limits.items {
-        return Err(resource_error(
-            "processed_item_limit",
-            "fetch documents exceed the item budget",
+        return Err(PlanExecutionError::Validation(
+            type_bridge_contract::execution_limits::diagnostic(
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                "fetch_documents",
+                documents.len() as u64,
+                limits.items,
+            ),
         ));
     }
     let bytes = serde_json::to_vec(documents)
@@ -1754,9 +1758,13 @@ pub(crate) fn validate_plan_documents(
         })?
         .len();
     if bytes as u64 > limits.bytes {
-        return Err(resource_error(
-            "response_byte_limit",
-            "fetch documents exceed the byte budget",
+        return Err(PlanExecutionError::Validation(
+            type_bridge_contract::execution_limits::diagnostic(
+                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                "fetch_documents",
+                bytes as u64,
+                limits.bytes,
+            ),
         ));
     }
     let answer = crate::query_plan_exec::PlanAnswer::Documents(documents.to_vec())
@@ -1766,9 +1774,13 @@ pub(crate) fn validate_plan_documents(
         .validate_for(plan)
         .map_err(PlanExecutionError::Validation)?;
     if answer.item_count() > limits.items {
-        return Err(resource_error(
-            "processed_item_limit",
-            "fetch documents exceed the item budget",
+        return Err(PlanExecutionError::Validation(
+            type_bridge_contract::execution_limits::diagnostic(
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                "fetch_documents",
+                answer.item_count(),
+                limits.items,
+            ),
         ));
     }
     let counts = answer.resource_counts();

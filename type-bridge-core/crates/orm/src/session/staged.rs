@@ -1576,11 +1576,14 @@ impl Transaction {
             })
             .sum::<usize>();
         if need > execution_limits.statement_limit() as usize {
-            return Err(PendingError::InvalidPlan(Box::new(Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("statement_count_limit").expect("static diagnostic code"),
-                "model fetch group exceeds its statement ceiling",
-            ))));
+            return Err(PendingError::InvalidPlan(Box::new(
+                type_bridge_contract::execution_limits::diagnostic(
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    "model_fetch_group",
+                    need as u64,
+                    u64::from(execution_limits.statement_limit()),
+                ),
+            )));
         }
         let identity = std::ptr::from_ref(stack) as usize;
         let start = self.stack.0.len();
@@ -2310,18 +2313,25 @@ impl Transaction {
                 && need > cap as usize
             {
                 let mut error = CommitError::new(
-                    OrmError::from(MatchError::new(
-                        MatchErrorCategory::ResourceLimit,
-                        "statement_count_limit",
-                        "staged model stack exceeds its aggregate statement ceiling",
-                    ))
+                    OrmError::from(
+                        MatchError::new(
+                            MatchErrorCategory::ResourceLimit,
+                            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                            "Statement count limit exceeded",
+                        )
+                        .measurement(
+                            "staged_model_stack",
+                            need as u64,
+                            u64::from(cap),
+                        ),
+                    )
                     .into(),
                     None,
                     Default::default(),
                 );
                 annotate_match_limit(
                     &mut error,
-                    "statement_count_limit",
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                     policy.expect("match policy"),
                     &origins,
                 );
@@ -2809,7 +2819,7 @@ mod tests {
                 let (outcome, answers) = if request.plans().len() as u64
                     > request.limits().max_items
                 {
-                    (StagedOutcome::Failed { diagnostic:SdkExecutionDiagnostic::query_failure(type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticCategory::ResourceLimit,type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new("processed_item_limit").unwrap()) },vec![])
+                    (StagedOutcome::Failed { diagnostic:SdkExecutionDiagnostic::query_failure(type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticCategory::ResourceLimit,type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT).unwrap()) },vec![])
                 } else {
                     *committed.lock().unwrap() += 1;
                     (
@@ -3092,7 +3102,10 @@ mod tests {
         let error = tx.commit().await.unwrap_err();
         assert_eq!(*committed.lock().unwrap(), 0);
         let host = serde_json::to_value(error.diagnostic().host_json()).unwrap();
-        assert_eq!(host["code"], "statement_count_limit");
+        assert_eq!(
+            host["code"],
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        );
         assert_eq!(host["details"]["limit_scope"]["value"], "program");
         assert_eq!(host["details"]["program_index"]["value"], "0");
         assert!(first.get().is_err());
@@ -3743,14 +3756,14 @@ mod tests {
             if fail {
                 assert_eq!(
                     outcome.unwrap_err().diagnostic().code().as_str(),
-                    "processed_item_limit"
+                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
                 );
                 assert_eq!(&events[3..], ["rollback", "close"]);
                 for pending in [&first, &second] {
                     let error = pending.get().err().unwrap();
                     assert_eq!(
                         error.diagnostic().unwrap().code().as_str(),
-                        "processed_item_limit"
+                        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
                     );
                 }
                 assert!(write.get().is_err());
@@ -4212,7 +4225,10 @@ mod tests {
             )
             .unwrap();
         let error = tx.commit().await.unwrap_err();
-        assert_eq!(error.diagnostic().code().as_str(), "processed_item_limit");
+        assert_eq!(
+            error.diagnostic().code().as_str(),
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        );
         assert_eq!(*committed.lock().unwrap(), 0);
         assert!(first.get().is_err());
         assert_eq!(
@@ -4224,7 +4240,7 @@ mod tests {
                 .unwrap()
                 .code()
                 .as_str(),
-            "processed_item_limit"
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
         );
     }
 
@@ -4258,7 +4274,7 @@ mod tests {
             } else {
                 assert_eq!(
                     outcome.unwrap_err().diagnostic().code().as_str(),
-                    "statement_count_limit"
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
                 );
                 assert_eq!(*committed.lock().unwrap(), 0);
                 for answer in pending {
@@ -4271,7 +4287,7 @@ mod tests {
                             .unwrap()
                             .code()
                             .as_str(),
-                        "statement_count_limit"
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
                     );
                 }
             }

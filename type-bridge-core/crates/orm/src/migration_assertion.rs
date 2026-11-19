@@ -288,10 +288,14 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
         };
         if next_bytes > max_diagnostic_bytes {
             deferred_failure = Some(MigrationAssertionExecutionError::Provider(
-                assertion_provider_resource_error(
-                    "response_byte_limit",
-                    "provider answer exceeded the response-byte ceiling",
-                ),
+                MatchError::new(
+                    MatchErrorCategory::ResourceLimit,
+                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    "Response byte limit exceeded",
+                )
+                .at(MatchErrorPathSegment::ProviderEvidence)
+                .measurement("assertion_evidence", next_bytes, max_diagnostic_bytes)
+                .into(),
             ));
             return Ok(AnswerControl::Continue);
         }
@@ -1558,7 +1562,10 @@ limit 1;\nselect $person;\n"
         let MigrationAssertionExecutionError::Provider(OrmError::Match(error)) = error else {
             panic!("sticky byte exhaustion must retain the released provider error surface")
         };
-        assert_eq!(error.code().as_str(), "response_byte_limit");
+        assert_eq!(
+            error.code().as_str(),
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        );
         assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
     }
 

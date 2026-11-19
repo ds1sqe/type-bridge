@@ -297,9 +297,13 @@ impl ClaimedRemoteModelReply {
             } else {
                 source
             };
+            let error = if error.details().contains_key("maximum") {
+                error
+            } else {
+                error.with_detail("maximum", maximum)
+            };
             error
                 .with_detail("limit", limit)
-                .with_detail("maximum", maximum)
                 .with_detail("source", source)
         })?;
         check_reply_budget(self.state.deadline, cancellation, false)?;
@@ -334,9 +338,13 @@ fn annotate_refusal(
     } else {
         source
     };
+    let error = if error.details().contains_key("maximum") {
+        error
+    } else {
+        error.with_detail("maximum", i64::try_from(maximum).unwrap_or(i64::MAX))
+    };
     error
         .with_detail("limit", limit)
-        .with_detail("maximum", i64::try_from(maximum).unwrap_or(i64::MAX))
         .with_detail("source", source)
 }
 
@@ -438,11 +446,15 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     if stack.plans.len() > held.statement_limit() as usize {
         return Err(MatchError::new(
             MatchErrorCategory::ResourceLimit,
-            "statement_count_limit",
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             "model stack exceeds the provider-statement ceiling",
         )
         .with_detail("limit", "statements")
-        .with_detail("maximum", u64::from(held.statement_limit()))
+        .measurement(
+            "provider_statement",
+            stack.plans.len() as u64,
+            u64::from(held.statement_limit()),
+        )
         .with_detail(
             "source",
             if held.statement_limit() < wanted.statement_limit() {
@@ -1524,7 +1536,7 @@ mod answer_limit_refusal_tests {
     fn an_executor_refusal_names_its_limit_and_where_the_ceiling_came_from() {
         // The executor's ceiling was the stricter one.
         let advertised = answer_limit_refusal(
-            refusal("processed_item_limit"),
+            refusal(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT),
             budget(1_000_000),
             budget(65_536),
         );
@@ -1545,7 +1557,7 @@ mod answer_limit_refusal_tests {
         );
         // Neither side configured anything.
         let default = answer_limit_refusal(
-            refusal("solution_scan_limit"),
+            refusal(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT),
             budget(65_536),
             budget(65_536),
         );

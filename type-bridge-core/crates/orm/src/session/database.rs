@@ -1325,8 +1325,8 @@ mod tests {
         assert!(matches!(
             error,
             super::super::real_driver::SecureConnectError::Runtime(
-                type_bridge_typedb_runtime::RuntimeError::ResourceLimit {
-                    code: "provider_statement_limit",
+                type_bridge_typedb_runtime::RuntimeError::AnswerLimit {
+                    code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                     ..
                 }
             )

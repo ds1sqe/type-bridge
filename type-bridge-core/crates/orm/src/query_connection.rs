@@ -1547,7 +1547,10 @@ pub(crate) mod policy_tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.diagnostic().code().as_str(), "statement_count_limit");
+        assert_eq!(
+            error.diagnostic().code().as_str(),
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        );
         assert!(transport.seen.lock().unwrap().is_empty());
         let cancellation = AnswerCancellation::default();
         cancellation.cancel();

@@ -1225,7 +1225,10 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
         &bounded_request,
         &post(&proxy, &bounded_request).await,
     );
-    assert_eq!(failure_code(&reply), "response_byte_limit");
+    assert_eq!(
+        failure_code(&reply),
+        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+    );
     let remote_failure = reply.diagnostic().unwrap().host_json().unwrap();
     let direct_failure = serde_json::to_value(direct_failure.host_json()).unwrap();
     assert_eq!(remote_failure["details"], direct_failure["details"]);
@@ -2194,7 +2197,10 @@ async fn generated_manager_filter_targets_share_answers_and_one_staged_exchange(
         .await
         .unwrap_err()
         .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
-    assert_eq!(diagnostic.code().as_str(), "processed_item_limit");
+    assert_eq!(
+        diagnostic.code().as_str(),
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+    );
     {
         let captured = bounded_requests.lock().unwrap();
         assert_eq!(captured.len(), 1);

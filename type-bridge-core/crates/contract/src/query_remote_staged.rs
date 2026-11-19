@@ -4,6 +4,10 @@
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
 use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::execution_limits::{
+    PROCESSED_ITEM_LIMIT, REQUEST_BYTE_LIMIT, RESPONSE_BYTE_LIMIT, STATEMENT_COUNT_LIMIT,
+    diagnostic as execution_limit,
+};
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::limits::{
     DEFAULT_STAGED_READ_STATEMENTS, DEFAULT_STAGED_WRITE_STATEMENTS, MAX_REMOTE_ENVELOPE_BYTES,
@@ -301,9 +305,11 @@ impl StagedPlan {
             .map_err(|error| limits.annotate(error))?;
         // The outer codec bounds the string before the embedded bytes are allocated.
         if wire.plan_bytes.len() > limits.codec.max_bytes.saturating_mul(2) {
-            return Err(limit(
-                "query_remote_plan_bytes",
-                "embedded plan exceeds its byte ceiling",
+            return Err(execution_limit(
+                REQUEST_BYTE_LIMIT,
+                "embedded_plan_hex",
+                wire.plan_bytes.len() as u64,
+                limits.codec.max_bytes.saturating_mul(2) as u64,
             ));
         }
         let bytes = unhex(&wire.plan_bytes).map_err(|_| {
@@ -520,20 +526,28 @@ impl StagedRequest {
         if writes > wire.limits.max_write_statements as usize
             || reads > wire.limits.max_read_statements as usize
         {
-            return Err(limit(
-                "query_remote_statement_limit",
-                "staged plans exceed their minimum statement budget",
+            let (scope, actual, maximum) = if writes > wire.limits.max_write_statements as usize {
+                ("write_statements", writes, wire.limits.max_write_statements)
+            } else {
+                ("read_statements", reads, wire.limits.max_read_statements)
+            };
+            return Err(execution_limit(
+                STATEMENT_COUNT_LIMIT,
+                scope,
+                actual as u64,
+                u64::from(maximum),
             ));
         }
         if let Some(maximum) = advertisement.answer_limits().get("statements")
             && reads.saturating_add(writes) as u64 > *maximum
         {
-            return Err(limit(
-                "query_remote_statement_limit",
-                "staged plans exceed the receiver's explicit statement ceiling",
+            return Err(execution_limit(
+                STATEMENT_COUNT_LIMIT,
+                "provider_statement",
+                reads.saturating_add(writes) as u64,
+                *maximum,
             )
             .with_detail("limit", "statements")
-            .with_detail("maximum", i64::try_from(*maximum).unwrap_or(i64::MAX))
             .with_detail("source", crate::limits::LIMIT_SOURCE_CONFIGURED));
         }
         let mut capabilities = CapabilitySet::new();
@@ -589,10 +603,19 @@ impl StagedRequest {
                 "receiver query limits are invalid",
             )
         })?;
+        let request_ceiling = limits.remote_request_bytes.min(MAX_REMOTE_ENVELOPE_BYTES);
+        if bytes.len() > request_ceiling {
+            return Err(execution_limit(
+                REQUEST_BYTE_LIMIT,
+                "staged_request",
+                bytes.len() as u64,
+                request_ceiling as u64,
+            ));
+        }
         let wire: RequestWire<RawPlanWire> = from_canonical_json_with_limits(
             bytes,
             crate::limits::CodecLimits {
-                max_bytes: limits.remote_request_bytes.min(MAX_REMOTE_ENVELOPE_BYTES),
+                max_bytes: request_ceiling,
                 ..STAGED_REMOTE_CODEC_LIMITS
             },
         )?;
@@ -1349,9 +1372,11 @@ impl StagedReply {
         if matches!(self.wire.outcome, OutcomeWire::Committed)
             && bytes.len() as u64 > request.limits().max_bytes
         {
-            return Err(limit(
-                "query_remote_reply_bytes",
-                "staged successful reply exceeds its byte budget",
+            return Err(execution_limit(
+                RESPONSE_BYTE_LIMIT,
+                "signed_reply",
+                bytes.len() as u64,
+                request.limits().max_bytes,
             ));
         }
         Ok(bytes)
@@ -1418,9 +1443,11 @@ impl VerifiedStagedReply {
         if matches!(wire.outcome, OutcomeWire::Committed)
             && bytes.len() as u64 > request.limits().max_bytes
         {
-            return Err(limit(
-                "query_remote_reply_bytes",
-                "staged successful reply exceeds its byte budget",
+            return Err(execution_limit(
+                RESPONSE_BYTE_LIMIT,
+                "signed_reply",
+                bytes.len() as u64,
+                request.limits().max_bytes,
             ));
         }
         Ok(Self { wire, correlations })
@@ -1517,14 +1544,11 @@ fn validate_reply(
             }
         }
         if items > request.limits().max_items {
-            return Err(limit(
-                "query_remote_answer_items",
-                "aggregate staged answers exceed their item budget",
-            )
-            .with_detail("actual", i64::try_from(items).unwrap_or(i64::MAX))
-            .with_detail(
-                "maximum",
-                i64::try_from(request.limits().max_items).unwrap_or(i64::MAX),
+            return Err(execution_limit(
+                PROCESSED_ITEM_LIMIT,
+                "answer_stream",
+                items,
+                request.limits().max_items,
             ));
         }
     }
@@ -1895,9 +1919,11 @@ fn preflight_reply_payload(
         )
     })?;
     match outcome.kind {
-        "committed" if envelope_bytes as u64 > request.limits().max_bytes => Err(limit(
-            "query_remote_reply_bytes",
-            "staged successful reply exceeds its byte budget",
+        "committed" if envelope_bytes as u64 > request.limits().max_bytes => Err(execution_limit(
+            RESPONSE_BYTE_LIMIT,
+            "signed_reply",
+            envelope_bytes as u64,
+            request.limits().max_bytes,
         )),
         "committed" => Ok(()),
         "failed" => {

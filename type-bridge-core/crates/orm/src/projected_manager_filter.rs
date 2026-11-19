@@ -293,7 +293,7 @@ impl ProjectedManagerFilter {
             .and_then(|bytes| bytes.checked_add(value.resource_measure().bytes()))
             .ok_or_else(|| {
                 resource_limit(
-                    "manager_filter_byte_limit",
+                    type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                     "The manager filter byte counter overflowed",
                     predicate_collection_path(&self.model),
                     u64::MAX,
@@ -303,7 +303,7 @@ impl ProjectedManagerFilter {
             })?;
         if u64::try_from(next_bytes).unwrap_or(u64::MAX) > DEFAULT_PROXY_QUERY_BYTES {
             return Err(resource_limit(
-                "manager_filter_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the canonical byte ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(next_bytes).unwrap_or(u64::MAX),
@@ -425,19 +425,19 @@ impl ProjectedManagerFilter {
         } else {
             DEFAULT_PROXY_QUERY_BYTES
         };
-        let bytes = iids
-            .iter()
-            .try_fold(self.measure.bytes, |bytes, iid| {
-                bytes.checked_add(iid.as_str().len())
-            })
-            .filter(|bytes| *bytes as u64 <= byte_ceiling)
-            .ok_or_else(|| {
-                resource_exhausted(
-                    "manager_filter_byte_limit",
-                    "The IID filter exceeds the canonical byte ceiling",
-                    predicate_collection_path(&self.model),
-                )
-            })?;
+        let bytes = iids.iter().fold(self.measure.bytes, |bytes, iid| {
+            bytes.saturating_add(iid.as_str().len())
+        });
+        if bytes as u64 > byte_ceiling {
+            return Err(resource_limit(
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                "Request byte limit exceeded",
+                predicate_collection_path(&self.model),
+                bytes as u64,
+                byte_ceiling,
+                true,
+            ));
+        }
         let mut predicates = Vec::new();
         predicates
             .try_reserve_exact(self.predicates.len() + 1)
@@ -689,7 +689,7 @@ impl ProjectedManagerFilter {
         let bytes = u64::try_from(self.measure.bytes).unwrap_or(u64::MAX);
         if bytes > limits.bytes {
             return Err(resource_limit(
-                "manager_filter_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the captured byte ceiling",
                 predicate_collection_path(&self.model),
                 bytes,
@@ -1278,7 +1278,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         let bytes = type_id_bytes(model) as u64;
         if bytes > control.limits.bytes {
             return Err(resource_limit(
-                "manager_filter_byte_limit",
+                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the captured byte ceiling",
                 predicate_collection_path(model),
                 bytes,
@@ -2323,6 +2323,14 @@ fn resource_limit(
     bytes: bool,
 ) -> SdkExecutionDiagnostic {
     let diagnostic = resource_exhausted(code, message, path);
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            "filter_input",
+            actual,
+            maximum,
+        );
+    }
     let (actual_name, maximum_name, actual, maximum) = if bytes {
         (
             "actual_bytes",

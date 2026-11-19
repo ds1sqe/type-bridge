@@ -244,7 +244,10 @@ async fn raw_answers_match_typedb_http_and_host_refusal_writes_nothing() {
         )
         .await
         .unwrap_err();
-    assert_eq!(bounded.code, "raw_answer_byte_limit");
+    assert_eq!(
+        bounded.code,
+        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+    );
     assert_eq!(bounded.commit_outcome, None);
     let mut held = direct
         .open_transaction(&name, TxType::Schema)

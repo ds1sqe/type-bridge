@@ -66,6 +66,11 @@ pub enum ProxyHttpError {
         /// The HTTP status code.
         status: u16,
     },
+    /// The capability advertisement exceeds its handshake byte bound.
+    AdvertisementTooLarge {
+        /// The bound in bytes.
+        limit: usize,
+    },
     /// The response body exceeds the caller's byte bound.
     ResponseTooLarge {
         /// The bound in bytes.
@@ -83,7 +88,10 @@ impl ProxyHttpError {
             Self::Tls(error) => error.code(),
             Self::Transport(_) => "proxy_transport_failed",
             Self::Status { .. } => "proxy_http_status",
-            Self::ResponseTooLarge { .. } => "proxy_response_too_large",
+            Self::AdvertisementTooLarge { .. } => "proxy_response_too_large",
+            Self::ResponseTooLarge { .. } => {
+                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            }
         }
     }
 }
@@ -98,7 +106,7 @@ impl fmt::Display for ProxyHttpError {
             Self::Status { route, status } => {
                 write!(f, "proxy route {route} answered HTTP status {status}")
             }
-            Self::ResponseTooLarge { limit } => {
+            Self::AdvertisementTooLarge { limit } | Self::ResponseTooLarge { limit } => {
                 write!(f, "proxy response exceeds its {limit}-byte bound")
             }
         }
@@ -281,7 +289,11 @@ fn read_response(
         .read_to_end(&mut body)
         .map_err(|error| ProxyHttpError::Transport(error.to_string()))?;
     if body.len() > max_bytes {
-        return Err(ProxyHttpError::ResponseTooLarge { limit: max_bytes });
+        return Err(if route == "/v3/capabilities" {
+            ProxyHttpError::AdvertisementTooLarge { limit: max_bytes }
+        } else {
+            ProxyHttpError::ResponseTooLarge { limit: max_bytes }
+        });
     }
     Ok(body)
 }

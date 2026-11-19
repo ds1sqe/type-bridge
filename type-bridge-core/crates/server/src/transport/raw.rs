@@ -13,6 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use type_bridge_contract::execution_limits::{RawByteMeasurement, RawByteScope};
 use type_bridge_contract::sdk_diagnostic::{SdkCommitFailureOutcome, SdkExecutionDiagnostic};
 use type_bridge_orm::session::staged::TransactionKind;
 use type_bridge_typedb_runtime::CommitFailureCertainty;
@@ -63,6 +64,10 @@ fn refusal(status: StatusCode, code: &str) -> Response {
     (status, axum::Json(serde_json::json!({"error":code}))).into_response()
 }
 
+fn execution_byte_refusal(status: StatusCode, code: &str, details: RawByteMeasurement) -> Response {
+    (status, axum::Json(serde_json::json!({"error":code,"message":type_bridge_contract::execution_limits::message(code),"details":details}))).into_response()
+}
+
 pub(super) async fn handle_raw(
     State(state): State<Arc<StagedExecutor>>,
     request: Request,
@@ -103,7 +108,34 @@ pub(super) async fn handle_raw(
     .await
     {
         Some(Ok(body)) => body,
-        Some(Err(_)) => {
+        Some(Err(error)) => {
+            use std::error::Error;
+            if error
+                .source()
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
+            {
+                let maximum = state.query.body_limit_bytes();
+                let code = type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT;
+                let response = execution_byte_refusal(
+                    StatusCode::BAD_REQUEST,
+                    code,
+                    RawByteMeasurement {
+                        scope: RawByteScope::HttpRequest,
+                        actual: maximum.saturating_add(1) as u64,
+                        maximum: maximum as u64,
+                        actual_is_lower_bound: true,
+                    },
+                );
+                return finish(
+                    &state,
+                    &ctx,
+                    deadline,
+                    response,
+                    PolicyOutcome::new(false, code, 0),
+                    false,
+                )
+                .await;
+            }
             return refuse(
                 &state,
                 &ctx,
@@ -362,17 +394,24 @@ pub(super) async fn handle_raw(
                 let code = if may_have_committed {
                     "commit_outcome_unknown"
                 } else {
-                    "raw_answer_byte_limit"
+                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
                 };
                 (
-                    refusal(
-                        if may_have_committed {
-                            StatusCode::SERVICE_UNAVAILABLE
-                        } else {
-                            StatusCode::PAYLOAD_TOO_LARGE
-                        },
-                        code,
-                    ),
+                    if may_have_committed {
+                        refusal(StatusCode::SERVICE_UNAVAILABLE, code)
+                    } else {
+                        execution_byte_refusal(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            code,
+                            RawByteMeasurement {
+                                scope: RawByteScope::RawReply,
+                                actual: bytes.len() as u64,
+                                maximum: type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES
+                                    as u64,
+                                actual_is_lower_bound: false,
+                            },
+                        )
+                    },
                     false,
                     code,
                     0,
@@ -400,17 +439,38 @@ pub(super) async fn handle_raw(
             Err(error)
                 if matches!(
                     error.code.as_str(),
-                    "transaction_deadline_exceeded" | "raw_answer_byte_limit"
+                    "transaction_deadline_exceeded"
+                        | type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
                 ) =>
             {
-                let code = if error.code == "raw_answer_byte_limit" {
-                    "raw_answer_byte_limit"
-                } else {
-                    "transaction_deadline_exceeded"
-                };
+                let code =
+                    if error.code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
+                        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+                    } else {
+                        "transaction_deadline_exceeded"
+                    };
                 let status =
                     StatusCode::from_u16(error.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-                (refusal(status, code), false, code, 0)
+                (
+                    if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
+                        let maximum = type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES;
+                        execution_byte_refusal(
+                            status,
+                            code,
+                            error.details.unwrap_or(RawByteMeasurement {
+                                scope: RawByteScope::RawReply,
+                                actual: maximum.saturating_add(1) as u64,
+                                maximum: maximum as u64,
+                                actual_is_lower_bound: true,
+                            }),
+                        )
+                    } else {
+                        refusal(status, code)
+                    },
+                    false,
+                    code,
+                    0,
+                )
             }
             Err(error) => {
                 let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);

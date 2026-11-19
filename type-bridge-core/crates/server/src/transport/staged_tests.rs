@@ -1036,7 +1036,7 @@ async fn staged_reads_enforce_the_advertised_answer_ceilings() {
     assert!(request.limits().max_items > 2);
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
     assert!(!reply.committed());
-    assert_eq!(failure_code(&reply), "processed_item_limit");
+    assert_eq!(failure_code(&reply), type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT);
 
     // The request's own tighter budget binds below the ceiling too.
     let fixture = staged_fixture(default_pipeline(), false);
@@ -1048,7 +1048,7 @@ async fn staged_reads_enforce_the_advertised_answer_ceilings() {
     let plans = [rows_plan(&fixture.declared)];
     let request = staged_with(&fixture, &plans, TEST_NONCE, limits, now_ms());
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
-    assert_eq!(failure_code(&reply), "processed_item_limit");
+    assert_eq!(failure_code(&reply), type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT);
 }
 
 /// Poll `done` until it holds, failing after five seconds.
@@ -1122,7 +1122,7 @@ async fn malformed_staged_requests_are_refused_before_anything_opens() {
     let reply = call(&fixture.router, "POST", "/v3/staged", oversized).await;
     assert_eq!(
         unbound_code(&fixture, &reply),
-        "query_remote_envelope_oversized"
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
     );
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
 }
@@ -1335,8 +1335,8 @@ async fn staged_fetch_documents_are_validated_and_metered_before_signing() {
     let document = serde_json::json!({"_iid":"0x01", "_type":"transport-person", "attributes":{"transport-name":"Ada"}});
     for (max_items, max_bytes, expected) in [
         (10, 4096, None),
-        (0, 4096, Some("processed_item_limit")),
-        (10, 1, Some("response_byte_limit")),
+        (0, 4096, Some(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT)),
+        (10, 1, Some(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT)),
     ] {
         let fixture = configured_staged_fixture(
             default_pipeline(),
@@ -1622,12 +1622,12 @@ mod raw_tests {
             Box::pin(async move {
                 if let Some(gate) = &self.gate { gate.acquire().await.unwrap().forget(); }
                 if let Some(code) = self.precommit_refusal {
-                    return Err(RawQueryError { code: code.into(), message: "host bound refused before commit".into(), status: if code == "raw_answer_byte_limit" { 413 } else { 504 }, commit_outcome: None });
+                    return Err(RawQueryError { details: None, code: code.into(), message: "host bound refused before commit".into(), status: if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT { 413 } else { 504 }, commit_outcome: None });
                 }
                 if self.oversized_answer { return Ok(vec![b' '; type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES + 1]); }
                 if self.drop_commit_reply {
                     self.durable_writes.fetch_add(1, Ordering::SeqCst);
-                    return Err(RawQueryError { code: "CONNECTION_CLOSED".into(), message: "commit connection dropped".into(), status: 503, commit_outcome: Some(type_bridge_typedb_runtime::CommitFailureCertainty::Unknown) });
+                    return Err(RawQueryError { details: None, code: "CONNECTION_CLOSED".into(), message: "commit connection dropped".into(), status: 503, commit_outcome: Some(type_bridge_typedb_runtime::CommitFailureCertainty::Unknown) });
                 }
                 Ok(br#"{ "queryType": "write", "answerType": "ok", "answers": null, "query": null, "warning": null }"#.to_vec()) })
         }
@@ -1878,7 +1878,9 @@ mod raw_tests {
         let fixture = fixture(host, None);
         let (status, body) = raw(&fixture, request("read huge", "read", "raw-answer-too-large")).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(body, br#"{"error":"raw_answer_byte_limit"}"#);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT);
+        assert_eq!(body["details"]["scope"], "raw_reply");
     }
     #[tokio::test]
     async fn raw_deadline_does_not_interrupt_a_commit_already_sent() {
@@ -1895,12 +1897,16 @@ mod raw_tests {
     }
     #[tokio::test]
     async fn raw_execution_bounds_have_typed_refusals_without_commit_observation() {
-        for (code, status) in [("raw_answer_byte_limit", StatusCode::PAYLOAD_TOO_LARGE), ("transaction_deadline_exceeded", StatusCode::GATEWAY_TIMEOUT)] {
+        for (code, status) in [(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT, StatusCode::PAYLOAD_TOO_LARGE), ("transaction_deadline_exceeded", StatusCode::GATEWAY_TIMEOUT)] {
             let host = Arc::new(RawHost { precommit_refusal: Some(code), ..Default::default() });
             let fixture = fixture(Arc::clone(&host), None);
             let (actual, body) = raw(&fixture, request("write rolled back", "write", "raw-bounded-precommit")).await;
             assert_eq!(actual, status);
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({"error": code}));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], code);
+            if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
+                assert_eq!(body["details"]["actual_is_lower_bound"], true);
+            } else { assert_eq!(body, serde_json::json!({"error": code})); }
             assert!(host.commits.lock().unwrap().is_empty());
             assert_eq!(host.durable_writes.load(Ordering::SeqCst), 0);
         }

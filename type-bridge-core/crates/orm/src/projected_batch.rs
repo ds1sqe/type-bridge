@@ -1338,7 +1338,12 @@ fn validate_limits(
     let limits = limits.for_adapter_statements(measure.statements as usize);
     for (name, code, actual, ceiling) in [
         ("items", "batch_item_limit", measure.items, limits.items),
-        ("bytes", "batch_byte_limit", measure.bytes, limits.bytes),
+        (
+            "bytes",
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            measure.bytes,
+            limits.bytes,
+        ),
         (
             "graph_nodes",
             "batch_graph_node_limit",
@@ -1365,7 +1370,7 @@ fn validate_limits(
         ),
         (
             "statements",
-            "batch_statement_limit",
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             u64::from(measure.statements),
             u64::from(limits.statement_limit()),
         ),
@@ -1537,6 +1542,14 @@ fn with_limit_details(
     actual: u64,
     ceiling: u64,
 ) -> SdkExecutionDiagnostic {
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            "batch_input",
+            actual,
+            ceiling,
+        );
+    }
     if dimension == "bytes" {
         diagnostic
             .try_with_detail(
@@ -1594,12 +1607,12 @@ fn saturated_limit_failure(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDi
 fn limit_code(dimension: &'static str) -> &'static str {
     match dimension {
         "items" => "batch_item_limit",
-        "bytes" => "batch_byte_limit",
+        "bytes" => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
         "graph_nodes" => "batch_graph_node_limit",
         "attribute_values" => "batch_attribute_value_limit",
         "collection_members" => "batch_collection_member_limit",
         "role_players" => "batch_role_player_limit",
-        "statements" => "batch_statement_limit",
+        "statements" => type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
         _ => "batch_resource_limit",
     }
 }

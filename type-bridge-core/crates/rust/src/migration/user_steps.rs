@@ -66,6 +66,7 @@ impl<S: Schema> MigrationTransaction<S> {
             code: "raw_answer_encoding".into(),
             message: "raw query returned invalid JSON".into(),
             status: 502,
+            details: None,
             provider_code: None,
             commit_outcome: None,
         })

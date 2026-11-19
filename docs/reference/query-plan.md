@@ -857,7 +857,7 @@ nested values. Optional players may omit their triple or carry three explicit
 absences. Partial triples are refused. Execution charges each row/document
 against the shared `AnswerLimits` policy while reading, tightened by the
 request's `max_items`, `max_bytes` and deadline. Item and byte overflows report
-`processed_item_limit` and `response_byte_limit` on direct and staged paths.
+`processed_item_limit` and `response_byte_limit` on direct and staged paths. Request bytes use `request_byte_limit`, and statement counts use `statement_count_limit`.
 Once admitted, a request
 finishes in a detached task: a client that disconnects mid-commit still has
 its outcome committed and observed.

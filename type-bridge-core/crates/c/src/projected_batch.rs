@@ -3046,7 +3046,10 @@ plays:
                 TypeBridgeStatus::ResourceLimit
             );
             assert!(result.is_null());
-            assert_eq!(diagnostic_code(diagnostics), "batch_statement_limit");
+            assert_eq!(
+                diagnostic_code(diagnostics),
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            );
             close_diagnostics(&mut diagnostics);
             let state = state.lock().unwrap();
             assert!(state.opens.is_empty());

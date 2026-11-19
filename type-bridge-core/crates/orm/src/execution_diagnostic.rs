@@ -340,6 +340,8 @@ fn is_admissible_remote_identity_detail(key: &str) -> bool {
             | "field_owner"
             | "format"
             | "identity_kind"
+            | "limit"
+            | "source"
             | "operation"
             | "result_kind"
             | "scope"

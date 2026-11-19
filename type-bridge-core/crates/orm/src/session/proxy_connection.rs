@@ -222,10 +222,29 @@ fn lower(error: ProxyHttpError, operation: SdkProviderOperation) -> SdkExecution
             static_code(code),
             static_message("The proxy TLS policy is invalid"),
         ),
-        ProxyHttpError::ResponseTooLarge { .. } => SdkExecutionDiagnostic::resource_limit(
+        ProxyHttpError::AdvertisementTooLarge { .. } => SdkExecutionDiagnostic::resource_limit(
             static_code(code),
-            static_message("The proxy reply exceeds its byte bound"),
+            static_message("The proxy advertisement exceeds its byte bound"),
         ),
+        ProxyHttpError::ResponseTooLarge { limit } => {
+            type_bridge_contract::execution_limits::with_measurement(
+                SdkExecutionDiagnostic::resource_limit(
+                    static_code(code),
+                    static_message("Response byte limit exceeded"),
+                ),
+                "http_reply",
+                (limit as u64).saturating_add(1),
+                limit as u64,
+            )
+            .try_with_detail(
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new(
+                    "actual_is_lower_bound",
+                )
+                .expect("static name"),
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticDetailValue::Boolean(true),
+            )
+            .expect("bounded details")
+        }
         // Redacted like every provider failure: the cause may name the
         // endpoint or echo a header.
         _ => SdkExecutionDiagnostic::provider_failure(operation),

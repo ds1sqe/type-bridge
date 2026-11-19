@@ -89,6 +89,7 @@ fn local_error(code: &str, message: &str) -> RawQueryError {
         code: code.into(),
         message: message.into(),
         status: 500,
+        details: None,
         provider_code: None,
         commit_outcome: None,
     }
@@ -108,10 +109,19 @@ unsafe fn publish_error(
         CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
     });
     // Raw diagnostics preserve provider fields without the typed diagnostic limits/redaction.
+    let mut details = serde_json::json!({"status": error.status, "provider_code": error.provider_code, "commit_outcome": certainty});
+    if let Some(measure) = error.details {
+        let value = serde_json::to_value(measure).expect("raw byte counters serialize");
+        details
+            .as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+    }
     let encoded = serde_json::to_vec(&serde_json::json!([{
         "category": "provider", "code": error.code, "message": error.message, "path": [],
-        "details": {"status": error.status, "provider_code": error.provider_code, "commit_outcome": certainty}
-    }])).expect("raw errors contain JSON primitives");
+        "details": details
+    }]))
+    .expect("raw errors contain JSON primitives");
     // SAFETY: all callers preflight and initialize this output slot.
     unsafe { out.write_unaligned(Box::into_raw(Box::new(TypeBridgeDiagnostics { encoded }))) };
     status
@@ -739,6 +749,7 @@ mod tests {
                         code: "provider.CODE/23".into(),
                         message: "verbatim provider endpoint and secret".repeat(1000),
                         status: 409,
+                        details: None,
                         provider_code: Some("original".into()),
                         commit_outcome: Some(CommitFailureCertainty::DefinitelyAborted),
                     })
@@ -825,6 +836,7 @@ mod tests {
                         code: code.into(),
                         message: "original raw cause".into(),
                         status,
+                        details: None,
                         provider_code: Some("native-code".into()),
                         commit_outcome: None,
                     })

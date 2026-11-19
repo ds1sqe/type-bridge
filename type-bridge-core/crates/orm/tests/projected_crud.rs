@@ -4246,7 +4246,10 @@ async fn compatibility_read_admission_checks_budget_and_cancellation_before_prov
         .await
         .unwrap_err()
         .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
-    assert_eq!(diagnostic.code().as_str(), "manager_filter_byte_limit");
+    assert_eq!(
+        diagnostic.code().as_str(),
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+    );
     let cancellation = AnswerCancellation::default();
     cancellation.cancel();
     let diagnostic = executor

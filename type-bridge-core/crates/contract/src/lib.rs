@@ -16,6 +16,8 @@ pub mod decimal;
 pub mod diagnostic;
 /// One parser per closed enum and the `unknown_enum_value` diagnostic.
 pub mod enum_spelling;
+/// Public codes for execution budget refusals.
+pub mod execution_limits;
 /// Diagnostic-only execution phase timelines.
 pub mod execution_timeline;
 /// Value-only typed provider failures.

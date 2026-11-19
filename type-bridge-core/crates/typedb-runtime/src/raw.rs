@@ -14,6 +14,8 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct RawQueryError {
+    /// Observed byte count and ceiling for a raw execution budget refusal.
+    pub details: Option<type_bridge_contract::execution_limits::RawByteMeasurement>,
     /// TypeDB's diagnostic code, without display brackets.
     pub code: String,
     /// TypeDB's diagnostic message, without TypeBridge rewriting.
@@ -36,6 +38,7 @@ impl RawQueryError {
             code: error.code().trim_matches(['[', ']']).to_owned(),
             message: error.message(),
             status,
+            details: None,
             commit_outcome: None,
         }
     }
@@ -61,6 +64,7 @@ impl RawQueryError {
             code: "runtime_error".into(),
             message: error.to_string(),
             status: 503,
+            details: None,
             commit_outcome: None,
         }
     }
@@ -81,6 +85,7 @@ fn deadline_error() -> RawQueryError {
         code: "transaction_deadline_exceeded".into(),
         message: "raw execution deadline expired before commit".into(),
         status: 504,
+        details: None,
         commit_outcome: None,
     }
 }
@@ -225,6 +230,7 @@ impl RuntimeTransaction {
             code: "transaction_closed".into(),
             message: "transaction already consumed".into(),
             status: 400,
+            details: None,
             commit_outcome: None,
         })?;
         let answer = transaction
@@ -258,6 +264,7 @@ impl RuntimeTransaction {
             code: "transaction_closed".into(),
             message: "transaction already consumed".into(),
             status: 400,
+            details: None,
             commit_outcome: None,
         })?;
         transaction.commit().await.map_err(RawQueryError::commit)
@@ -295,13 +302,25 @@ impl AnswerBytes {
     fn error(&self, message: String) -> RawQueryError {
         RawQueryError {
             code: if self.exceeded {
-                "raw_answer_byte_limit"
+                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
             } else {
                 "raw_answer_encoding"
             }
             .into(),
-            message,
+            message: if self.exceeded {
+                "Response byte limit exceeded".into()
+            } else {
+                message
+            },
             status: if self.exceeded { 413 } else { 500 },
+            details: self.exceeded.then_some(
+                type_bridge_contract::execution_limits::RawByteMeasurement {
+                    scope: type_bridge_contract::execution_limits::RawByteScope::RawReply,
+                    actual: (self.maximum as u64).saturating_add(1),
+                    maximum: self.maximum as u64,
+                    actual_is_lower_bound: true,
+                },
+            ),
             commit_outcome: None,
         }
     }
@@ -455,7 +474,10 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, "raw_answer_byte_limit");
+        assert_eq!(
+            error.code,
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        );
         assert_eq!(error.commit_outcome, None);
         let mut output = AnswerBytes::new(Some(20));
         output
@@ -497,7 +519,10 @@ mod tests {
         let error = http_answer_bytes(make_answer(), Some(256))
             .await
             .unwrap_err();
-        assert_eq!(error.code, "raw_answer_byte_limit");
+        assert_eq!(
+            error.code,
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        );
         assert!(consumed.load(std::sync::atomic::Ordering::SeqCst) < 1000);
         let unlimited = http_answer_bytes(make_answer(), None).await.unwrap();
         let unlimited: Value = serde_json::from_slice(&unlimited).unwrap();

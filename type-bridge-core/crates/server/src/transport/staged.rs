@@ -326,8 +326,16 @@ async fn handle_staged(State(shared): State<Arc<StagedExecutor>>, request: Reque
         Ok(ctx) => ctx,
         Err(response) => return *response,
     };
-    if declared_staged_body_oversized(request.headers(), state.query.body_limit_bytes()) {
-        let outcome = refuse(state, deadline, &ctx, None, body_oversized()).await;
+    let maximum = state.query.body_limit_bytes();
+    if let Some(actual) = declared_staged_body_oversized(request.headers(), maximum) {
+        let outcome = refuse(
+            state,
+            deadline,
+            &ctx,
+            None,
+            body_oversized(actual, maximum, false),
+        )
+        .await;
         return envelope_response(outcome.reply);
     }
     let body = match await_before_deadline(
@@ -337,8 +345,21 @@ async fn handle_staged(State(shared): State<Arc<StagedExecutor>>, request: Reque
     .await
     {
         Some(Ok(body)) => body,
-        Some(Err(_)) => {
-            let outcome = refuse(state, deadline, &ctx, None, body_oversized()).await;
+        Some(Err(error)) => {
+            use std::error::Error;
+            let diagnostic = if error
+                .source()
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
+            {
+                body_oversized((maximum as u64).saturating_add(1), maximum, true)
+            } else {
+                super::staged_state::diagnostic(
+                    type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,
+                    "query_remote_envelope_oversized",
+                    "remote request envelope exceeds the transport byte ceiling",
+                )
+            };
+            let outcome = refuse(state, deadline, &ctx, None, diagnostic).await;
             return envelope_response(outcome.reply);
         }
         None => {

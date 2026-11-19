@@ -1256,9 +1256,11 @@ impl ConnectionMeter {
             .as_ref()
             .is_some_and(|control| control.max_items == 0)
         {
-            return Err(RuntimeError::ResourceLimit {
-                code: "processed_item_limit",
-                message: "provider connection item limit exceeded",
+            return Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                message: "Processed item limit exceeded",
+                actual: 1,
+                maximum: 0,
             });
         }
         Ok(())
@@ -1277,9 +1279,11 @@ impl ConnectionMeter {
                 message: "provider connection statement counter overflowed",
             })?;
         if next > control.max_statements {
-            return Err(RuntimeError::ResourceLimit {
-                code: "provider_statement_limit",
-                message: "provider connection statement limit exceeded",
+            return Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                message: "Statement count limit exceeded",
+                actual: u64::from(next),
+                maximum: u64::from(control.max_statements),
             });
         }
         self.statements = next;
@@ -1307,9 +1311,11 @@ impl ConnectionMeter {
                 message: "provider connection response byte counter overflowed",
             })?;
         if next > control.max_bytes {
-            return Err(RuntimeError::ResourceLimit {
-                code: "response_byte_limit",
-                message: "provider connection response byte limit exceeded",
+            return Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                message: "Response byte limit exceeded",
+                actual: next,
+                maximum: control.max_bytes,
             });
         }
         self.response_bytes = next;
@@ -1328,9 +1334,11 @@ impl ConnectionMeter {
                 message: "provider connection item counter overflowed",
             })?;
         if next > control.max_items {
-            return Err(RuntimeError::ResourceLimit {
-                code: "processed_item_limit",
-                message: "provider connection item limit exceeded",
+            return Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                message: "Processed item limit exceeded",
+                actual: next,
+                maximum: control.max_items,
             });
         }
         self.admitted_items = next;
@@ -2569,8 +2577,8 @@ fn runtime_accept(
         return Err(RuntimeError::AnswerLimit {
             actual: next_items,
             maximum: limits.max_items,
-            code: "processed_item_limit",
-            message: "provider answer exceeded the processed-item ceiling",
+            code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            message: "Processed item limit exceeded",
         });
     }
     let value = match &item {
@@ -2597,8 +2605,8 @@ fn runtime_accept(
         return Err(RuntimeError::AnswerLimit {
             actual: next_bytes,
             maximum: limits.max_bytes,
-            code: "response_byte_limit",
-            message: "provider answer exceeded the response-byte ceiling",
+            code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            message: "Response byte limit exceeded",
         });
     }
     stats.processed_items = next_items;
@@ -4690,7 +4698,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::AnswerLimit {
-                code: "processed_item_limit",
+                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 ..
             }
         ));
@@ -4747,7 +4755,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::AnswerLimit {
-                code: "processed_item_limit",
+                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 ..
             }
         ));
@@ -4885,8 +4893,8 @@ mod tests {
             direct
                 .charge_statement()
                 .and_then(|()| direct.charge_statement()),
-            Err(RuntimeError::ResourceLimit {
-                code: "provider_statement_limit",
+            Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 ..
             })
         ));
@@ -4901,8 +4909,8 @@ mod tests {
         bytes.charge_version_evidence(version).unwrap();
         assert!(matches!(
             bytes.charge_version_evidence(version),
-            Err(RuntimeError::ResourceLimit {
-                code: "response_byte_limit",
+            Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
                 ..
             })
         ));
@@ -4916,8 +4924,8 @@ mod tests {
         items.admit_connection().unwrap();
         assert!(matches!(
             items.admit_connection(),
-            Err(RuntimeError::ResourceLimit {
-                code: "processed_item_limit",
+            Err(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 ..
             })
         ));
@@ -4943,11 +4951,11 @@ mod tests {
         for (control, expected_code) in [
             (
                 test_connection_control(0, 32, 3, RuntimeAnswerCancellation::default()),
-                "processed_item_limit",
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
             ),
             (
                 test_connection_control(1, 32, 0, RuntimeAnswerCancellation::default()),
-                "provider_statement_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             ),
         ] {
             let probe_called = Arc::new(Mutex::new(false));
@@ -4969,7 +4977,7 @@ mod tests {
             assert!(!*probe_called.lock().unwrap());
             assert!(matches!(
                 error,
-                SecureConnectError::Runtime(RuntimeError::ResourceLimit { code, .. })
+                SecureConnectError::Runtime(RuntimeError::AnswerLimit { code, .. })
                     if code == expected_code
             ));
         }
@@ -5001,8 +5009,8 @@ mod tests {
         assert!(*probe_called.lock().unwrap());
         assert!(matches!(
             error,
-            SecureConnectError::Runtime(RuntimeError::ResourceLimit {
-                code: "response_byte_limit",
+            SecureConnectError::Runtime(RuntimeError::AnswerLimit {
+                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
                 ..
             })
         ));

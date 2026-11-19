@@ -4,6 +4,7 @@ import { structuredPlanError } from "./plan-internals.js";
 export type RawValue = null | boolean | string | number | bigint | RawValue[] | { [key: string]: RawValue };
 
 interface RawErrorFields {
+  details: { scope: "http_request" | "raw_reply"; actual: number; maximum: number; actual_is_lower_bound: boolean } | null;
   code: string;
   message: string;
   status: number;
@@ -15,6 +16,7 @@ interface RawErrorFields {
 export class RawQueryError extends Error {
   readonly code: string;
   readonly status: number;
+  readonly details: RawErrorFields["details"];
   readonly providerCode: string | null;
   readonly commitOutcome: "definitely_aborted" | "unknown" | null;
   /** @internal */
@@ -23,6 +25,7 @@ export class RawQueryError extends Error {
     this.name = "RawQueryError";
     this.code = fields.code;
     this.status = fields.status;
+    this.details = fields.details ?? null;
     this.providerCode = fields.providerCode;
     this.commitOutcome = fields.commitOutcome;
   }

@@ -742,7 +742,7 @@ async fn keyless_put_plans_over_the_statement_limit_refuse_before_provider_work(
         .unwrap_err();
     assert_eq!(
         diagnostic.code().as_str(),
-        "projected_batch_statement_limit"
+        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
     );
     let state = state.lock().unwrap();
     assert!(state.calls.is_empty());
@@ -4309,7 +4309,7 @@ async fn native_single_inspection_matches_request_byte_admission() {
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
         assert_eq!(
             executed.code().as_str(),
-            "projected_batch_transport_byte_limit"
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
         );
         assert_eq!(
             inspected
@@ -4396,7 +4396,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
         assert_eq!(
             executed.code().as_str(),
-            "projected_batch_transport_byte_limit"
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
         );
         if version == Version::new(3, 14, 0) {
             use type_bridge_contract::sdk_diagnostic::{
@@ -4404,7 +4404,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             };
             let Some(SdkDiagnosticDetailValue::ByteCount(actual)) = executed
                 .details()
-                .get(&SdkDiagnosticName::new("actual_bytes").unwrap())
+                .get(&SdkDiagnosticName::new("actual").unwrap())
             else {
                 panic!("request size")
             };
@@ -4618,7 +4618,7 @@ async fn execution_diagnostic_matrix() {
                     } else if version == Version::new(3, 11, 0) {
                         "projected_batch_transport_unsupported"
                     } else {
-                        "projected_batch_transport_byte_limit"
+                        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
                     };
                     assert_eq!(code, expected);
                     {
@@ -4780,8 +4780,8 @@ async fn execution_diagnostic_matrix_additional_paths() {
                         .map(|error| error.into_diagnostic(SdkProviderOperation::Write));
                     let expected = match case {
                         "batch-empty" => "ok",
-                        "batch-bytes" => "batch_byte_limit",
-                        _ => "manager_filter_byte_limit",
+                        "batch-bytes" => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                        _ => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                     };
                     assert_eq!(
                         error.as_ref().map_or("ok", |error| error.code().as_str()),
@@ -5031,15 +5031,16 @@ async fn execution_diagnostic_matrix_native_budgets() {
 
 fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
     let (dimension, message) = match code {
-        "projected_batch_transport_byte_limit" | "projected_batch_reply_byte_limit" => (
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        | type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT => (
             "bytes",
             "Projected batch cumulative bytes exceed the captured ceiling",
         ),
-        "projected_batch_statement_limit" => (
+        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
             "statements",
             "Projected batch execution exceeds the provider statement ceiling",
         ),
-        "projected_batch_reply_item_limit" => (
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT => (
             "items",
             "Projected batch cumulative provider answers exceed the item ceiling",
         ),
@@ -5047,11 +5048,7 @@ fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDia
     };
     let (actual_name, maximum_name, detail): (_, _, fn(u64) -> SdkDiagnosticDetailValue) =
         if dimension == "bytes" {
-            (
-                "actual_bytes",
-                "maximum_bytes",
-                SdkDiagnosticDetailValue::ByteCount,
-            )
+            ("actual", "maximum", SdkDiagnosticDetailValue::ByteCount)
         } else {
             ("actual", "maximum", SdkDiagnosticDetailValue::Count)
         };
@@ -5066,6 +5063,16 @@ fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDia
     .try_at(SdkDiagnosticPathSegment::Argument(
         SdkDiagnosticName::new(dimension).unwrap(),
     ))
+    .unwrap()
+    .try_with_detail(
+        SdkDiagnosticName::new("scope").unwrap(),
+        SdkDiagnosticDetailValue::QueryIdentity(
+            type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
+                "batch_execution",
+            )
+            .unwrap(),
+        ),
+    )
     .unwrap()
     .try_with_detail(SdkDiagnosticName::new(actual_name).unwrap(), detail(actual))
     .unwrap()
@@ -5089,6 +5096,14 @@ fn expected_meter_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDi
         TypeKind::Entity,
         "person",
     )))
+    .unwrap()
+    .try_with_detail(
+        SdkDiagnosticName::new("scope").unwrap(),
+        SdkDiagnosticDetailValue::QueryIdentity(
+            type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new("answer_stream")
+                .unwrap(),
+        ),
+    )
     .unwrap()
     .try_with_detail(
         SdkDiagnosticName::new("actual").unwrap(),
@@ -5119,7 +5134,7 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
                 response_bytes: u64::MAX,
                 ..Default::default()
             },
-            "projected_batch_reply_byte_limit",
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
             limits.bytes,
         ),
         (
@@ -5127,7 +5142,7 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
                 processed_items: u64::MAX,
                 ..Default::default()
             },
-            "projected_batch_reply_item_limit",
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
             limits.items,
         ),
     ] {
@@ -5218,13 +5233,21 @@ async fn conditional_batch_proof_request_and_reply_exact_byte_boundaries() {
         if bytes < request_end {
             assert_eq!(
                 result.unwrap_err(),
-                expected_call_limit("projected_batch_transport_byte_limit", request_end, bytes)
+                expected_call_limit(
+                    type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                    request_end,
+                    bytes
+                )
             );
             assert_eq!(state.calls.len(), 1);
         } else if bytes < request_end + reply_bytes {
             assert_eq!(
                 result.unwrap_err(),
-                expected_meter_limit("response_byte_limit", reply_bytes, bytes - request_end)
+                expected_meter_limit(
+                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    reply_bytes,
+                    bytes - request_end
+                )
             );
             assert_eq!(state.calls.len(), 2);
         } else {
@@ -5340,7 +5363,11 @@ async fn conditional_key_proofs_charge_the_actual_chunk_count() {
             let err = result.unwrap_err();
             assert_eq!(
                 err,
-                expected_call_limit("projected_batch_statement_limit", 4, statements as u64)
+                expected_call_limit(
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    4,
+                    statements as u64
+                )
             );
             assert_eq!(state.lock().unwrap().calls.len(), 2);
             if let Some(tx) = tx {
@@ -5388,7 +5415,11 @@ async fn conditional_key_proofs_charge_the_actual_chunk_count() {
         .await;
     assert_eq!(
         result.unwrap_err(),
-        expected_meter_limit("processed_item_limit", 2, 1)
+        expected_meter_limit(
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            2,
+            1
+        )
     );
     let state = state.lock().unwrap();
     assert_eq!(state.calls.len(), 4);
@@ -5491,7 +5522,11 @@ async fn conditional_inline_and_filtered_key_reads_add_to_the_write() {
                     .into_diagnostic(SdkProviderOperation::Write);
                 assert_eq!(
                     error,
-                    expected_call_limit("projected_batch_statement_limit", 2, 1)
+                    expected_call_limit(
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        2,
+                        1
+                    )
                 );
                 if let Some(tx) = tx {
                     assert_eq!(tx.rollback_only_cause().await, Some(error));

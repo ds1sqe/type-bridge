@@ -217,7 +217,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "close"],
-            "statement_count_limit",
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
         ),
         (
             QueryExecutionResourceLimits {
@@ -225,7 +225,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "query", "query", "close"],
-            "processed_item_limit",
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
         ),
         (
             QueryExecutionResourceLimits {
@@ -233,7 +233,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "query", "close"],
-            "response_byte_limit",
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
         ),
     ] {
         let (db, state) = fixture(vec![row(), row()]);

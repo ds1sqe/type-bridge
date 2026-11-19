@@ -380,7 +380,7 @@ fn adversarial_limits() -> Vec<(
                 AnswerCancellation::default(),
             ),
             MatchErrorCategory::ResourceLimit,
-            "response_byte_limit",
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
         ),
     ]
 }

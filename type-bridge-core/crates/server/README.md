@@ -215,7 +215,7 @@ The server execution deadline covers transaction opening and query work;
 pre-commit timeout closes without committing. A commit already sent is
 awaited without cancellation. Answers have no item-count bound, but their
 complete JSON must fit the 32 MiB remote-envelope byte ceiling. Oversized
-answers refuse as `raw_answer_byte_limit` before commit, without truncation.
+answers refuse as `response_byte_limit` before commit, without truncation.
 A lost commit reply or a committed write whose response policy withholds its
 answer reports `commit_outcome_unknown`; reconcile before retrying.
 

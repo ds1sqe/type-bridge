@@ -358,7 +358,12 @@ fn capability_admission_and_aggregate_answer_budgets_fail_closed() {
     spec.limits.max_items = 2;
     let request = StagedRequest::new(spec, &support::schema(), &advertisement()).unwrap();
     let refusal = StagedReply::new(&request, StagedOutcome::Committed, answers()).unwrap_err();
-    assert_eq!(refusal.code().as_str(), "query_remote_answer_items");
+    assert_eq!(
+        refusal.code().as_str(),
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+    );
+    assert_eq!(refusal.details()["scope"], "answer_stream".into());
+    assert_eq!(refusal.message(), "Processed item limit exceeded");
     assert_eq!(
         refusal.details()["maximum"],
         type_bridge_contract::diagnostic::DiagnosticDetailValue::Long(2)
@@ -520,7 +525,10 @@ fn authenticated_payload_preflights_budgets_before_owned_evidence() {
         &Accept,
     )
     .unwrap_err();
-    assert_eq!(error.code().as_str(), "query_remote_reply_bytes");
+    assert_eq!(
+        error.code().as_str(),
+        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+    );
     wire["payload"]["outcome"] =
         json!({"kind":"failed","diagnostic":{"message":"x".repeat(65_537)}});
     wire["payload"]["answers"] = json!([]);
@@ -596,6 +604,16 @@ fn opaque_plan_bytes_do_not_inherit_the_scalar_string_ceiling() {
         request
     );
     let mut tight = QueryLimits::CANONICAL;
+    tight.remote_request_bytes = bytes.len() - 1;
+    let error =
+        StagedRequest::decode_with_limits(&bytes, &support::schema(), &advertisement(), tight)
+            .unwrap_err();
+    assert_eq!(
+        error.code().as_str(),
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+    );
+    assert_eq!(error.details()["actual"], (bytes.len() as i64).into());
+    tight.remote_request_bytes = QueryLimits::CANONICAL.remote_request_bytes;
     tight.codec.max_string_bytes = 512 * 1024;
     assert!(
         StagedRequest::decode_with_limits(&bytes, &support::schema(), &advertisement(), tight)
@@ -962,7 +980,7 @@ fn deletion_snapshot_capture_consumes_the_read_statement_budget() {
         } else {
             assert_eq!(
                 result.unwrap_err().code().as_str(),
-                "query_remote_statement_limit"
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
             );
         }
     }
@@ -1362,7 +1380,10 @@ fn explicitly_advertised_statement_limits_remain_strict_at_the_default_value() {
         .with_answer_limits(BTreeMap::from([("statements".to_owned(), 3)]))
         .unwrap();
     let error = StagedRequest::new(make_spec(), &support::schema(), &explicit).unwrap_err();
-    assert_eq!(error.code().as_str(), "query_remote_statement_limit");
+    assert_eq!(
+        error.code().as_str(),
+        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+    );
     assert_eq!(
         error.details().get("maximum"),
         Some(&type_bridge_contract::diagnostic::DiagnosticDetailValue::Long(3))
@@ -1954,5 +1975,36 @@ fn pre_request_failure_rejects_invalid_payloads_and_fallback_is_bounded() {
     assert_eq!(
         fallback.diagnostic().unwrap().code().as_str(),
         "query_remote_internal_failure"
+    );
+}
+
+#[test]
+fn sdk_upgrade_table_covers_every_execution_budget_dimension() {
+    use type_bridge_contract::execution_limits::*;
+    let guide = include_str!("../../../../docs/guide/upgrade-3.0.md");
+    let table = guide
+        .split("## Execution budget diagnostics")
+        .nth(1)
+        .unwrap();
+    let documented: std::collections::BTreeSet<_> = table
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("| `")?
+                .split_once(" | `")?
+                .1
+                .strip_suffix("` |")
+        })
+        .collect();
+    assert_eq!(
+        documented,
+        [
+            REQUEST_BYTE_LIMIT,
+            RESPONSE_BYTE_LIMIT,
+            PROCESSED_ITEM_LIMIT,
+            STATEMENT_COUNT_LIMIT,
+            STATEMENT_SIZE_LIMIT
+        ]
+        .into_iter()
+        .collect()
     );
 }

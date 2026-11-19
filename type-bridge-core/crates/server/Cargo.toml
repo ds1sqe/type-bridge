@@ -32,6 +32,7 @@ band9 = ["typedb"]
 axum-transport = [
     "dep:axum",
     "dep:axum-server",
+    "dep:http-body-util",
     "dep:type-bridge-schema-compat",
 ]
 
@@ -57,6 +58,7 @@ cap-fs-ext = "4.0"
 cap-std = "4.0"
 
 # Optional: Axum HTTP transport
+http-body-util = { version = "0.1", optional = true }
 axum = { version = "0.8", optional = true }
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"], optional = true }
 
@@ -83,7 +85,6 @@ required-features = ["typedb", "axum-transport"]
 type-bridge-schema-migration = { path = "../schema-migration", version = "3.0.0" }
 type-bridge-schema-migration-typedb = { path = "../schema-migration-typedb", version = "3.0.0" }
 tempfile = "3"
-http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 rcgen = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

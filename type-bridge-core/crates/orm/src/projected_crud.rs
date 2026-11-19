@@ -5406,7 +5406,7 @@ impl ControlledCrudLedger {
         let statements = u64::from(self.statements).saturating_add(count as u64);
         if statements > u64::from(self.limits.statement_limit()) {
             return Err(crud_resource_limit(
-                "projected_crud_statement_limit",
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 "Controlled CRUD exceeds the provider statement ceiling",
                 "statements",
                 statements,
@@ -5421,7 +5421,7 @@ impl ControlledCrudLedger {
         let statements = self.statements.saturating_add(1);
         self.charge_bytes(
             request_bytes,
-            "projected_crud_transport_byte_limit",
+            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
             "Controlled CRUD request transport exceeds the captured byte ceiling",
         )?;
         self.statements = statements;
@@ -5432,7 +5432,7 @@ impl ControlledCrudLedger {
         let items = self.items.saturating_add(stats.processed_items);
         if items > self.limits.items {
             return Err(crud_resource_limit(
-                "projected_crud_reply_item_limit",
+                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 "Controlled CRUD provider answers exceed the captured item ceiling",
                 "items",
                 items,
@@ -5442,7 +5442,7 @@ impl ControlledCrudLedger {
         self.items = items;
         self.charge_bytes(
             stats.response_bytes,
-            "projected_crud_reply_byte_limit",
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
             "Controlled CRUD provider answers exceed the captured byte ceiling",
         )
     }
@@ -5585,6 +5585,14 @@ fn crud_resource_limit(
             SdkDiagnosticPathSegment::Argument(sdk_name(dimension)),
         ],
     );
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            "crud_execution",
+            actual,
+            maximum,
+        );
+    }
     if dimension == "bytes" {
         diagnostic
             .try_with_detail(
@@ -6724,7 +6732,7 @@ mod tests {
             assert_eq!(
                 error.code().as_str(),
                 if case == 2 {
-                    "projected_crud_statement_limit"
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
                 } else {
                     "duplicate_hydrated_concept"
                 }
@@ -7296,7 +7304,10 @@ plays:
         let limits = QueryExecutionResourceLimits::tightened(30_000, 1, 64, 1, 1, 1, 0, 0);
         let mut ledger = ControlledCrudLedger::try_new(limits, 4).unwrap();
         let diagnostic = ledger.charge_statement(1).unwrap_err();
-        assert_eq!(diagnostic.code().as_str(), "projected_crud_statement_limit");
+        assert_eq!(
+            diagnostic.code().as_str(),
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        );
 
         let limits = QueryExecutionResourceLimits::tightened(30_000, 1, 64, 1, 1, 1, 0, 1);
         let mut ledger = ControlledCrudLedger::try_new(limits, 4).unwrap();
@@ -7310,7 +7321,7 @@ plays:
             .unwrap_err();
         assert_eq!(
             diagnostic.code().as_str(),
-            "projected_crud_reply_item_limit"
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
         );
     }
 
@@ -8080,7 +8091,7 @@ plays:
                 .into_diagnostic(SdkProviderOperation::Read)
                 .code()
                 .as_str(),
-            "projected_crud_statement_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
     }
 

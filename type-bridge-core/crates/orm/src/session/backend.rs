@@ -1270,7 +1270,10 @@ mod tests {
         let OrmError::Match(error) = error else {
             panic!("expected structured item limit error")
         };
-        assert_eq!(error.code().as_str(), "processed_item_limit");
+        assert_eq!(
+            error.code().as_str(),
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        );
     }
 
     #[tokio::test]

@@ -2207,8 +2207,16 @@ async fn fetch_documents_resolve_and_enforce_answer_limits_before_commit() {
     let wire = answer.to_staged(&plan).unwrap();
     assert_eq!(PlanAnswer::from_staged(&wire, &plan).unwrap(), *answer);
     for (max_items, max_bytes, code) in [
-        (0, 4096, "processed_item_limit"),
-        (10, 1, "response_byte_limit"),
+        (
+            0,
+            4096,
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+        ),
+        (
+            10,
+            1,
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+        ),
     ] {
         let mut tx = db.transaction(TransactionOptions::default().with_answer_limits(
             BoundedAnswerLimits {
@@ -2257,7 +2265,7 @@ async fn deletion_snapshots_return_pre_images_and_rollback_with_the_stack() {
             .diagnostic()
             .code()
             .as_str(),
-        "processed_item_limit"
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
     );
     let mut failed = db.transaction(TransactionOptions::default());
     let pending = failed.stage_plan(&plan).unwrap();
@@ -2627,7 +2635,7 @@ async fn native_batches_keep_key_identity_replace_players_and_collect_without_ca
             .diagnostic()
             .code()
             .as_str(),
-        "processed_item_limit"
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
     );
     let put = things(
         executor

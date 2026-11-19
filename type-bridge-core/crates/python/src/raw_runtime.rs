@@ -20,6 +20,26 @@ pub(crate) fn raw_error(error: CoreRawError) -> PyErr {
             value.setattr("code", error.code)?;
             value.setattr("message", error.message)?;
             value.setattr("status", error.status)?;
+            if let Some(measure) = error.details {
+                let details = pyo3::types::PyDict::new(py);
+                details.set_item(
+                    "scope",
+                    match measure.scope {
+                        type_bridge_contract::execution_limits::RawByteScope::HttpRequest => {
+                            "http_request"
+                        }
+                        type_bridge_contract::execution_limits::RawByteScope::RawReply => {
+                            "raw_reply"
+                        }
+                    },
+                )?;
+                details.set_item("actual", measure.actual)?;
+                details.set_item("maximum", measure.maximum)?;
+                details.set_item("actual_is_lower_bound", measure.actual_is_lower_bound)?;
+                value.setattr("details", details)?;
+            } else {
+                value.setattr("details", py.None())?;
+            }
             value.setattr("provider_code", error.provider_code)?;
             value.setattr(
                 "commit_outcome",
@@ -191,6 +211,7 @@ mod tests {
                 code: "commit_outcome_unknown".into(),
                 message: "exact provider message".into(),
                 status: 503,
+                details: None,
                 provider_code: Some("CONNECTION".into()),
                 commit_outcome: Some(CommitFailureCertainty::Unknown),
             });

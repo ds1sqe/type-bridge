@@ -320,7 +320,7 @@ async fn default_answer_limits_follow_the_transport_live() {
     assert!(
         matches!(
             refusal.code().as_str(),
-            "processed_item_limit" | "solution_scan_limit"
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
         ),
         "item-limit refusal code: {}",
         refusal.code().as_str()

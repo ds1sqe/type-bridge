@@ -1472,6 +1472,7 @@ class DynamicExpr:
     def role_player(role_name: str, expression: DynamicExpr) -> DynamicExpr: ...
 
 class RawQueryError(RuntimeError):
+    details: dict[str, str | int | bool] | None
     code: str
     message: str
     status: int

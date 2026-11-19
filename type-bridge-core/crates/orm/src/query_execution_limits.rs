@@ -212,16 +212,24 @@ impl QueryExecutionDeadline {
 }
 
 /// Released resource-limit codes and the policy dimension each one reports.
-const DIMENSION_BY_REFUSAL_CODE: [(&str, &str); 9] = [
+const DIMENSION_BY_REFUSAL_CODE: [(&str, &str); 8] = [
     ("transaction_deadline_exceeded", "timeout_milliseconds"),
-    ("processed_item_limit", "items"),
-    ("solution_scan_limit", "items"),
-    ("response_byte_limit", "bytes"),
+    (
+        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+        "items",
+    ),
+    (
+        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+        "bytes",
+    ),
     ("hydrated_thing_limit", "graph_nodes"),
     ("hydrated_attribute_value_limit", "attribute_values"),
     ("collected_concept_limit", "collection_members"),
     ("hydrated_role_player_limit", "role_players"),
-    ("statement_count_limit", "statements"),
+    (
+        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+        "statements",
+    ),
 ];
 
 /// One answer-policy value above its supported maximum.
@@ -756,11 +764,17 @@ mod tests {
         assert_eq!(explicit.constrained_by(unset).statements, Some(3));
         assert_eq!(unset.constrained_by(unset).statements, None);
         assert_eq!(
-            explicit.refusal_details(AnswerTransport::Direct, "statement_count_limit"),
+            explicit.refusal_details(
+                AnswerTransport::Direct,
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            ),
             Some(("statements", 3, LIMIT_SOURCE_CONFIGURED))
         );
         assert_eq!(
-            unset.refusal_details(AnswerTransport::Direct, "statement_count_limit"),
+            unset.refusal_details(
+                AnswerTransport::Direct,
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            ),
             Some(("statements", 3, LIMIT_SOURCE_DEFAULT))
         );
     }
@@ -1009,7 +1023,7 @@ mod tests {
     fn refusals_name_the_default_of_their_own_transport() {
         let direct = QueryExecutionResourceLimits::default_for(AnswerTransport::Direct);
         let proxy = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
-        let code = "processed_item_limit";
+        let code = type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT;
         assert_eq!(
             direct.refusal_details(AnswerTransport::Direct, code),
             Some(("items", 100_000, LIMIT_SOURCE_DEFAULT))

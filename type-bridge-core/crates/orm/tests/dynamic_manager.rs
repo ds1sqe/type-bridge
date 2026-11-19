@@ -1755,9 +1755,9 @@ async fn sparse_partial_put_groups_share_statement_and_item_budgets() {
             .await
             .unwrap_err();
         let expected = if statement_limit {
-            "projected_batch_statement_limit"
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         } else {
-            "processed_item_limit"
+            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
         };
         assert!(format!("{error:?}").contains(expected), "{error:?}");
         let state = state.lock().unwrap();

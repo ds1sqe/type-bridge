@@ -739,17 +739,16 @@ fn standalone_executor_binding() -> RemoteExecutorBinding {
 /// Framing slack the HTTP body collector allows beyond the request budget.
 pub(super) const STAGED_BODY_FRAMING_SLACK_BYTES: usize = 64 * 1024;
 
-pub(super) fn declared_staged_body_oversized(headers: &HeaderMap, limit_bytes: usize) -> bool {
-    let Ok(limit) = u64::try_from(limit_bytes) else {
-        return false;
-    };
-    headers.get_all(CONTENT_LENGTH).iter().any(|value| {
-        value
-            .to_str()
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .is_some_and(|declared| declared > limit)
-    })
+pub(super) fn declared_staged_body_oversized(
+    headers: &HeaderMap,
+    limit_bytes: usize,
+) -> Option<u64> {
+    let limit = u64::try_from(limit_bytes).ok()?;
+    headers
+        .get_all(CONTENT_LENGTH)
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.parse::<u64>().ok())
+        .find(|declared| *declared > limit)
 }
 
 pub(super) fn response_audit_deadline(request_deadline: impl Into<Option<Instant>>) -> Instant {
@@ -851,12 +850,18 @@ pub(super) fn deadline_exceeded() -> Diagnostic {
     )
 }
 
-pub(super) fn body_oversized() -> Diagnostic {
-    diagnostic(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_envelope_oversized",
-        "remote request envelope exceeds the transport byte ceiling",
-    )
+pub(super) fn body_oversized(actual: u64, maximum: usize, lower_bound: bool) -> Diagnostic {
+    let diagnostic = type_bridge_contract::execution_limits::diagnostic(
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+        "http_request",
+        actual,
+        maximum as u64,
+    );
+    if lower_bound {
+        diagnostic.with_detail("actual_is_lower_bound", true)
+    } else {
+        diagnostic
+    }
 }
 
 #[cfg(test)]

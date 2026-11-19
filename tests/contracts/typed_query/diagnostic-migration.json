@@ -364,7 +364,7 @@
     },
     {
       "old_code": "solution_scan_limit",
-      "new_code": "solution_scan_limit",
+      "new_code": "processed_item_limit",
       "category": "resource_limit",
       "core_codes": [
         "query_model_solution_limit"
@@ -496,7 +496,7 @@
     },
     {
       "old_code": "query_remote_v2_envelope_too_large",
-      "new_code": "query_remote_envelope_too_large",
+      "new_code": "response_byte_limit",
       "category": "unchanged"
     },
     {
@@ -620,7 +620,7 @@
     },
     {
       "old_code": "query_remote_v2_statement_limit",
-      "new_code": "query_remote_statement_limit",
+      "new_code": "statement_count_limit",
       "category": "unchanged"
     },
     {

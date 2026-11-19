@@ -3559,7 +3559,10 @@ mod tests {
                 native.admit_additional_statements(1, limits).unwrap_err(),
                 executed
             );
-            assert_eq!(executed.code().as_str(), "projected_batch_statement_limit");
+            assert_eq!(
+                executed.code().as_str(),
+                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            );
             assert_eq!(
                 inspected
                     .unwrap_err()
