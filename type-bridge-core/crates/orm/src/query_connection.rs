@@ -899,6 +899,13 @@ pub enum QueryTarget<'a> {
     Proxy(&'a ProxyQueryConnection),
 }
 
+enum CompatibilityReadRoute<'a> {
+    Owned(&'a Database),
+    BorrowedRead(&'a TransactionContext),
+    BorrowedWrite(&'a TransactionContext),
+    Proxy(&'a ProxyQueryConnection),
+}
+
 impl QueryTarget<'_> {
     /// The answer-limit ceiling of the target's connection, if it has one.
     #[must_use]
@@ -971,6 +978,24 @@ impl QueryTarget<'_> {
         }
     }
 
+    pub(crate) fn captured_compatibility_read_plan_inspector(
+        &self,
+    ) -> Result<crate::execution_program::PlanInspector, QueryTargetError> {
+        use crate::execution_program::PlanInspector;
+        Ok(match self.compatibility_read_route()? {
+            CompatibilityReadRoute::Owned(database) => PlanInspector::Native {
+                supports_given: database.supports_given_stage(),
+                version: database.server_version(),
+            },
+            CompatibilityReadRoute::BorrowedRead(transaction)
+            | CompatibilityReadRoute::BorrowedWrite(transaction) => PlanInspector::Native {
+                supports_given: transaction.captured_given_transport(),
+                version: transaction.server_version(),
+            },
+            CompatibilityReadRoute::Proxy(_) => PlanInspector::GIVEN,
+        })
+    }
+
     pub(crate) fn captured_read_plan_inspector(&self) -> crate::execution_program::PlanInspector {
         match self {
             Self::Database(database) => crate::execution_program::PlanInspector::Native {
@@ -1030,7 +1055,6 @@ impl QueryTarget<'_> {
         cancellation: &AnswerCancellation,
         deadline: QueryExecutionDeadline,
     ) -> Result<Vec<crate::query_plan_exec::PlanAnswer>, QueryTargetError> {
-        use crate::session::backend::TxType;
         let resources = match program {
             crate::plan_builders::manager::ManagerRead::Fetch(stack) => {
                 stack.execution_limits(resources)
@@ -1038,20 +1062,16 @@ impl QueryTarget<'_> {
             _ => resources,
         };
         let (resources, deadline) = self.budget(resources, deadline);
-        match self {
-            Self::Database(database) => database
+        match self.compatibility_read_route()? {
+            CompatibilityReadRoute::Owned(database) => database
                 .execute_plans(program.plans(), &resources, cancellation, deadline)
                 .await
                 .map_err(Into::into),
-            Self::Transaction(transaction) if transaction.tx_type() == TxType::Read => transaction
+            CompatibilityReadRoute::BorrowedRead(transaction) => transaction
                 .execute_plans(program.plans(), &resources, cancellation, deadline)
                 .await
                 .map_err(Into::into),
-            Self::Transaction(transaction) => {
-                crate::session::context::ensure_transaction_can_execute(
-                    transaction.tx_type(),
-                    TxType::Write,
-                )?;
+            CompatibilityReadRoute::BorrowedWrite(transaction) => {
                 let mut lease = transaction.acquire_mutation_lease().await?;
                 match lease
                     .execute_plans(program.plans(), resources, cancellation, deadline, None)
@@ -1070,12 +1090,29 @@ impl QueryTarget<'_> {
                     }
                 }
             }
-            Self::Proxy(proxy) => {
+            CompatibilityReadRoute::Proxy(proxy) => {
                 proxy
                     .execute_read_plans(program.plans(), resources, cancellation, deadline)
                     .await
             }
         }
+    }
+
+    fn compatibility_read_route(&self) -> Result<CompatibilityReadRoute<'_>, QueryTargetError> {
+        Ok(match self {
+            Self::Database(database) => CompatibilityReadRoute::Owned(database),
+            Self::Transaction(transaction) if transaction.tx_type() == crate::TxType::Read => {
+                CompatibilityReadRoute::BorrowedRead(transaction)
+            }
+            Self::Transaction(transaction) => {
+                crate::session::context::ensure_transaction_can_execute(
+                    transaction.tx_type(),
+                    crate::TxType::Write,
+                )?;
+                CompatibilityReadRoute::BorrowedWrite(transaction)
+            }
+            Self::Proxy(proxy) => CompatibilityReadRoute::Proxy(proxy),
+        })
     }
 
     pub(crate) fn require_manager_read_target(&self) -> Result<(), QueryTargetError> {

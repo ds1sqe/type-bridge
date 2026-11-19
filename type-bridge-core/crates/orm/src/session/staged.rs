@@ -1048,11 +1048,12 @@ impl Item {
             .bind_source_result(wire, &deferred.schema)
             .map_err(result_ref_error)?;
         let source = PlanSource::Owned(Arc::new(bound));
-        let query = if supports_given {
-            crate::query_plan_exec::staged_query_with_source(&source, true)
-        } else {
-            crate::query_plan_exec::staged_literal_query(source.plan().map_err(result_ref_error)?)
-        }
+        let query = crate::query_plan_exec::prepare_statement_with_source(
+            source.plan().map_err(result_ref_error)?,
+            supports_given,
+            true,
+            supports_given.then_some(&source),
+        )
         .map_err(result_ref_error)?;
         let Slot::Plan { plan, .. } = &mut self.slot else {
             unreachable!("deferred item is a plan")
@@ -1635,22 +1636,16 @@ impl Transaction {
             Backend::Local(backend) => {
                 crate::query_plan_exec::check_provider(plan, backend.server_version())
                     .map_err(invalid)?;
-                (
-                    Some(
-                        if remote_entry.is_some()
-                            && !super::database::backend_supports_given_stage(backend.as_ref())
-                        {
-                            crate::query_plan_exec::staged_literal_query(plan)
-                        } else {
-                            crate::query_plan_exec::staged_query_with_source(
-                                &source,
-                                super::database::backend_supports_given_stage(backend.as_ref()),
-                            )
-                        }
-                        .map_err(invalid)?,
-                    ),
-                    None,
-                )
+                let supports_given =
+                    super::database::backend_supports_given_stage(backend.as_ref());
+                // Local staged plans retain their explicit source even when
+                // the provider cannot send rows. Remote entries may inline.
+                let query = if remote_entry.is_some() && !supports_given {
+                    crate::query_plan_exec::prepare_statement(plan, false, true)
+                } else {
+                    crate::query_plan_exec::staged_query_with_source(&source, supports_given)
+                };
+                (Some(query.map_err(invalid)?), None)
             }
             Backend::Proxy(proxy) => {
                 let entry = match remote_entry {

@@ -868,6 +868,12 @@ pub enum ProjectedManagerReadTerminal {
     Exists,
 }
 
+struct CompatibilityRead {
+    mode: MatchMode,
+    terminal: crate::plan_builders::manager::ReadTerminal,
+    limit: Option<u64>,
+}
+
 enum PreparedFilterRead {
     Iid(Iid),
     Match {
@@ -963,16 +969,17 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     iid: iid.as_str().to_owned(),
                 }];
                 let (_, program) = self.prepare_compatibility_program(
-                    target,
                     filter.model(),
                     &expressions,
-                    filter.match_mode,
-                    crate::plan_builders::manager::ReadTerminal::Fetch,
-                    None,
+                    CompatibilityRead {
+                        mode: filter.match_mode,
+                        terminal: crate::plan_builders::manager::ReadTerminal::Fetch,
+                        limit: None,
+                    },
                     limits.as_ref(),
                 )?;
                 return ExecutionProgram::Bound(program.plans())
-                    .explain_for(target.captured_read_plan_inspector())
+                    .explain_for(target.captured_compatibility_read_plan_inspector()?)
                     .map(|program| limits.annotate(program))
                     .map_err(diagnostic);
             }
@@ -1016,16 +1023,17 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             }
         };
         let (_, program) = self.prepare_compatibility_program(
-            target,
             model,
             expressions,
-            mode,
-            kind,
-            limit,
+            CompatibilityRead {
+                mode,
+                terminal: kind,
+                limit,
+            },
             limits.as_ref(),
         )?;
         crate::execution_program::ExecutionProgram::Bound(program.plans())
-            .explain_for(target.captured_read_plan_inspector())
+            .explain_for(target.captured_compatibility_read_plan_inspector()?)
             .map(|program| limits.annotate(program))
             .map_err(|error| {
                 crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
@@ -1235,18 +1243,11 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         Ok(control)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "keyword reads retain their existing terminal and pagination inputs"
-    )]
     fn prepare_compatibility_program(
         &self,
-        target: crate::QueryTarget<'_>,
         model: &TypeId,
         expressions: &[crate::_dynamic::DynamicExpr],
-        mode: MatchMode,
-        terminal: crate::plan_builders::manager::ReadTerminal,
-        limit: Option<u64>,
+        read: CompatibilityRead,
         limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
     ) -> Result<
         (
@@ -1255,13 +1256,16 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         ),
         crate::QueryTargetError,
     > {
+        let CompatibilityRead {
+            mode,
+            terminal,
+            limit,
+        } = read;
         let prepared = if matches!(terminal, crate::plan_builders::manager::ReadTerminal::Fetch) {
             self.build_compatibility_fetch(model, expressions, mode, limit, limits)?
         } else {
             self.build_compatibility_scalar(model, expressions, terminal, mode, limits)?
         };
-        // Execution admits the target after compiling the keyword plan.
-        target.require_manager_read_target()?;
         Ok(prepared)
     }
 
@@ -1340,12 +1344,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
         let (_, program) = self.prepare_compatibility_program(
-            target,
             model,
             expressions,
-            mode,
-            terminal,
-            None,
+            CompatibilityRead {
+                mode,
+                terminal,
+                limit: None,
+            },
             limits.as_ref(),
         )?;
         let mut answers = target
@@ -1412,12 +1417,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
         let (registry, program) = self.prepare_compatibility_program(
-            target,
             model,
             expressions,
-            mode,
-            crate::plan_builders::manager::ReadTerminal::Fetch,
-            limit,
+            CompatibilityRead {
+                mode,
+                terminal: crate::plan_builders::manager::ReadTerminal::Fetch,
+                limit,
+            },
             limits.as_ref(),
         )?;
         let answers = target

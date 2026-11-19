@@ -4111,6 +4111,19 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
             &string_value(&installed, "identifier", "versionless-key"),
         )
         .unwrap();
+    use type_bridge_orm::_dynamic::{DynamicComparisonOp, DynamicExpr};
+    let keyword = [DynamicExpr::Compare {
+        attr_name: "identifier".into(),
+        operator: DynamicComparisonOp::Eq,
+        value: type_bridge_orm::AttributeValue::String("versionless-key".into()),
+    }];
+    let iid = ProjectedManagerFilter::try_new(&installed, model.clone())
+        .unwrap()
+        .try_and_iid(
+            &installed,
+            &type_bridge_contract::id::Iid::new("0x10").unwrap(),
+        )
+        .unwrap();
     for (version, given, borrowed) in
         [None, Some(Version::new(3, 14, 0))]
             .into_iter()
@@ -4177,6 +4190,64 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
                     plan.statements.as_slice(),
                     std::slice::from_ref(&state.calls[0].0)
                 );
+            }
+        }
+        if !borrowed {
+            for first in [false, true] {
+                let explanation = if first {
+                    executor.explain_on_target(
+                        target,
+                        &iid,
+                        ProjectedManagerReadTerminal::First,
+                        invocation(),
+                    )
+                } else {
+                    executor.explain_compatibility_on_target(
+                        target,
+                        &model,
+                        &keyword,
+                        type_bridge_orm::MatchMode::Exact,
+                        ProjectedManagerReadTerminal::All,
+                        invocation(),
+                    )
+                }
+                .unwrap();
+                {
+                    let mut state = state.lock().unwrap();
+                    state.calls.clear();
+                    state.responses.push_back(Response::Documents(vec![]));
+                }
+                if first {
+                    assert!(
+                        executor
+                            .first_on_target(target, &iid, invocation())
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                } else {
+                    assert!(
+                        executor
+                            .compatibility_all_on_target(target, &model, &keyword, invocation())
+                            .await
+                            .unwrap()
+                            .is_empty()
+                    );
+                }
+                let type_bridge_orm::execution_program::ExplainedStep::Bound { plan, .. } =
+                    &explanation.steps[0]
+                else {
+                    panic!("bound compatibility read");
+                };
+                let state = state.lock().unwrap();
+                assert_eq!(state.calls.len(), 1);
+                assert_eq!(plan.given.row_count, state.calls[0].1.rows.len());
+                if first || (given && version.is_some()) {
+                    assert_eq!(
+                        plan.statements.as_slice(),
+                        std::slice::from_ref(&state.calls[0].0)
+                    );
+                }
             }
         }
         if let Some(transaction) = transaction {
@@ -4366,7 +4437,7 @@ async fn batch_inspection_keeps_transaction_type_before_provider_floor() {
 }
 
 #[tokio::test]
-async fn single_inspection_keeps_request_bytes_before_transaction_kind() {
+async fn single_inspection_keeps_transaction_kind_before_request_bytes() {
     use type_bridge_orm::{ProjectedCrudExecutor, QueryTarget};
     let operation = type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write;
     let installed = installed();
@@ -4405,16 +4476,13 @@ async fn single_inspection_keeps_request_bytes_before_transaction_kind() {
         .await
         .unwrap_err()
         .into_diagnostic(operation);
-    assert_eq!(
-        inspected.code().as_str(),
-        "projected_batch_transport_byte_limit"
-    );
+    assert_eq!(inspected.code().as_str(), "transaction_type_mismatch");
     assert_eq!(inspected, executed);
     let target_error = executor
         .explain_single_write_on_target(target, &batch, control())
         .unwrap_err()
         .into_diagnostic(operation);
-    assert_eq!(target_error.code().as_str(), "transaction_state_invalid");
+    assert_eq!(target_error.code().as_str(), "transaction_type_mismatch");
     let executed_target_error = executor
         .execute_single_write_on_target(target, &batch, control(), Ok)
         .await
@@ -4427,4 +4495,465 @@ async fn single_inspection_keeps_request_bytes_before_transaction_kind() {
         assert!(state.calls.is_empty());
     }
     transaction.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn execution_diagnostic_matrix() {
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    use type_bridge_orm::{
+        ProjectedCrudExecutor, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, QueryTarget,
+    };
+
+    let installed = installed();
+    let model = type_id(TypeKind::Entity, "person");
+    let single = ProjectedCrudExecutor::new(&installed)
+        .single_controlled_write_batch(
+            &model,
+            ProjectedBatchOperation::Insert,
+            ProjectedBatchRow::Create(person_create(&installed, "matrix")),
+            &control(),
+        )
+        .unwrap();
+    for version in [Version::new(3, 11, 0), Version::new(3, 14, 0)] {
+        for given in [false, true] {
+            for kind in [TxType::Read, TxType::Schema, TxType::Write] {
+                for low_budget in [false, true] {
+                    if kind == TxType::Write && version == Version::new(3, 14, 0) && !low_budget {
+                        continue;
+                    }
+                    let (database, state) = fixture(
+                        vec![Response::Error("matrix refusal")],
+                        version,
+                        given,
+                        CommitBehavior::Success,
+                    );
+                    let transaction = database.transaction_context(kind).await.unwrap();
+                    let target = QueryTarget::Transaction(&transaction);
+                    let limits = if low_budget {
+                        QueryExecutionResourceLimits {
+                            bytes: single.resource_measure().bytes() + 1,
+                            statements: Some(1),
+                            items: 1,
+                            ..Default::default()
+                        }
+                    } else {
+                        Default::default()
+                    };
+                    let single_result = ProjectedCrudExecutor::new(&installed)
+                        .execute_single_write_on_target(
+                            target,
+                            &single,
+                            ProjectedBatchInvocationControl::capture(limits, Default::default()),
+                            Ok,
+                        )
+                        .await;
+                    let error = single_result
+                        .unwrap_err()
+                        .into_diagnostic(SdkProviderOperation::Write);
+                    let code = error.code().as_str();
+                    let expected = if kind != TxType::Write {
+                        "transaction_type_mismatch"
+                    } else if version == Version::new(3, 11, 0) {
+                        "projected_batch_transport_unsupported"
+                    } else {
+                        "projected_batch_transport_byte_limit"
+                    };
+                    assert_eq!(code, expected);
+                    {
+                        let state = state.lock().unwrap();
+                        assert!(state.calls.is_empty());
+                        assert_eq!(state.opens, [kind]);
+                        println!(
+                            "matrix single {version:?} {given} {kind:?} {low_budget}: {} queries={} opens={}",
+                            code,
+                            state.calls.len(),
+                            state.opens.len() - 1,
+                        );
+                    }
+                    transaction.close().await.unwrap();
+                }
+            }
+            let (database, state) = fixture(
+                vec![Response::Error("matrix refusal")],
+                version,
+                given,
+                CommitBehavior::Success,
+            );
+            let transaction = database.transaction_context(TxType::Schema).await.unwrap();
+            let error = ProjectedManagerFilterExecutor::new(&installed)
+                .compatibility_all_on_target(
+                    QueryTarget::Transaction(&transaction),
+                    &model,
+                    &[],
+                    ProjectedManagerFilterInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .await
+                .unwrap_err()
+                .into_diagnostic(SdkProviderOperation::Read);
+            {
+                let state = state.lock().unwrap();
+                assert_eq!(error.code().as_str(), "transaction_state_invalid");
+                assert!(state.calls.is_empty());
+                assert_eq!(state.opens, [TxType::Schema]);
+                println!(
+                    "matrix keyword {version:?} {given} Schema: {} queries={} opens={}",
+                    error.code().as_str(),
+                    state.calls.len(),
+                    state.opens.len() - 1,
+                );
+            }
+            transaction.close().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn execution_diagnostic_matrix_additional_paths() {
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    use type_bridge_orm::{
+        ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, QueryTarget,
+    };
+    let installed = installed();
+    let model = type_id(TypeKind::Entity, "person");
+    let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
+    for version in [
+        None,
+        Some(Version::new(3, 11, 0)),
+        Some(Version::new(3, 14, 0)),
+    ] {
+        for given in [false, true] {
+            for kind in [
+                None,
+                Some(TxType::Read),
+                Some(TxType::Schema),
+                Some(TxType::Write),
+            ] {
+                for case in [
+                    "batch-empty",
+                    "batch-bytes",
+                    "filter-delete-bytes",
+                    "filter-update-bytes",
+                    "keyword-bytes",
+                ] {
+                    let state = Arc::new(Mutex::new(State::default()));
+                    let database = Database::with_backend(
+                        Box::new(RecordingBackend {
+                            state: Arc::clone(&state),
+                            version,
+                            given,
+                            commit: CommitBehavior::Success,
+                        }),
+                        "diagnostic-matrix",
+                    );
+                    let transaction = match kind {
+                        Some(kind) => Some(database.transaction_context(kind).await.unwrap()),
+                        None => None,
+                    };
+                    let target = transaction
+                        .as_ref()
+                        .map_or(QueryTarget::Database(&database), QueryTarget::Transaction);
+                    let limits = QueryExecutionResourceLimits {
+                        bytes: 1,
+                        ..Default::default()
+                    };
+                    let filter_control = || {
+                        ProjectedManagerFilterInvocationControl::capture(limits, Default::default())
+                    };
+                    let manager = ProjectedManagerFilterExecutor::new(&installed);
+                    let result = match case {
+                        "batch-empty" | "batch-bytes" => {
+                            let rows = if case == "batch-empty" {
+                                vec![]
+                            } else {
+                                vec![ProjectedBatchRow::Create(person_create(
+                                    &installed, "matrix",
+                                ))]
+                            };
+                            let batch = ProjectedBatch::try_new(
+                                &installed,
+                                model.clone(),
+                                ProjectedBatchOperation::Insert,
+                                rows,
+                            )
+                            .unwrap();
+                            ProjectedBatchExecutor::new(&installed)
+                                .execute_on_target_mapped(
+                                    target,
+                                    &batch,
+                                    ProjectedBatchInvocationControl::capture(
+                                        limits,
+                                        Default::default(),
+                                    ),
+                                    (),
+                                    |_| Ok(()),
+                                )
+                                .await
+                        }
+                        "filter-delete-bytes" => {
+                            manager
+                                .delete_on_target(target, &filter, filter_control())
+                                .await
+                        }
+                        "filter-update-bytes" => manager
+                            .update_on_target(
+                                target,
+                                &filter,
+                                person_create(&installed, "matrix"),
+                                filter_control(),
+                            )
+                            .await
+                            .map(|_| ()),
+                        "keyword-bytes" => manager
+                            .compatibility_all_on_target(target, &model, &[], filter_control())
+                            .await
+                            .map(|_| ()),
+                        _ => unreachable!(),
+                    };
+                    let error = result
+                        .err()
+                        .map(|error| error.into_diagnostic(SdkProviderOperation::Write));
+                    let expected = match case {
+                        "batch-empty" => "ok",
+                        "batch-bytes" => "batch_byte_limit",
+                        _ => "manager_filter_byte_limit",
+                    };
+                    assert_eq!(
+                        error.as_ref().map_or("ok", |error| error.code().as_str()),
+                        expected
+                    );
+                    {
+                        let state = state.lock().unwrap();
+                        println!(
+                            "matrix {case} {version:?} {given} {kind:?}: {} queries={} opens={}",
+                            error.as_ref().map_or("ok", |error| error.code().as_str()),
+                            state.calls.len(),
+                            state.opens.len() - usize::from(kind.is_some()),
+                        );
+                        assert!(state.calls.is_empty());
+                        assert_eq!(state.opens.len(), usize::from(kind.is_some()));
+                    }
+                    if let Some(transaction) = transaction {
+                        transaction.close().await.unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn execution_diagnostic_matrix_native_budgets() {
+    let mut actual = Vec::new();
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    use type_bridge_orm::{
+        ProjectedCrudExecutor, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, QueryTarget,
+    };
+    let installed = installed_for_manager_reads();
+    let model = type_id(TypeKind::Entity, "person");
+    let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
+    let crud = ProjectedCrudExecutor::new(&installed);
+    let manager = ProjectedManagerFilterExecutor::new(&installed);
+    let cases = [
+        "inline-insert",
+        "inline-update",
+        "inline-delete",
+        "batch-insert",
+        "batch-update",
+        "batch-delete",
+        "returning-delete",
+        "filter-update",
+        "filter-delete",
+        "typed-all",
+        "keyword-all",
+    ];
+    for case in cases {
+        let replacement = || person_create(&installed, "budget-key");
+        let (operation, row) = match case {
+            "inline-update" | "batch-update" => (
+                ProjectedBatchOperation::Update,
+                ProjectedBatchRow::Update {
+                    iid: "0x10".into(),
+                    replacement: replacement(),
+                },
+            ),
+            "inline-delete" | "batch-delete" | "returning-delete" => (
+                ProjectedBatchOperation::Delete,
+                ProjectedBatchRow::Delete { iid: "0x10".into() },
+            ),
+            _ => (
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchRow::Create(replacement()),
+            ),
+        };
+        let batch = if matches!(case, "inline-insert" | "inline-update") {
+            crud.single_controlled_write_batch(&model, operation, row, &control())
+                .unwrap()
+        } else {
+            ProjectedBatch::try_new(&installed, model.clone(), operation, vec![row]).unwrap()
+        };
+        let executor = if case == "returning-delete" {
+            ProjectedBatchExecutor::new(&installed).returning_deleted()
+        } else {
+            ProjectedBatchExecutor::new(&installed)
+        };
+        for (label, limits) in [
+            (
+                "statement",
+                QueryExecutionResourceLimits {
+                    statements: Some(0),
+                    ..Default::default()
+                },
+            ),
+            (
+                "request-byte",
+                QueryExecutionResourceLimits {
+                    bytes: batch.resource_measure().bytes() + 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "reply-byte",
+                QueryExecutionResourceLimits {
+                    bytes: 16_384,
+                    ..Default::default()
+                },
+            ),
+            (
+                "reply-item",
+                QueryExecutionResourceLimits {
+                    items: 1,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            for (version, kind, given) in [
+                (Some(Version::new(3, 14, 0)), None, true),
+                (Some(Version::new(3, 14, 0)), Some(TxType::Read), true),
+                (Some(Version::new(3, 14, 0)), Some(TxType::Schema), false),
+                (Some(Version::new(3, 11, 0)), Some(TxType::Write), true),
+                (None, Some(TxType::Write), false),
+            ] {
+                let key = if label == "reply-byte" {
+                    "b".repeat(32_768)
+                } else {
+                    "budget-key".into()
+                };
+                let documents = vec![
+                    person_document(0, "0x10", &key),
+                    person_document(1, "0x11", &key),
+                ];
+                let mut responses = VecDeque::new();
+                for _ in 0..8 {
+                    responses.push_back(Response::Documents(documents.clone()));
+                }
+                let state = Arc::new(Mutex::new(State {
+                    responses,
+                    allow_materializing: true,
+                    ..Default::default()
+                }));
+                let database = Database::with_backend(
+                    Box::new(RecordingBackend {
+                        state: Arc::clone(&state),
+                        version,
+                        given,
+                        commit: CommitBehavior::Success,
+                    }),
+                    "budget-matrix",
+                );
+                let transaction = match kind {
+                    Some(kind) => Some(database.transaction_context(kind).await.unwrap()),
+                    None => None,
+                };
+                let target = transaction
+                    .as_ref()
+                    .map_or(QueryTarget::Database(&database), QueryTarget::Transaction);
+                let batch_control =
+                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
+                let filter_control =
+                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
+                let result = match case {
+                    "inline-insert" | "inline-update" => crud
+                        .execute_single_write_on_target(target, &batch, batch_control(), Ok)
+                        .await
+                        .map(|_| ()),
+                    "inline-delete" => match transaction.as_ref() {
+                        Some(transaction) => {
+                            crud.delete_entity_by_iid_in_transaction_controlled_with_control(
+                                transaction,
+                                &model,
+                                "0x10",
+                                batch_control(),
+                            )
+                            .await
+                        }
+                        None => {
+                            crud.delete_entity_by_iid_controlled_with_control(
+                                &database,
+                                &model,
+                                "0x10",
+                                batch_control(),
+                            )
+                            .await
+                        }
+                    }
+                    .map_err(Into::into),
+                    "batch-insert" | "batch-update" | "batch-delete" | "returning-delete" => {
+                        executor
+                            .execute_on_target_mapped(target, &batch, batch_control(), (), |_| {
+                                Ok(())
+                            })
+                            .await
+                    }
+                    "filter-update" => manager
+                        .update_on_target(target, &filter, replacement(), filter_control())
+                        .await
+                        .map(|_| ()),
+                    "filter-delete" => {
+                        manager
+                            .delete_on_target(target, &filter, filter_control())
+                            .await
+                    }
+                    "typed-all" => manager
+                        .all_on_target(target, &filter, filter_control())
+                        .await
+                        .map(|_| ()),
+                    "keyword-all" => manager
+                        .compatibility_all_on_target(target, &model, &[], filter_control())
+                        .await
+                        .map(|_| ()),
+                    _ => unreachable!(),
+                };
+                let operation = if matches!(case, "typed-all" | "keyword-all") {
+                    SdkProviderOperation::Read
+                } else {
+                    SdkProviderOperation::Write
+                };
+                let error = result.err().map(|error| error.into_diagnostic(operation));
+                {
+                    let state = state.lock().unwrap();
+                    let row = format!(
+                        "matrix native {case} {label} {version:?} {kind:?} {given}: {} queries={} opens={}",
+                        error.as_ref().map_or("ok", |error| error.code().as_str()),
+                        state.calls.len(),
+                        state.opens.len() - usize::from(kind.is_some()),
+                    );
+                    println!("{row}");
+                    actual.push(row);
+                }
+                if let Some(transaction) = transaction {
+                    transaction.close().await.unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(
+        actual.join("\n") + "\n",
+        include_str!("support/execution_diagnostic_native_budgets.txt")
+    );
 }

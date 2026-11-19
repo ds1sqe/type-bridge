@@ -66,6 +66,14 @@ impl PlanInspector {
         record_lowering: bool,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
         self.check(plan)?;
+        self.render_query(plan, record_lowering)
+    }
+
+    pub(crate) fn render_query(
+        self,
+        plan: &QueryPlan,
+        record_lowering: bool,
+    ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
         let (Self::Transport { supports_given } | Self::Native { supports_given, .. }) = self;
         crate::query_plan_exec::prepare_statement(plan, supports_given, record_lowering)
     }
@@ -113,13 +121,6 @@ pub(crate) fn lower_statement(
         span.record("refusal", error.code().as_str());
     }
     result
-}
-
-#[cfg(test)]
-pub(crate) fn inspect_statement(
-    plan: &QueryPlan,
-) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
-    crate::query_plan_exec::prepare_statement(plan, true, false)
 }
 
 /// Versioned program description that omits Given payload values.
@@ -250,7 +251,7 @@ pub enum ProviderStatementKind {
     Write,
 }
 
-/// Conservative declared statement bounds; independent errors can stop earlier.
+/// Statement bounds for successful calls through the declared control flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StatementCountRange {
@@ -492,6 +493,7 @@ impl ExecutionProgram<'_> {
         self,
         inspector: PlanInspector,
     ) -> Result<ExecutionProgramExplanation, Diagnostic> {
+        self.validate_dependencies()?;
         self.prepare_with(inspector, false, || Ok(()), |error| error)?
             .describe()
     }
@@ -745,6 +747,26 @@ mod tests {
     use crate::query_plan_exec::{race, staged_query};
 
     #[test]
+    fn native_stack_checks_all_provider_capabilities_before_rendering() {
+        let template = race::purchase_template();
+        let unsupported = race::scoped_given_iid("0x10", true, false);
+        let inspector = PlanInspector::Native {
+            version: None,
+            supports_given: true,
+        };
+        let first_error = inspector.query(&template).unwrap_err();
+        assert_eq!(first_error.code().as_str(), "query_plan_given_rows_missing");
+        let plans = [template, unsupported];
+        let error = ExecutionProgram::Bound(&plans)
+            .explain_for(inspector)
+            .unwrap_err();
+        assert_eq!(
+            error.code().as_str(),
+            "query_plan_negated_given_iid_unsupported"
+        );
+    }
+
+    #[test]
     fn native_inspection_checks_the_dispatch_provider_capability() {
         use type_bridge_core_lib::version::Version;
         let plan = race::scoped_given_iid("0x10", true, false);
@@ -850,7 +872,7 @@ mod tests {
     #[test]
     fn inlined_input_names_preserve_redaction_without_entering_the_shape_fingerprint() {
         let plan = race::scoped_given_iid("0x10", false, false);
-        let query = crate::query_plan_exec::explanation_query(&plan).unwrap();
+        let query = crate::query_plan_exec::prepare_statement(&plan, true, false).unwrap();
         let program = ExecutionProgram::Bound(std::slice::from_ref(&plan))
             .explain()
             .unwrap();

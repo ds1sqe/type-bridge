@@ -239,6 +239,13 @@ impl<'a> ExecutionProgram<'a> {
             .map(move |index| bound.get(index).unwrap_or_else(|| staged[index].plan()))
     }
 
+    pub(crate) fn validate_dependencies(self) -> Result<(), Diagnostic> {
+        if let Self::Staged { entries, schema } = self {
+            type_bridge_contract::query_remote::validate_staged_result_refs(entries, schema)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare(
         self,
         supports_given: bool,
@@ -259,6 +266,9 @@ impl<'a> ExecutionProgram<'a> {
         check: impl Fn() -> Result<(), E>,
         diagnostic: impl Fn(Diagnostic) -> E,
     ) -> Result<PreparedPlanStack<'a>, E> {
+        for plan in self.plans() {
+            inspector.check(plan).map_err(&diagnostic)?;
+        }
         match self {
             Self::Bound(plans) => {
                 let queries = plans
@@ -266,7 +276,7 @@ impl<'a> ExecutionProgram<'a> {
                     .map(|plan| {
                         check()?;
                         inspector
-                            .prepare_query(plan, record_lowering)
+                            .render_query(plan, record_lowering)
                             .map_err(&diagnostic)
                     })
                     .collect::<Result<Vec<_>, E>>()?;
@@ -276,17 +286,14 @@ impl<'a> ExecutionProgram<'a> {
                 })
             }
             Self::Staged { entries, schema } => {
-                type_bridge_contract::query_remote::validate_staged_result_refs(entries, schema)
-                    .map_err(&diagnostic)?;
                 let prepared = entries
                     .iter()
                     .map(|entry| {
                         check()?;
-                        inspector.check(entry.plan()).map_err(&diagnostic)?;
                         if entry.result_refs().is_empty() {
                             let plan = entry.bound_plan(schema).map_err(&diagnostic)?;
                             let query = inspector
-                                .prepare_query(&plan, record_lowering)
+                                .render_query(&plan, record_lowering)
                                 .map_err(&diagnostic)?;
                             Ok(Some((plan, query)))
                         } else {
@@ -401,10 +408,19 @@ pub(crate) fn prepare_statement(
     supports_given: bool,
     record_lowering: bool,
 ) -> Result<StagedQuery, Diagnostic> {
+    prepare_statement_with_source(plan, supports_given, record_lowering, None)
+}
+
+pub(crate) fn prepare_statement_with_source(
+    plan: &QueryPlan,
+    supports_given: bool,
+    record_lowering: bool,
+    source: Option<&PlanSource>,
+) -> Result<StagedQuery, Diagnostic> {
     if record_lowering {
-        crate::execution_program::lower_statement(plan, supports_given, None, !supports_given)
+        crate::execution_program::lower_statement(plan, supports_given, source, !supports_given)
     } else {
-        staged_query_inner(plan, supports_given, None, None, !supports_given)
+        staged_query_inner(plan, supports_given, None, source, !supports_given)
     }
 }
 
@@ -1182,13 +1198,6 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
         ValueTypeTag::Decimal => CanonicalValue::Decimal(DecimalValue::new("0dec")?),
         ValueTypeTag::Duration => CanonicalValue::Duration("P0D".parse()?),
     })
-}
-
-/// Render for inspection without recording a provider dispatch or tracing it.
-/// Execution and inspection retain the same renderer, validation and limits.
-#[cfg(test)]
-pub(crate) fn explanation_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
-    crate::execution_program::inspect_statement(plan)
 }
 
 pub(crate) fn staged_literal_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {

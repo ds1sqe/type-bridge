@@ -152,6 +152,15 @@ impl ProjectedCrudExecutor<'_> {
             batch,
             control.constrained_by(ceiling),
         )?;
+        if let WriteTarget::Transaction(transaction) = target
+            && transaction.tx_type() != TxType::Write
+        {
+            return Err(crate::projected_batch_executor::invalid_at_type(
+                "transaction_type_mismatch",
+                "Projected batch execution requires a borrowed write transaction",
+                batch.model(),
+            ));
+        }
         invocation.check_control()?;
         Ok(invocation)
     }
@@ -1573,11 +1582,14 @@ mod tests {
                         else {
                             panic!("identity output")
                         };
-                        assert_eq!(
-                            columns.len(),
-                            self.mutation_columns
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                        );
+                        let expected = self
+                            .mutation_columns
+                            .load(std::sync::atomic::Ordering::Relaxed);
+                        if expected == 0 {
+                            assert!(matches!(columns.len(), 1 | 2));
+                        } else {
+                            assert_eq!(columns.len(), expected);
+                        }
                         StagedAnswer::Rows {
                             rows: ["0x20", "0x22", "0x24"]
                                 .iter()
@@ -1618,10 +1630,21 @@ mod tests {
                     };
                     answers.push(answer);
                 }
-                let reply = StagedReply::new(&request, StagedOutcome::Committed, answers)
-                    .unwrap()
-                    .encode_signed(&request, &self.advertisement, &self.signer)
-                    .unwrap();
+                let success = StagedReply::new(&request, StagedOutcome::Committed, answers)
+                    .and_then(|reply| {
+                        reply.encode_signed(&request, &self.advertisement, &self.signer)
+                    });
+                let reply = match success {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.category() == type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit => {
+                        let diagnostic = crate::execution_diagnostic::lower_remote_query_diagnostic(error);
+                        StagedReply::new(&request, StagedOutcome::Failed { diagnostic }, Vec::new())
+                            .unwrap()
+                            .encode_signed(&request, &self.advertisement, &self.signer)
+                            .unwrap()
+                    }
+                    Err(error) => panic!("unexpected fixture reply failure: {error:?}"),
+                };
                 self.seen.lock().unwrap().push(request);
                 Ok(reply)
             })
@@ -4199,5 +4222,157 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn execution_diagnostic_matrix_proxy_budgets() {
+        let mut actual = Vec::new();
+        use crate::{
+            ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+            ProjectedManagerFilterInvocationControl, QueryTarget,
+        };
+        let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
+        for case in [
+            "inline-insert",
+            "inline-update",
+            "batch-insert",
+            "batch-update",
+            "batch-delete",
+            "returning-delete",
+            "filter-update",
+            "filter-delete",
+            "typed-all",
+            "keyword-all",
+        ] {
+            for (label, limits) in [
+                (
+                    "statement",
+                    crate::QueryExecutionResourceLimits {
+                        statements: Some(0),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "request-byte",
+                    crate::QueryExecutionResourceLimits {
+                        bytes: 1,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "reply-byte",
+                    crate::QueryExecutionResourceLimits {
+                        bytes: 8_192,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "reply-item",
+                    crate::QueryExecutionResourceLimits {
+                        items: 1,
+                        ..Default::default()
+                    },
+                ),
+            ] {
+                let roots = if label == "reply-item" { 2 } else { 1 };
+                let tags = if label == "reply-byte" { 300 } else { 1 };
+                let (installed, proxy, transport) =
+                    single_proxy_fixture(model.clone(), roots, tags);
+                transport
+                    .mutation_columns
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                let target = QueryTarget::Proxy(&proxy);
+                let replacement = || proxy_single_input(&installed, &model, 1);
+                let (operation, row) = match case {
+                    "inline-update" | "batch-update" => (
+                        ProjectedBatchOperation::Update,
+                        ProjectedBatchRow::Update {
+                            iid: "0x20".into(),
+                            replacement: replacement(),
+                        },
+                    ),
+                    "batch-delete" | "returning-delete" => (
+                        ProjectedBatchOperation::Delete,
+                        ProjectedBatchRow::Delete { iid: "0x20".into() },
+                    ),
+                    _ => (
+                        ProjectedBatchOperation::Insert,
+                        ProjectedBatchRow::Create(replacement()),
+                    ),
+                };
+                let crud = ProjectedCrudExecutor::new(&installed);
+                let control =
+                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
+                let batch = if case.starts_with("inline") {
+                    crud.single_controlled_write_batch(
+                        &model,
+                        operation,
+                        row,
+                        &ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap()
+                } else {
+                    ProjectedBatch::try_new(&installed, model.clone(), operation, vec![row])
+                        .unwrap()
+                };
+                let executor = if case == "returning-delete" {
+                    ProjectedBatchExecutor::new(&installed).returning_deleted()
+                } else {
+                    ProjectedBatchExecutor::new(&installed)
+                };
+                let manager = ProjectedManagerFilterExecutor::new(&installed);
+                let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
+                let filter_control =
+                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
+                let result = match case {
+                    "inline-insert" | "inline-update" => crud
+                        .execute_single_write_on_target(target, &batch, control(), Ok)
+                        .await
+                        .map(|_| ()),
+                    "filter-update" => manager
+                        .update_on_target(target, &filter, replacement(), filter_control())
+                        .await
+                        .map(|_| ()),
+                    "filter-delete" => {
+                        manager
+                            .delete_on_target(target, &filter, filter_control())
+                            .await
+                    }
+                    "typed-all" => manager
+                        .all_on_target(target, &filter, filter_control())
+                        .await
+                        .map(|_| ()),
+                    "keyword-all" => manager
+                        .compatibility_all_on_target(target, &model, &[], filter_control())
+                        .await
+                        .map(|_| ()),
+                    _ => {
+                        executor
+                            .execute_on_target_mapped(target, &batch, control(), (), |_| Ok(()))
+                            .await
+                    }
+                };
+                let error = result
+                    .err()
+                    .map(|error| error.into_diagnostic(SdkProviderOperation::Write));
+                let row = format!(
+                    "matrix proxy {case} {label}: {} exchanges={} writes={}",
+                    error.as_ref().map_or("ok", |error| error.code().as_str()),
+                    transport.seen.lock().unwrap().len(),
+                    transport
+                        .dispatched_writes
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                );
+                println!("{row}");
+                actual.push(row);
+            }
+        }
+        assert_eq!(
+            actual.join("\n") + "\n",
+            include_str!("../tests/support/execution_diagnostic_proxy_budgets.txt")
+        );
     }
 }

@@ -1,0 +1,220 @@
+matrix native inline-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native inline-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native inline-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native inline-insert statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native inline-insert statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native inline-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-insert request-byte None Some(Write) false: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native inline-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-insert reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native inline-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: migration_assertion_result_value_malformed queries=1 opens=1
+matrix native inline-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-insert reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-insert reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native inline-update statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native inline-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native inline-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native inline-update statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native inline-update statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native inline-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-update request-byte None Some(Write) false: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native inline-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-update reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native inline-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: migration_assertion_result_value_malformed queries=1 opens=1
+matrix native inline-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-update reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-update reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native inline-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native inline-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native inline-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native inline-delete statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native inline-delete statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native inline-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-delete request-byte None Some(Write) false: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native inline-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_crud_batch_result_invalid queries=1 opens=1
+matrix native inline-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-delete reply-byte None Some(Write) false: projected_crud_batch_result_invalid queries=1 opens=0
+matrix native inline-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native inline-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native inline-delete reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native inline-delete reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native batch-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native batch-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native batch-insert statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native batch-insert statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native batch-insert statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native batch-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-insert request-byte None Some(Write) false: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native batch-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-insert reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native batch-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native batch-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-insert reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-insert reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native batch-update statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native batch-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native batch-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native batch-update statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native batch-update statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native batch-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-update request-byte None Some(Write) false: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native batch-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-update reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native batch-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native batch-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-update reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-update reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native batch-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native batch-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native batch-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native batch-delete statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native batch-delete statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native batch-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-delete request-byte None Some(Write) false: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native batch-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_ordinal_invalid queries=1 opens=1
+matrix native batch-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-delete reply-byte None Some(Write) false: projected_batch_ordinal_invalid queries=1 opens=0
+matrix native batch-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native batch-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native batch-delete reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native batch-delete reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native returning-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native returning-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native returning-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native returning-delete statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native returning-delete statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native returning-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native returning-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native returning-delete request-byte None Some(Write) false: projected_batch_preparation_allocation_limit queries=0 opens=0
+matrix native returning-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native returning-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native returning-delete reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native returning-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native returning-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native returning-delete reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_unsupported queries=0 opens=0
+matrix native returning-delete reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native filter-update statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: batch_statement_limit queries=0 opens=0
+matrix native filter-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: batch_statement_limit queries=0 opens=0
+matrix native filter-update statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: batch_statement_limit queries=0 opens=0
+matrix native filter-update statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: batch_statement_limit queries=0 opens=0
+matrix native filter-update statement None Some(Write) false: batch_statement_limit queries=0 opens=0
+matrix native filter-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native filter-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native filter-update request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native filter-update request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native filter-update request-byte None Some(Write) false: projected_batch_transport_byte_limit queries=0 opens=0
+matrix native filter-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native filter-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-update reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-update reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: response_byte_limit queries=1 opens=0
+matrix native filter-update reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native filter-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: migration_assertion_result_value_malformed queries=1 opens=1
+matrix native filter-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-update reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-update reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: processed_item_limit queries=1 opens=0
+matrix native filter-update reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native filter-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: projected_batch_statement_limit queries=0 opens=1
+matrix native filter-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: projected_batch_statement_limit queries=0 opens=0
+matrix native filter-delete statement None Some(Write) false: projected_batch_statement_limit queries=0 opens=0
+matrix native filter-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: ok queries=1 opens=1
+matrix native filter-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: ok queries=1 opens=0
+matrix native filter-delete request-byte None Some(Write) false: ok queries=1 opens=0
+matrix native filter-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: ok queries=1 opens=1
+matrix native filter-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: ok queries=1 opens=0
+matrix native filter-delete reply-byte None Some(Write) false: ok queries=1 opens=0
+matrix native filter-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native filter-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_type_mismatch queries=0 opens=0
+matrix native filter-delete reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: processed_item_limit queries=1 opens=0
+matrix native filter-delete reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native typed-all statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: statement_count_limit queries=0 opens=0
+matrix native typed-all statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: statement_count_limit queries=0 opens=0
+matrix native typed-all statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: borrowed_target_not_read_only queries=0 opens=0
+matrix native typed-all statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: statement_count_limit queries=0 opens=0
+matrix native typed-all statement None Some(Write) false: statement_count_limit queries=0 opens=0
+matrix native typed-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native typed-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: response_byte_limit queries=1 opens=0
+matrix native typed-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: borrowed_target_not_read_only queries=0 opens=0
+matrix native typed-all request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: response_byte_limit queries=1 opens=0
+matrix native typed-all request-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native typed-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native typed-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: response_byte_limit queries=1 opens=0
+matrix native typed-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: borrowed_target_not_read_only queries=0 opens=0
+matrix native typed-all reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: response_byte_limit queries=1 opens=0
+matrix native typed-all reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native typed-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native typed-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: processed_item_limit queries=1 opens=0
+matrix native typed-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: borrowed_target_not_read_only queries=0 opens=0
+matrix native typed-all reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: processed_item_limit queries=1 opens=0
+matrix native typed-all reply-item None Some(Write) false: processed_item_limit queries=1 opens=0
+matrix native keyword-all statement Some(Version { major: 3, minor: 14, patch: 0 }) None true: statement_count_limit queries=0 opens=1
+matrix native keyword-all statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: statement_count_limit queries=0 opens=0
+matrix native keyword-all statement Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_state_invalid queries=0 opens=0
+matrix native keyword-all statement Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: statement_count_limit queries=0 opens=0
+matrix native keyword-all statement None Some(Write) false: statement_count_limit queries=0 opens=0
+matrix native keyword-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native keyword-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: response_byte_limit queries=1 opens=0
+matrix native keyword-all request-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_state_invalid queries=0 opens=0
+matrix native keyword-all request-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: response_byte_limit queries=1 opens=0
+matrix native keyword-all request-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native keyword-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) None true: response_byte_limit queries=1 opens=1
+matrix native keyword-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: response_byte_limit queries=1 opens=0
+matrix native keyword-all reply-byte Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_state_invalid queries=0 opens=0
+matrix native keyword-all reply-byte Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: response_byte_limit queries=1 opens=0
+matrix native keyword-all reply-byte None Some(Write) false: response_byte_limit queries=1 opens=0
+matrix native keyword-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) None true: processed_item_limit queries=1 opens=1
+matrix native keyword-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Read) true: processed_item_limit queries=1 opens=0
+matrix native keyword-all reply-item Some(Version { major: 3, minor: 14, patch: 0 }) Some(Schema) false: transaction_state_invalid queries=0 opens=0
+matrix native keyword-all reply-item Some(Version { major: 3, minor: 11, patch: 0 }) Some(Write) true: processed_item_limit queries=1 opens=0
+matrix native keyword-all reply-item None Some(Write) false: processed_item_limit queries=1 opens=0

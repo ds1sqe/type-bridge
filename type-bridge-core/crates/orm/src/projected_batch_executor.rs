@@ -3337,6 +3337,15 @@ mod tests {
         }
     }
 
+    pub(super) fn allocation_database(name: &str) -> Database {
+        Database::with_backend(
+            Box::new(AllocationBackend {
+                state: Arc::new(Mutex::new(AllocationState::default())),
+            }),
+            name,
+        )
+    }
+
     struct AllocationTransaction {
         state: Arc<Mutex<AllocationState>>,
     }
@@ -3743,7 +3752,9 @@ plays:
                 };
                 let queries = plans
                     .iter()
-                    .map(|plan| crate::query_plan_exec::explanation_query(plan).unwrap())
+                    .map(|plan| {
+                        crate::query_plan_exec::prepare_statement(plan, true, false).unwrap()
+                    })
                     .collect::<Vec<_>>();
                 let wire = queries
                     .iter()
@@ -3857,7 +3868,9 @@ plays:
                     .prepare_controlled_write(&batch, &database.execution_identity(), None)
                     .unwrap()
                     .unwrap();
-                let query = crate::query_plan_exec::explanation_query(single.plan.local()).unwrap();
+                let query =
+                    crate::query_plan_exec::prepare_statement(single.plan.local(), true, false)
+                        .unwrap();
                 let wire = vec![query.typeql.clone()];
                 let redacted = vec![query.redacted_typeql.unwrap_or(query.typeql)];
                 assert_eq!(expected, redacted);

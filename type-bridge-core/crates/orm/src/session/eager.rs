@@ -128,12 +128,8 @@ impl EagerTransaction {
             crate::query_plan_exec::check_provider(plan, self.server_version)
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
             queries.push(
-                if given {
-                    crate::query_plan_exec::staged_query(plan, true)
-                } else {
-                    crate::query_plan_exec::staged_literal_query(plan)
-                }
-                .map_err(crate::query_plan_exec::plan_diagnostic_error)?,
+                crate::query_plan_exec::prepare_statement(plan, given, true)
+                    .map_err(crate::query_plan_exec::plan_diagnostic_error)?,
             );
         }
         // This assignment survives a dropped execution future.

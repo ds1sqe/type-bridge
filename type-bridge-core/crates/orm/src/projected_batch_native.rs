@@ -374,21 +374,10 @@ impl ProjectedBatchExecutor<'_> {
                     .map_err(diagnostic)?
             }
         } else {
-            if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-                return Err(invalid_at_type(
-                    "delete_returning_operation",
-                    "Deletion snapshots require a delete batch",
-                    batch.model(),
-                ));
-            }
-            let invocation = PreparedProjectedBatchInvocation::try_new(
-                self.installed,
-                batch,
-                control.constrained_by(target.answer_limits()),
-            )?;
             let crate::QueryTarget::Proxy(proxy) = target else {
                 unreachable!()
             };
+            let invocation = self.prepare_proxy_batch_input(proxy, batch, control)?;
             self.explain_prepared_proxy(&invocation, proxy.execution_identity(), limits.as_ref())?
         };
         Ok(limits.annotate(explanation))
@@ -469,6 +458,45 @@ impl ProjectedBatchExecutor<'_> {
     /// Effective query limits must already be captured by the caller. This
     /// method uses the same dependency admission and key-guard ordering as
     /// proxy execution, including its per-plan snapshot/mutation pairing.
+    fn prepare_proxy_batch_input<'a>(
+        &self,
+        proxy: &crate::ProxyQueryConnection,
+        batch: &'a ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+    ) -> Result<PreparedProjectedBatchInvocation<'a>, SdkExecutionDiagnostic> {
+        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+            return Err(invalid_at_type(
+                "delete_returning_operation",
+                "Deletion snapshots require a delete batch",
+                batch.model(),
+            ));
+        }
+        let prepared = PreparedProjectedBatchInvocation::try_new(
+            self.installed,
+            batch,
+            control.constrained_by(Some(proxy.answer_limits())),
+        )?;
+        if !batch.is_empty() {
+            prepared.check_control()?;
+        }
+        Ok(prepared)
+    }
+
+    fn compile_proxy_batch<'a>(
+        &'a self,
+        prepared: &PreparedProjectedBatchInvocation<'a>,
+        identity: &DatabaseExecutionIdentity,
+        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<BatchPlan<'a>, SdkExecutionDiagnostic> {
+        BatchPlan::compile(
+            self.installed,
+            prepared,
+            identity,
+            self.return_deleted,
+            query_limits,
+        )
+    }
+
     fn explain_prepared_proxy(
         &self,
         prepared: &PreparedProjectedBatchInvocation<'_>,
@@ -479,25 +507,10 @@ impl ProjectedBatchExecutor<'_> {
         SdkExecutionDiagnostic,
     > {
         use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
-        if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                prepared.batch().model(),
-            ));
-        }
-        prepared.batch().validate_for(self.installed)?;
         if prepared.batch().is_empty() {
             return ExecutionProgramExplanation::from_steps(vec![]).map_err(diagnostic);
         }
-        prepared.check_control()?;
-        let mut plan = BatchPlan::compile(
-            self.installed,
-            prepared,
-            identity,
-            self.return_deleted,
-            query_limits,
-        )?;
+        let mut plan = self.compile_proxy_batch(prepared, identity, query_limits)?;
         if prepared.batch().operation() == ProjectedBatchOperation::Delete {
             let staged = self.prepare_proxy_delete(&plan, prepared)?;
             return ExecutionProgram::Staged {
@@ -533,46 +546,6 @@ impl ProjectedBatchExecutor<'_> {
             }
         }
         ExecutionProgramExplanation::from_steps(explanation.steps)
-    }
-
-    /// Explain a prepared native manager invocation without provider I/O.
-    ///
-    /// Uses the same batch compiler, deletion chunks, returning-delete phases,
-    /// and key-guard projection as owned/borrowed native execution. Given payloads
-    /// are omitted; embedded literal operands retain their existing rendering. `query_limits` are the target's already captured
-    /// limits; this method does not negotiate with a provider.
-    #[cfg(test)]
-    fn explain_prepared_native(
-        &self,
-        prepared: &PreparedProjectedBatchInvocation<'_>,
-        identity: &DatabaseExecutionIdentity,
-        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
-        inspector: crate::execution_program::PlanInspector,
-    ) -> std::result::Result<
-        crate::execution_program::ExecutionProgramExplanation,
-        SdkExecutionDiagnostic,
-    > {
-        use crate::execution_program::ExecutionProgramExplanation;
-        if self.return_deleted && prepared.batch().operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                prepared.batch().model(),
-            ));
-        }
-        prepared.batch().validate_for(self.installed)?;
-        if prepared.batch().is_empty() {
-            return ExecutionProgramExplanation::from_steps(vec![]).map_err(diagnostic);
-        }
-        prepared.check_control()?;
-        let plan = BatchPlan::compile(
-            self.installed,
-            prepared,
-            identity,
-            self.return_deleted,
-            query_limits,
-        )?;
-        self.explain_native_plan(&plan, prepared, inspector)
     }
 
     fn explain_native_plan(
@@ -693,34 +666,15 @@ impl ProjectedBatchExecutor<'_> {
     where
         F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
     {
-        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
-                "delete_returning_operation",
-                "Deletion snapshots require a delete batch",
-                batch.model(),
-            )
-            .into());
-        }
-        let prepared = PreparedProjectedBatchInvocation::try_new(
-            self.installed,
-            batch,
-            control.constrained_by(Some(proxy.answer_limits())),
-        )?;
+        let prepared = self.prepare_proxy_batch_input(proxy, batch, control)?;
         if batch.is_empty() {
             return Ok(empty);
         }
-        prepared.check_control()?;
         let identity = proxy.execution_identity();
         let query_limits = proxy
             .manager_write_query_limits(prepared.deadline(), prepared.cancellation())
             .await?;
-        let mut plan = BatchPlan::compile(
-            self.installed,
-            &prepared,
-            identity,
-            self.return_deleted,
-            query_limits.as_ref(),
-        )?;
+        let mut plan = self.compile_proxy_batch(&prepared, identity, query_limits.as_ref())?;
         if batch.operation() == ProjectedBatchOperation::Delete {
             return self
                 .execute_proxy_delete(proxy, &prepared, &plan, identity, mapper)
@@ -2173,7 +2127,8 @@ mod native_input_tests {
     fn prepared_returning_explanations_preserve_native_and_proxy_chunk_schedules() {
         use crate::execution_program::{ExplainedStep, ProviderStatementKind};
         let installed = super::super::tests::allocation_installed();
-        let identity = DatabaseExecutionIdentity::isolated("explain-returning-schedule");
+        let database = super::super::tests::allocation_database("explain-returning-schedule");
+        let identity = database.execution_identity();
         let model = TypeId::new(TypeKind::Entity, "person").unwrap();
         let batch = ProjectedBatch::try_new(
             &installed,
@@ -2193,14 +2148,14 @@ mod native_input_tests {
         .unwrap();
         let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
         limits.structural.input_rows = 2;
+        let database = database.with_query_limits(limits).unwrap();
         let limits = Arc::new(limits);
         let executor = ProjectedBatchExecutor::new(&installed).returning_deleted();
         let native = executor
-            .explain_prepared_native(
-                &prepared,
-                &identity,
-                Some(&limits),
-                crate::execution_program::PlanInspector::GIVEN,
+            .explain_on_target(
+                crate::QueryTarget::Database(&database),
+                &batch,
+                ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
             )
             .unwrap();
         let proxy = executor
@@ -2273,7 +2228,8 @@ mod native_input_tests {
     fn prepared_native_explanation_covers_crud_and_unknown_key_postflight_without_io() {
         use crate::execution_program::{ExplainedStep, ProviderStatementKind};
         let installed = super::super::tests::allocation_installed();
-        let identity = DatabaseExecutionIdentity::isolated("explain-native-manager");
+        let database = super::super::tests::allocation_database("explain-native-manager");
+        let identity = database.execution_identity();
         for kind in [TypeKind::Entity, TypeKind::Relation] {
             let template = super::super::tests::allocation_create(&installed, kind);
             let create = ProjectedCreate::try_new(
@@ -2335,11 +2291,13 @@ mod native_input_tests {
                 .unwrap();
                 let executor = ProjectedBatchExecutor::new(&installed);
                 let explanation = executor
-                    .explain_prepared_native(
-                        &prepared,
-                        &identity,
-                        None,
-                        crate::execution_program::PlanInspector::GIVEN,
+                    .explain_on_target(
+                        crate::QueryTarget::Database(&database),
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
                     )
                     .unwrap();
                 if operation != ProjectedBatchOperation::Update {
@@ -2368,11 +2326,13 @@ mod native_input_tests {
                 if operation == ProjectedBatchOperation::Delete {
                     let returning = executor
                         .returning_deleted()
-                        .explain_prepared_native(
-                            &prepared,
-                            &identity,
-                            None,
-                            crate::execution_program::PlanInspector::GIVEN,
+                        .explain_on_target(
+                            crate::QueryTarget::Database(&database),
+                            &batch,
+                            ProjectedBatchInvocationControl::capture(
+                                Default::default(),
+                                Default::default(),
+                            ),
                         )
                         .unwrap();
                     assert!(matches!(

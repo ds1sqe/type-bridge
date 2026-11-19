@@ -782,15 +782,12 @@ impl TransactionContext {
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<Vec<crate::session::staged::PlanAnswer>> {
-        type_bridge_contract::query_remote::validate_staged_result_refs(entries, schema)
+        let stack = crate::execution_program::ExecutionProgram::Staged { entries, schema };
+        stack
+            .validate_dependencies()
             .map_err(plan_diagnostic_error)?;
-        self.execute_plan_stack(
-            crate::execution_program::ExecutionProgram::Staged { entries, schema },
-            limits,
-            cancellation,
-            deadline,
-        )
-        .await
+        self.execute_plan_stack(stack, limits, cancellation, deadline)
+            .await
     }
 
     fn execute_plan_stack(
