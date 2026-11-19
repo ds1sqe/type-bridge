@@ -628,9 +628,8 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 | ValueTypeTag::Decimal
                 | ValueTypeTag::Date
                 | ValueTypeTag::DateTime
-                | ValueTypeTag::DateTimeTz
-                | ValueTypeTag::Duration => Some("OrderedValued"),
-                ValueTypeTag::Boolean => None,
+                | ValueTypeTag::DateTimeTz => Some("OrderedValued"),
+                ValueTypeTag::Boolean | ValueTypeTag::Duration => None,
             };
             if let Some(marker) = domain_marker {
                 let _ = writeln!(output, "impl {marker} for {name} {{}}\n");

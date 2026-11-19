@@ -1806,11 +1806,11 @@ type RoleBindingCompatibility<
 export interface BoundField<Value> {
   readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
   eq(value: Value | BoundField<Value>): Predicate;
-  eqField<Other extends { readonly value: AttributeDomain<Value> }>(
+  eqField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate;
   ne(value: Value | BoundField<Value>): Predicate;
-  neField<Other extends { readonly value: AttributeDomain<Value> }>(
+  neField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate;
   gt(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
@@ -1843,10 +1843,13 @@ export interface BoundField<Value> {
   desc(): QueryOrder;
 }
 
-type OrderedQueryDomain = "Integer" | "Double" | "Date" | "DateTime" | "DateTimeTz" | "Decimal" | "Duration";
-type OrderedField<Value> = [Value] extends [QueryAttribute<OrderedQueryDomain>] ? BoundField<Value> : never;
-type TextField<Value> = [Value] extends [QueryAttribute<"String">] ? BoundField<Value> : never;
-type QueryDomain<Value> = unknown extends Value ? string : Value extends QueryAttribute<infer Domain> ? Domain : never;
+type OrderedQueryDomain = "Integer" | "Double" | "Date" | "DateTime" | "DateTimeTz" | "Decimal";
+type OrderedField<Value> = [QueryDomain<Value>] extends [OrderedQueryDomain] ? BoundField<Value> : never;
+type TextField<Value> = [QueryDomain<Value>] extends ["String"] ? BoundField<Value> : never;
+type QueryDomain<Value> =
+  [Value] extends [never] ? "Unvalued" :
+  unknown extends Value ? string :
+  Value extends QueryAttribute<infer Domain> ? Domain : "Unvalued";
 type SameQueryDomain<Value> = { readonly value: AttributeDomain<Value> } & QueryAttribute<QueryDomain<Value>>;
 type AttributeDomain<Value> = Value extends { readonly value: infer Domain }
   ? Domain
@@ -2463,7 +2466,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   eq(value: Value | BoundField<Value>): Predicate {
     return this.#compare("equal", value);
   }
-  eqField<Other extends { readonly value: AttributeDomain<Value> }>(
+  eqField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("equal", field);
@@ -2471,7 +2474,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ne(value: Value | BoundField<Value>): Predicate {
     return this.#compare("not_equal", value);
   }
-  neField<Other extends { readonly value: AttributeDomain<Value> }>(
+  neField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("not_equal", field);

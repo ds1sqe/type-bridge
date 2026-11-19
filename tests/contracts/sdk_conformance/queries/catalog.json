@@ -40,14 +40,14 @@
       "node": {
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
-        "digest": "1fec98540e180a69d93f4c2233f4d33c7dfe5ce5cea4c7d2d3997df11193974a",
+        "digest": "a7ebd6b30d18ef05e2c18059884184c342ce44a0fb488bad9be3d6522817cf3f",
         "domain": "typebridge.binding.projection",
         "semantic_profile": "typedb-3.12.1/v1"
       },
       "python": {
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
-        "digest": "64988b40ffcadada2e801e82eaa92969693100daff8b85090635d5b3f5cecb4e",
+        "digest": "f52b49d81cfbfe9ad95e556170d2db7e5d44c096a2b44b4c9c92acc17519dedb",
         "domain": "typebridge.binding.projection",
         "semantic_profile": "typedb-3.12.1/v1"
       },

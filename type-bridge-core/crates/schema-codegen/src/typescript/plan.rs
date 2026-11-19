@@ -162,7 +162,7 @@ pub(super) fn shell(
         })
         .map(|(id, field)| {
             let ty = scalar(projection, id)?;
-        let domain = scalar_domain_name(tag(projection, id)?);
+            let domain = scalar_domain_name(tag(projection, id)?);
             Ok(format!(
                 "readonly {}?: {ty} | PlanValue<{ty}, \"{domain}\"> | PlanExpr<{ty}> | PlanInput<{ty}>",
                 field.target_name().as_str()

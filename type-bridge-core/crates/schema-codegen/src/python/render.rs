@@ -435,6 +435,9 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     if body.contains("cast(") {
         typing.push("cast");
     }
+    if body.contains("Literal[") {
+        typing.push("Literal");
+    }
     if body.contains("Final[") {
         typing.push("Final");
     }
@@ -484,7 +487,7 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     if body.contains("_function_ref_for_projection(") {
         runtime.push("function_ref_for_projection as _function_ref_for_projection");
     }
-    if body.contains("(_Attribute)") {
+    if body.contains("(_Attribute)") || body.contains("value: _Attribute)") {
         runtime.push("AttributeBase as _Attribute");
     }
     if body.contains("_TextAttribute") {
@@ -493,10 +496,28 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     if body.contains("_OrderedAttribute") {
         runtime.push("OrderedAttributeBase as _OrderedAttribute");
     }
-    if body.contains("(_LongAttribute)") {
+    if body.contains("(_BooleanAttribute)") {
+        runtime.push("BooleanAttributeBase as _BooleanAttribute");
+    }
+    if body.contains("(_DateAttribute)") {
+        runtime.push("DateAttributeBase as _DateAttribute");
+    }
+    if body.contains("(_DateTimeAttribute)") {
+        runtime.push("DateTimeAttributeBase as _DateTimeAttribute");
+    }
+    if body.contains("(_DateTimeTzAttribute)") {
+        runtime.push("DateTimeTzAttributeBase as _DateTimeTzAttribute");
+    }
+    if body.contains("(_DecimalAttribute)") {
+        runtime.push("DecimalAttributeBase as _DecimalAttribute");
+    }
+    if body.contains("_DurationAttribute") {
+        runtime.push("DurationAttributeBase as _DurationAttribute");
+    }
+    if body.contains("(_LongAttribute)") || body.contains("value: _LongAttribute)") {
         runtime.push("LongAttributeBase as _LongAttribute");
     }
-    if body.contains("(_DoubleAttribute)") {
+    if body.contains("(_DoubleAttribute)") || body.contains("value: _DoubleAttribute)") {
         runtime.push("DoubleAttributeBase as _DoubleAttribute");
     }
     if body.contains("(_Entity)") {
@@ -596,7 +617,7 @@ fn render_model(
             TypeKind::Attribute => model
                 .declaration()
                 .value_type()
-                .map_or("_Attribute", python_attribute_base),
+                .map_or("_Attribute", python_query_attribute_base),
             TypeKind::Entity => "_Entity",
             TypeKind::Relation => "_Relation",
             TypeKind::Struct => {
@@ -757,17 +778,17 @@ fn render_descriptors(
             render_python_doc_comment(output, "    ", documentation);
         }
         let attribute = TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?;
+        let tag = projection.models()[&attribute]
+            .declaration()
+            .value_type()
+            .ok_or_else(|| facet_error("plan field has no scalar domain"))?;
         let _ = writeln!(
             output,
-            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}, {}]",
+            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}, {}, {}]",
             token.target_name().as_str(),
             projection.models()[&attribute].target_name().as_str(),
-            scalar_type(
-                projection.models()[&attribute]
-                    .declaration()
-                    .value_type()
-                    .ok_or_else(|| facet_error("plan field has no scalar domain"))?
-            )
+            scalar_type(tag),
+            plan::domain(tag),
         );
     }
     for (id, token) in model
@@ -1216,6 +1237,18 @@ fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
     }
 }
 
+fn python_query_attribute_base(tag: ValueTypeTag) -> &'static str {
+    match tag {
+        ValueTypeTag::Boolean => "_BooleanAttribute",
+        ValueTypeTag::Date => "_DateAttribute",
+        ValueTypeTag::DateTime => "_DateTimeAttribute",
+        ValueTypeTag::DateTimeTz => "_DateTimeTzAttribute",
+        ValueTypeTag::Decimal => "_DecimalAttribute",
+        ValueTypeTag::Duration => "_DurationAttribute",
+        other => python_attribute_base(other),
+    }
+}
+
 fn python_attribute_base(tag: ValueTypeTag) -> &'static str {
     match tag {
         ValueTypeTag::Long => "_LongAttribute",
@@ -1225,8 +1258,8 @@ fn python_attribute_base(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::Date
         | ValueTypeTag::DateTime
         | ValueTypeTag::DateTimeTz
-        | ValueTypeTag::Duration
         | ValueTypeTag::Decimal => "_OrderedAttribute",
+        ValueTypeTag::Duration => "_DurationAttribute",
     }
 }
 

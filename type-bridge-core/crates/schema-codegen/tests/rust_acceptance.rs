@@ -306,10 +306,15 @@ fn generated_public_future_sizes_are_bounded_without_provider_io() {
 }
 
 fn recording_operator_probes(probe: &serde_json::Value) -> Vec<String> {
-    let Some(recording) = probe.get("recording") else { return Vec::new() };
+    let Some(recording) = probe.get("recording") else {
+        return Vec::new();
+    };
     let field = recording["python_field"].as_str().unwrap();
     let call = recording["rust"].as_str().unwrap();
-    vec![format!("PersonType::{field}.{call}"), format!("handle.{field}().{call}")]
+    vec![
+        format!("PersonType::{field}.{call}"),
+        format!("handle.{field}().{call}"),
+    ]
 }
 
 #[test]
@@ -328,7 +333,10 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         let mut source = source.to_owned();
         source.push_str("\nfn operator_parity(person: type_bridge::Binding<AppSchema, Person>, handle: &PersonHandle) {\n");
         for probe in parity.iter().filter(|probe| probe["accept"] == accept) {
-            source.push_str(&format!("    let _ = {};\n", probe["rust"].as_str().unwrap()));
+            source.push_str(&format!(
+                "    let _ = {};\n",
+                probe["rust"].as_str().unwrap()
+            ));
             for expression in recording_operator_probes(probe) {
                 source.push_str(&format!("    let _ = {expression};\n"));
             }
@@ -371,12 +379,21 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
     let stderr = String::from_utf8_lossy(&negative_output.stderr);
     for probe in parity.iter().filter(|probe| probe["accept"] == false) {
         let expression = probe["rust"].as_str().unwrap();
-        assert!(stderr.contains(expression), "expected rejection of {expression}: {stderr}");
+        assert!(
+            stderr.contains(expression),
+            "expected rejection of {expression}: {stderr}"
+        );
         for expression in recording_operator_probes(probe) {
-            assert!(stderr.contains(&expression), "expected rejection of {expression}: {stderr}");
+            assert!(
+                stderr.contains(&expression),
+                "expected rejection of {expression}: {stderr}"
+            );
         }
     }
-    assert!(stderr.contains("no variant or associated item named `Gte`"), "{stderr}");
+    assert!(
+        stderr.contains("no variant or associated item named `Gte`"),
+        "{stderr}"
+    );
     assert!(
         stderr.contains("mismatched types"),
         "negative failure was not a type mismatch:\n{stderr}"

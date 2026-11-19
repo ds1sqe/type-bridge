@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Final, Literal, Never, NotRequired, Protocol, Self, TypedDict
+from typing import Any, Final, Generic, Literal, Never, NotRequired, Protocol, Self, TypedDict
 from weakref import ReferenceType, ref
 
 from type_bridge_core import (
@@ -50,6 +50,7 @@ from type_bridge_core import (
     _Plan,
     _PlanBuilderCore,
 )
+from typing_extensions import TypeVar
 
 __all__ = [
     "Condition",
@@ -796,7 +797,11 @@ def _context_error(code: str, message: str) -> PlanError:
     return error
 
 
-class FieldToken[T](_Comparable):
+_T = TypeVar("_T")
+_D = TypeVar("_D", default=None)
+
+
+class FieldToken(_Comparable, Generic[_T, _D]):
     """A generated field used relative to the handle receiving ``where``."""
 
     __slots__ = ()
@@ -804,7 +809,7 @@ class FieldToken[T](_Comparable):
     fact: Mapping[str, object]
 
 
-class Value[T](PlanValue):
+class Value(PlanValue, Generic[_T, _D]):
     """A typed field binding, with deferred arithmetic and comparisons."""
 
     __slots__ = ("_site",)

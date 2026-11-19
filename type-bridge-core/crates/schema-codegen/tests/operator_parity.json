@@ -165,7 +165,7 @@
   {
     "operator_class": "ordering",
     "id": "val_duration_ge",
-    "accept": true,
+    "accept": false,
     "python": "person_var.field(Person.val_duration).ge(ValDuration(timedelta(days=1)))",
     "typescript": "personVar.field(Person.valDuration).ge(ValDuration.create(\"P1D\"))",
     "rust": "person.field(PersonType::val_duration).ge(type_bridge::value::Duration::new(\"P1D\").unwrap())",
@@ -175,7 +175,9 @@
       "python": "ge(timedelta(days=1))",
       "typescript": "ge(\"P1D\")",
       "rust": "ge(type_bridge::__codegen::Duration::try_new(\"P1D\").unwrap())"
-    }
+    },
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
   },
   {
     "operator_class": "text",
@@ -193,5 +195,193 @@
     },
     "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
     "tsc": 2684
+  },
+  {
+    "operator_class": "ordering",
+    "id": "val_double_ordered",
+    "accept": true,
+    "python": "person_var.field(Person.val_double).lt(ValDouble(3.5))",
+    "typescript": "personVar.field(Person.valDouble).lt(ValDouble.create(3.5))",
+    "rust": "person.field(PersonType::val_double).lt(type_bridge::value::Double::new(3.5).unwrap())"
+  },
+  {
+    "operator_class": "ordering",
+    "id": "val_date_ordered",
+    "accept": true,
+    "python": "person_var.field(Person.val_date).lt(ValDate(date(2026, 7, 29)))",
+    "typescript": "personVar.field(Person.valDate).lt(ValDate.create(new Date(\"2026-07-29\")))",
+    "rust": "person.field(PersonType::val_date).lt(type_bridge::value::Date::new(\"2026-07-29\").unwrap())"
+  },
+  {
+    "operator_class": "ordering",
+    "id": "val_datetime_ordered",
+    "accept": true,
+    "python": "person_var.field(Person.val_datetime).lt(ValDatetime(datetime(2026, 7, 29)))",
+    "typescript": "personVar.field(Person.valDatetime).lt(ValDatetime.create(new Date(\"2026-07-29\")))",
+    "rust": "person.field(PersonType::val_datetime).lt(type_bridge::value::DateTime::new(\"2026-07-29T00:00:00\").unwrap())"
+  },
+  {
+    "operator_class": "ordering",
+    "id": "val_datetime_tz_ordered",
+    "accept": true,
+    "python": "person_var.field(Person.val_datetime_tz).lt(ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)))",
+    "typescript": "personVar.field(Person.valDatetimeTz).lt(ValDatetimeTz.create(new Date(\"2026-07-29T00:00:00Z\")))",
+    "rust": "person.field(PersonType::val_datetime_tz).lt(type_bridge::value::DateTimeTz::new(\"2026-07-29T00:00:00Z\").unwrap())"
+  },
+  {
+    "operator_class": "text",
+    "id": "starts_with",
+    "accept": true,
+    "python": "person_var.field(Person.identifier).starts_with(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.identifier).startsWith(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::identifier).starts_with(type_bridge::value::Text::new(\"s\").unwrap())"
+  },
+  {
+    "operator_class": "text",
+    "id": "ends_with",
+    "accept": true,
+    "python": "person_var.field(Person.identifier).ends_with(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.identifier).endsWith(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::identifier).ends_with(type_bridge::value::Text::new(\"s\").unwrap())"
+  },
+  {
+    "operator_class": "text",
+    "id": "like",
+    "accept": true,
+    "python": "person_var.field(Person.identifier).like(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.identifier).like(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::identifier).like(type_bridge::value::Regex::new(\"s\").unwrap())"
+  },
+  {
+    "operator_class": "presence",
+    "id": "missing",
+    "accept": true,
+    "python": "person_var.field(Person.score).is_missing()",
+    "typescript": "personVar.field(Person.score).isMissing()",
+    "rust": "person.field(PersonType::score).is_missing()"
+  },
+  {
+    "operator_class": "text",
+    "id": "val_double_text",
+    "accept": false,
+    "python": "person_var.field(Person.val_double).contains(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.valDouble).contains(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::val_double).contains(type_bridge::value::Text::new(\"s\").unwrap())",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "text",
+    "id": "val_date_text",
+    "accept": false,
+    "python": "person_var.field(Person.val_date).contains(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.valDate).contains(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::val_date).contains(type_bridge::value::Text::new(\"s\").unwrap())",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "text",
+    "id": "val_bool_text",
+    "accept": false,
+    "python": "person_var.field(Person.val_bool).contains(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.valBool).contains(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::val_bool).contains(type_bridge::value::Text::new(\"s\").unwrap())",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "equality",
+    "id": "score_eq_field_foo__bar",
+    "accept": true,
+    "python": "person_var.field(Person.score).eq_field(person_var.field(Person.foo__bar))",
+    "typescript": "personVar.field(Person.score).eqField(personVar.field(Person.fooBar))",
+    "rust": "person.field(PersonType::score).eq_field(person.field(PersonType::foo__bar))"
+  },
+  {
+    "operator_class": "ordering",
+    "id": "score_ge_field_foo__bar",
+    "accept": true,
+    "python": "person_var.field(Person.score).ge_field(person_var.field(Person.foo__bar))",
+    "typescript": "personVar.field(Person.score).geField(personVar.field(Person.fooBar))",
+    "rust": "person.field(PersonType::score).ge_field(person.field(PersonType::foo__bar))"
+  },
+  {
+    "operator_class": "equality",
+    "id": "val_datetime_eq_field_val_datetime_tz",
+    "accept": false,
+    "python": "person_var.field(Person.val_datetime).eq_field(person_var.field(Person.val_datetime_tz))",
+    "typescript": "personVar.field(Person.valDatetime).eqField(personVar.field(Person.valDatetimeTz))",
+    "rust": "person.field(PersonType::val_datetime).eq_field(person.field(PersonType::val_datetime_tz))",
+    "pyright": "reportArgumentType",
+    "tsc": 2345,
+    "recording": {
+      "python_field": "val_datetime",
+      "typescript_field": "valDatetime",
+      "python": "eq(handle.val_datetime_tz)",
+      "typescript": "eq(parityHandle.valDatetimeTz)",
+      "rust": "eq(handle.val_datetime_tz())"
+    }
+  },
+  {
+    "operator_class": "equality",
+    "id": "val_double_ne_field_score",
+    "accept": false,
+    "python": "person_var.field(Person.val_double).ne_field(person_var.field(Person.score))",
+    "typescript": "personVar.field(Person.valDouble).neField(personVar.field(Person.score))",
+    "rust": "person.field(PersonType::val_double).ne_field(person.field(PersonType::score))",
+    "pyright": "reportArgumentType",
+    "tsc": 2345,
+    "recording": {
+      "python_field": "val_double",
+      "typescript_field": "valDouble",
+      "python": "ne(handle.score)",
+      "typescript": "ne(parityHandle.score)",
+      "rust": "ne(handle.score())"
+    }
+  },
+  {
+    "operator_class": "ordering",
+    "id": "score_lt_field_val_date",
+    "accept": false,
+    "python": "person_var.field(Person.score).lt_field(person_var.field(Person.val_date))",
+    "typescript": "personVar.field(Person.score).ltField(personVar.field(Person.valDate))",
+    "rust": "person.field(PersonType::score).lt_field(person.field(PersonType::val_date))",
+    "pyright": "reportArgumentType",
+    "tsc": 2345,
+    "recording": {
+      "python_field": "score",
+      "typescript_field": "score",
+      "python": "lt(handle.val_date)",
+      "typescript": "lt(parityHandle.valDate)",
+      "rust": "lt(handle.val_date())"
+    }
+  },
+  {
+    "operator_class": "ordering",
+    "id": "score_ge_field_val_double",
+    "accept": false,
+    "python": "person_var.field(Person.score).ge_field(person_var.field(Person.val_double))",
+    "typescript": "personVar.field(Person.score).geField(personVar.field(Person.valDouble))",
+    "rust": "person.field(PersonType::score).ge_field(person.field(PersonType::val_double))",
+    "pyright": "reportArgumentType",
+    "tsc": 2345,
+    "recording": {
+      "python_field": "score",
+      "typescript_field": "score",
+      "python": "ge(handle.val_double)",
+      "typescript": "ge(parityHandle.valDouble)",
+      "rust": "ge(handle.val_double())"
+    }
+  },
+  {
+    "operator_class": "ordering",
+    "id": "wrong_literal_domain",
+    "accept": false,
+    "python": "person_var.field(Person.score).lt(ValDate(date(2026, 7, 29)))",
+    "typescript": "personVar.field(Person.score).lt(ValDate.create(new Date(\"2026-07-29\")))",
+    "rust": "person.field(PersonType::score).lt(type_bridge::value::Date::new(\"2026-07-29\").unwrap())",
+    "pyright": "reportArgumentType",
+    "tsc": 2345
   }
 ]

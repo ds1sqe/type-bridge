@@ -15,7 +15,7 @@ export type HostQueryDomain<T> = unknown extends T ? string : [
 ] extends [boolean] ? "Boolean" : [
     T
 ] extends [Date] ? "Date" | "DateTime" | "DateTimeTz" : never;
-export type OrderedQueryDomain = "Integer" | "Double" | "Decimal" | "Date" | "DateTime" | "DateTimeTz" | "Duration";
+export type OrderedQueryDomain = "Integer" | "Double" | "Decimal" | "Date" | "DateTime" | "DateTimeTz";
 type Operand<T> = T | Value<T, string> | Expr<T> | PlanInput<T>;
 type Comparable<T, Domain extends string = string> = T | Value<T, Domain> | PlanInput<T>;
 /** A typed scalar expression recorded through the shared core builder. */

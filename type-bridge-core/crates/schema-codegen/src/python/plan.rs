@@ -1,10 +1,18 @@
 //! Generated model-specific signatures over the shared plan recorder.
 use super::*;
 
+pub(super) fn domain(tag: ValueTypeTag) -> &'static str {
+    if tag == ValueTypeTag::DateTimeTz {
+        "Literal[\"datetime_tz\"]"
+    } else {
+        "None"
+    }
+}
+
 fn fields(
     projection: &RuntimeProjection,
     model: &ModelProjection,
-) -> Result<Vec<(String, String)>, Diagnostic> {
+) -> Result<Vec<(String, String, String)>, Diagnostic> {
     model
         .query_tokens()
         .fields()
@@ -18,6 +26,11 @@ fn fields(
             Ok((
                 token.target_name().as_str().to_owned(),
                 scalar_type(tag).to_owned(),
+                if tag == ValueTypeTag::DateTimeTz {
+                    format!("{}, {}", scalar_type(tag), domain(tag))
+                } else {
+                    scalar_type(tag).to_owned()
+                },
             ))
         })
         .collect()
@@ -69,11 +82,13 @@ pub(super) fn model(
         None
     };
     let key_type = key
-        .and_then(|key| fields.iter().find(|(name, _)| name == key))
-        .map(|(_, ty)| ty.as_str());
+        .and_then(|key| fields.iter().find(|(name, _, _)| name == key))
+        .map(|(_, ty, _)| ty.as_str());
     let named = fields
         .iter()
-        .map(|(field, ty)| format!("{field}: {ty} | _PlanValue[{ty}] | _PlanInput[{ty}] = ..."))
+        .map(|(field, ty, args)| {
+            format!("{field}: {ty} | _PlanValue[{args}] | _PlanInput[{ty}] = ...")
+        })
         .collect::<Vec<_>>()
         .join(", ");
     for (method, subtypes) in [("match", false), ("subtypes", true)] {
@@ -141,7 +156,7 @@ pub(super) fn model(
             .as_str();
         let ty = &fields
             .iter()
-            .find(|(name, _)| name == field_name)
+            .find(|(name, _, _)| name == field_name)
             .expect("create field has a query token")
             .1;
         let ty = if field.multiplicity().container() == ProjectedContainer::Sequence {
@@ -268,22 +283,22 @@ pub(super) fn handle(
         .map(|field| field.target_name().as_str())
         .collect::<BTreeSet<_>>();
     let mut parameters = Vec::new();
-    for (field, ty) in &fields {
+    for (field, ty, args) in &fields {
         let _ = writeln!(
             output,
-            "    @property\n    def {field}(self) -> _PlanValue[{ty}]:"
+            "    @property\n    def {field}(self) -> _PlanValue[{args}]:"
         );
         if stub {
             output.push_str("        ...\n");
         } else {
             let _ = writeln!(
                 output,
-                "        return cast(_PlanValue[{ty}], self._value(getattr({name}, {field:?})))"
+                "        return cast(_PlanValue[{args}], self._value(getattr({name}, {field:?})))"
             );
         }
         if scalar_fields.contains(field.as_str()) {
             parameters.push(format!(
-                "{field}: {ty} | _PlanValue[{ty}] | _PlanExpr[{ty}] | _PlanInput[{ty}] = {}",
+                "{field}: {ty} | _PlanValue[{args}] | _PlanExpr[{ty}] | _PlanInput[{ty}] = {}",
                 if stub { "..." } else { "_PLAN_MISSING" }
             ));
         }
@@ -300,8 +315,8 @@ pub(super) fn handle(
         } else {
             let values = fields
                 .iter()
-                .filter(|(field, _)| scalar_fields.contains(field.as_str()))
-                .map(|(field, _)| format!("{field:?}: {field}"))
+                .filter(|(field, _, _)| scalar_fields.contains(field.as_str()))
+                .map(|(field, _, _)| format!("{field:?}: {field}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let _ = writeln!(output, "        return self._set({{{values}}})");

@@ -732,6 +732,30 @@ class OrderedAttributeBase(AttributeBase):
     __slots__ = ()
 
 
+class BooleanAttributeBase(AttributeBase):
+    __slots__ = ()
+
+
+class DateAttributeBase(OrderedAttributeBase):
+    __slots__ = ()
+
+
+class DateTimeAttributeBase(OrderedAttributeBase):
+    __slots__ = ()
+
+
+class DateTimeTzAttributeBase(OrderedAttributeBase):
+    __slots__ = ()
+
+
+class DecimalAttributeBase(OrderedAttributeBase):
+    __slots__ = ()
+
+
+class DurationAttributeBase(AttributeBase):
+    __slots__ = ()
+
+
 class LongAttributeBase(OrderedAttributeBase):
     __slots__ = ()
 

@@ -54,14 +54,14 @@
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
         "semantic_profile": "typedb-3.12.1/v1",
-        "digest": "59c72e91a4de77af4dc376bca016f3a2ff65db9b1ad5da02afe29e49d06cb678"
+        "digest": "d7238fb9c48d3c2bc5de8c73748ea013c6f294441212da057db2ca56ed52eac1"
       },
       "node": {
         "domain": "typebridge.binding.projection",
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
         "semantic_profile": "typedb-3.12.1/v1",
-        "digest": "57796f98f65aff5f0a7fa8b91c0e1dcb3b906f69e29c935b163c78c1ae19d338"
+        "digest": "b1903f248f6e911a84a62008a15ff163d1ca6f27ecc138364c5265159059bfb3"
       },
       "rust": {
         "domain": "typebridge.binding.projection",

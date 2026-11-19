@@ -903,9 +903,28 @@ variants (`_field`, `_value`, `_call`) and TypeScript variants (`Field`,
 corresponding manager and schema-function comparison names; use
 `TYPE_BRIDGE_QUERY_COMPARE_LIKE` for the unchanged numeric comparison tag 10.
 
-Generated Python and TypeScript query fields accept equality and presence checks on every scalar domain. Use text predicates such as `contains` and `like` on string fields. Use `lt`, `le`, `gt`, and `ge` on integer, double, decimal, date, datetime, timezone-aware datetime, and duration fields. Boolean and text fields support equality through `eq` and `ne`.
+Generated query and recording fields support the following predicates. Rust,
+Python and TypeScript check the domain of field-to-field comparisons.
 
-Recording field tokens and bound values in Python, TypeScript, and Rust follow the same rules for text and range predicates. For example, replace an ordered boolean comparison with `eq`. TypeScript tracks decimal and duration fields separately from strings even though all three accept a string host value.
+| Field domain | Predicates |
+| --- | --- |
+| All scalar domains | Equality and inequality, plus presence checks on query fields |
+| String | Contains, prefix, suffix and regex predicates |
+| Integer, double, decimal, date, datetime, datetime-tz | Less than, at most, greater than and at least |
+
+Use equality for durations or compare a derived numeric value. SDK types now reject duration ranges.
+The core already rejected them at plan build with `query_plan_duration_range`,
+so runtime behavior is unchanged. TypeDB 3.14.0 accepts
+`true > false`; the SDKs keep boolean ordering unavailable. Python treats
+`bool` as a subtype of `int`, so integer fields accept `True` as a literal.
+Double fields also accept an integer literal. Recording values retain their
+scalar domain when compared with another field.
+
+Generated Python schema-function input constructors now require the matching
+attribute base: a text constructor accepts a text attribute and an ordered
+constructor accepts an ordered attribute. Pass a generated attribute wrapper
+for the function's declared scalar domain. TypeScript retains the distinction
+between text, decimal and duration even when their host values are strings.
 
 Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
 `LE`, Rust `ProjectedManagerComparison::Ge` and `Le`, and TypeScript

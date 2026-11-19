@@ -1489,7 +1489,7 @@ operand!(
     crate::value::Duration,
     crate::__codegen::Duration,
     self => AttributeValue::Duration(self.into_string()),
-    ordered: true
+    ordered: false
 );
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1798,9 +1798,9 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Strictly-less ordering against a canonically ordered literal;
     /// admitted only for canonically ordered field domains.
     #[must_use]
-    pub fn lt(self, operand: impl OrderedOperand) -> Predicate<S>
+    pub fn lt(self, operand: impl OrderedOperand<Domain = V::Domain>) -> Predicate<S>
     where
-        V: crate::__codegen::OrderedValued,
+        V: QueryValued + crate::__codegen::OrderedValued,
     {
         self.value_predicate(ComparisonOp::LessThan, operand.into_operand())
     }
@@ -1808,9 +1808,9 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Less-or-equal ordering against a canonically ordered literal;
     /// admitted only for canonically ordered field domains.
     #[must_use]
-    pub fn le(self, operand: impl OrderedOperand) -> Predicate<S>
+    pub fn le(self, operand: impl OrderedOperand<Domain = V::Domain>) -> Predicate<S>
     where
-        V: crate::__codegen::OrderedValued,
+        V: QueryValued + crate::__codegen::OrderedValued,
     {
         self.value_predicate(ComparisonOp::LessThanOrEqual, operand.into_operand())
     }
@@ -1818,9 +1818,9 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Strictly-greater ordering against a canonically ordered literal;
     /// admitted only for canonically ordered field domains.
     #[must_use]
-    pub fn gt(self, operand: impl OrderedOperand) -> Predicate<S>
+    pub fn gt(self, operand: impl OrderedOperand<Domain = V::Domain>) -> Predicate<S>
     where
-        V: crate::__codegen::OrderedValued,
+        V: QueryValued + crate::__codegen::OrderedValued,
     {
         self.value_predicate(ComparisonOp::GreaterThan, operand.into_operand())
     }
@@ -1828,9 +1828,9 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Greater-or-equal ordering against a canonically ordered literal;
     /// admitted only for canonically ordered field domains.
     #[must_use]
-    pub fn ge(self, operand: impl OrderedOperand) -> Predicate<S>
+    pub fn ge(self, operand: impl OrderedOperand<Domain = V::Domain>) -> Predicate<S>
     where
-        V: crate::__codegen::OrderedValued,
+        V: QueryValued + crate::__codegen::OrderedValued,
     {
         self.value_predicate(ComparisonOp::GreaterThanOrEqual, operand.into_operand())
     }

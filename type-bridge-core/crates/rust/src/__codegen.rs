@@ -658,7 +658,6 @@ impl OrderedValued for Date {}
 impl OrderedValued for DateTime {}
 impl OrderedValued for DateTimeTz {}
 impl OrderedValued for Decimal {}
-impl OrderedValued for Duration {}
 
 /// A nonrecursive generated reference model. Key-based references may not have an IID initially.
 pub trait ReferenceModel: ThingModel {

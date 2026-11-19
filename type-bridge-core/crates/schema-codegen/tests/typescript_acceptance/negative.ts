@@ -163,3 +163,10 @@ Plan.build(() => Person.byIid("0xa1"));
 // Known gaps: these calls currently type-check. When the owner narrows the API,
 // move them to the diagnostic matrix above with their expected compiler codes.
 exactPersonManager.filter({ nonexistent_field: Score.create(1n) }); // known-gap: unknown-filter
+
+declare const neverValue: never;
+declare const unvalued: import("./generated_package/src/runtime.js").BoundField<never>;
+// @ts-expect-error TS2684 An unvalued field has no range domain.
+unvalued.lt(unvalued);
+// @ts-expect-error TS2684 An unvalued field has no text domain.
+unvalued.contains(neverValue);

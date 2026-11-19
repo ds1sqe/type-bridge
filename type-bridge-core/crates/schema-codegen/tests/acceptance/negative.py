@@ -237,3 +237,5 @@ type_bridge.TransactionType  # E: root_transaction_type:reportUnknownMemberType,
 type_bridge.create_driver_options  # E: root_driver_options:reportUnknownMemberType,reportAttributeAccessIssue
 ProjectedManagerComparison.GTE  # E: retired_manager_comparison:reportUnknownMemberType,reportAttributeAccessIssue
 ProjectedManagerComparison.LTE  # E: retired_manager_le_comparison:reportUnknownMemberType,reportAttributeAccessIssue
+
+Person.val_bool.__lt__  # E: boolean_dunder_lt:reportUnknownMemberType,reportAttributeAccessIssue
