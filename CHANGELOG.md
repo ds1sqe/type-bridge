@@ -1357,6 +1357,17 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   imports and attributes are type errors. Low-level plan `literal`,
   `input` and `optional_input` take the declared value-type names.
 
+- One comparison vocabulary: manager comparisons use `ge`/`le` like typed
+  queries and plans (`ProjectedManagerComparison.GE`, `"ge"`,
+  `ProjectedManagerComparison::Ge`, `TYPE_BRIDGE_QUERY_COMPARE_GE`; the C
+  numeric values are unchanged), as do Rust `Expr`/`FieldRef` and Python
+  `DynamicExpr`. Keyword filter suffixes such as `age__gte` are unchanged.
+  Plan value types are spelled `integer`, as in the schema, instead of
+  `long`. TypeScript model fields are tokens on the model itself
+  (`Person.age` instead of `Person.fields.age`); a field whose name collides
+  with a reserved member (`name`, `length`, `create`, `manager`,
+  `toString`, ...) gets a trailing underscore, and generation reports it.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
