@@ -88,6 +88,14 @@ def test_exchange_capture_keeps_plan_content_and_statement_order() -> None:
     changed = copy.deepcopy(logical)
     changed[0]["plan"]["required_capabilities"] = ["query.other"]
     assert parity.canonical_json_bytes(changed) != parity.canonical_json_bytes(logical)
+    hydration = {"source_plan": 0, "source_column": 0, "provider_bytes": 4096}
+    request["plans"].append(request["plans"][0] | {"hydration": hydration})
+    captured = parity.exchange_stack(json.dumps(request).encode())
+    assert captured[1]["hydration"] == hydration
+    request["plans"][1]["hydration"] = hydration | {"source_plan": 1}
+    with pytest.raises(parity.ContractError, match="plan_exchange_shape"):
+        parity.exchange_stack(json.dumps(request).encode())
+    request["plans"].pop()
     request["plans"][0]["plan_bytes"] = "7B7D"
     with pytest.raises(parity.ContractError, match="plan_exchange_bytes"):
         parity.exchange_stack(json.dumps(request).encode())
@@ -149,6 +157,26 @@ def test_transport_budgets_are_checked_independently_from_the_plan_twin() -> Non
         }
 
     assert parity.checked_exchange(evidence(request)) == [{"plan": plan, "rows": []}]
+    hydration_advertisement = parity.canonical_json_bytes(
+        {"answer_limits": {"items": 7}, "capabilities": ["query.stage.hydration-v1"]}
+    ).removesuffix(b"\n")
+    hydrated = copy.deepcopy(request)
+    hydrated["advertisement"] = parity.advertisement_digest(hydration_advertisement)
+    hydrated["limits"]["max_read_statements"] = 4096
+    source = {"source_plan": 0, "source_column": 0}
+    hydrated["plans"].append(
+        hydrated["plans"][0] | {"hydration": source | {"provider_bytes": 1000}}
+    )
+    assert (
+        parity.checked_exchange(evidence(hydrated, hydration_advertisement))[1]["hydration"]
+        == source
+    )
+    unadvertised = hydrated | {"advertisement": parity.advertisement_digest(advertisement)}
+    with pytest.raises(parity.ContractError, match="plan_envelope_capability"):
+        parity.checked_exchange(evidence(unadvertised))
+    hydrated["plans"][1]["hydration"]["provider_bytes"] = 999
+    with pytest.raises(parity.ContractError, match="plan_envelope_budget"):
+        parity.checked_exchange(evidence(hydrated, hydration_advertisement))
     shorter_admission = copy.deepcopy(request)
     shorter_admission["limits"]["admission_window_milliseconds"] = 17
     shorter_admission["expires_at_unix_ms"] = 1017
@@ -257,12 +285,25 @@ def test_native_trace_capture_keeps_plan_order_and_requires_valid_frames(tmp_pat
             for kind in ("count", "rows")
         )
     )
+    dependency = {"source_plan": 1, "source_column": 0, "provider_bytes": 0}
+    with trace.open("a") as captured:
+        captured.write(
+            "\n"
+            + json.dumps(
+                {
+                    "call": "manager_field_token_filter.first",
+                    "plans": [plan | {"operation": {"kind": "rows"}}],
+                    "hydration": dependency,
+                }
+            )
+        )
     parity.native_witness("models", "typedb-3.13.6/v1", "python", trace, output)
     witness = json.loads(output.read_text())
     calls = parity.witness_calls(witness, "models", "typedb-3.13.6/v1", "python")
     assert [
         entry["plan"]["operation"]["kind"] for entry in calls["manager_field_token_filter.first"]
-    ] == ["count", "rows"]
+    ] == ["count", "rows", "rows"]
+    assert calls["manager_field_token_filter.first"][-1]["hydration"] == dependency
     for malformed in (None, [], "typedb-3.13.6/v1"):
         changed = copy.deepcopy(witness)
         changed["calls"]["manager_field_token_filter.first"]["plans"][0]["managed_semantics"] = (

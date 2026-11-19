@@ -241,6 +241,25 @@ def alpha_bindings(plan: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def checked_hydration(dep: Any, index: int) -> dict[str, int]:
+    if (
+        type(dep) is not dict
+        or not {"source_plan", "source_column"}
+        <= set(dep)
+        <= {"source_plan", "source_column", "provider_bytes"}
+        or type(dep["source_plan"]) is not int
+        or not 0 <= dep["source_plan"] < index
+        or type(dep["source_column"]) is not int
+        or not 0 <= dep["source_column"] < 2**16
+        or (
+            "provider_bytes" in dep
+            and (type(dep["provider_bytes"]) is not int or not 0 <= dep["provider_bytes"] < 2**64)
+        )
+    ):
+        _fail("plan_exchange_shape", "hydration requires a bounded earlier row dependency")
+    return dep
+
+
 def exchange_stack(request: bytes) -> list[dict[str, Any]]:
     """Select ordered plan content; retain the full request separately as witness evidence."""
     wire = _json_value(request, "staged exchange request")
@@ -264,7 +283,10 @@ def exchange_stack(request: bytes) -> list[dict[str, Any]]:
         _fail("plan_exchange_shape", "plan witness requires an actual staged request")
     plans = []
     for entry in wire["plans"]:
-        if type(entry) is not dict or set(entry) != {"plan_bytes", "rows"}:
+        if type(entry) is not dict or set(entry) not in (
+            {"plan_bytes", "rows"},
+            {"plan_bytes", "rows", "hydration"},
+        ):
             _fail("plan_exchange_shape", "staged plan entry has the wrong shape")
         encoded = entry["plan_bytes"]
         if type(encoded) is not str:
@@ -278,7 +300,10 @@ def exchange_stack(request: bytes) -> list[dict[str, Any]]:
         plan = _json_value(raw, "canonical staged plan")
         if canonical_json_bytes(plan).removesuffix(b"\n") != raw:
             _fail("plan_exchange_bytes", "embedded plan bytes must be exactly canonical")
-        plans.append({"plan": plan, "rows": entry["rows"]})
+        captured = {"plan": plan, "rows": entry["rows"]}
+        if "hydration" in entry:
+            captured["hydration"] = checked_hydration(entry["hydration"], len(plans))
+        plans.append(captured)
     return plans
 
 
@@ -326,6 +351,11 @@ def checked_exchange(evidence: Any) -> list[dict[str, Any]]:
             "plan_envelope_identity",
             "request kind or advertisement identity differs from its owner",
         )
+    capabilities = advertised.get("capabilities")
+    if any("hydration" in plan for plan in plans) and (
+        type(capabilities) is not list or "query.stage.hydration-v1" not in capabilities
+    ):
+        _fail("plan_envelope_capability", "the peer must advertise IID hydration")
     dimensions = {
         "timeout_milliseconds": "deadline_ms",
         "items": "max_items",
@@ -349,7 +379,7 @@ def checked_exchange(evidence: Any) -> list[dict[str, Any]]:
     def bound(policy: dict[str, Any], name: str) -> int:
         value = policy[name]
         if value is None and name == "statements":
-            return max(3, len(plans))
+            return 4096 if any("hydration" in plan for plan in plans) else max(3, len(plans))
         if type(value) is not int or value < 0:
             _fail("plan_envelope_policy", "resource policies must contain unsigned integer bounds")
         return value
@@ -403,6 +433,14 @@ def checked_exchange(evidence: Any) -> list[dict[str, Any]]:
             "plan_envelope_deadline",
             "request expiry must retain its exact preparation-time admission window",
         )
+    for entry in plans:
+        if "hydration" in entry:
+            # The template and its source are plan content. Each fixture caller
+            # chooses its own byte policy, retained in the raw request evidence.
+            dependency = entry["hydration"]
+            if dependency.get("provider_bytes") != limits["max_bytes"]:
+                _fail("plan_envelope_budget", "hydration must carry the negotiated byte ceiling")
+            entry["hydration"] = {k: v for k, v in dependency.items() if k != "provider_bytes"}
     return plans
 
 
@@ -439,10 +477,16 @@ def witness_calls(
             and set(call) == {"source", "plans"}
             and type(call["plans"]) is list
         ):
-            calls[name] = [
-                {"plan": plan, "rows": plan.get("given_rows", []) if type(plan) is dict else []}
-                for plan in call["plans"]
-            ]
+            entries = []
+            for index, captured in enumerate(call["plans"]):
+                plan = captured
+                dependency = {}
+                if type(captured) is dict and set(captured) == {"plan", "hydration"}:
+                    plan = captured["plan"]
+                    dependency["hydration"] = checked_hydration(captured["hydration"], index)
+                rows = plan.get("given_rows", []) if type(plan) is dict else []
+                entries.append({"plan": plan, "rows": rows, **dependency})
+            calls[name] = entries
         else:
             _fail(
                 "plan_witness_call",
@@ -485,15 +529,19 @@ def native_witness(
         frame = _json_value(line, "native trace frame")
         if (
             type(frame) is not dict
-            or set(frame) != {"call", "plans"}
+            or set(frame) not in ({"call", "plans"}, {"call", "plans", "hydration"})
             or type(frame["call"]) is not str
             or not CALL.fullmatch(frame["call"])
             or type(frame["plans"]) is not list
         ):
             _fail("plan_trace_frame", "native trace must retain named calls and ordered plans")
-        calls.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"].extend(
-            frame["plans"]
-        )
+        plans = calls.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
+        if "hydration" in frame:
+            if len(frame["plans"]) != 1:
+                _fail("plan_trace_frame", "a hydration dependency belongs to one native plan")
+            plans.append({"plan": frame["plans"][0], "hydration": frame["hydration"]})
+        else:
+            plans.extend(frame["plans"])
     records: dict[str, list[str]] = {}
     if identities is not None:
         for line in _regular_bytes(identities, "named native identities", 1024 * 1024).splitlines():
