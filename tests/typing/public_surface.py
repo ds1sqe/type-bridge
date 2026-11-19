@@ -7,7 +7,6 @@ from generated_package import (
     Person,
     ProjectedModelManager,
     Score,
-    ValBool,
     aggregate,
     open_migration_catalog,
 )
@@ -123,8 +122,6 @@ async def public_surface(
     # Expected holes: narrowing these results or rejecting these calls retires the probe.
     assert_type(blocking(session), Any)  # known-gap: blocking-result
     Person.manager(db).filter(nonexistent_field=1)  # known-gap: unknown-filter
-    root.field(Person.score).contains(Score(1))  # known-gap: integer-contains
-    root.field(Person.val_bool).lt(ValBool(True))  # known-gap: boolean-order
 
 
 def heterogeneous_plan_rows(

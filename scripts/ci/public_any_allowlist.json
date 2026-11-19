@@ -7,25 +7,9 @@
     "count": 1,
     "owner": "11.10"
   },
-  "probe tests/typing/public_surface.py boolean-order root.field(Person.val_bool).lt(ValBool(True))": {
-    "count": 1,
-    "owner": "11.3"
-  },
-  "probe tests/typing/public_surface.py integer-contains root.field(Person.score).contains(Score(1))": {
-    "count": 1,
-    "owner": "11.3"
-  },
   "probe tests/typing/public_surface.py unknown-filter Person.manager(db).filter(nonexistent_field=1)": {
     "count": 1,
     "owner": "11.8"
-  },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts boolean-order personVar.field(Person.valBool).lt(ValBool.create(true));": {
-    "count": 1,
-    "owner": "11.3"
-  },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts integer-contains personVar.field(Person.score).contains(Score.create(2n));": {
-    "count": 1,
-    "owner": "11.3"
   },
   "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts unknown-filter exactPersonManager.filter({ nonexistent_field: Score.create(1n) });": {
     "count": 1,

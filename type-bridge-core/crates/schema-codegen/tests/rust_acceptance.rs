@@ -312,8 +312,20 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
     let positive = stage.path().join("positive");
     let negative = stage.path().join("negative");
     write_package(&emit(), &generated);
-    write_consumer(&positive, "rust-projection-positive", POSITIVE);
-    write_consumer(&negative, "rust-projection-negative", NEGATIVE);
+    let parity: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("operator_parity.json")).unwrap();
+    for (directory, name, source, accept) in [
+        (&positive, "rust-projection-positive", POSITIVE, true),
+        (&negative, "rust-projection-negative", NEGATIVE, false),
+    ] {
+        let mut source = source.to_owned();
+        source.push_str("\nfn operator_parity(person: type_bridge::Binding<AppSchema, Person>) {\n");
+        for probe in parity.iter().filter(|probe| probe["accept"] == accept) {
+            source.push_str(&format!("    let _ = {};\n", probe["rust"].as_str().unwrap()));
+        }
+        source.push_str("}\n");
+        write_consumer(directory, name, &source);
+    }
 
     let positive_manifest = positive.join("Cargo.toml");
     let positive_output = cargo_with_env(
@@ -347,6 +359,10 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         "negative generated consumer unexpectedly compiled"
     );
     let stderr = String::from_utf8_lossy(&negative_output.stderr);
+    for probe in parity.iter().filter(|probe| probe["accept"] == false) {
+        let expression = probe["rust"].as_str().unwrap();
+        assert!(stderr.contains(expression), "expected rejection of {expression}: {stderr}");
+    }
     assert!(stderr.contains("no variant or associated item named `Gte`"), "{stderr}");
     assert!(
         stderr.contains("mismatched types"),

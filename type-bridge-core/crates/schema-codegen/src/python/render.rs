@@ -487,6 +487,12 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     if body.contains("(_Attribute)") {
         runtime.push("AttributeBase as _Attribute");
     }
+    if body.contains("_TextAttribute") {
+        runtime.push("TextAttributeBase as _TextAttribute");
+    }
+    if body.contains("_OrderedAttribute") {
+        runtime.push("OrderedAttributeBase as _OrderedAttribute");
+    }
     if body.contains("(_LongAttribute)") {
         runtime.push("LongAttributeBase as _LongAttribute");
     }
@@ -587,11 +593,10 @@ fn render_model(
     let base = match model.declaration().parent() {
         Some(parent) => projection.models()[parent].target_name().as_str(),
         None => match model.id().kind() {
-            TypeKind::Attribute => match model.declaration().value_type() {
-                Some(ValueTypeTag::Long) => "_LongAttribute",
-                Some(ValueTypeTag::Double) => "_DoubleAttribute",
-                _ => "_Attribute",
-            },
+            TypeKind::Attribute => model
+                .declaration()
+                .value_type()
+                .map_or("_Attribute", python_attribute_base),
             TypeKind::Entity => "_Entity",
             TypeKind::Relation => "_Relation",
             TypeKind::Struct => {
@@ -1215,7 +1220,13 @@ fn python_attribute_base(tag: ValueTypeTag) -> &'static str {
     match tag {
         ValueTypeTag::Long => "_LongAttribute",
         ValueTypeTag::Double => "_DoubleAttribute",
-        _ => "_Attribute",
+        ValueTypeTag::String => "_TextAttribute",
+        ValueTypeTag::Boolean => "_Attribute",
+        ValueTypeTag::Date
+        | ValueTypeTag::DateTime
+        | ValueTypeTag::DateTimeTz
+        | ValueTypeTag::Duration
+        | ValueTypeTag::Decimal => "_OrderedAttribute",
     }
 }
 

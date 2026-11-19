@@ -903,6 +903,8 @@ variants (`_field`, `_value`, `_call`) and TypeScript variants (`Field`,
 corresponding manager and schema-function comparison names; use
 `TYPE_BRIDGE_QUERY_COMPARE_LIKE` for the unchanged numeric comparison tag 10.
 
+Generated Python and TypeScript query fields accept equality and presence checks on every scalar domain. Use text predicates such as `contains` and `like` on string fields. Use `lt`, `le`, `gt`, and `ge` on integer, double, decimal, date, datetime, timezone-aware datetime, and duration fields. Boolean and text fields support equality through `eq` and `ne`.
+
 Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
 `LE`, Rust `ProjectedManagerComparison::Ge` and `Le`, and TypeScript
 `"ge"` and `"le"`. Replace the former `GTE`/`LTE`, `Gte`/`Lte`, and

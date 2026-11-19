@@ -105,6 +105,11 @@ export interface ModelUse {
   readonly form: ProjectedModelForm;
 }
 
+declare const QUERY_DOMAIN: unique symbol;
+export interface QueryAttribute<Domain extends string> {
+  readonly [QUERY_DOMAIN]: Domain;
+}
+
 export interface CompleteFacet<Id extends string> {
   readonly __typebridgeModel: Id;
   readonly __typebridgeForm: "complete";
@@ -1808,32 +1813,41 @@ export interface BoundField<Value> {
   neField<Other extends { readonly value: AttributeDomain<Value> }>(
     field: BoundField<Other>,
   ): Predicate;
-  gt(value: Value | BoundField<Value>): Predicate;
-  gtField<Other extends { readonly value: AttributeDomain<Value> }>(
+  gt(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  gtField<Other extends SameQueryDomain<Value>>(
+    this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  ge(value: Value | BoundField<Value>): Predicate;
-  geField<Other extends { readonly value: AttributeDomain<Value> }>(
+  ge(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  geField<Other extends SameQueryDomain<Value>>(
+    this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  lt(value: Value | BoundField<Value>): Predicate;
-  ltField<Other extends { readonly value: AttributeDomain<Value> }>(
+  lt(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  ltField<Other extends SameQueryDomain<Value>>(
+    this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  le(value: Value | BoundField<Value>): Predicate;
-  leField<Other extends { readonly value: AttributeDomain<Value> }>(
+  le(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  leField<Other extends SameQueryDomain<Value>>(
+    this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  contains(value: Value): Predicate;
-  startsWith(value: Value): Predicate;
-  endsWith(value: Value): Predicate;
-  like(value: Value): Predicate;
+  contains(this: TextField<Value>, value: Value): Predicate;
+  startsWith(this: TextField<Value>, value: Value): Predicate;
+  endsWith(this: TextField<Value>, value: Value): Predicate;
+  like(this: TextField<Value>, value: Value): Predicate;
   isPresent(): Predicate;
   isMissing(): Predicate;
   asc(): QueryOrder;
   desc(): QueryOrder;
 }
 
+type OrderedQueryDomain = "Integer" | "Double" | "Date" | "DateTime" | "DateTimeTz" | "Decimal" | "Duration";
+type OrderedField<Value> = [Value] extends [QueryAttribute<OrderedQueryDomain>] ? BoundField<Value> : never;
+type TextField<Value> = [Value] extends [QueryAttribute<"String">] ? BoundField<Value> : never;
+type QueryDomain<Value> = Value extends QueryAttribute<infer Domain> ? Domain : never;
+type SameQueryDomain<Value> = { readonly value: AttributeDomain<Value> } & QueryAttribute<QueryDomain<Value>>;
 type AttributeDomain<Value> = Value extends { readonly value: infer Domain }
   ? Domain
   : never;
@@ -2465,7 +2479,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   gt(value: Value | BoundField<Value>): Predicate {
     return this.#compare("greater_than", value);
   }
-  gtField<Other extends { readonly value: AttributeDomain<Value> }>(
+  gtField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("greater_than", field);
@@ -2473,7 +2487,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ge(value: Value | BoundField<Value>): Predicate {
     return this.#compare("greater_than_or_equal", value);
   }
-  geField<Other extends { readonly value: AttributeDomain<Value> }>(
+  geField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("greater_than_or_equal", field);
@@ -2481,7 +2495,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   lt(value: Value | BoundField<Value>): Predicate {
     return this.#compare("less_than", value);
   }
-  ltField<Other extends { readonly value: AttributeDomain<Value> }>(
+  ltField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("less_than", field);
@@ -2489,7 +2503,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   le(value: Value | BoundField<Value>): Predicate {
     return this.#compare("less_than_or_equal", value);
   }
-  leField<Other extends { readonly value: AttributeDomain<Value> }>(
+  leField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate {
     return this.#compareField("less_than_or_equal", field);

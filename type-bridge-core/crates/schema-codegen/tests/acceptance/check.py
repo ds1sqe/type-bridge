@@ -125,6 +125,14 @@ def main() -> None:
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
+    parity = json.loads((HERE.parent / "operator_parity.json").read_text())
+    for accepted, name in ((True, "positive.py"), (False, "negative.py")):
+        with (STAGE / name).open("a") as fixture:
+            fixture.write("\n\ndef operator_parity(person_var: BoundVar[Person]) -> None:\n")
+            for case in parity:
+                if case["accept"] == accepted:
+                    marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
+                    fixture.write(f"    {case['python']}{marker}\n")
     shutil.copy2(DOCUMENTED_EXAMPLES, STAGE / "documented_examples.py")
 
     command(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE)

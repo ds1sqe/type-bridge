@@ -124,7 +124,7 @@ fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     );
     let _ = write!(
         output,
-        "import {{\n  defineFieldToken,\n  {define_model},\n  defineRoleToken,\n  type CompleteFacet,\n  type FieldToken,\n  {model_token},\n  type ReferenceFacet,\n  type RoleToken,\n  Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput,\n  planDefinition, planMatch, planModelMatch, planModelInsert, planInsertMany,\n}} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
+        "import {{\n  defineFieldToken,\n  {define_model},\n  defineRoleToken,\n  type CompleteFacet,\n  type QueryAttribute,\n  type FieldToken,\n  {model_token},\n  type ReferenceFacet,\n  type RoleToken,\n  Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput,\n  planDefinition, planMatch, planModelMatch, planModelInsert, planInsertMany,\n}} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
     );
 
     for id in projection.emission().model_shells() {
@@ -163,6 +163,7 @@ fn render_model_shell(
     }
     if let Some(value_type) = model_value_type(model)? {
         let value = scalar_type(value_type);
+        let domain = scalar_domain_name(value_type);
         let temporal = matches!(
             value_type,
             ValueTypeTag::Date
@@ -182,7 +183,7 @@ fn render_model_shell(
         };
         let _ = writeln!(
             output,
-            "export interface {name} extends CompleteFacet<{id}> {{\n  readonly value: {value};\n{canonical}}}\n\nexport type {name}Create = {input};\n"
+            "export interface {name} extends CompleteFacet<{id}>, QueryAttribute<\"{domain}\"> {{\n  readonly value: {value};\n{canonical}}}\n\nexport type {name}Create = {input};\n"
         );
     } else {
         let _ = writeln!(

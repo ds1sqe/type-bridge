@@ -724,11 +724,19 @@ class AttributeBase(ModelBase):
         )
 
 
-class LongAttributeBase(AttributeBase):
+class TextAttributeBase(AttributeBase):
     __slots__ = ()
 
 
-class DoubleAttributeBase(AttributeBase):
+class OrderedAttributeBase(AttributeBase):
+    __slots__ = ()
+
+
+class LongAttributeBase(OrderedAttributeBase):
+    __slots__ = ()
+
+
+class DoubleAttributeBase(OrderedAttributeBase):
     __slots__ = ()
 
 

@@ -163,5 +163,3 @@ Plan.build(() => Person.byIid("0xa1"));
 // Known gaps: these calls currently type-check. When the owner narrows the API,
 // move them to the diagnostic matrix above with their expected compiler codes.
 exactPersonManager.filter({ nonexistent_field: Score.create(1n) }); // known-gap: unknown-filter
-personVar.field(Person.score).contains(Score.create(2n)); // known-gap: integer-contains
-personVar.field(Person.valBool).lt(ValBool.create(true)); // known-gap: boolean-order

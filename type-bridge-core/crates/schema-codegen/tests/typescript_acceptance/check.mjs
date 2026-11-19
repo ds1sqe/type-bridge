@@ -1,5 +1,5 @@
 import { checkPublicTypes } from "./public-types.mjs";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -246,6 +246,11 @@ for (const fixture of [
   "projected_parity_check.mjs",
 ]) {
   copyFileSync(resolve(HERE, fixture), resolve(STAGE, fixture));
+}
+for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.json"), "utf8"))) {
+  const file = resolve(STAGE, probe.accept ? "positive.ts" : "negative.ts");
+  const marker = probe.accept ? "" : `// @ts-expect-error TS${probe.tsc} ${probe.id}\n`;
+  appendFileSync(file, `\n${marker}${probe.typescript};\n`);
 }
 copyFileSync(DOCUMENTED_EXAMPLES, resolve(STAGE, "documented_examples.ts"));
 writeFileSync(resolve(STAGE, "package.json"), "{\"type\":\"module\"}\n");

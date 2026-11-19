@@ -1,0 +1,84 @@
+[
+  {
+    "operator_class": "equality",
+    "id": "boolean_eq",
+    "accept": true,
+    "python": "person_var.field(Person.val_bool).eq(ValBool(True))",
+    "typescript": "personVar.field(Person.valBool).eq(ValBool.create(true))",
+    "rust": "person.field(PersonType::val_bool).eq(true)"
+  },
+  {
+    "operator_class": "equality",
+    "id": "wrong_operand",
+    "accept": false,
+    "python": "person_var.field(Person.score).eq(ValBool(True))",
+    "typescript": "personVar.field(Person.score).eq(ValBool.create(true))",
+    "rust": "person.field(PersonType::score).eq(true)",
+    "pyright": "reportArgumentType",
+    "tsc": 2345
+  },
+  {
+    "operator_class": "text",
+    "id": "text_contains",
+    "accept": true,
+    "python": "person_var.field(Person.identifier).contains(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.identifier).contains(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::identifier).contains(type_bridge::value::Text::new(\"s\").unwrap())"
+  },
+  {
+    "operator_class": "text",
+    "id": "integer_contains",
+    "accept": false,
+    "python": "person_var.field(Person.score).contains(Score(1))",
+    "typescript": "personVar.field(Person.score).contains(Score.create(2n))",
+    "rust": "person.field(PersonType::score).contains(type_bridge::value::Text::new(\"s\").unwrap())",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "ordering",
+    "id": "integer_ge",
+    "accept": true,
+    "python": "person_var.field(Person.score).ge(Score(1))",
+    "typescript": "personVar.field(Person.score).ge(Score.create(1n))",
+    "rust": "person.field(PersonType::score).ge(1_i64)"
+  },
+  {
+    "operator_class": "ordering",
+    "id": "boolean_order",
+    "accept": false,
+    "python": "person_var.field(Person.val_bool).lt(ValBool(True))",
+    "typescript": "personVar.field(Person.valBool).lt(ValBool.create(true))",
+    "rust": "person.field(PersonType::val_bool).lt(1_i64)",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "ordering",
+    "id": "string_order",
+    "accept": false,
+    "python": "person_var.field(Person.identifier).gt(Identifier(\"s\"))",
+    "typescript": "personVar.field(Person.identifier).gt(Identifier.create(\"s\"))",
+    "rust": "person.field(PersonType::identifier).gt(1_i64)",
+    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "tsc": 2684
+  },
+  {
+    "operator_class": "presence",
+    "id": "boolean_present",
+    "accept": true,
+    "python": "person_var.field(Person.val_bool).is_present()",
+    "typescript": "personVar.field(Person.valBool).isPresent()",
+    "rust": "person.field(PersonType::val_bool).is_present()"
+  },
+  {
+    "operator_class": "presence",
+    "id": "extra_operand",
+    "accept": false,
+    "python": "person_var.field(Person.score).is_missing(1)",
+    "typescript": "personVar.field(Person.score).isMissing(1)",
+    "rust": "person.field(PersonType::score).is_missing(1)",
+    "pyright": "reportCallIssue",
+    "tsc": 2554
+  }
+]
