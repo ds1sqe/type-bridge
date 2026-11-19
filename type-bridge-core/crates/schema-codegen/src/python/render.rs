@@ -1311,6 +1311,15 @@ fn compatible_role_bindings(
     projection: &RuntimeProjection,
     accepted_players: &BTreeSet<TypeId>,
 ) -> Result<String, Diagnostic> {
+    // An exact abstract binding can hydrate any concrete descendant.
+    let incompatible_ancestors: BTreeSet<_> = projection
+        .models()
+        .values()
+        .filter(|model| {
+            !model.declaration().is_abstract() && !accepted_players.contains(model.id())
+        })
+        .flat_map(|model| model.complete_read().nominal_upcasts())
+        .collect();
     let mut bindings = BTreeSet::new();
     for player in accepted_players {
         let projected = projection
@@ -1327,6 +1336,11 @@ fn compatible_role_bindings(
                 .models()
                 .get(ancestor)
                 .ok_or_else(|| facet_error("role token references an absent nominal ancestor"))?;
+            if ancestor.declaration().is_abstract()
+                && !incompatible_ancestors.contains(ancestor.id())
+            {
+                bindings.insert(format!("_BoundVar[{}]", ancestor.target_name().as_str()));
+            }
             bindings.insert(format!(
                 "_SubtypeBoundVar[{}]",
                 ancestor.target_name().as_str()

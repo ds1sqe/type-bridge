@@ -83,7 +83,8 @@ class EmploymentRow:
 type PersonRoleBinding = BoundVar[Person] | SubtypeBoundVar[Actor] | SubtypeBoundVar[Person]
 type EventRoleBinding = BoundVar[Event] | SubtypeBoundVar[Event]
 type MembershipRoleBinding = (
-    BoundVar[Person]
+    BoundVar[Actor]
+    | BoundVar[Person]
     | BoundVar[Robot]
     | SubtypeBoundVar[Actor]
     | SubtypeBoundVar[Person]
@@ -232,6 +233,7 @@ async def check_direct() -> None:
         query_session.exact(Event).role(Event.subject).links(query_session.subtypes(Actor)),
         Predicate,
     )
+    assert_type(membership_var.role(Membership.member).links(query_session.exact(Actor)), Predicate)
     interaction_var = query_session.exact(Interaction)
     assert_type(person_var, BoundVar[Person])
     assert_type(party_var, SubtypeBoundVar[Party])
