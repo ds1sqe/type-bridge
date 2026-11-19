@@ -453,11 +453,6 @@ impl ProjectedBatchExecutor<'_> {
         })
     }
 
-    /// Explain the actual staged proxy program without provider I/O.
-    ///
-    /// Effective query limits must already be captured by the caller. This
-    /// method uses the same dependency admission and key-guard ordering as
-    /// proxy execution, including its per-plan snapshot/mutation pairing.
     fn prepare_proxy_batch_input<'a>(
         &self,
         proxy: &crate::ProxyQueryConnection,
@@ -497,6 +492,11 @@ impl ProjectedBatchExecutor<'_> {
         )
     }
 
+    /// Explain the actual staged proxy program without provider I/O.
+    ///
+    /// Effective query limits must already be captured by the caller. This
+    /// method uses the same dependency admission and key-guard ordering as
+    /// proxy execution, including its per-plan snapshot/mutation pairing.
     fn explain_prepared_proxy(
         &self,
         prepared: &PreparedProjectedBatchInvocation<'_>,
@@ -773,28 +773,16 @@ impl ProjectedBatchExecutor<'_> {
                     if things.items().is_empty()
                         && let Some(proof) = proof
                     {
-                        let guard = staged.key_guard.as_ref().expect("postflight has a proof");
-                        let (entry, expected) = guard
-                            .proofs()
-                            .next()
+                        let (entry, expected) = staged
+                            .key_guard
+                            .as_ref()
+                            .and_then(|guard| guard.proofs().next())
                             .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                        let proof = proof.to_staged(entry.plan()).map_err(diagnostic)?;
-                        if let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } =
-                            proof
-                            && rows.iter().any(|row| {
-                                matches!(row.get(1), Some(RemoteValue::Thing { .. }))
-                                    && matches!(row.get(2), Some(RemoteValue::Absent))
-                            })
+                        let answer = proof.to_staged(entry.plan()).map_err(diagnostic)?;
+                        if let Some(error) =
+                            super::key_guard::postflight_refusal(answer, expected, batch.model())?
                         {
-                            let (row, iid) = expected
-                                .first()
-                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                            return Ok(Err(crate::projected_crud::key_update_refused_at_row(
-                                batch.model(),
-                                *row,
-                                iid,
-                                false,
-                            )));
+                            return Ok(Err(error));
                         }
                     }
                     staged.ledger.charge_projected(things.items())?;
@@ -2128,7 +2116,7 @@ mod native_input_tests {
         use crate::execution_program::{ExplainedStep, ProviderStatementKind};
         let installed = super::super::tests::allocation_installed();
         let database = super::super::tests::allocation_database("explain-returning-schedule");
-        let identity = database.execution_identity();
+        let proxy = crate::query_connection::policy_tests::inspection_connection();
         let model = TypeId::new(TypeKind::Entity, "person").unwrap();
         let batch = ProjectedBatch::try_new(
             &installed,
@@ -2140,16 +2128,10 @@ mod native_input_tests {
                 .collect(),
         )
         .unwrap();
-        let prepared = PreparedProjectedBatchInvocation::try_new(
-            &installed,
-            &batch,
-            ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
-        )
-        .unwrap();
         let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
         limits.structural.input_rows = 2;
         let database = database.with_query_limits(limits).unwrap();
-        let limits = Arc::new(limits);
+        let proxy = proxy.with_query_limits(limits).unwrap();
         let executor = ProjectedBatchExecutor::new(&installed).returning_deleted();
         let native = executor
             .explain_on_target(
@@ -2159,7 +2141,11 @@ mod native_input_tests {
             )
             .unwrap();
         let proxy = executor
-            .explain_prepared_proxy(&prepared, &identity, Some(&limits))
+            .explain_on_target(
+                crate::QueryTarget::Proxy(&proxy),
+                &batch,
+                ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
+            )
             .unwrap();
         let native_kinds = native
             .steps
@@ -2229,7 +2215,7 @@ mod native_input_tests {
         use crate::execution_program::{ExplainedStep, ProviderStatementKind};
         let installed = super::super::tests::allocation_installed();
         let database = super::super::tests::allocation_database("explain-native-manager");
-        let identity = database.execution_identity();
+        let proxy = crate::query_connection::policy_tests::inspection_connection();
         for kind in [TypeKind::Entity, TypeKind::Relation] {
             let template = super::super::tests::allocation_create(&installed, kind);
             let create = ProjectedCreate::try_new(
@@ -2280,15 +2266,6 @@ mod native_input_tests {
                     vec![row],
                 )
                 .unwrap();
-                let prepared = PreparedProjectedBatchInvocation::try_new(
-                    &installed,
-                    &batch,
-                    ProjectedBatchInvocationControl::capture(
-                        Default::default(),
-                        Default::default(),
-                    ),
-                )
-                .unwrap();
                 let executor = ProjectedBatchExecutor::new(&installed);
                 let explanation = executor
                     .explain_on_target(
@@ -2307,7 +2284,14 @@ mod native_input_tests {
                     );
                 }
                 let proxy = executor
-                    .explain_prepared_proxy(&prepared, &identity, None)
+                    .explain_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
                     .unwrap();
                 assert!(
                     !String::from_utf8(proxy.canonical_bytes().unwrap())

@@ -3752,7 +3752,7 @@ async fn composite_missing_updates_validate_three_proof_chunks_and_stop_early() 
                 rows[0]["actual"] = json!({"kind":"thing","iid":format!("0x{:04x}",start+16),"type_id":{"kind":"entity","label":"person"}});
             }
             if case == "wrong_ordinal" && start == 64 {
-                rows[0]["ordinal"] = json!(999);
+                rows.swap(0, 1);
             }
             responses.push(if case == "provider_last" && start == 128 {
                 Response::Error("last composite key proof")
@@ -4437,6 +4437,43 @@ async fn batch_inspection_keeps_transaction_type_before_provider_floor() {
 }
 
 #[tokio::test]
+async fn native_single_write_explanation_preserves_inline_delete_refusal() {
+    use type_bridge_orm::{ProjectedCrudExecutor, QueryTarget};
+    let installed = installed();
+    let executor = ProjectedCrudExecutor::new(&installed);
+    let batch = ProjectedBatch::try_single_delete(
+        &installed,
+        type_id(TypeKind::Entity, "person"),
+        "0x10".into(),
+        &control(),
+    )
+    .unwrap();
+    let (database, state) = fixture(
+        vec![],
+        Version::new(3, 14, 0),
+        true,
+        CommitBehavior::Success,
+    );
+    let target = QueryTarget::Database(&database);
+    let operation = type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write;
+    let inspected = executor
+        .explain_single_write_on_target(target, &batch, control())
+        .unwrap_err()
+        .into_diagnostic(operation);
+    let executed = executor
+        .execute_single_write_on_target(target, &batch, control(), Ok)
+        .await
+        .unwrap_err()
+        .into_diagnostic(operation);
+    assert_eq!(
+        executed.code().as_str(),
+        "projected_crud_batch_result_invalid"
+    );
+    assert_eq!(inspected, executed);
+    assert!(state.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
 async fn single_inspection_keeps_transaction_kind_before_request_bytes() {
     use type_bridge_orm::{ProjectedCrudExecutor, QueryTarget};
     let operation = type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write;
@@ -4937,8 +4974,9 @@ async fn execution_diagnostic_matrix_native_budgets() {
                 let error = result.err().map(|error| error.into_diagnostic(operation));
                 {
                     let state = state.lock().unwrap();
+                    let version = version.map_or_else(|| "none".to_owned(), |v| v.to_string());
                     let row = format!(
-                        "matrix native {case} {label} {version:?} {kind:?} {given}: {} queries={} opens={}",
+                        "matrix native {case} {label} {version} {kind:?} {given}: {} queries={} opens={}",
                         error.as_ref().map_or("ok", |error| error.code().as_str()),
                         state.calls.len(),
                         state.opens.len() - usize::from(kind.is_some()),
@@ -4952,6 +4990,15 @@ async fn execution_diagnostic_matrix_native_budgets() {
             }
         }
     }
+    // Recorded from execution at db17b0bc. Changing a row changes the recorded
+    // execution contract and requires review. To regenerate, port this test and
+    // its recording fixture into a clean db17b0bc checkout, then run there from
+    // type-bridge-core (capture stdout even if comparing with an older snapshot):
+    // cargo test -p type-bridge-orm --test projected_batch_executor execution_diagnostic_matrix_native_budgets -- --nocapture | grep '^matrix native '
+    // Use only baseline output. These native rows reflect fixture answers:
+    // owned inline insert/update and filter-update reply-item: migration_assertion_result_value_malformed;
+    // inline-delete reply-byte: projected_crud_batch_result_invalid;
+    // batch-delete reply-byte: projected_batch_ordinal_invalid.
     assert_eq!(
         actual.join("\n") + "\n",
         include_str!("support/execution_diagnostic_native_budgets.txt")

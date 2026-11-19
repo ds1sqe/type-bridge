@@ -588,24 +588,6 @@ impl ProjectedCrudExecutor<'_> {
             crate::QueryTarget::Transaction(transaction) => WriteTarget::Transaction(transaction),
             crate::QueryTarget::Proxy(_) => unreachable!(),
         };
-        if batch.operation() == ProjectedBatchOperation::Delete {
-            let (invocation, plan, query, ledger) =
-                self.prepare_native_delete_program(native, batch, control, false)?;
-            Self::finish_native_single_preparation(
-                native,
-                &plan,
-                ExecutionMode::default(),
-                &invocation,
-                &ledger,
-            )?;
-            return crate::execution_program::describe_mutation_program(
-                target, &plan, &query, None,
-            )
-            .map(|program| limits.annotate(program))
-            .map_err(|error| {
-                crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-            });
-        }
         let invocation = self.prepare_native_single_input(native, batch, control)?;
         let identity = match native {
             WriteTarget::Database(database) => database.execution_identity(),
@@ -1326,6 +1308,7 @@ mod tests {
         tags: usize,
         required_tags: bool,
         input_indexes: std::sync::Mutex<Option<Vec<usize>>>,
+        allow_either_mutation_width: std::sync::atomic::AtomicBool,
         mutation_columns: std::sync::atomic::AtomicUsize,
         missing_guard_ordinal: std::sync::atomic::AtomicUsize,
         mismatched_key: std::sync::atomic::AtomicBool,
@@ -1585,7 +1568,10 @@ mod tests {
                         let expected = self
                             .mutation_columns
                             .load(std::sync::atomic::Ordering::Relaxed);
-                        if expected == 0 {
+                        if self
+                            .allow_either_mutation_width
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
                             assert!(matches!(columns.len(), 1 | 2));
                         } else {
                             assert_eq!(columns.len(), expected);
@@ -1887,6 +1873,7 @@ mod tests {
             roots,
             tags,
             input_indexes: std::sync::Mutex::new(None),
+            allow_either_mutation_width: std::sync::atomic::AtomicBool::new(false),
             mutation_columns: std::sync::atomic::AtomicUsize::new(2),
             missing_guard_ordinal: std::sync::atomic::AtomicUsize::new(usize::MAX),
             mismatched_key: std::sync::atomic::AtomicBool::new(false),
@@ -3360,6 +3347,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn proxy_single_write_accepts_a_well_formed_missing_key_postflight() {
+        let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
+        let (installed, proxy, transport) = single_proxy_fixture(model.clone(), 0, 300);
+        let control =
+            ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
+        let executor = ProjectedCrudExecutor::new(&installed);
+        let batch = executor
+            .single_controlled_write_batch(
+                &model,
+                ProjectedBatchOperation::Update,
+                ProjectedBatchRow::Update {
+                    iid: "0x20".into(),
+                    replacement: proxy_single_input(&installed, &model, 300),
+                },
+                &control,
+            )
+            .unwrap();
+        let result = executor
+            .execute_single_write_on_target(crate::QueryTarget::Proxy(&proxy), &batch, control, Ok)
+            .await
+            .unwrap();
+        assert_eq!(result.count(), 0);
+        let seen = transport.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let proof = seen[0]
+            .plans()
+            .last()
+            .unwrap()
+            .bound_plan(&transport.schema)
+            .unwrap();
+        assert!(
+            matches!(proof.output(), type_bridge_contract::query_plan::QueryOutput::Rows { columns } if columns.len() == 3)
+        );
+        assert_eq!(
+            proof.given_rows().unwrap()[0].values()[0],
+            Some(CanonicalValue::Long(0))
+        );
+    }
+
+    #[tokio::test]
     async fn proxy_batch_key_gate_aborts_before_writes_and_names_the_input_row() {
         for missing in [false, true] {
             let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
@@ -4279,8 +4306,8 @@ mod tests {
                 let (installed, proxy, transport) =
                     single_proxy_fixture(model.clone(), roots, tags);
                 transport
-                    .mutation_columns
-                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                    .allow_either_mutation_width
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 let target = QueryTarget::Proxy(&proxy);
                 let replacement = || proxy_single_input(&installed, &model, 1);
                 let (operation, row) = match case {
@@ -4370,6 +4397,15 @@ mod tests {
                 actual.push(row);
             }
         }
+        // Recorded from execution at db17b0bc. Changing a row changes the recorded
+        // execution contract and requires review. To regenerate, port this test and
+        // its recording fixture into a clean db17b0bc checkout, then run there from
+        // type-bridge-core (capture stdout even if comparing with an older snapshot):
+        // cargo test -p type-bridge-orm --lib execution_diagnostic_matrix_proxy_budgets -- --nocapture | grep '^matrix proxy '
+        // Use only baseline output. These native rows reflect fixture answers:
+        // owned inline insert/update and filter-update reply-item: migration_assertion_result_value_malformed;
+        // inline-delete reply-byte: projected_crud_batch_result_invalid;
+        // batch-delete reply-byte: projected_batch_ordinal_invalid.
         assert_eq!(
             actual.join("\n") + "\n",
             include_str!("../tests/support/execution_diagnostic_proxy_budgets.txt")

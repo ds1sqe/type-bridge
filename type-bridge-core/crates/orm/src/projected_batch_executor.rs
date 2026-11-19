@@ -458,38 +458,13 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
             let answer = TransactionContext::resolve_plan(&proof, answer)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } = answer
+            let proof_answer = answer
                 .to_staged(&proof)
-                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?
-            else {
-                return Err(SdkExecutionDiagnostic::internal_failure());
-            };
-            if rows.len() != expected.len() {
-                return Err(SdkExecutionDiagnostic::internal_failure());
-            }
-            for (values, (ordinal, iid)) in rows.iter().zip(expected) {
-                if !matches!(
-                    values.first(),
-                    Some(type_bridge_contract::query_remote::RemoteValue::Value {
-                        value: CanonicalValue::Long(actual),
-                    }) if usize::try_from(*actual).ok() == Some(*ordinal)
-                ) {
-                    return Err(SdkExecutionDiagnostic::internal_failure());
-                }
-                if matches!(
-                    values.get(1),
-                    Some(type_bridge_contract::query_remote::RemoteValue::Thing { .. })
-                ) && matches!(
-                    values.get(2),
-                    Some(type_bridge_contract::query_remote::RemoteValue::Absent)
-                ) {
-                    return Err(crate::projected_crud::key_update_refused_at_row(
-                        plan.model.id(),
-                        *ordinal,
-                        iid,
-                        false,
-                    ));
-                }
+                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+            if let Some(error) =
+                key_guard::postflight_refusal(proof_answer, expected, plan.model.id())?
+            {
+                return Err(error);
             }
         }
         Ok(())

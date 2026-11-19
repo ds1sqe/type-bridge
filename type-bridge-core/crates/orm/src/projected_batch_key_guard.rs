@@ -29,6 +29,41 @@ impl KeyGuard {
     }
 }
 
+pub(super) fn postflight_refusal(
+    answer: type_bridge_contract::query_remote::StagedAnswer,
+    expected: &[(usize, String)],
+    model: &TypeId,
+) -> Result<Option<SdkExecutionDiagnostic>, SdkExecutionDiagnostic> {
+    let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } = answer else {
+        return Err(SdkExecutionDiagnostic::internal_failure());
+    };
+    if rows.len() != expected.len() {
+        return Err(SdkExecutionDiagnostic::internal_failure());
+    }
+    for (values, (ordinal, iid)) in rows.iter().zip(expected) {
+        if !matches!(
+            values.first(),
+            Some(type_bridge_contract::query_remote::RemoteValue::Value {
+                value: CanonicalValue::Long(actual),
+            }) if usize::try_from(*actual).ok() == Some(*ordinal)
+        ) {
+            return Err(SdkExecutionDiagnostic::internal_failure());
+        }
+        if matches!(
+            values.get(1),
+            Some(type_bridge_contract::query_remote::RemoteValue::Thing { .. })
+        ) && matches!(
+            values.get(2),
+            Some(type_bridge_contract::query_remote::RemoteValue::Absent)
+        ) {
+            return Ok(Some(crate::projected_crud::key_update_refused_at_row(
+                model, *ordinal, iid, false,
+            )));
+        }
+    }
+    Ok(None)
+}
+
 type CheckedRow = (usize, String, BTreeMap<OwnsFactId, CanonicalValue>);
 
 fn checked_chunks<'a>(
@@ -40,9 +75,9 @@ fn checked_chunks<'a>(
         .structural
         .input_rows
         .clamp(1, crate::plan_builders::bulk_write::INDEXED_IID_ROWS);
-    // Current projected replacements supply every key. Keep the partition for
-    // legacy partial maps if guard ownership merges; nonadjacent sets would then
-    // need grouping to avoid one proof per row.
+    // Replacements carry every key, so this partition has one group today.
+    // With partial maps, group non-adjacent equal key sets first to avoid
+    // making a separate proof for each row.
     checked
         .chunk_by(|left, right| left.2.keys().eq(right.2.keys()))
         .flat_map(move |group| group.chunks(limit))
@@ -286,6 +321,33 @@ fn build_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn single_postflight_requires_one_row_at_the_expected_ordinal() {
+        use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
+        let model = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let row = |ordinal| {
+            vec![
+                RemoteValue::Value {
+                    value: CanonicalValue::Long(ordinal),
+                },
+                RemoteValue::Absent,
+                RemoteValue::Absent,
+            ]
+        };
+        let expected = [(0, "0x10".to_owned())];
+        for rows in [vec![], vec![row(1)], vec![row(0), row(0)]] {
+            assert_eq!(
+                postflight_refusal(StagedAnswer::Rows { rows }, &expected, &model).unwrap_err(),
+                SdkExecutionDiagnostic::internal_failure()
+            );
+        }
+        assert!(
+            postflight_refusal(StagedAnswer::Rows { rows: vec![row(0)] }, &expected, &model)
+                .unwrap()
+                .is_none()
+        );
+    }
+
     #[test]
     fn synthetic_partial_key_maps_cover_partition_helper() {
         use type_bridge_contract::fingerprint::SemanticProfileId;

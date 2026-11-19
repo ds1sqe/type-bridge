@@ -157,7 +157,8 @@ settings; the CLIs do not expose programmatic calibration/sample-ceiling policie
 A source report whose `config.sampling_policy` is nonempty selects ablation's
 `--large-widths` filter (default `2,10`) instead of `--widths`, and a 600-second
 point budget instead of 300 seconds. Large cases also take samples and warmup
-from the head report’s sampling policy and set `sample_ceiling_ns` to
+from the head report's sampling policy, falling back to `--samples` and
+`--warmup` when that policy is absent. Large cases set `sample_ceiling_ns` to
 120,000,000,000 (120 seconds). The ablation report retains the source policy.
 This switch applies even when `--widths` is supplied.
 

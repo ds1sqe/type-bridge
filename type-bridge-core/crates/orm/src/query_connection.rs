@@ -1230,7 +1230,7 @@ fn caller_owned_exchange() -> SdkExecutionDiagnostic {
 }
 
 #[cfg(test)]
-mod policy_tests {
+pub(crate) mod policy_tests {
     use super::*;
     use type_bridge_contract::query_remote::{RemoteExecutorBinding, RemoteSigningPublicKey};
 
@@ -1631,6 +1631,10 @@ mod policy_tests {
                 .unwrap();
             assert!(std::ptr::eq(staging.declared(), authority.declared()));
         }
+    }
+
+    pub(crate) fn inspection_connection() -> ProxyQueryConnection {
+        connection(advertisement(QueryLimits::PLAN))
     }
 
     fn connection(advertisement: RemoteCapabilities) -> ProxyQueryConnection {
