@@ -1348,6 +1348,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   early. Which calls are refused is unchanged. See the upgrade guide table
   for every old code; a few old codes remain for unrelated causes.
 
+- Python: the package root no longer exports `PlanBuilder`, `TypeDB`,
+  `Credentials`, `TransactionType` or `create_driver_options`. Import
+  `PlanBuilder` from `type_bridge.plan.core` and the driver names from
+  `type_bridge.typedb_driver`. Raw query answers are typed as
+  `type_bridge_core.JsonValue`, schema introspection as `SchemaInfo`, and
+  the native stubs no longer accept unknown attributes, so misspelled
+  imports and attributes are type errors. Low-level plan `literal`,
+  `input` and `optional_input` take the declared value-type names.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
