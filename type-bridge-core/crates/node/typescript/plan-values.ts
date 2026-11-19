@@ -5,8 +5,18 @@ export interface ValueRecorder {
   bind(value: unknown, floating?: boolean): PlanInput<unknown>;
 }
 
-type Operand<T> = T | Value<T> | Expr<T> | PlanInput<T>;
-type Comparable<T> = T | Value<T> | PlanInput<T>;
+/** Scalar identity for callers that only specify the host representation. */
+export type HostQueryDomain<T> =
+  unknown extends T ? string :
+  [T] extends [string] ? "String" :
+  [T] extends [bigint] ? "Integer" :
+  [T] extends [number] ? "Double" :
+  [T] extends [boolean] ? "Boolean" :
+  [T] extends [Date] ? "Date" | "DateTime" | "DateTimeTz" : never;
+export type OrderedQueryDomain = "Integer" | "Double" | "Decimal" | "Date" | "DateTime" | "DateTimeTz" | "Duration";
+
+type Operand<T> = T | Value<T, string> | Expr<T> | PlanInput<T>;
+type Comparable<T, Domain extends string = string> = T | Value<T, Domain> | PlanInput<T>;
 type Arithmetic = "add" | "sub" | "mul" | "div";
 
 function operand<T>(recorder: ValueRecorder, value: Operand<T>): PlanExpr | PlanOperand {
@@ -34,32 +44,33 @@ export class Expr<T> {
 }
 
 /** A bound model field; plain operands become given inputs in its recording. */
-export class Value<T> {
+export class Value<T, Domain extends string = HostQueryDomain<T>> {
+  declare private readonly domain: Domain;
   declare private readonly scalar: T;
   /** @internal */
   constructor(readonly raw: PlanValue, private readonly recorder: ValueRecorder) { Object.freeze(this); }
 
-  private comparison(op: "eq" | "ne" | "lt" | "le" | "gt" | "ge", other: Comparable<T> | FieldToken<T>): PlanCondition {
+  private comparison(op: "eq" | "ne" | "lt" | "le" | "gt" | "ge", other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition {
     if (isClassFieldToken(other)) return valueFieldCondition(this as Value<unknown>, op, other);
     const right = operand(this.recorder, other as Comparable<T>);
     if (right instanceof PlanExpr) throw new TypeError("a comparison requires a bound scalar");
     return this.raw[op](right);
   }
-  eq(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("eq", other); }
-  ne(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("ne", other); }
-  lt(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("lt", other); }
-  le(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("le", other); }
-  gt(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("gt", other); }
-  ge(other: Comparable<T> | FieldToken<T>): PlanCondition { return this.comparison("ge", other); }
+  eq(other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("eq", other); }
+  ne(other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("ne", other); }
+  lt(this: [Domain] extends [OrderedQueryDomain] ? Value<T, Domain> : never, other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("lt", other); }
+  le(this: [Domain] extends [OrderedQueryDomain] ? Value<T, Domain> : never, other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("le", other); }
+  gt(this: [Domain] extends [OrderedQueryDomain] ? Value<T, Domain> : never, other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("gt", other); }
+  ge(this: [Domain] extends [OrderedQueryDomain] ? Value<T, Domain> : never, other: Comparable<T, Domain> | FieldToken<T, Domain>): PlanCondition { return this.comparison("ge", other); }
   private stringComparison(op: "contains" | "starts_with" | "ends_with" | "like", other: Comparable<T>): PlanCondition {
     const right = operand(this.recorder, other);
     if (right instanceof PlanExpr) throw new TypeError("a comparison requires a bound scalar");
     return new PlanCondition(this.raw, op, right);
   }
-  contains(this: Value<string>, other: Comparable<string>): PlanCondition { return this.stringComparison("contains", other); }
-  startsWith(this: Value<string>, other: Comparable<string>): PlanCondition { return this.stringComparison("starts_with", other); }
-  endsWith(this: Value<string>, other: Comparable<string>): PlanCondition { return this.stringComparison("ends_with", other); }
-  like(this: Value<string>, other: Comparable<string>): PlanCondition { return this.stringComparison("like", other); }
+  contains(this: Value<string, "String">, other: Comparable<string, "String">): PlanCondition { return this.stringComparison("contains", other); }
+  startsWith(this: Value<string, "String">, other: Comparable<string, "String">): PlanCondition { return this.stringComparison("starts_with", other); }
+  endsWith(this: Value<string, "String">, other: Comparable<string, "String">): PlanCondition { return this.stringComparison("ends_with", other); }
+  like(this: Value<string, "String">, other: Comparable<string, "String">): PlanCondition { return this.stringComparison("like", other); }
   private arithmetic(op: Arithmetic, other: Operand<T>): Expr<T> {
     return new Expr(this.raw[op](operand(this.recorder, other)), this.recorder);
   }

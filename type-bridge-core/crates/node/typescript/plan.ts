@@ -40,7 +40,7 @@ import type {
 } from "./native.js";
 import { planAuthorityHandle, planNativeCall } from "./plan-internals.js";
 import type { PlanAnswer } from "./staged-transaction.js";
-import { Expr, Value } from "./plan-values.js";
+import { Expr, Value, type HostQueryDomain, type OrderedQueryDomain } from "./plan-values.js";
 import type { QueryLimits, InstalledRuntimeProjection, NativeAuthoredPlanResult } from "./runtime-projection.js";
 
 /** Query policy chosen once when a recording is created. */
@@ -974,7 +974,7 @@ export class PlanRecording {
   }
 
   /** Select model and scalar tuples in argument order. */
-  returning<const Values extends readonly (Value<unknown> | Handle<unknown>)[]>(...values: Values): Plan<{ -readonly [K in keyof Values]: Values[K] extends Value<infer T> ? T : Values[K] extends Handle<infer M> ? M : never }[]> {
+  returning<const Values extends readonly (Value<unknown> | Handle<unknown>)[]>(...values: Values): Plan<{ -readonly [K in keyof Values]: Values[K] extends Value<infer T, string> ? T : Values[K] extends Handle<infer M> ? M : never }[]> {
     const modelSlots: { binding: number; declared: string }[] = [];
     const columns = values.map((value) => {
       if (value instanceof Handle) {
@@ -1070,7 +1070,7 @@ export class Handle<M> {
   }
 
   /** @internal Generated properties supply their schema field name and scalar type. */
-  field<T>(name: string): Value<T> {
+  field<T, Domain extends string = HostQueryDomain<T>>(name: string): Value<T, Domain> {
     this.open();
     const field = this.definition.fields[name];
     if (field === undefined) throw new TypeError(`unknown plan field ${name}`);
@@ -1084,7 +1084,7 @@ export class Handle<M> {
       });
       this.#values.set(name, value);
     }
-    return value as Value<T>;
+    return value as Value<T, Domain>;
   }
 
   where(...conditions: PlanCondition[]): this {
@@ -1249,13 +1249,15 @@ export function planInsertMany<M>(definition: PlanModelAuthoring<M>, rows: Itera
 }
 
 /** A generated class field, resolved against the handle passed to where(). */
-export interface FieldToken<T> extends PlanFieldToken {
-  eq(other: T | Value<T> | PlanInput<T>): PlanCondition;
-  ne(other: T | Value<T> | PlanInput<T>): PlanCondition;
-  lt(other: T | Value<T> | PlanInput<T>): PlanCondition;
-  le(other: T | Value<T> | PlanInput<T>): PlanCondition;
-  gt(other: T | Value<T> | PlanInput<T>): PlanCondition;
-  ge(other: T | Value<T> | PlanInput<T>): PlanCondition;
+declare const FIELD_DOMAIN: unique symbol;
+export interface FieldToken<T, Domain extends string = HostQueryDomain<T>> extends PlanFieldToken {
+  readonly [FIELD_DOMAIN]?: Domain;
+  eq(other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+  ne(other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+  lt(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+  le(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+  gt(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+  ge(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
   contains(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
   startsWith(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
   endsWith(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
@@ -1279,7 +1281,7 @@ export function valueFieldCondition(value: Value<unknown>, op: "eq" | "ne" | "lt
 }
 
 /** @internal Decorate the generated runtime's existing nominal field token. */
-export function planFieldToken<T, Token extends PlanFieldToken>(token: Token): Token & FieldToken<T> {
+export function planFieldToken<T, Token extends PlanFieldToken, Domain extends string = HostQueryDomain<T>>(token: Token): Token & FieldToken<T, Domain> {
   const condition = (op: Comparator, value: unknown): PlanCondition => {
     const result = new PlanCondition(new PlanValue(), op, false);
     fieldConditions.set(result, { token, op, value });

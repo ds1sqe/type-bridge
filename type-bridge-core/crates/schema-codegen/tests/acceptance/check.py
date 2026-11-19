@@ -128,11 +128,20 @@ def main() -> None:
     parity = json.loads((HERE.parent / "operator_parity.json").read_text())
     for accepted, name in ((True, "positive.py"), (False, "negative.py")):
         with (STAGE / name).open("a") as fixture:
-            fixture.write("\n\ndef operator_parity(person_var: BoundVar[Person]) -> None:\n")
+            fixture.write("\nfrom generated_package import PersonHandle\n\n")
+            fixture.write(
+                "def operator_parity(person_var: BoundVar[Person], handle: PersonHandle) -> None:\n"
+            )
             for case in parity:
                 if case["accept"] == accepted:
                     marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
                     fixture.write(f"    {case['python']}{marker}\n")
+                    if recording := case.get("recording"):
+                        for owner in ("Person", "handle"):
+                            expression = (
+                                f"{owner}.{recording['python_field']}.{recording['python']}"
+                            )
+                            fixture.write(f"    {expression}{marker}\n")
     shutil.copy2(DOCUMENTED_EXAMPLES, STAGE / "documented_examples.py")
 
     command(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE)

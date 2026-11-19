@@ -31,7 +31,7 @@ import type { AttributeValue, PlanAuthority } from "./index.js";
 import { Iid } from "./index.js";
 import type { NativePlan, NativeStagedPlan } from "./native.js";
 import type { PlanAnswer } from "./staged-transaction.js";
-import { Value } from "./plan-values.js";
+import { Value, type HostQueryDomain, type OrderedQueryDomain } from "./plan-values.js";
 import type { QueryLimits, InstalledRuntimeProjection, NativeAuthoredPlanResult } from "./runtime-projection.js";
 /** Query policy chosen once when a recording is created. */
 export interface PlanOptions {
@@ -419,7 +419,7 @@ export declare class PlanRecording {
     require(...conditions: PlanCondition[]): void;
     /** Select model and scalar tuples in argument order. */
     returning<const Values extends readonly (Value<unknown> | Handle<unknown>)[]>(...values: Values): Plan<{
-        -readonly [K in keyof Values]: Values[K] extends Value<infer T> ? T : Values[K] extends Handle<infer M> ? M : never;
+        -readonly [K in keyof Values]: Values[K] extends Value<infer T, string> ? T : Values[K] extends Handle<infer M> ? M : never;
     }[]>;
     /** @internal Defer rows until the generated package supplies its host scalar codec. */
     row(cells: readonly PlanInputValue[]): void;
@@ -460,7 +460,7 @@ export declare class Handle<M> {
     constructor(recording: PlanRecording, thing: PlanThing, definition: PlanModelAuthoring<M>);
     private open;
     /** @internal Generated properties supply their schema field name and scalar type. */
-    field<T>(name: string): Value<T>;
+    field<T, Domain extends string = HostQueryDomain<T>>(name: string): Value<T, Domain>;
     where(...conditions: PlanCondition[]): this;
     /** @internal Per-model set signatures restrict the available fields. */
     setFields(fields: Readonly<Record<string, unknown>>): Plan<M[]>;
@@ -483,13 +483,15 @@ export declare function planInsert<M>(definition: PlanModelAuthoring<M>, fields:
 /** @internal Core groups, splits and correlates generated entity Values rows. */
 export declare function planInsertMany<M>(definition: PlanModelAuthoring<M>, rows: Iterable<object>, put?: boolean): Plan<M[]>;
 /** A generated class field, resolved against the handle passed to where(). */
-export interface FieldToken<T> extends PlanFieldToken {
-    eq(other: T | Value<T> | PlanInput<T>): PlanCondition;
-    ne(other: T | Value<T> | PlanInput<T>): PlanCondition;
-    lt(other: T | Value<T> | PlanInput<T>): PlanCondition;
-    le(other: T | Value<T> | PlanInput<T>): PlanCondition;
-    gt(other: T | Value<T> | PlanInput<T>): PlanCondition;
-    ge(other: T | Value<T> | PlanInput<T>): PlanCondition;
+declare const FIELD_DOMAIN: unique symbol;
+export interface FieldToken<T, Domain extends string = HostQueryDomain<T>> extends PlanFieldToken {
+    readonly [FIELD_DOMAIN]?: Domain;
+    eq(other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+    ne(other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+    lt(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+    le(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+    gt(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
+    ge(this: [Domain] extends [OrderedQueryDomain] ? FieldToken<T, Domain> : never, other: T | Value<T, Domain> | PlanInput<T>): PlanCondition;
     contains(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
     startsWith(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
     endsWith(this: FieldToken<string>, other: string | Value<string> | PlanInput<string>): PlanCondition;
@@ -500,5 +502,5 @@ export declare function isClassFieldToken(value: unknown): value is PlanFieldTok
 /** @internal `value op token`, with the token resolved by the handle receiving where(). */
 export declare function valueFieldCondition(value: Value<unknown>, op: "eq" | "ne" | "lt" | "le" | "gt" | "ge", token: PlanFieldToken): PlanCondition;
 /** @internal Decorate the generated runtime's existing nominal field token. */
-export declare function planFieldToken<T, Token extends PlanFieldToken>(token: Token): Token & FieldToken<T>;
+export declare function planFieldToken<T, Token extends PlanFieldToken, Domain extends string = HostQueryDomain<T>>(token: Token): Token & FieldToken<T, Domain>;
 export {};

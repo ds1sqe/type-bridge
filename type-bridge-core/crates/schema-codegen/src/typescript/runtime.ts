@@ -189,7 +189,7 @@ export interface FieldToken<
   Attribute extends string,
   Value,
   Scalar = unknown,
-> extends AuthoringFieldToken<Scalar> {
+> extends AuthoringFieldToken<Scalar, QueryDomain<Value>> {
   readonly kind: "field";
   readonly owner: Owner;
   readonly attribute: Attribute;
@@ -697,7 +697,7 @@ export function defineFieldToken<
 >(
   definition: FieldTokenDefinition<Owner, Attribute>,
 ): FieldToken<Owner, Attribute, Value, Scalar> {
-  const token = planFieldToken<Scalar, typeof definition & { kind: "field" }>({ kind: "field", ...definition }) as FieldToken<
+  const token = planFieldToken<Scalar, typeof definition & { kind: "field" }, QueryDomain<Value>>({ kind: "field", ...definition }) as FieldToken<
     Owner,
     Attribute,
     Value,
@@ -1846,7 +1846,7 @@ export interface BoundField<Value> {
 type OrderedQueryDomain = "Integer" | "Double" | "Date" | "DateTime" | "DateTimeTz" | "Decimal" | "Duration";
 type OrderedField<Value> = [Value] extends [QueryAttribute<OrderedQueryDomain>] ? BoundField<Value> : never;
 type TextField<Value> = [Value] extends [QueryAttribute<"String">] ? BoundField<Value> : never;
-type QueryDomain<Value> = Value extends QueryAttribute<infer Domain> ? Domain : never;
+type QueryDomain<Value> = unknown extends Value ? string : Value extends QueryAttribute<infer Domain> ? Domain : never;
 type SameQueryDomain<Value> = { readonly value: AttributeDomain<Value> } & QueryAttribute<QueryDomain<Value>>;
 type AttributeDomain<Value> = Value extends { readonly value: infer Domain }
   ? Domain

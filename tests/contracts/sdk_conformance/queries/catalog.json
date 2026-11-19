@@ -40,7 +40,7 @@
       "node": {
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
-        "digest": "0e615b7d6bb0f15ae426c8e769a8cec9b26c8b7751e112c437ed061e402d26d9",
+        "digest": "1fec98540e180a69d93f4c2233f4d33c7dfe5ce5cea4c7d2d3997df11193974a",
         "domain": "typebridge.binding.projection",
         "semantic_profile": "typedb-3.12.1/v1"
       },

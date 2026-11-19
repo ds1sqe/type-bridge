@@ -653,6 +653,7 @@ impl NumericValued for CanonicalDouble {
 }
 impl OrderedValued for i64 {}
 impl OrderedValued for CanonicalDouble {}
+impl OrderedValued for f64 {}
 impl OrderedValued for Date {}
 impl OrderedValued for DateTime {}
 impl OrderedValued for DateTimeTz {}

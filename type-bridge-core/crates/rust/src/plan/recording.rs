@@ -900,6 +900,9 @@ impl<T: Scalar> Value<T> {
     pub fn ne(&self, other: impl Into<Comparable<T>>) -> Condition {
         self.compare(ValueComparator::NotEqual, other)
     }
+}
+
+impl<T: Scalar + crate::__codegen::OrderedValued> Value<T> {
     /// Compare less than in the provider.
     pub fn lt(&self, other: impl Into<Comparable<T>>) -> Condition {
         self.compare(ValueComparator::Less, other)
@@ -987,10 +990,17 @@ impl<Owner: Model, V: QueryValued> FieldToken<Owner, V>
 where
     V::Domain: Domain,
 {
-    token_comparisons!(eq => Equal, ne => NotEqual, lt => Less, le => LessOrEqual, gt => Greater, ge => GreaterOrEqual);
+    token_comparisons!(eq => Equal, ne => NotEqual);
 }
 
-impl<Owner: Model, V: QueryValued> FieldToken<Owner, V>
+impl<Owner: Model, V: QueryValued + crate::__codegen::OrderedValued> FieldToken<Owner, V>
+where
+    V::Domain: Domain,
+{
+    token_comparisons!(lt => Less, le => LessOrEqual, gt => Greater, ge => GreaterOrEqual);
+}
+
+impl<Owner: Model, V: QueryValued + crate::__codegen::TextValued> FieldToken<Owner, V>
 where
     V::Domain: Domain<Scalar = String>,
 {

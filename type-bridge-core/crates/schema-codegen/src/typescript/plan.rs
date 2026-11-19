@@ -67,9 +67,10 @@ pub(super) fn shell(
     output.push_str("  }\n  export interface Match {\n");
     for (id, token) in model.query_tokens().fields() {
         let ty = scalar(projection, id)?;
+        let domain = scalar_domain_name(tag(projection, id)?);
         let _ = writeln!(
             output,
-            "    readonly {}?: {ty} | PlanValue<{ty}> | PlanInput<{ty}>;",
+            "    readonly {}?: {ty} | PlanValue<{ty}, \"{domain}\"> | PlanInput<{ty}>;",
             token.target_name().as_str()
         );
     }
@@ -77,6 +78,7 @@ pub(super) fn shell(
     for field in model.create().fields() {
         let token = &model.query_tokens().fields()[field.token()];
         let ty = scalar(projection, field.token())?;
+        let domain = scalar_domain_name(tag(projection, field.token())?);
         let optional = if field.multiplicity().required() {
             ""
         } else {
@@ -84,7 +86,7 @@ pub(super) fn shell(
         };
         let _ = writeln!(
             output,
-            "    readonly {}{optional}: {ty} | PlanValue<{ty}> | PlanExpr<{ty}> | PlanInput<{ty}>;",
+            "    readonly {}{optional}: {ty} | PlanValue<{ty}, \"{domain}\"> | PlanExpr<{ty}> | PlanInput<{ty}>;",
             token.target_name().as_str()
         );
     }
@@ -143,10 +145,11 @@ pub(super) fn shell(
     );
     for (id, token) in model.query_tokens().fields() {
         let ty = scalar(projection, id)?;
+        let domain = scalar_domain_name(tag(projection, id)?);
         let field = token.target_name().as_str();
         let _ = writeln!(
             output,
-            "  get {field}(): PlanValue<{ty}> {{ return this.field<{ty}>({}); }}",
+            "  get {field}(): PlanValue<{ty}, \"{domain}\"> {{ return this.field<{ty}, \"{domain}\">({}); }}",
             js_string(field)?
         );
     }
@@ -159,8 +162,9 @@ pub(super) fn shell(
         })
         .map(|(id, field)| {
             let ty = scalar(projection, id)?;
+        let domain = scalar_domain_name(tag(projection, id)?);
             Ok(format!(
-                "readonly {}?: {ty} | PlanValue<{ty}> | PlanExpr<{ty}> | PlanInput<{ty}>",
+                "readonly {}?: {ty} | PlanValue<{ty}, \"{domain}\"> | PlanExpr<{ty}> | PlanInput<{ty}>",
                 field.target_name().as_str()
             ))
         })

@@ -905,6 +905,8 @@ corresponding manager and schema-function comparison names; use
 
 Generated Python and TypeScript query fields accept equality and presence checks on every scalar domain. Use text predicates such as `contains` and `like` on string fields. Use `lt`, `le`, `gt`, and `ge` on integer, double, decimal, date, datetime, timezone-aware datetime, and duration fields. Boolean and text fields support equality through `eq` and `ne`.
 
+Recording field tokens and bound values in Python, TypeScript, and Rust follow the same rules for text and range predicates. For example, replace an ordered boolean comparison with `eq`. TypeScript tracks decimal and duration fields separately from strings even though all three accept a string host value.
+
 Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
 `LE`, Rust `ProjectedManagerComparison::Ge` and `Le`, and TypeScript
 `"ge"` and `"le"`. Replace the former `GTE`/`LTE`, `Gte`/`Lte`, and

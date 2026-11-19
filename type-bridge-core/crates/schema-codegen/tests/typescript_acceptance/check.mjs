@@ -247,10 +247,18 @@ for (const fixture of [
 ]) {
   copyFileSync(resolve(HERE, fixture), resolve(STAGE, fixture));
 }
+for (const name of ["positive.ts", "negative.ts"]) {
+  appendFileSync(resolve(STAGE, name), '\ndeclare const parityHandle: import("./generated_package/src/index.js").PersonHandle;\n');
+}
 for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.json"), "utf8"))) {
   const file = resolve(STAGE, probe.accept ? "positive.ts" : "negative.ts");
   const marker = probe.accept ? "" : `// @ts-expect-error TS${probe.tsc} ${probe.id}\n`;
   appendFileSync(file, `\n${marker}${probe.typescript};\n`);
+  if (probe.recording) {
+    for (const owner of ["Person", "parityHandle"]) {
+      appendFileSync(file, `\n${marker}${owner}.${probe.recording.typescript_field}.${probe.recording.typescript};\n`);
+    }
+  }
 }
 copyFileSync(DOCUMENTED_EXAMPLES, resolve(STAGE, "documented_examples.ts"));
 writeFileSync(resolve(STAGE, "package.json"), "{\"type\":\"module\"}\n");
