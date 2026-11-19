@@ -17,11 +17,16 @@
 #if defined(TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL) || defined(TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL)
 #error "retired query selector is still public"
 #endif
-_Static_assert(TYPE_BRIDGE_QUERY_COMPARE_GE == 6 && TYPE_BRIDGE_QUERY_COMPARE_LE == 4,
+#ifdef __cplusplus
+#define PURCHASE_STATIC_ASSERT static_assert
+#else
+#define PURCHASE_STATIC_ASSERT _Static_assert
+#endif
+PURCHASE_STATIC_ASSERT(TYPE_BRIDGE_QUERY_COMPARE_GE == 6 && TYPE_BRIDGE_QUERY_COMPARE_LE == 4,
                "query comparison selector values must stay stable");
-_Static_assert(TYPE_BRIDGE_PLAN_COMPARE_GE == 6u && TYPE_BRIDGE_PLAN_COMPARE_LE == 4u,
+PURCHASE_STATIC_ASSERT(TYPE_BRIDGE_PLAN_COMPARE_GE == 6u && TYPE_BRIDGE_PLAN_COMPARE_LE == 4u,
                "plan comparison selector values must stay stable");
-_Static_assert(TYPE_BRIDGE_PROJECTED_VALUE_INTEGER == 2, "integer selector value must stay stable");
+PURCHASE_STATIC_ASSERT(TYPE_BRIDGE_PROJECTED_VALUE_INTEGER == 2, "integer selector value must stay stable");
 
 static type_bridge_byte_view_t purchase_view(const char *text) {
   type_bridge_byte_view_t view;

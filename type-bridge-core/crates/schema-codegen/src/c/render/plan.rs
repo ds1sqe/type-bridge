@@ -317,7 +317,7 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
                         .expect("create field is a query token");
                     let member = member(prefix, field)?;
                     let domain = match query::field_domain(projection, field)? {
-                        ValueTypeTag::Long => "LONG",
+                        ValueTypeTag::Long => "INTEGER",
                         ValueTypeTag::Double => "DOUBLE",
                         ValueTypeTag::Boolean => "BOOLEAN",
                         ValueTypeTag::String => "STRING",

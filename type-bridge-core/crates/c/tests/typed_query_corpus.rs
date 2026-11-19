@@ -1034,18 +1034,17 @@ fn c_enum_constants_spell_the_corpus_canonical_spellings() {
             .copied()
             .collect();
         let constants = header_constants(prefix);
-        // Public C uses LIKE while the unchanged wire comparator is `regex`.
+        // Public C selectors map to the canonical wire spellings.
         if *kind == "comparison_operator" {
             assert_eq!(constants.get("like"), Some(&10));
         }
         let spelled: BTreeSet<&str> = constants
             .keys()
-            .map(|name| {
-                if *kind == "comparison_operator" && name == "like" {
-                    "regex"
-                } else {
-                    name.as_str()
-                }
+            .map(|name| match (*kind, name.as_str()) {
+                ("comparison_operator", "like") => "regex",
+                ("comparison_operator", "ge") => "greater_than_or_equal",
+                ("comparison_operator", "le") => "less_than_or_equal",
+                (_, spelling) => spelling,
             })
             .collect();
         let exposed: BTreeSet<&str> = canonical
