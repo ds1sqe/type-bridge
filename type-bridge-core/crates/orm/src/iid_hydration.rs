@@ -18,6 +18,13 @@ fn evidence_error(message: &'static str) -> Diagnostic {
     )
 }
 
+const INPUT_NAME: &str = "hydration_iids";
+
+pub(crate) fn template(plan: &QueryPlan) -> Result<String, Diagnostic> {
+    let base = ast(tql::render(&lower(plan)?.query))?;
+    Ok(format!("{{{INPUT_NAME}}}\n{base}"))
+}
+
 /// Render an IID-fed fetch and its structural trace from the same template.
 pub(crate) fn render(
     plan: &QueryPlan,
@@ -53,16 +60,14 @@ pub(crate) fn render(
         Vec::new(),
         vec![tql::match_stage(predicate)],
     )))?;
-    let base = ast(tql::render(&lower(plan)?.query))?;
+    let template = template(plan)?;
     // The placeholder denotes a whole match stage, so its name and location
     // stay stable when a chunk contains a different number of IIDs.
-    let mut query = StagedQuery::new(format!("{anchor}\n{base}"), false)
+    let mut query = StagedQuery::new(template.replacen("{hydration_iids}", &anchor, 1), false)
         .canonical()
         .with_failure_context(failure_context(plan));
-    query.redacted_typeql = Some(format!("{{hydration_iids}}\n{base}"));
-    query
-        .value_bearing_inputs
-        .insert("hydration_iids".to_owned());
+    query.redacted_typeql = Some(template);
+    query.value_bearing_inputs.insert(INPUT_NAME.to_owned());
     query.fingerprint = Some(plan.shape_fingerprint()?.digest().to_hex());
     Ok(query)
 }
@@ -151,9 +156,9 @@ async fn execute(
         let sdk_error = |diagnostic| OrmError::ExecutionDiagnostic(Box::new(diagnostic));
         if query.typeql.len() > plan.limits().codec.max_bytes {
             return Err(sdk_error(crate::projected_batch_executor::resource_limit(
-                "request_byte_limit",
-                "Hydration statement exceeds the provider request byte ceiling",
-                "bytes",
+                type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+                "One hydration IID exceeds the provider statement size ceiling",
+                "plan_bytes",
                 query.typeql.len() as u64,
                 plan.limits().codec.max_bytes as u64,
             )));

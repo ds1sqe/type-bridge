@@ -790,7 +790,7 @@ impl TransactionContext {
             .await
     }
 
-    fn execute_plan_stack(
+    pub(crate) fn execute_plan_stack(
         &self,
         stack: crate::execution_program::ExecutionProgram<'_>,
         limits: &QueryExecutionResourceLimits,

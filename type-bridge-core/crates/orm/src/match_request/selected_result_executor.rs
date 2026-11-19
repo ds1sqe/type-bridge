@@ -680,10 +680,17 @@ impl<'a> SelectedResultExecutor<'a> {
             .unwrap_or_else(|| QueryExecutionDeadline::for_limits(policy));
         let provider = transaction.provider_mut()?;
         let supports_given = provider.supports_given_rows();
-        let answers = crate::query_plan_exec::execute_plans_counted::<false>(
+        let hydration = adapted
+            .prepare_hydration(self.registry, policy.bytes)
+            .map_err(adapter_diagnostic)?;
+        let program = hydration.as_ref().map_or(
+            crate::execution_program::ExecutionProgram::Bound(&adapted.plans),
+            |prepared| prepared.program(),
+        );
+        let answers = crate::query_plan_exec::execute_plan_stack_counted::<false>(
             provider,
             supports_given,
-            &adapted.plans,
+            program,
             policy,
             &self.limits.cancellation,
             deadline,
@@ -711,8 +718,15 @@ impl<'a> SelectedResultExecutor<'a> {
             .deadline()
             .map(QueryExecutionDeadline::from_instant)
             .unwrap_or_else(|| QueryExecutionDeadline::for_limits(policy));
+        let hydration = adapted
+            .prepare_hydration(self.registry, policy.bytes)
+            .map_err(adapter_diagnostic)?;
+        let program = hydration.as_ref().map_or(
+            crate::execution_program::ExecutionProgram::Bound(&adapted.plans),
+            |prepared| prepared.program(),
+        );
         let answers = context
-            .execute_plans(&adapted.plans, &policy, &self.limits.cancellation, deadline)
+            .execute_plan_stack(program, &policy, &self.limits.cancellation, deadline)
             .await
             .map_err(plan_execution_error)?;
         validated_match_result_from_plan_stack(self.registry, released, adapted, &answers, policy)

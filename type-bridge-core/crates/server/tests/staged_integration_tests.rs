@@ -1229,6 +1229,36 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
     assert!(reply.committed(), "{:?}", reply.diagnostic());
     assert_eq!(reply.answers()[1], expected);
 
+    let exhausted = request(
+        &proxy,
+        vec![
+            plain_entry(&proxy, &selection),
+            StagedPlan::new_with_hydration(
+                &fetch,
+                type_bridge_contract::query_remote::StagedHydration {
+                    provider_bytes: Some(0),
+                    ..dependency
+                },
+                &proxy.declared,
+            )
+            .unwrap(),
+        ],
+    );
+    let mut direct = db.transaction(TransactionOptions::default());
+    direct
+        .stage_plan_stack(exhausted.plans().to_vec(), Arc::new(proxy.declared.clone()))
+        .unwrap();
+    let direct_failure = direct.commit().await.unwrap_err().diagnostic();
+    let refused = verify(&proxy, &exhausted, &post(&proxy, &exhausted).await);
+    assert_eq!(
+        refused.diagnostic().unwrap().host_json().unwrap()["details"],
+        serde_json::to_value(direct_failure.host_json()).unwrap()["details"],
+    );
+    assert_eq!(
+        failure_code(&refused),
+        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+    );
+
     let large_name = "x".repeat(10_000);
     db.execute_raw(
         &format!("insert $d isa doctor, has name \"{large_name}\", has on-call true;"),

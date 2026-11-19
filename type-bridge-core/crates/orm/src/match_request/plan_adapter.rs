@@ -412,7 +412,46 @@ pub(crate) struct AdaptedMatchRequest {
     pub(crate) predicate: Option<type_bridge_contract::query_plan::ModelPredicate>,
 }
 
+pub(crate) struct PreparedHydration {
+    entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
+    authority: MatchRequestAdapterAuthority,
+}
+
+impl PreparedHydration {
+    pub(crate) fn program(&self) -> crate::execution_program::ExecutionProgram<'_> {
+        crate::execution_program::ExecutionProgram::Staged {
+            entries: &self.entries,
+            schema: self.authority.declared(),
+        }
+    }
+}
+
 impl AdaptedMatchRequest {
+    pub(crate) fn prepare_hydration(
+        &self,
+        registry: &DescriptorRegistry,
+        provider_bytes: u64,
+    ) -> Result<Option<PreparedHydration>, Diagnostic> {
+        match &self.layout {
+            Layout::WitnessReduction { inner, .. } => {
+                return inner.prepare_hydration(registry, provider_bytes);
+            }
+            Layout::Fetch {
+                mapping: Some(_),
+                hydration,
+                ..
+            } if !hydration.is_empty() => {}
+            _ => return Ok(None),
+        }
+        let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
+        let entries = self.staged_entries(authority.declared(), provider_bytes, true)?;
+        type_bridge_contract::query_remote::validate_staged_result_refs(
+            &entries,
+            authority.declared(),
+        )?;
+        Ok(Some(PreparedHydration { entries, authority }))
+    }
+
     /// Build a proxy stack against the peer's advertised hydration capability.
     pub(crate) fn staged_entries(
         &self,

@@ -172,6 +172,12 @@ impl ProxyStaging {
         self
     }
 
+    pub(crate) fn supports_hydration(&self) -> bool {
+        self.advertisement.capabilities().iter().any(|cap| {
+            cap.as_str() == type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+        })
+    }
+
     pub(crate) fn declared(&self) -> &DeclaredSchema {
         &self.declared
     }

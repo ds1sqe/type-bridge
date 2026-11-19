@@ -525,7 +525,21 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                 entries, prepared, ..
             } => {
                 for (entry, prepared) in entries.as_slice().iter().zip(prepared.as_slice()) {
-                    if let Some((plan, query)) = prepared {
+                    if let Some(dependency) = entry.hydration() {
+                        let template = crate::iid_hydration::template(entry.plan())?;
+                        steps.push(ExplainedStep::DeferredProgram {
+                            template: serde_json::json!({
+                                "kind": "iid_hydration",
+                                "source_plan": dependency.source_plan,
+                                "source_column": dependency.source_column,
+                                "typeql": template,
+                                "inlined_inputs": ["hydration_iids"],
+                                "plan_fingerprint": entry.plan().shape_fingerprint()?,
+                            }),
+                            read_statements: StatementCountRange { min: 0, max: None },
+                            write_statements: StatementCountRange::exact(0),
+                        });
+                    } else if let Some((plan, query)) = prepared {
                         steps.push(ExplainedStep::prepared(plan, query)?);
                     } else {
                         let plan = serde_json::from_slice(&entry.plan().canonical_bytes()?)
@@ -752,6 +766,12 @@ pub(crate) fn explain_match_for(
     inspector: PlanInspector,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let adapted = crate::match_request::plan_adapter::adapt_match_request(registry, request)?;
+    if let Some(prepared) = adapted.prepare_hydration(
+        registry,
+        crate::QueryExecutionResourceLimits::default().bytes,
+    )? {
+        return prepared.program().explain_for(inspector);
+    }
     ExecutionProgram::Bound(&adapted.plans).explain_for(inspector)
 }
 
@@ -1108,10 +1128,16 @@ mod tests {
             };
             let policy = crate::QueryExecutionResourceLimits::default()
                 .for_adapter_statements(adapted.plans.len());
+            let hydration = adapted.prepare_hydration(&registry, policy.bytes).unwrap();
+            let program = hydration
+                .as_ref()
+                .map_or(ExecutionProgram::Bound(&adapted.plans), |prepared| {
+                    prepared.program()
+                });
             crate::query_plan_exec::execute_plan_stack_counted::<false>(
                 &mut provider,
                 true,
-                ExecutionProgram::Bound(&adapted.plans),
+                program,
                 policy,
                 &crate::session::backend::AnswerCancellation::default(),
                 crate::QueryExecutionDeadline::for_limits(policy),
@@ -1119,22 +1145,37 @@ mod tests {
             )
             .await
             .unwrap();
-            let expected = explanation
-                .steps
-                .into_iter()
-                .flat_map(|step| match step {
-                    ExplainedStep::Bound { plan, .. } => plan.statements,
-                    _ => panic!("static terminal"),
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                provider
-                    .statements
-                    .iter()
-                    .map(|(text, _)| text)
-                    .collect::<Vec<_>>(),
-                expected.iter().collect::<Vec<_>>()
-            );
+            let mut dispatched = provider.statements.iter().map(|(text, _)| text.as_str());
+            for step in explanation.steps {
+                match step {
+                    ExplainedStep::Bound { plan, .. } => {
+                        for statement in plan.statements {
+                            assert_eq!(dispatched.next(), Some(statement.as_str()));
+                        }
+                    }
+                    ExplainedStep::DeferredProgram {
+                        template,
+                        read_statements,
+                        ..
+                    } => {
+                        assert_eq!(read_statements.min, 0);
+                        assert_eq!(
+                            template["inlined_inputs"],
+                            serde_json::json!(["hydration_iids"])
+                        );
+                        let base = template["typeql"]
+                            .as_str()
+                            .unwrap()
+                            .strip_prefix("{hydration_iids}")
+                            .unwrap();
+                        let wire = dispatched.next().unwrap();
+                        let anchor = wire.strip_suffix(base).unwrap();
+                        assert!(anchor.contains(" iid 0x01") || anchor.contains(" iid 0x02"));
+                    }
+                    _ => panic!("unexpected terminal step"),
+                }
+            }
+            assert_eq!(dispatched.next(), None);
         }
     }
 

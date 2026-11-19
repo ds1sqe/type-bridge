@@ -94,6 +94,27 @@ struct CorpusTransaction {
 impl TransactionOps for CorpusTransaction {
     fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
         let captures = |pattern: &str| regex::Regex::new(pattern).unwrap();
+        if let Some(root) = captures(r#""_iid"\s*:\s*iid\((\$b\d+)\)"#).captures(typeql) {
+            let root = regex::escape(&root[1]);
+            let iids = captures(&format!(r"{root} iid (0x[0-9a-f]+);"));
+            let concrete = captures(&format!(r"{root} isa! ([a-z][a-z0-9-]*);"));
+            let types: BTreeSet<_> = concrete
+                .captures_iter(typeql)
+                .map(|c| c.get(1).unwrap().as_str())
+                .collect();
+            let mut requested = iids.captures_iter(typeql).peekable();
+            if requested.peek().is_some() {
+                self.events
+                    .hydration_statements
+                    .fetch_add(1, Ordering::SeqCst);
+                let documents = requested
+                    .map(|c| logical_id(&c[1]))
+                    .filter(|logical| types.contains(logical.split_once(':').unwrap().0))
+                    .map(|logical| native_document(&self.fixture, logical))
+                    .collect();
+                return Box::pin(async move { Ok(QueryResult::Documents(documents)) });
+            }
+        }
         let selections = captures(r"select\s+([^;]+);")
             .captures_iter(typeql)
             .map(|capture| {

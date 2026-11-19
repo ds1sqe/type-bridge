@@ -727,7 +727,8 @@ trait StagedProgram: Send + Sync {
     }
     fn prepare_remote(
         &mut self,
-        _schema: &type_bridge_contract::schema::DeclaredSchema,
+        _proxy: &ProxyStaging,
+        _offset: u32,
         _bounds: &BoundedAnswerLimits,
     ) -> Result<(Vec<StagedPlan>, crate::QueryExecutionResourceLimits), OrmError> {
         Err(OrmError::Transaction(
@@ -824,7 +825,8 @@ impl StagedProgram for MatchProgram {
     }
     fn prepare_remote(
         &mut self,
-        schema: &type_bridge_contract::schema::DeclaredSchema,
+        proxy: &ProxyStaging,
+        offset: u32,
         _bounds: &BoundedAnswerLimits,
     ) -> Result<(Vec<StagedPlan>, crate::QueryExecutionResourceLimits), OrmError> {
         if let Some(deadline) = self.limits.deadline() {
@@ -840,12 +842,13 @@ impl StagedProgram for MatchProgram {
         let mut stack = executor.adapt_owned(&request, self.supports_given)?;
         let policy = self.limits.policy();
         let plans = stack
-            .plans
-            .iter()
-            .map(|plan| {
-                StagedPlan::new(plan, plan.given_rows().unwrap_or_default().to_vec(), schema)
+            .staged_entries(proxy.declared(), policy.bytes, proxy.supports_hydration())
+            .and_then(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| entry.rebase_result_refs(offset))
+                    .collect()
             })
-            .collect::<Result<Vec<_>, _>>()
             .map_err(plan_answer_error)?;
         stack.plans.clear();
         self.remote = Some((registry, request, stack, policy));
@@ -2086,7 +2089,7 @@ impl Transaction {
                         (None, _) => Err(provider_consumed()),
                         (Some(ops), Some(Resolved::Plan { wire, .. })) => {
                             let limits = AnswerLimits { answer: answer_limits.clone(), ..self.options.answer_limits.clone() };
-                            hydration.execute(item.remote.as_ref().expect("hydration entry"), source, wire, ops.as_mut(), limits).await
+                            Box::pin(hydration.execute(item.remote.as_ref().expect("hydration entry"), source, wire, ops.as_mut(), limits)).await
                         }
                         _ => Err(result_ref_error(proxy_refusal("hydration requires an earlier selected row answer"))),
                     };
@@ -2257,9 +2260,11 @@ impl Transaction {
         for (index, item) in execution.0.iter_mut().enumerate() {
             match &mut item.slot {
                 Slot::Program(program) => {
-                    match program
-                        .prepare_remote(proxy.declared(), &self.options.answer_limits.answer)
-                    {
+                    match program.prepare_remote(
+                        &proxy,
+                        u32::try_from(plans.len()).unwrap_or(u32::MAX),
+                        &self.options.answer_limits.answer,
+                    ) {
                         Ok((remote, limits)) => {
                             counts.push(remote.len());
                             plans.extend(remote);

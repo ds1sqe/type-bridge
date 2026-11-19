@@ -290,7 +290,7 @@ impl<'a> ExecutionProgram<'a> {
                     .iter()
                     .map(|entry| {
                         check()?;
-                        if entry.result_refs().is_empty() {
+                        if entry.result_refs().is_empty() && entry.hydration().is_none() {
                             let plan = entry.bound_plan(schema).map_err(&diagnostic)?;
                             let query = inspector
                                 .render_query(&plan, record_lowering)
@@ -348,6 +348,7 @@ impl<'a> PreparedPlanStack<'a> {
             Self::Staged { entries, .. } => entries
                 .as_slice()
                 .iter()
+                .filter(|entry| entry.hydration().is_none())
                 .map(|entry| {
                     let pipeline = entry.plan().pipeline();
                     1 + usize::from(
@@ -359,6 +360,22 @@ impl<'a> PreparedPlanStack<'a> {
                 })
                 .sum(),
         }
+    }
+
+    fn take_hydration(
+        &mut self,
+    ) -> Option<(&'a type_bridge_contract::query_remote::StagedPlan, usize)> {
+        let Self::Staged {
+            entries, prepared, ..
+        } = self
+        else {
+            return None;
+        };
+        let dependency = entries.as_slice().first()?.hydration()?;
+        let entry = entries.next().expect("inspected staged entry");
+        let slot = prepared.next().expect("one prepared slot per entry");
+        debug_assert!(slot.is_none());
+        Some((entry, dependency.source_plan as usize))
     }
 
     fn next(
@@ -478,7 +495,14 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 "one-shot plan execution requires read-only plans",
             ));
         }
-        if stack.plans().len() > policy.statement_limit() as usize {
+        let fixed_entries = match stack {
+            ExecutionProgram::Bound(plans) => plans.len(),
+            ExecutionProgram::Staged { entries, .. } => entries
+                .iter()
+                .filter(|entry| entry.hydration().is_none())
+                .count(),
+        };
+        if fixed_entries > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
                 crate::match_request::MatchErrorCategory::ResourceLimit,
                 type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
@@ -486,7 +510,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             )
             .measurement(
                 type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                stack.plans().len() as u64,
+                fixed_entries as u64,
                 u64::from(policy.statement_limit()),
             )
             .into());
@@ -527,22 +551,37 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         let mut meter = crate::answer_meter::AnswerMeter::new(&limits.answer);
         let mut semantic = crate::answer_meter::PlanMeter::new(&limits);
         let mut answers = Vec::with_capacity(stack.plans().len());
-        let retain_wire = matches!(stack, ExecutionProgram::Staged { entries, .. } if entries.iter().any(|entry| !entry.result_refs().is_empty()));
+        let retain_wire = matches!(stack, ExecutionProgram::Staged { entries, .. } if entries.iter().any(|entry| !entry.result_refs().is_empty() || entry.hydration().is_some()));
         let mut wire_answers = if retain_wire {
             Vec::with_capacity(stack.plans().len())
         } else {
             Vec::new()
         };
+        let mut hydration = crate::iid_hydration::HydrationBudget::new(policy, statements);
         loop {
-            let Some((plan, query)) = prepared.next(&wire_answers, supports_given)? else {
-                break;
-            };
             check()?;
-            let result = crate::session::staged::bounded(
-                &limits.answer,
-                query.execute(provider, limits.clone()),
-            )
-            .await?;
+            let (plan, result) = if let Some((entry, source)) = prepared.take_hydration() {
+                let selection = wire_answers.get(source).ok_or_else(|| {
+                    plan_execution_error(
+                        "query_stage_hydration_source",
+                        "hydration requires an earlier selection",
+                    )
+                })?;
+                let result =
+                    Box::pin(hydration.execute(entry, source, selection, provider, limits.clone()))
+                        .await?;
+                (ExecutionPlan::Borrowed(entry.plan()), result)
+            } else {
+                let Some((plan, query)) = prepared.next(&wire_answers, supports_given)? else {
+                    break;
+                };
+                let result = crate::session::staged::bounded(
+                    &limits.answer,
+                    query.execute(provider, limits.clone()),
+                )
+                .await?;
+                (plan, result)
+            };
             check()?;
             if let QueryResult::Rows(items) | QueryResult::Documents(items) = &result {
                 for item in items {
