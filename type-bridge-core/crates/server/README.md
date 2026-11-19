@@ -176,8 +176,8 @@ a `hydration` dependency. Its zero-based `source_plan` and `source_column`
 identify a thing column in an earlier row selection in the same transaction.
 Each partition hydrates its concrete types. Repeated IIDs produce one lookup
 per partition, in first-selected order. A relation can contribute several
-consecutive documents for its role-player combinations. An empty partition runs zero provider
-statements and returns an empty document array. The executor splits IIDs by
+consecutive documents for its role-player combinations. An empty partition
+runs zero provider statements and returns an empty document array. The executor splits IIDs by
 the structural and byte limits and charges every dispatched read. Each
 successful entry contributes one aggregate document answer to the signed
 transaction reply. A failed chunk fails the transaction.

@@ -44,7 +44,9 @@ Each typed call prints its code, plan, TypeQL, raw documents and typed model
 fields in that order. Authored plans use `explain()` and their canonical plan
 bytes, omitting transported input values. Inputs are shown as row and byte
 counts. The programs compare explained statements with the provider TRACE
-events captured at dispatch, including counted input redaction.
+events captured at dispatch, including counted input redaction. In split
+model reads, `{hydration_iids}` marks the match stage built from the preceding
+selection. Several dispatches can use the same template.
 
 Eager managers and automatically split batches expose executed plan
 fingerprints and statements through TRACE instead of a held plan explanation.

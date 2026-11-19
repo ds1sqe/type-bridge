@@ -1163,6 +1163,17 @@ exists in `PlanExplanation` and provider `type_bridge.io` TRACE; the new program
 description preserves it. Consequently a caller-derived literal can appear in
 explanation/TRACE and change both plan and program shape fingerprints.
 
+A split typed-model or manager read can include a `deferred_program` step
+whose `template.kind` is `iid_hydration`. Its `source_plan` and
+`source_column` identify an earlier selection. The `{hydration_iids}`
+placeholder stands for the match stage that restricts one fetch to its
+selected IIDs. Each partition has a read range of `{"min":0,"max":null}`.
+Empty partitions skip the fetch. A larger selection can require several
+bounded reads in the same transaction. The fingerprint and TRACE template
+stay stable across changes to the selected IIDs and their count.
+A cached proxy advertisement determines whether inspection shows these
+templates or the peer's static fetch program.
+
 A `result_template` contains the trusted unbound plan and typed source-slot
 references. Runtime `given.row_count` and `given.canonical_bytes` are null,
 with the authored `template_rows` reported separately. It does not claim that
