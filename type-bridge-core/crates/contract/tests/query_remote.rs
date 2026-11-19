@@ -688,6 +688,81 @@ fn fetch_documents_validate_before_signing_and_after_signature_verification() {
 }
 
 #[test]
+fn hydrated_role_documents_keep_all_player_rows_grouped_by_selected_root() {
+    use type_bridge_contract::query_plan::{DocumentRole, PlanBuilder};
+    let schema = support::schema();
+    let mut source = PlanBuilder::new();
+    let root = source.exact(support::relation());
+    source.returning(vec![root]);
+    let mut fetch = PlanBuilder::new();
+    let root = fetch.exact(support::relation());
+    fetch.fetch(root, vec![DocumentRole::new(support::role(), true)]);
+    let fetch = fetch.build(&schema, support::semantics()).unwrap();
+    let dependency = StagedHydration {
+        source_plan: 0,
+        source_column: 0,
+        provider_bytes: None,
+    };
+    let mut request_spec = spec();
+    request_spec.plans = vec![
+        entry(source.build(&schema, support::semantics()).unwrap()),
+        StagedPlan::new_with_hydration(&fetch, dependency, &schema).unwrap(),
+    ];
+    let base = advertisement();
+    let mut caps = base.capabilities().clone();
+    caps.insert(CapabilityId::new(CAP_QUERY_STAGE_HYDRATION_V1).unwrap());
+    let keys = Keys::new();
+    let advertisement = RemoteCapabilities::new(caps, base.executor().clone(), keys.public_key());
+    let request = StagedRequest::new(request_spec, &schema, &advertisement).unwrap();
+    let source = StagedAnswer::Rows {
+        rows: ["0x02", "0x03"]
+            .map(|iid| {
+                vec![RemoteValue::Thing {
+                    iid: iid.into(),
+                    type_id: support::relation(),
+                }]
+            })
+            .to_vec(),
+    };
+    let (_, docs) = fetch_documents(true);
+    let first = docs[0].clone();
+    let scalar = |value| {
+        serde_json::from_value(json!({"kind":"scalar","value":{"kind":"string","value":value}}))
+            .unwrap()
+    };
+    let mut another_player = first.clone();
+    another_player.insert("_role_0_iid".into(), scalar("0x10"));
+    let mut second = first.clone();
+    second.insert("_iid".into(), scalar("0x03"));
+    for (documents, valid) in [
+        (
+            vec![first.clone(), another_player.clone(), second.clone()],
+            true,
+        ),
+        (vec![first, second, another_player], false),
+    ] {
+        let reply = StagedReply::new(
+            &request,
+            StagedOutcome::Committed,
+            vec![source.clone(), StagedAnswer::Documents { documents }],
+        );
+        if valid {
+            let bytes = reply
+                .unwrap()
+                .encode_signed(&request, &advertisement, &keys)
+                .unwrap();
+            VerifiedStagedReply::decode(&bytes, &request, &advertisement, keys.public_key(), &keys)
+                .unwrap();
+        } else {
+            assert_eq!(
+                reply.unwrap_err().code().as_str(),
+                "query_stage_hydration_answer"
+            );
+        }
+    }
+}
+
+#[test]
 fn fetch_document_refusals_name_the_invalid_evidence() {
     for (field, replacement, code) in [
         ("extra", json!({"kind":"absent"}), "key"),

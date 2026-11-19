@@ -72,6 +72,22 @@ pub(crate) fn render(
     Ok(query)
 }
 
+pub(crate) fn check_statement_size(
+    plan: &QueryPlan,
+    query: &StagedQuery,
+) -> Result<(), type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic> {
+    if query.typeql.len() > plan.limits().codec.max_bytes {
+        return Err(crate::projected_batch_executor::resource_limit(
+            type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+            "One hydration IID exceeds the provider statement size ceiling",
+            "plan_bytes",
+            query.typeql.len() as u64,
+            plan.limits().codec.max_bytes as u64,
+        ));
+    }
+    Ok(())
+}
+
 /// Aggregate traffic of each selection and statement count for the transaction.
 pub(crate) struct HydrationBudget {
     policy: crate::QueryExecutionResourceLimits,
@@ -154,15 +170,7 @@ async fn execute(
             take = take.div_ceil(2);
         };
         let sdk_error = |diagnostic| OrmError::ExecutionDiagnostic(Box::new(diagnostic));
-        if query.typeql.len() > plan.limits().codec.max_bytes {
-            return Err(sdk_error(crate::projected_batch_executor::resource_limit(
-                type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
-                "One hydration IID exceeds the provider statement size ceiling",
-                "plan_bytes",
-                query.typeql.len() as u64,
-                plan.limits().codec.max_bytes as u64,
-            )));
-        }
+        check_statement_size(plan, &query).map_err(sdk_error)?;
         *read_count += 1;
         ledger
             .charge_preflight(
@@ -184,7 +192,9 @@ async fn execute(
                 "hydration requires a document result",
             )));
         };
-        let mut by_id = std::collections::BTreeMap::new();
+        let with_players =
+            matches!(plan.pipeline().last(), Some(Stage::Fetch(fetch)) if !fetch.roles.is_empty());
+        let mut by_id = std::collections::BTreeMap::<_, Vec<_>>::new();
         for document in chunk {
             let id = document
                 .get("_iid")
@@ -193,14 +203,16 @@ async fn execute(
                     plan_diagnostic_error(evidence_error("hydration document requires a root IID"))
                 })?
                 .to_owned();
-            if by_id.insert(id, document).is_some() {
+            let rows = by_id.entry(id).or_default();
+            if !with_players && !rows.is_empty() {
                 return Err(plan_diagnostic_error(evidence_error(
                     "hydration returned a repeated root IID",
                 )));
             }
+            rows.push(document);
         }
         for iid in &remaining[..take] {
-            documents.push(by_id.remove(iid.as_str()).ok_or_else(|| {
+            documents.extend(by_id.remove(iid.as_str()).ok_or_else(|| {
                 plan_diagnostic_error(evidence_error("hydration missed a selected root IID"))
             })?);
         }

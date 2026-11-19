@@ -175,7 +175,8 @@ The `query.stage.hydration-v1` capability admits a document-fetch entry with
 a `hydration` dependency. Its zero-based `source_plan` and `source_column`
 identify a thing column in an earlier row selection in the same transaction.
 Each partition hydrates its concrete types. Repeated IIDs produce one lookup
-per partition, in first-selected order. An empty partition runs zero provider
+per partition, in first-selected order. A relation can contribute several
+consecutive documents for its role-player combinations. An empty partition runs zero provider
 statements and returns an empty document array. The executor splits IIDs by
 the structural and byte limits and charges every dispatched read. Each
 successful entry contributes one aggregate document answer to the signed

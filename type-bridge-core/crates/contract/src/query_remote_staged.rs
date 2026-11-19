@@ -14,7 +14,7 @@ use crate::limits::{
     MAX_STAGED_ITEMS, MAX_STAGED_PLANS, MAX_STAGED_STATEMENTS, QueryLimits,
     STAGED_REMOTE_CODEC_LIMITS,
 };
-use crate::query_plan::{InputRow, QueryOutput};
+use crate::query_plan::{InputRow, QueryOutput, Stage};
 use crate::query_plan::{Operation, QueryPlan, WriteReturns, decode_query_plan_with_limits};
 use crate::query_plan_wire::{PlanScalarWire, WireScalar};
 use crate::query_remote::{
@@ -306,7 +306,7 @@ pub struct StagedPlan {
     plan: QueryPlan,
 }
 fn is_hydration_partition(plan: &QueryPlan) -> bool {
-    use crate::query_plan::{Pattern, QueryPattern, Stage};
+    use crate::query_plan::{Pattern, QueryPattern};
     let [Stage::Match { patterns }, Stage::Fetch(document)] = plan.pipeline() else {
         return false;
     };
@@ -1646,7 +1646,16 @@ fn validate_reply(
                 }) => Some(iid.as_str()),
                 _ => None,
             });
-            if !document_iids.eq(iids.iter().map(|id| Some(id.as_str()))) {
+            // One relation root may produce multiple role-player rows.
+            // Keep each root's rows contiguous in first-selected order.
+            let with_players = matches!(entry.plan().pipeline().last(), Some(Stage::Fetch(fetch)) if !fetch.roles.is_empty());
+            let mut previous = None;
+            let roots = document_iids.filter(|iid| {
+                let repeated = with_players && previous.is_some() && previous == *iid;
+                previous = *iid;
+                !repeated
+            });
+            if !roots.eq(iids.iter().map(|id| Some(id.as_str()))) {
                 return Err(invalid(
                     "query_stage_hydration_answer",
                     "hydration documents must match the selected partition identities in first-selected order",

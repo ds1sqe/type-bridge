@@ -352,20 +352,33 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 let limits = crate::QueryTarget::Proxy(proxy)
                     .manager_query_limits(control.deadline, &control.cancellation)
                     .await?;
-                let (registry, program) = self.manager_read_program(
+                let (registry, mut program) = self.manager_read_program(
                     type_id,
                     Some(iid),
                     ReadTerminal::Fetch,
                     limits.as_ref(),
                 )?;
+                let negotiated = crate::QueryTarget::Proxy(proxy).captured_manager_query_limits();
+                program
+                    .prepare_hydration(
+                        &registry,
+                        negotiated.supports_hydration,
+                        ledger.remaining_bytes(),
+                    )
+                    .map_err(|error| orm_at_type(error, SdkProviderOperation::Read, type_id))?;
                 let ManagerRead::Fetch(stack) = program else {
                     unreachable!("exact model fetch")
                 };
                 ledger.limits = stack.execution_limits(ledger.limits);
-                ledger.require_statements(stack.plans().len())?;
+                if matches!(
+                    stack.execution_program(),
+                    crate::execution_program::ExecutionProgram::Bound(_)
+                ) {
+                    ledger.require_statements(stack.plans().len())?;
+                }
                 let answers = proxy
-                    .execute_read_plans(
-                        stack.plans(),
+                    .execute_read_program(
+                        stack.execution_program(),
                         control.limits,
                         &control.cancellation,
                         control.deadline,
@@ -3287,27 +3300,63 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             &crate::match_request::HydratedThing,
         ) -> crate::Result<T>,
     ) -> Result<Vec<T>, SdkExecutionDiagnostic> {
-        let (registry, program) = self.manager_read_program(
+        let (registry, mut program) = self.manager_read_program(
             type_id,
             Some(iid),
             ReadTerminal::Fetch,
             transaction.shared_query_limits(),
         )?;
+        program
+            .prepare_hydration(&registry, true, ledger.remaining_bytes())
+            .map_err(|error| orm_at_type(error, SdkProviderOperation::Read, type_id))?;
         let ManagerRead::Fetch(stack) = program else {
             unreachable!("exact model fetch")
         };
         ledger.limits = stack.execution_limits(ledger.limits);
-        ledger.require_statements(stack.plans().len())?;
-        let mut answers = Vec::with_capacity(stack.plans().len());
-        for plan in stack.plans() {
+        let entries = match stack.execution_program() {
+            crate::execution_program::ExecutionProgram::Bound(_) => {
+                ledger.require_statements(stack.plans().len())?;
+                None
+            }
+            crate::execution_program::ExecutionProgram::Staged { entries, .. } => Some(entries),
+        };
+        let mut answers: Vec<PlanAnswer> = Vec::with_capacity(stack.plans().len());
+        for (index, plan) in stack.plans().iter().enumerate() {
             control.check(type_id)?;
-            let query = await_crud_controlled(
-                transaction.prepare_plan(plan),
-                control.deadline,
-                &control.cancellation,
-            )
-            .await
-            .map_err(|error| controlled_crud_orm(error, SdkProviderOperation::Read, type_id))?;
+            let query = if let Some(entry) = entries
+                .map(|entries| &entries[index])
+                .filter(|entry| entry.hydration().is_some())
+            {
+                let selection = answers[0]
+                    .to_staged(&stack.plans()[0])
+                    .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+                let ids = entry
+                    .hydration_iids(&selection)
+                    .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+                if ids.is_empty() {
+                    answers.push(PlanAnswer::Documents(vec![]));
+                    continue;
+                }
+                if ids.len() != 1 || ids[0].as_str() != iid {
+                    return Err(integrity_at_type(
+                        "provider_identity_mismatch",
+                        "The exact selection returned an unexpected root IID",
+                        type_id,
+                    ));
+                }
+                let query = crate::iid_hydration::render(entry.plan(), &ids)
+                    .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
+                crate::iid_hydration::check_statement_size(entry.plan(), &query)?;
+                query
+            } else {
+                await_crud_controlled(
+                    transaction.prepare_plan(plan),
+                    control.deadline,
+                    &control.cancellation,
+                )
+                .await
+                .map_err(|error| controlled_crud_orm(error, SdkProviderOperation::Read, type_id))?
+            };
             let answer = self
                 .execute_controlled_read_query(
                     transaction,
@@ -6535,7 +6584,7 @@ mod tests {
                 policy.structural.bindings = 1024;
                 policy.structural.selected_slots = 1024;
             }
-            let (_, program) = executor
+            let (registry, mut program) = executor
                 .manager_read_program(
                     &model,
                     Some("0x20"),
@@ -6543,12 +6592,19 @@ mod tests {
                     Some(&Arc::new(policy)),
                 )
                 .unwrap();
+            program
+                .prepare_hydration(
+                    &registry,
+                    true,
+                    QueryExecutionResourceLimits::default().bytes,
+                )
+                .unwrap();
             assert_eq!(
                 program.plans().len(),
                 if budget > 300 {
                     1
                 } else {
-                    2 + 300usize.div_ceil(budget - 1)
+                    1 + 300usize.div_ceil(budget - 1)
                 }
             );
             let (database, state) = controlled_database(wide_read_responses(&program));
@@ -6599,9 +6655,23 @@ mod tests {
             assert_eq!(state.opens.len(), 1);
             assert_eq!(state.queries.len(), program.plans().len());
             let explained = program
-                .plans()
-                .iter()
-                .flat_map(|plan| crate::plan_explain::explain(plan).unwrap().statements)
+                .execution_program()
+                .explain()
+                .unwrap()
+                .steps
+                .into_iter()
+                .map(|step| match step {
+                    crate::execution_program::ExplainedStep::Bound { plan, .. } => {
+                        plan.statements[0].clone()
+                    }
+                    crate::execution_program::ExplainedStep::DeferredProgram {
+                        template, ..
+                    } => template["typeql"]
+                        .as_str()
+                        .unwrap()
+                        .replace("{hydration_iids}", "match $root0 iid 0x20;"),
+                    _ => panic!("expected a bound selection or a hydration chunk"),
+                })
                 .collect::<Vec<_>>();
             assert_eq!(
                 explained,
@@ -6685,8 +6755,15 @@ mod tests {
         let installed = wide_read_projection(300);
         let executor = ProjectedCrudExecutor::new(&installed);
         let model = controlled_type(TypeKind::Relation);
-        let (_, program) = executor
+        let (registry, mut program) = executor
             .manager_read_program(&model, Some("0x20"), ReadTerminal::Fetch, None)
+            .unwrap();
+        program
+            .prepare_hydration(
+                &registry,
+                true,
+                QueryExecutionResourceLimits::default().bytes,
+            )
             .unwrap();
         for case in 0..4 {
             let mut responses = wide_read_responses(&program);
@@ -6714,7 +6791,7 @@ mod tests {
             let (database, state) = controlled_database(responses);
             let mut limits = QueryExecutionResourceLimits::default();
             if case == 2 {
-                limits.statements = Some(3);
+                limits.statements = Some(2);
             }
             let error = executor
                 .get_relation_by_iid_controlled(
@@ -6727,7 +6804,7 @@ mod tests {
                 .await
                 .unwrap_err();
             if case == 2 {
-                assert!(state.lock().unwrap().queries.is_empty());
+                assert_eq!(state.lock().unwrap().queries.len(), 2);
             }
             assert_eq!(
                 error.code().as_str(),
