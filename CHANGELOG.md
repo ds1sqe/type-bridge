@@ -1797,6 +1797,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   per call. SDK methods for it come later in 3.0; `Plan.explain()` is
   unchanged.
 
+- CI fails when a new `Any` appears in the public Python surface (library,
+  native stub or generated packages) or a new `any` in the TypeScript
+  declarations. Existing occurrences are listed in
+  `scripts/ci/public_any_allowlist.json`, each with the 3.0 change that
+  removes it. `scripts/check.sh` also offers `stable-docs`, `msrv-docs`,
+  `rust-tests` and `remaining-source` groups so the full check can run in
+  parallel.
+
 - A benchmark harness under `perf/` compares TypeBridge 2.3.3 with 3.0 on
   identical workloads, including a large complex-query sweep and an
   ablation tool for emitted TypeQL. See `perf/README.md`.
