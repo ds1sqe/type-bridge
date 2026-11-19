@@ -1791,6 +1791,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- Native writes count all their work against the call's limits, as the
+  proxy already did. A keyed batch update with missing rows is refused
+  before its first key check when the update's statements plus the key
+  checks it needs exceed the statement limit; each key check's request
+  and reply count against the byte and item limits. A single or filtered
+  keyed update that matches no row now counts its second, diagnostic read,
+  so two statements no longer pass a limit of one. Filtered update and
+  delete now charge the Given rows they send. A refused call rolls back the
+  transaction it owns and marks a borrowed transaction rollback-only.
+
 - A native keyed batch update whose missing rows needed more than one key
   check (more than 64 missing rows, or fewer under a lower input-row
   limit) failed with an internal error after
