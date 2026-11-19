@@ -347,6 +347,7 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         "negative generated consumer unexpectedly compiled"
     );
     let stderr = String::from_utf8_lossy(&negative_output.stderr);
+    assert!(stderr.contains("no variant or associated item named `Gte`"), "{stderr}");
     assert!(
         stderr.contains("mismatched types"),
         "negative failure was not a type mismatch:\n{stderr}"

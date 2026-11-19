@@ -514,6 +514,7 @@ def _run_manager_journey(package: ModuleType, database: Database) -> dict[str, o
     with database.transaction("read") as transaction:
         manager = package.Person.manager(transaction)
         root = manager.where()
+        # Frozen journey IDs identify the original comparisons in the plan corpus.
         for operator, member in (
             ("eq", comparison.EQ),
             ("ne", comparison.NE),

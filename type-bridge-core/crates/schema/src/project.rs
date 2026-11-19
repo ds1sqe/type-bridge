@@ -271,11 +271,21 @@ impl<'a> ProjectionNamer<'a> {
         }
     }
 
-    fn model_member_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
+    fn model_member_identifier(
+        &self,
+        owner: &TargetIdentifier,
+        label: &str,
+        escapes: &mut Vec<MemberEscape>,
+    ) -> Result<TargetIdentifier, SchemaDiagnostics> {
         if self.target == BindingTarget::TypeScript {
             let mut name = typescript_member_name(label);
             if TYPESCRIPT_MODEL_RESERVED_NAMES.contains(&name.as_str()) {
                 name.push('_');
+                escapes.push(MemberEscape {
+                    owner: owner.as_str().to_owned(),
+                    label: label.to_owned(),
+                    projected: name.clone(),
+                });
             }
             typescript_identifier(name)
         } else if self.target == BindingTarget::Python {
@@ -685,6 +695,30 @@ pub fn project(
     handlers: &[ProjectionHandler],
     resources: &[CodeResourceDigest],
 ) -> Result<RuntimeProjection, SchemaDiagnostics> {
+    project_with_member_escapes(resolved, target, config, handlers, resources)
+        .map(|(projection, _)| projection)
+}
+
+/// A TypeScript model member renamed to preserve a reserved property.
+#[derive(Debug)]
+pub struct MemberEscape {
+    /// Generated model name, including any configured type override.
+    pub owner: String,
+    /// Original schema label.
+    pub label: String,
+    /// Escaped member name in the generated package.
+    pub projected: String,
+}
+
+/// Project a schema and return the member escapes used to generate it.
+pub fn project_with_member_escapes(
+    resolved: &ResolvedSchema,
+    target: BindingTarget,
+    config: &ProjectionConfig,
+    handlers: &[ProjectionHandler],
+    resources: &[CodeResourceDigest],
+) -> Result<(RuntimeProjection, Vec<MemberEscape>), SchemaDiagnostics> {
+    let mut escapes = Vec::new();
     if config.target() != target {
         return Err(projection_error(
             "projection_config_target_mismatch",
@@ -776,7 +810,11 @@ pub fn project(
                         "ordered ownership is absent from the effective ownership map",
                     )
                 })?;
-            let name = namer.model_member_identifier(owns.id().attribute().label().as_str())?;
+            let name = namer.model_member_identifier(
+                &target_name,
+                owns.id().attribute().label().as_str(),
+                &mut escapes,
+            )?;
             names.insert(
                 format!("model:{id:?}"),
                 &name,
@@ -843,7 +881,11 @@ pub fn project(
             if replaced.contains(role_id) {
                 continue;
             }
-            let name = namer.model_member_identifier(role_id.label().as_str())?;
+            let name = namer.model_member_identifier(
+                &target_name,
+                role_id.label().as_str(),
+                &mut escapes,
+            )?;
             names.insert(format!("model:{id:?}"), &name, format!("role:{role_id:?}"))?;
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(
@@ -1140,5 +1182,6 @@ pub fn project(
         playing_facts,
         emission,
     )
+    .map(|projection| (projection, escapes))
     .map_err(no_source)
 }

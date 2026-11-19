@@ -129,4 +129,6 @@ fn function_call_domain_is_static(
     let _ = qualifying_score(session, person, wrong_domain);
 }
 
-fn main() {}
+fn main() {
+    let _ = type_bridge::ProjectedManagerComparison::Gte;
+}

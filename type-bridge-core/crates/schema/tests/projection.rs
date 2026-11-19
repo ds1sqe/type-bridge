@@ -1107,6 +1107,7 @@ fn typescript_runtime_reserved_model_members_are_escaped() {
     for reserved in TYPESCRIPT_MODEL_RESERVED_NAMES {
         // Labels are projected through camel case before checking runtime names.
         let label = match *reserved {
+            "toString" => "to-string",
             "iid" => "Iid",
             "plays" => "Plays",
             "delete" => "Delete",

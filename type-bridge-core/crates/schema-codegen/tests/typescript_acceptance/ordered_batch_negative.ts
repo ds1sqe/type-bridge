@@ -54,3 +54,5 @@ personManager.insertMany([person]).inputIndexes.push(0);
 personManager.where(Person.fields.score, "eq", Score.create(1n));
 // @ts-expect-error canonical comparisons use ge
 personManager.where(Person.score, "gte", Score.create(1n));
+// @ts-expect-error canonical comparisons use le
+personManager.where(Person.score, "lte", Score.create(1n));

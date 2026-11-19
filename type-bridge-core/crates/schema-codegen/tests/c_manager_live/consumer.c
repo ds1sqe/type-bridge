@@ -1011,6 +1011,7 @@ int main(void) {
   CHECK(manager_person_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
 
   for (index = 0u; index < 6u; ++index) {
+    /* Frozen journey IDs identify the original comparisons in the plan corpus. */
     static const char *const names[6] = {"eq", "ne", "gt", "gte", "lt", "lte"};
     char label[96];
     snprintf(label, sizeof(label), "manager_field_token_filter.operator.%s", names[index]);

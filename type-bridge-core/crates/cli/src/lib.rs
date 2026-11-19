@@ -197,6 +197,18 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    run_cli_with_member_reports(arguments, |line| {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
+    })
+}
+
+/// Run the CLI and deliver successful projection notices to the caller.
+pub fn run_cli_with_member_reports<I, T>(arguments: I, mut report: impl FnMut(String)) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let cli = match Cli::try_parse_from(arguments) {
         Ok(cli) => cli,
         Err(error) => {
@@ -204,8 +216,17 @@ where
             return if error.use_stderr() { 2 } else { 0 };
         }
     };
-    match run(&cli) {
-        Ok(()) => 0,
+    let mut escapes = Vec::new();
+    match run_with_escapes(&cli, &mut escapes) {
+        Ok(()) => {
+            for item in escapes {
+                report(format!(
+                    "TypeScript model {}: schema member {} projects to {} (reserved member name)",
+                    item.owner, item.label, item.projected
+                ));
+            }
+            0
+        }
         Err(message) => {
             eprintln!("error: {message}");
             1
@@ -213,7 +234,15 @@ where
     }
 }
 
+#[cfg(test)]
 fn run(cli: &Cli) -> Result<(), String> {
+    run_with_escapes(cli, &mut Vec::new())
+}
+
+fn run_with_escapes(
+    cli: &Cli,
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
+) -> Result<(), String> {
     let workspace = load_workspace(&cli.manifest)?;
     match &cli.command {
         Command::Schema {
@@ -233,6 +262,7 @@ fn run(cli: &Cli) -> Result<(), String> {
                         &authority,
                         workspace.config().app_label(),
                         workspace.config().type_name_overrides(*target),
+                        escapes,
                     )?;
                 }
             }
@@ -255,7 +285,7 @@ fn run(cli: &Cli) -> Result<(), String> {
         }
         Command::Schema {
             command: SchemaCommand::Generate,
-        } => run_schema_generate(&workspace),
+        } => run_schema_generate_with_escapes(&workspace, escapes),
         Command::Schema {
             command: SchemaCommand::ExportDeclared { output },
         } => run_schema_export_declared(&workspace, output),
@@ -737,7 +767,15 @@ fn sanitize_migration_rollback_outcome(
 /// retained workspace authority and committed as one rollback-verified batch,
 /// with schema authority last; files not produced by an emitter are never
 /// touched or deleted.
+#[cfg(test)]
 fn run_schema_generate(workspace: &TypeBridgeWorkspace) -> Result<(), String> {
+    run_schema_generate_with_escapes(workspace, &mut Vec::new())
+}
+
+fn run_schema_generate_with_escapes(
+    workspace: &TypeBridgeWorkspace,
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
+) -> Result<(), String> {
     run_schema_generate_with(workspace, |target, resolved, authority| {
         generate_binding_package(
             target,
@@ -745,6 +783,7 @@ fn run_schema_generate(workspace: &TypeBridgeWorkspace) -> Result<(), String> {
             authority,
             workspace.config().app_label(),
             workspace.config().type_name_overrides(target),
+            escapes,
         )
     })
 }
@@ -755,6 +794,7 @@ fn generate_binding_package(
     authority: &type_bridge_schema::VerifiedSchemaAuthority,
     app_label: &type_bridge_contract::migration::MigrationAppLabel,
     type_names: &[type_bridge_contract::projection::TypeNameOverride],
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<type_bridge_schema_codegen::GeneratedPackage, String> {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
     use type_bridge_schema::project;
@@ -788,7 +828,7 @@ fn generate_binding_package(
             let emitter = TypeScriptEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::TypeScript,
                 &configure(ProjectionConfig::typescript())?,
@@ -796,27 +836,8 @@ fn generate_binding_package(
                 &resources,
             )
             .map_err(display_schema_diagnostics)?;
-            emitter.emit(&projection, authority).inspect(|_| {
-                for model in projection.models().values() {
-                    let tokens = model.query_tokens();
-                    let fields = tokens.fields().iter().map(|(id, field)| {
-                        (id.attribute().label(), field.target_name())
-                    });
-                    let roles = tokens.roles().iter().map(|(id, role)| {
-                        (id.label(), role.target_name())
-                    });
-                    for (label, target) in fields.chain(roles) {
-                        if target.as_str().strip_suffix('_').is_some_and(|name|
-                            type_bridge_contract::projection::TYPESCRIPT_MODEL_RESERVED_NAMES.contains(&name)
-                        ) {
-                            eprintln!(
-                                "TypeScript model {}: schema member {} projects to {} (reserved member name)",
-                                model.target_name().as_str(), label.as_str(), target.as_str()
-                            );
-                        }
-                    }
-                }
-            })
+            escapes.extend(notices);
+            emitter.emit(&projection, authority)
         }
         BindingTarget::Rust => {
             let emitter = RustEmitter::new();
@@ -1166,6 +1187,7 @@ mod schema_generation_atomicity_tests {
                 authority,
                 changed.config().app_label(),
                 changed.config().type_name_overrides(target),
+                &mut Vec::new(),
             )
         })
         .expect_err("injected C emitter failure rejects the transaction");

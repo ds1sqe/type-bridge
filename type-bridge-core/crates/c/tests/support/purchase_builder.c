@@ -14,6 +14,11 @@
 #if defined(TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL) || defined(TYPE_BRIDGE_PLAN_COMPARE_LESS_OR_EQUAL) || defined(TYPE_BRIDGE_PROJECTED_VALUE_LONG)
 #error "retired plan selector is still public"
 #endif
+#if defined(TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL) || defined(TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL)
+#error "retired query selector is still public"
+#endif
+_Static_assert(TYPE_BRIDGE_QUERY_COMPARE_GE == 6 && TYPE_BRIDGE_QUERY_COMPARE_LE == 4,
+               "query comparison selector values must stay stable");
 _Static_assert(TYPE_BRIDGE_PLAN_COMPARE_GE == 6u && TYPE_BRIDGE_PLAN_COMPARE_LE == 4u,
                "plan comparison selector values must stay stable");
 _Static_assert(TYPE_BRIDGE_PROJECTED_VALUE_INTEGER == 2, "integer selector value must stay stable");

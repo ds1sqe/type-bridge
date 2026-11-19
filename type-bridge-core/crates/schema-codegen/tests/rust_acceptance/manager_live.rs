@@ -635,6 +635,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         let root = live(manager.filter(), "compose root manager filter")?;
         let seven = generated(FooBar::new(7), "operator literal")?;
         let mut outcomes = Vec::new();
+        // Frozen journey IDs identify the original comparisons in the plan corpus.
         for (name, comparison) in [
             ("eq", ProjectedManagerComparison::Eq),
             ("ne", ProjectedManagerComparison::Ne),

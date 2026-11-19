@@ -152,6 +152,16 @@ def test_expressions_and_typed_literals_build() -> None:
     assert "total" in _variables(plan.build(_authority()))
 
 
+def test_untyped_caller_cannot_declare_long_input() -> None:
+    plan = PlanBuilder()
+    selector = json.loads('"long"')
+    plan.input("quantity", selector)
+    plan.count()
+    with pytest.raises(PlanError) as raised:
+        plan.build(_authority())
+    assert raised.value.code == "query_builder_value_type"
+
+
 def test_content_errors_surface_at_build_with_a_stable_code() -> None:
     plan = PlanBuilder()
     item = plan.exact(Item)

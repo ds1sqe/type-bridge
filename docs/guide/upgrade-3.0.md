@@ -407,7 +407,7 @@ Raw query answers are typed as `dict[str, JsonValue]`. Import `JsonValue` from
 `type_bridge_core` and narrow recursively when reading lists or nested objects.
 
 For `literal`, `input` and `optional_input`, pass a literal value-type name
-such as `"long"`, or annotate a variable with `type_bridge.plan.PlanValueType`.
+such as `"integer"`, or annotate a variable with `type_bridge.plan.PlanValueType`.
 A variable typed as plain `str` does not identify a supported value type.
 
 For `Documents` and `Rows`, annotate constructor input as
@@ -909,6 +909,12 @@ Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
 `"gte"`/`"lte"` spellings respectively. Keyword filters still accept
 `field__gte` and `field__lte`.
 
+For Rust ORM expressions, replace `type_bridge_orm::expr::Expr::gte` and
+`Expr::lte` with `Expr::ge` and `Expr::le`. Match the variants `Ge` and
+`Le` in place of `Gte` and `Lte`. On `FieldRef` and `RolePlayerFieldRef`,
+rename the methods `gte` and `lte` to `ge` and `le`. Python callers of
+`type_bridge_core.DynamicExpr.gte` and `.lte` should use `.ge` and `.le`.
+
 In C, replace `TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL` and
 `TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL` with
 `TYPE_BRIDGE_QUERY_COMPARE_GE` and `TYPE_BRIDGE_QUERY_COMPARE_LE`.
@@ -921,7 +927,24 @@ Use TypeScript model fields directly, for example `Person.age` in place of
 previously accepted the `"long"` type selector. In C use
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` in place of
 `TYPE_BRIDGE_PROJECTED_VALUE_LONG`. Rust plan inputs infer the same domain
-from `i64`.
+from `i64`. Plan explanations and TypeScript `ModelToken.valueType` report
+the canonical encoding `long` for the `integer` selector.
+
+TypeScript converts member labels to camel case and appends one underscore
+when the result is reserved. For example, `kind` becomes `kind_` and
+`to-string` becomes `toString_`. Generation reports each escape and fails
+if two members resolve to the same name. The reserved names are
+
+`__proto__`, `byIid`, `completeRead`, `constructor`, `create`, `declaration`,
+`decodeAttribute`, `decodeCreate`, `decodeReference`, `decodeSnapshot`,
+`definition`, `delete`, `deleteReturning`, `deleted`, `encodeAttribute`,
+`encodeCreate`, `encodeReference`, `encodeSnapshot`, `field`, `fields`,
+`hasOwnProperty`, `id`, `iid`, `insert`, `insertMany`, `isPrototypeOf`, `kind`,
+`length`, `link`, `linkPlayers`, `manager`, `match`, `metadata`, `modelType`,
+`models`, `name`, `open`, `plays`, `propertyIsEnumerable`, `prototype`, `put`,
+`putMany`, `recording`, `reference`, `roles`, `set`, `setFields`, `subtypes`,
+`thing`, `toLocaleString`, `toString`, `typeKey`, `typeToken`, `unlink`,
+`unset`, `valueOf`, `valueType`, `where`.
 
 ## Sorting
 

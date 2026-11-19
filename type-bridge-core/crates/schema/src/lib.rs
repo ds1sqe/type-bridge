@@ -60,7 +60,7 @@ pub use observed::{
     CanonicalObservedSchema, OBSERVED_SCHEMA_CANONICALIZATION_VERSION, ObservedFactProvenance,
     ObservedFactScope, ObservedSchema, ObservedSchemaFact, canonicalize_observed_schema,
 };
-pub use project::project;
+pub use project::{MemberEscape, project, project_with_member_escapes};
 pub use resolve::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, DescriptorId, DescriptorIndex, EffectiveOwns, EffectivePlays,
     EffectiveRelates, EffectiveRelatesId, EffectiveSub, EffectiveValueType, ResolutionOrigin,

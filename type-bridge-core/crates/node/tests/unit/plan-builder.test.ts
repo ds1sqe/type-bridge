@@ -345,3 +345,10 @@ test("nominal IID literal and input authoring keep native plan bytes", () => {
     assert.throws(() => builder.row([Reflect.apply(column.value, column, ["0xAb12"])]), TypeError);
   }
 });
+
+test("untyped callers cannot declare long plan inputs", () => {
+  const plan = new PlanBuilder();
+  Reflect.apply(plan.input, plan, ["quantity", "long"]);
+  plan.count();
+  assert.equal(buildError(() => plan.build(authority())).code, "query_builder_value_type");
+});
