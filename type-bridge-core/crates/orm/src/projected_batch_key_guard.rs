@@ -15,7 +15,9 @@ pub(super) struct KeyGuard {
 }
 
 impl KeyGuard {
-    pub(super) fn proofs(&self) -> impl Iterator<Item = (&StagedPlan, &[(usize, String)])> {
+    pub(super) fn proofs(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&StagedPlan, &[(usize, String)])> {
         self.proofs
             .iter()
             .map(|(entry, rows)| (&self.entries[*entry], &self.rows[rows.clone()]))

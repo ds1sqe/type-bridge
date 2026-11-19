@@ -482,6 +482,7 @@ pub struct TemplateGiven {
 impl ExecutionProgramExplanation {
     pub(crate) fn with_statement_limit(mut self, ceiling: Option<u32>) -> Self {
         let total = self.read_statements.add(self.write_statements);
+        // An unset ceiling expands to fit the adapter's actual work.
         self.possible_statement_limit_refusal = ceiling.filter(|limit| {
             let limit = *limit as usize;
             total.min <= limit && total.max.is_none_or(|max| limit < max)

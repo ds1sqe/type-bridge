@@ -437,14 +437,15 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {
             return Ok(());
         };
-        ledger.admit_additional_statements(guard.proofs().count(), prepared.limits())?;
+        let proofs = guard.proofs();
+        ledger.admit_additional_statements(proofs.len(), prepared.limits())?;
         let limits = crate::query_plan_exec::plan_answer_limits(
             prepared.limits(),
             prepared.cancellation(),
             prepared.deadline(),
         )
         .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        for (entry, expected) in guard.proofs() {
+        for (entry, expected) in proofs {
             prepared.check_control()?;
             let proof = entry
                 .bound_plan(plan.authority.declared())
@@ -452,11 +453,20 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             let query = lease
                 .prepare_plan(&proof)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            let limits = ledger.proof_answer_limits(&query, limits.clone())?;
+            ledger.charge_bytes(
+                native_request_bytes(&query)?,
+                "projected_batch_transport_byte_limit",
+            )?;
+            let limits = ledger.remaining_answer_limits(limits.clone());
             let (answer, stats) = lease
                 .dispatch_plan_counted(query, limits, Some(&proof))
                 .await
-                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
+                .map_err(|error| {
+                    at_type(
+                        lower_orm_error(&error, SdkProviderOperation::Read),
+                        plan.model.id(),
+                    )
+                })?;
             ledger.record_reply(stats)?;
             let answer = TransactionContext::resolve_plan(&proof, answer)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
@@ -1412,12 +1422,16 @@ impl ExecutionLedger {
     pub(crate) fn proof_answer_limits(
         &mut self,
         query: &crate::session::staged::StagedQuery,
-        mut limits: AnswerLimits,
+        limits: AnswerLimits,
     ) -> std::result::Result<AnswerLimits, SdkExecutionDiagnostic> {
         self.charge_preflight(native_request_bytes(query)?, self.statements)?;
+        Ok(self.remaining_answer_limits(limits))
+    }
+
+    fn remaining_answer_limits(&self, mut limits: AnswerLimits) -> AnswerLimits {
         limits.answer.max_items = self.remaining_items();
         limits.answer.max_bytes = self.remaining_bytes();
-        Ok(limits)
+        limits
     }
 
     pub(crate) fn charge_preflight(
