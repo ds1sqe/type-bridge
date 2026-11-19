@@ -1336,6 +1336,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   that statement. Compare two independent bindings instead. Raw TypeQL is not
   guarded.
 
+- Execution budget refusals use one code per limit on every path (native,
+  proxy, raw, all four SDKs): `request_byte_limit`, `response_byte_limit`,
+  `processed_item_limit` and `statement_count_limit`, plus
+  `statement_size_limit` when one indivisible input or plan does not fit in
+  a single statement. They replace transport-specific codes such as
+  `projected_batch_transport_byte_limit`, `batch_byte_limit`,
+  `query_remote_reply_bytes`, `query_remote_answer_items` and
+  `batch_statement_limit`. Details carry numeric `actual` and `maximum`, a
+  `scope` naming the budget, and `actual_is_lower_bound` when reading stopped
+  early. Which calls are refused is unchanged. See the upgrade guide table
+  for every old code; a few old codes remain for unrelated causes.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
