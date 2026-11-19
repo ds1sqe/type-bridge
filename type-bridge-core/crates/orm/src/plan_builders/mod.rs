@@ -264,6 +264,26 @@ mod tests {
     }
 
     #[test]
+    fn duration_inputs_fail_before_execution() {
+        use type_bridge_contract::migration_assertion::ValueComparator;
+        use type_bridge_contract::query_plan::{PlanBuilder, QueryOperand};
+        use type_bridge_contract::value::ValueTypeTag;
+
+        let authority = authority();
+        let mut builder = PlanBuilder::new();
+        builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+        let left = builder.input("left", ValueTypeTag::Duration, false);
+        let right = builder.input("right", ValueTypeTag::Duration, false);
+        builder.compare(
+            QueryOperand::Input { column: left },
+            ValueComparator::Less,
+            QueryOperand::Input { column: right },
+        ).count();
+        let error = builder.build(authority.declared(), authority.managed_semantics().clone()).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_duration_range");
+    }
+
+    #[test]
     fn independent_query_dimensions_choose_a_full_put_or_bounded_scalar_pieces() {
         use super::bulk_write::{WriteKind, WriteRow, WriteShape, write_many};
         use std::sync::Arc;

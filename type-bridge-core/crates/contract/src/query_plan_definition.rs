@@ -2179,7 +2179,7 @@ fn validate_comparisons(
             {
                 return Err(invalid(
                     "query_plan_duration_range",
-                    "durations admit only equality comparison",
+                    "durations are not totally ordered; compare a derived numeric value or use equality",
                 ));
             }
             QueryPattern::Or { branches } => {

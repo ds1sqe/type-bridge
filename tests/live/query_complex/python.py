@@ -73,6 +73,17 @@ async def main() -> None:
             assert error.code == "query_plan_attribute_self_comparison", error
         else:
             raise AssertionError("attribute self-comparison reached execution")
+    duration = Plan.builder()
+    duration.subtypes(Party)
+    left = duration.input("left", "duration")
+    right = duration.input("right", "duration")
+    duration.where(left.lt(right)).count()
+    try:
+        duration.build(schema_authority())
+    except PlanError as error:
+        assert error.code == "query_plan_duration_range", error
+    else:
+        raise AssertionError("duration range reached execution")
     db.connect()
     try:
         if raw := os.environ.get("TYPE_BRIDGE_COMPLEX_RAW_QUERY"):

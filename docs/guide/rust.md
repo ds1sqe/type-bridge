@@ -550,6 +550,10 @@ the redundant comparison.
 The upstream report is
 [typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
 
+Raw TypeQL also bypasses the plan builder's duration range check.
+On TypeDB 3.14.0 an owned `P2D` matched equality but neither `> P1D`
+nor `< P3D`. Use equality or compare a derived numeric value.
+
 
 Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
 to TypeDB as written, and TypeDB's output comes back as it
