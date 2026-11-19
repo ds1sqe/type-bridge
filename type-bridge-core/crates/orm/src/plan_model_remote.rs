@@ -465,17 +465,10 @@ pub(crate) fn prepare_remote_model_query_with_policy(
         )
         .into());
     }
-    let plans = stack
-        .plans
-        .iter()
-        .map(|plan| {
-            StagedPlan::new(
-                plan,
-                plan.given_rows().unwrap_or_default().to_vec(),
-                authority.declared(),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let hydration_supported = advertisement.capabilities().iter().any(|capability| {
+        capability.as_str() == type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+    });
+    let plans = stack.staged_entries(authority.declared(), held.bytes, hydration_supported)?;
     let mut nonce = [0u8; 16];
     OsRng.fill_bytes(&mut nonce);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {

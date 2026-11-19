@@ -2632,6 +2632,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn proxy_uses_iid_hydration_only_when_advertised() {
+        use crate::match_request::descriptor_plan::MatchRequestAdapterAuthority;
+        let registry = person_registry();
+        let request =
+            validate_match_request(&registry, person_with_hidden_witness_request(&registry))
+                .unwrap();
+        let stack =
+            crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
+        let authority = MatchRequestAdapterAuthority::from_registry(&registry).unwrap();
+        let legacy = stack
+            .staged_entries(authority.declared(), 8192, false)
+            .unwrap();
+        let negotiated = stack
+            .staged_entries(authority.declared(), 8192, true)
+            .unwrap();
+        assert_eq!(legacy.len(), 2);
+        assert_eq!(
+            legacy[0].plan().canonical_bytes().unwrap(),
+            negotiated[0].plan().canonical_bytes().unwrap()
+        );
+        assert_eq!(
+            legacy[1].plan().canonical_bytes().unwrap(),
+            stack.plans[1].canonical_bytes().unwrap()
+        );
+        assert!(legacy[1].hydration().is_none());
+        let dependency = negotiated[1].hydration().unwrap();
+        assert_eq!(dependency.source_plan, 0);
+        assert_eq!(dependency.provider_bytes, Some(8192));
+        assert_eq!(negotiated[1].plan().pipeline().len(), 2);
+        type_bridge_contract::query_remote::validate_staged_result_refs(
+            &negotiated,
+            authority.declared(),
+        )
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn native_fetch_correlates_hidden_identity_and_detects_selected_window_drift() {
         let registry = person_registry();

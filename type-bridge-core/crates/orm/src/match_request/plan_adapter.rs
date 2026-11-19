@@ -412,6 +412,115 @@ pub(crate) struct AdaptedMatchRequest {
     pub(crate) predicate: Option<type_bridge_contract::query_plan::ModelPredicate>,
 }
 
+impl AdaptedMatchRequest {
+    /// Build a proxy stack against the peer's advertised hydration capability.
+    pub(crate) fn staged_entries(
+        &self,
+        schema: &type_bridge_contract::schema::DeclaredSchema,
+        provider_bytes: u64,
+        hydration_supported: bool,
+    ) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
+        use type_bridge_contract::query_remote::{StagedHydration, StagedPlan};
+        let layout = match &self.layout {
+            Layout::WitnessReduction { inner, .. } => {
+                return inner.staged_entries(schema, provider_bytes, hydration_supported);
+            }
+            layout => layout,
+        };
+        let partitions = match layout {
+            Layout::Fetch {
+                mapping: Some(mapping),
+                hydration,
+                ..
+            } if hydration_supported => Some((*mapping, hydration)),
+            _ => None,
+        };
+        self.plans
+            .iter()
+            .enumerate()
+            .map(|(index, plan)| {
+                if let Some((mapping, hydration)) = partitions
+                    && let Some((_, binding, concrete)) = hydration
+                        .iter()
+                        .find(|(partition, _, _)| *partition == index)
+                {
+                    let QueryOutput::Rows { columns } = self.plans[mapping].output() else {
+                        return Err(integrity(
+                            "query_stage_hydration_source",
+                            "hydration mapping requires selected columns",
+                        ));
+                    };
+                    let source_column = columns
+                        .iter()
+                        .position(|column| column == binding)
+                        .and_then(|position| u16::try_from(position).ok())
+                        .ok_or_else(|| {
+                            integrity(
+                                "query_stage_hydration_column",
+                                "mapping omits the document root",
+                            )
+                        })?;
+                    let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
+                        return Err(integrity(
+                            "query_stage_hydration_template",
+                            "partition requires a terminal fetch",
+                        ));
+                    };
+                    let mut types = concrete
+                        .iter()
+                        .map(|type_id| QueryPattern::Isa {
+                            binding: *binding,
+                            type_id: type_id.clone(),
+                            include_subtypes: false,
+                        })
+                        .collect::<Vec<_>>();
+                    let pattern = if types.len() == 1 {
+                        types.pop().expect("one type")
+                    } else {
+                        QueryPattern::Or {
+                            branches: types.into_iter().map(|pattern| vec![pattern]).collect(),
+                        }
+                    };
+                    let fetch = QueryPlan::new_with_limits(
+                        PlanSpec {
+                            bindings: plan.bindings().to_vec(),
+                            inputs: vec![],
+                            given_rows: None,
+                            operation: Operation::Rows,
+                            output: QueryOutput::Rows { columns: vec![] },
+                            functions: vec![],
+                            managed_semantics: plan.managed_semantics().clone(),
+                            pipeline: vec![
+                                Stage::Match {
+                                    patterns: vec![pattern.into()],
+                                },
+                                Stage::Fetch(document.clone()),
+                            ],
+                        },
+                        schema,
+                        plan.limits(),
+                    )?;
+                    return StagedPlan::new_with_hydration(
+                        &fetch,
+                        StagedHydration {
+                            source_plan: u32::try_from(mapping).map_err(|_| {
+                                integrity(
+                                    "query_stage_hydration_source",
+                                    "mapping index exceeds the staged range",
+                                )
+                            })?,
+                            source_column,
+                            provider_bytes: Some(provider_bytes),
+                        },
+                        schema,
+                    );
+                }
+                StagedPlan::new(plan, plan.given_rows().unwrap_or_default().to_vec(), schema)
+            })
+            .collect()
+    }
+}
+
 pub(crate) const LONG_SUM_BASE: i64 = 1_i64 << 32;
 pub(crate) const LONG_SUM_MAX_INPUTS: u64 = 1_u64 << 31;
 
