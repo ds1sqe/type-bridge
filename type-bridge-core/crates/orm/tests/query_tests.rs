@@ -317,8 +317,8 @@ async fn query_with_and_expression() {
         .query();
     let _ = manager
         .filter(Expr::And(vec![
-            Expr::gte("age", AttributeValue::Long(18)),
-            Expr::lte("age", AttributeValue::Long(65)),
+            Expr::ge("age", AttributeValue::Long(18)),
+            Expr::le("age", AttributeValue::Long(65)),
         ]))
         .execute()
         .await
@@ -429,7 +429,7 @@ async fn query_execute_returns_entities() {
         .unwrap()
         .query();
     let people = manager
-        .filter(Expr::gte("age", AttributeValue::Long(20)))
+        .filter(Expr::ge("age", AttributeValue::Long(20)))
         .execute()
         .await
         .unwrap();
@@ -487,7 +487,7 @@ async fn query_count_returns_value() {
         .unwrap()
         .query();
     let count = manager
-        .filter(Expr::gte("age", AttributeValue::Long(18)))
+        .filter(Expr::ge("age", AttributeValue::Long(18)))
         .count()
         .await
         .unwrap();
@@ -534,8 +534,8 @@ async fn query_chain_all_modifiers() {
         .unwrap()
         .query();
     let people = manager
-        .filter(Expr::gte("age", AttributeValue::Long(18)))
-        .filter(Expr::lte("age", AttributeValue::Long(65)))
+        .filter(Expr::ge("age", AttributeValue::Long(18)))
+        .filter(Expr::le("age", AttributeValue::Long(65)))
         .order_by("name", SortDir::Asc)
         .limit(10)
         .offset(20)
@@ -849,7 +849,7 @@ async fn entity_group_by_with_filter() {
         .unwrap()
         .query();
     let result = manager
-        .filter(Expr::gte("age", AttributeValue::Long(18)))
+        .filter(Expr::ge("age", AttributeValue::Long(18)))
         .group_by("department")
         .aggregate(&[Agg::Count])
         .await

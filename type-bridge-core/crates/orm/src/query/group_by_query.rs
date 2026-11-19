@@ -19,7 +19,7 @@ use crate::expr::{Agg, AggResult, GroupByResult};
 ///
 /// ```ignore
 /// let results = manager.query()
-///     .filter(Person::fields().age.gte(Age(18)))
+///     .filter(Person::fields().age.ge(Age(18)))
 ///     .group_by("department")
 ///     .aggregate(&[Person::fields().age.mean()])
 ///     .await?;

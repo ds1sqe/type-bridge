@@ -133,7 +133,7 @@ expose the same native manager surface.
 from app_models import ProjectedManagerComparison
 
 root = Person.manager(db).where()
-adult = root.where(Person.age, ProjectedManagerComparison.GTE, Age(18))
+adult = root.where(Person.age, ProjectedManagerComparison.GE, Age(18))
 assert root.count() >= adult.count()  # the parent remains reusable
 
 ada = Person.manager(db).where(
@@ -145,9 +145,9 @@ ada = Person.manager(db).where(
 
 ```ts
 const root = Person.manager(db).where();
-const adult = root.where(Person.fields.age, "gte", Age.create(18n));
+const adult = root.where(Person.age, "ge", Age.create(18n));
 const ada = Person.manager(db)
-  .where(Person.fields.personId, "eq", PersonId.create("ada"))
+  .where(Person.personId, "eq", PersonId.create("ada"))
   .first();
 ```
 

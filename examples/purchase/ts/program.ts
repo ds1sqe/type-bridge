@@ -39,19 +39,19 @@ const BATCH_ORDERS = Array.from(
 function seed(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const itemId = plan.input("item_id", "string");
-  const stock = plan.input("stock", "long");
-  const price = plan.input("price", "long");
+  const stock = plan.input("stock", "integer");
+  const price = plan.input("price", "integer");
   const accountId = plan.input("account_id", "string");
-  const balance = plan.input("balance", "long");
+  const balance = plan.input("balance", "integer");
   const doctor = plan.input("doctor", "string");
   const onCall = plan.input("on_call", "boolean");
   plan
     .insert(Item)
-    .field(Item.fields.itemId, itemId)
-    .field(Item.fields.stock, stock)
-    .field(Item.fields.price, price);
-  plan.insert(Account).field(Account.fields.accountId, accountId).field(Account.fields.balance, balance);
-  plan.insert(Doctor).field(Doctor.fields.name_, doctor).field(Doctor.fields.onCall, onCall);
+    .field(Item.itemId, itemId)
+    .field(Item.stock, stock)
+    .field(Item.price, price);
+  plan.insert(Account).field(Account.accountId, accountId).field(Account.balance, balance);
+  plan.insert(Doctor).field(Doctor.name_, doctor).field(Doctor.onCall, onCall);
   plan.row([
     itemId.value("I1"),
     stock.value(1n),
@@ -91,11 +91,11 @@ function batch(authority: PlanAuthority): Built {
   const item = plan.exact(Item);
   const buyer = plan.exact(Account);
   const orderInput = plan.input("order_id", "string");
-  plan.where(plan.field(item, Item.fields.itemId).eq("I1"));
-  plan.where(plan.field(buyer, Account.fields.accountId).eq("A1"));
+  plan.where(plan.field(item, Item.itemId).eq("I1"));
+  plan.where(plan.field(buyer, Account.accountId).eq("A1"));
   plan
     .insert(Purchase)
-    .field(Purchase.fields.orderId, orderInput)
+    .field(Purchase.orderId, orderInput)
     .player(Purchase.roles.buyer, buyer)
     .player(Purchase.roles.item, item);
   for (const order of BATCH_ORDERS) plan.row([orderInput.value(order)]);
@@ -105,16 +105,16 @@ function batch(authority: PlanAuthority): Built {
 function soldOut(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const item = plan.exact(Item);
-  plan.where(plan.field(item, Item.fields.itemId).eq("I1"));
-  plan.where(plan.field(item, Item.fields.stock).eq(0n));
+  plan.where(plan.field(item, Item.itemId).eq("I1"));
+  plan.where(plan.field(item, Item.stock).eq(0n));
   return plan.count().build(authority);
 }
 
 function charged(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const account = plan.exact(Account);
-  plan.where(plan.field(account, Account.fields.accountId).eq("A1"));
-  plan.where(plan.field(account, Account.fields.balance).eq(60n));
+  plan.where(plan.field(account, Account.accountId).eq("A1"));
+  plan.where(plan.field(account, Account.balance).eq(60n));
   return plan.count().build(authority);
 }
 
@@ -127,14 +127,14 @@ function orders(authority: PlanAuthority): Built {
 function onCall(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const doctor = plan.exact(Doctor);
-  plan.where(plan.field(doctor, Doctor.fields.onCall).eq(true));
+  plan.where(plan.field(doctor, Doctor.onCall).eq(true));
   return plan.exists().build(authority);
 }
 
 /** Put a second doctor, off call: created, since none matches. */
 function putDoctor(authority: PlanAuthority): Built {
   const plan = Plan.builder();
-  plan.put(Doctor).field(Doctor.fields.name_, "D2").field(Doctor.fields.onCall, false);
+  plan.put(Doctor).field(Doctor.name_, "D2").field(Doctor.onCall, false);
   return plan.build(authority);
 }
 
@@ -142,9 +142,9 @@ function putDoctor(authority: PlanAuthority): Built {
 function returns(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const doctor = plan.exact(Doctor);
-  const name = plan.field(doctor, Doctor.fields.name_);
+  const name = plan.field(doctor, Doctor.name_);
   plan.where(name.eq("D2"));
-  plan.update(doctor, Doctor.fields.onCall, true);
+  plan.update(doctor, Doctor.onCall, true);
   return plan.returning([name]).build(authority);
 }
 
@@ -153,13 +153,13 @@ function refer(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const item = plan
     .insert(Item)
-    .field(Item.fields.itemId, "I2")
-    .field(Item.fields.stock, 3n)
-    .field(Item.fields.price, 10n);
-  const buyer = plan.insert(Account).field(Account.fields.accountId, "A2").field(Account.fields.balance, 50n);
+    .field(Item.itemId, "I2")
+    .field(Item.stock, 3n)
+    .field(Item.price, 10n);
+  const buyer = plan.insert(Account).field(Account.accountId, "A2").field(Account.balance, 50n);
   plan
     .insert(Purchase)
-    .field(Purchase.fields.orderId, "R1")
+    .field(Purchase.orderId, "R1")
     .player(Purchase.roles.buyer, buyer.thing())
     .player(Purchase.roles.item, item.thing());
   return plan.build(authority);
@@ -169,7 +169,7 @@ function refer(authority: PlanAuthority): Built {
 function remove(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const order = plan.exact(Purchase);
-  plan.where(plan.field(order, Purchase.fields.orderId).eq("O1"));
+  plan.where(plan.field(order, Purchase.orderId).eq("O1"));
   return plan.delete(order).build(authority);
 }
 
@@ -178,7 +178,7 @@ function readBack(authority: PlanAuthority): Built {
   const plan = Plan.builder(); // PlanBuilder
   const purchase = plan.exact(Purchase); // PlanThing
   const orderId = plan.input("order_id", "string");
-  plan.where(plan.field(purchase, Purchase.fields.orderId).eq(orderId));
+  plan.where(plan.field(purchase, Purchase.orderId).eq(orderId));
   plan.fetch(purchase, [Purchase.roles.buyer, Purchase.roles.item]);
   plan.row([orderId.value("R1")]);
   return plan.build(authority);
@@ -188,7 +188,7 @@ function readBack(authority: PlanAuthority): Built {
 function doctorsOnCall(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const doctor = plan.exact(Doctor);
-  plan.where(plan.field(doctor, Doctor.fields.onCall).eq(true));
+  plan.where(plan.field(doctor, Doctor.onCall).eq(true));
   return plan.count().build(authority);
 }
 
@@ -196,8 +196,8 @@ function referred(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const order = plan.exact(Purchase);
   const buyer = plan.exact(Account);
-  plan.where(plan.field(order, Purchase.fields.orderId).eq("R1"));
-  plan.where(plan.field(buyer, Account.fields.accountId).eq("A2"));
+  plan.where(plan.field(order, Purchase.orderId).eq("R1"));
+  plan.where(plan.field(buyer, Account.accountId).eq("A2"));
   plan.links(order, Purchase.roles.buyer, buyer);
   return plan.count().build(authority);
 }
@@ -205,21 +205,21 @@ function referred(authority: PlanAuthority): Built {
 function removed(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const order = plan.exact(Purchase);
-  plan.where(plan.field(order, Purchase.fields.orderId).eq("O1"));
+  plan.where(plan.field(order, Purchase.orderId).eq("O1"));
   return plan.exists().build(authority);
 }
 
 /** A third doctor, on call: staged, then rolled back. */
 function ghost(authority: PlanAuthority): Built {
   const plan = Plan.builder();
-  plan.insert(Doctor).field(Doctor.fields.name_, "D3").field(Doctor.fields.onCall, true);
+  plan.insert(Doctor).field(Doctor.name_, "D3").field(Doctor.onCall, true);
   return plan.build(authority);
 }
 
 /** A fourth doctor, off call: staged after the rollback and committed. */
 function kept(authority: PlanAuthority): Built {
   const plan = Plan.builder();
-  plan.insert(Doctor).field(Doctor.fields.name_, "D4").field(Doctor.fields.onCall, false);
+  plan.insert(Doctor).field(Doctor.name_, "D4").field(Doctor.onCall, false);
   return plan.build(authority);
 }
 

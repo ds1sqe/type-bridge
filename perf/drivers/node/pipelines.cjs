@@ -96,8 +96,8 @@ const BOUGHT = role(Purchase, "item");
 function insertItems(authority, prefix, from, to) {
   const plan = Plan.builder();
   const id = plan.input("item_id", "string");
-  const stock = plan.input("stock", "long");
-  const price = plan.input("price", "long");
+  const stock = plan.input("stock", "integer");
+  const price = plan.input("price", "integer");
   plan.insert(Item).field(ITEM_ID, id).field(STOCK, stock).field(PRICE, price);
   for (let number = from; number < to; number += 1) {
     plan.row([id.value(`${prefix}${number}`), stock.value(BigInt(number)), price.value(5n)]);

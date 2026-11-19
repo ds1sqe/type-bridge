@@ -198,7 +198,7 @@ async fn canonical_manager_filters_compile(
 
     let base = database.entities::<Person>().where_(
         PersonType::foo__bar,
-        type_bridge::ProjectedManagerComparison::Gte,
+        type_bridge::ProjectedManagerComparison::Ge,
         &seven,
     )?;
     let sibling = base.where_(

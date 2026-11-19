@@ -327,7 +327,7 @@ export async function loadGeneratedPackages(packageRoot, identity = catalogIdent
   for (const package_ of [local.package_, foreign.package_]) {
     for (const field of ["fooBar", "identifier", "score", "valBool"]) {
       requireCondition(
-        package_.Person?.fields?.[field] !== undefined,
+        package_.Person?.[field] !== undefined,
         "generated_package_identity",
         `generated Person field ${field} is absent`,
       );
@@ -643,7 +643,7 @@ export function providerFreeManagerSurfaceChecks(package_, database) {
   diagnostic(
     () =>
       manager.where(
-        package_.Robot.fields.robotId,
+        package_.Robot.robotId,
         "eq",
         package_.RobotId.create(7n),
       ),
@@ -684,7 +684,7 @@ function preIoRejections(local, foreign, database) {
     diagnostic(
       () =>
         manager.where(
-          local.Robot.fields.robotId,
+          local.Robot.robotId,
           "eq",
           local.RobotId.create(7n),
         ),
@@ -695,7 +695,7 @@ function preIoRejections(local, foreign, database) {
     diagnostic(
       () =>
         manager.where(
-          local.Person.fields.fooBar,
+          local.Person.fooBar,
           "eq",
           local.Identifier.create("wrong-domain"),
         ),
@@ -706,7 +706,7 @@ function preIoRejections(local, foreign, database) {
     diagnostic(
       () =>
         manager.where(
-          foreign.Person.fields.fooBar,
+          foreign.Person.fooBar,
           "eq",
           foreign.FooBar.create(7n),
         ),
@@ -717,7 +717,7 @@ function preIoRejections(local, foreign, database) {
     diagnostic(
       () =>
         manager.where(
-          local.Person.fields.valBool,
+          local.Person.valBool,
           "gt",
           local.ValBool.create(true),
         ),
@@ -729,7 +729,7 @@ function preIoRejections(local, foreign, database) {
   const first = diagnostic(
     () =>
       manager
-        .where(local.Person.fields.fooBar, "gte", local.FooBar.create(7n))
+        .where(local.Person.fooBar, "ge", local.FooBar.create(7n))
         .first(),
     "nonsingular_first",
     "invalid_input",
@@ -773,7 +773,7 @@ function keys(package_, values) {
 }
 
 function fieldTokenObservation(package_) {
-  const token = package_.Person.fields.fooBar;
+  const token = package_.Person.fooBar;
   requireCondition(
     token.owner === package_.Person.typeKey &&
       token.attribute === JSON.stringify("foo__bar") &&
@@ -800,8 +800,12 @@ async function runManagerJourney(package_, database) {
   try {
     const manager = package_.Person.manager(transaction);
     const root = manager.where();
-    const operatorOutcomes = ["eq", "ne", "gt", "gte", "lt", "lte"].map(
-      (operator) => {
+    // The first item is the frozen corpus ID, the second is the SDK selector.
+    const operatorOutcomes = [
+      ["eq", "eq"], ["ne", "ne"], ["gt", "gt"],
+      ["gte", "ge"], ["lt", "lt"], ["lte", "le"],
+    ].map(
+      ([operator, comparison]) => {
         planMark(`manager_field_token_filter.operator.${operator}`);
         return {
         operator,
@@ -809,8 +813,8 @@ async function runManagerJourney(package_, database) {
           package_,
           manager
             .where(
-              package_.Person.fields.fooBar,
-              operator,
+              package_.Person.fooBar,
+              comparison,
               package_.FooBar.create(7n),
             )
             .all(),
@@ -820,8 +824,8 @@ async function runManagerJourney(package_, database) {
     );
     const authoredOrder = ["foo__bar:gte:7", "score:gt:40"];
     const conjunction = manager
-      .where(package_.Person.fields.fooBar, "gte", package_.FooBar.create(7n))
-      .where(package_.Person.fields.score, "gt", package_.Score.create(40n));
+      .where(package_.Person.fooBar, "ge", package_.FooBar.create(7n))
+      .where(package_.Person.score, "gt", package_.Score.create(40n));
     planMark("manager_field_token_filter.conjunction");
     const conjunctionKeys = keys(package_, conjunction.all());
     planMark("manager_field_token_filter.all");
@@ -838,7 +842,7 @@ async function runManagerJourney(package_, database) {
       "empty manager terminals drifted",
     );
     const identity = manager.where(
-      package_.Person.fields.identifier,
+      package_.Person.identifier,
       "eq",
       package_.Identifier.create("data-ada"),
     );
@@ -858,7 +862,7 @@ async function runManagerJourney(package_, database) {
         .query(person)
         .where(
           person
-            .field(package_.Person.fields.identifier)
+            .field(package_.Person.identifier)
             .eq(package_.Identifier.create("data-ada")),
         );
       planMark("manager_field_token_filter.sibling_query_count");
@@ -871,7 +875,7 @@ async function runManagerJourney(package_, database) {
       session.close();
     }
     const sibling = manager.where(
-      package_.Person.fields.fooBar,
+      package_.Person.fooBar,
       "eq",
       package_.FooBar.create(9n),
     );

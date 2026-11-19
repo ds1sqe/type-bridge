@@ -147,7 +147,7 @@ def test_expressions_and_typed_literals_build() -> None:
     item = plan.exact(Item)
     stock = plan.field(item, STOCK)
     price = plan.field(item, PRICE)
-    total = plan.let("total", PlanExpr.max(stock * price, literal("long", 0)) % 7)
+    total = plan.let("total", PlanExpr.max(stock * price, literal("integer", 0)) % 7)
     plan.returning([total])
     assert "total" in _variables(plan.build(_authority()))
 
@@ -175,7 +175,7 @@ def test_count_on_a_write_is_refused_at_build() -> None:
 def test_a_literal_of_the_wrong_host_type_is_refused_at_build() -> None:
     plan = PlanBuilder()
     item = plan.exact(Item)
-    plan.where(plan.field(item, STOCK).gt(literal("long", "zero")))
+    plan.where(plan.field(item, STOCK).gt(literal("integer", "zero")))
     with pytest.raises(PlanError):
         plan.build(_authority())
 

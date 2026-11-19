@@ -903,9 +903,25 @@ variants (`_field`, `_value`, `_call`) and TypeScript variants (`Field`,
 corresponding manager and schema-function comparison names; use
 `TYPE_BRIDGE_QUERY_COMPARE_LIKE` for the unchanged numeric comparison tag 10.
 
-Manager keyword filters retain their protocol: `field__gte`, `field__lte`,
-and explicit comparison tokens `eq`, `ne`, `lt`, `lte`, `gt`, `gte` keep their
-meaning. Those lookup tokens are separate from typed method names.
+Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
+`LE`, Rust `ProjectedManagerComparison::Ge` and `Le`, and TypeScript
+`"ge"` and `"le"`. Replace the former `GTE`/`LTE`, `Gte`/`Lte`, and
+`"gte"`/`"lte"` spellings respectively. Keyword filters still accept
+`field__gte` and `field__lte`.
+
+In C, replace `TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL` and
+`TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL` with
+`TYPE_BRIDGE_QUERY_COMPARE_GE` and `TYPE_BRIDGE_QUERY_COMPARE_LE`.
+The corresponding plan constants are `TYPE_BRIDGE_PLAN_COMPARE_GE` and
+`TYPE_BRIDGE_PLAN_COMPARE_LE`, formerly `GREATER_OR_EQUAL` and
+`LESS_OR_EQUAL` under the same prefix.
+
+Use TypeScript model fields directly, for example `Person.age` in place of
+`Person.fields.age`. Supply `"integer"` wherever Python or TypeScript plans
+previously accepted the `"long"` type selector. In C use
+`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` in place of
+`TYPE_BRIDGE_PROJECTED_VALUE_LONG`. Rust plan inputs infer the same domain
+from `i64`.
 
 ## Sorting
 

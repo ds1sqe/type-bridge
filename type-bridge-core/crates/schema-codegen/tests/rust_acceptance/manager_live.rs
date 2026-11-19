@@ -564,7 +564,7 @@ async fn pre_io_observations(
 
     let nonsingular = database.entities::<Person>().where_(
         PersonType::foo__bar,
-        ProjectedManagerComparison::Gte,
+        ProjectedManagerComparison::Ge,
         &generated(FooBar::new(7), "nonsingular literal")?,
     );
     let nonsingular = live(nonsingular, "compose nonsingular first filter")?;
@@ -639,9 +639,9 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
             ("eq", ProjectedManagerComparison::Eq),
             ("ne", ProjectedManagerComparison::Ne),
             ("gt", ProjectedManagerComparison::Gt),
-            ("gte", ProjectedManagerComparison::Gte),
+            ("gte", ProjectedManagerComparison::Ge),
             ("lt", ProjectedManagerComparison::Lt),
-            ("lte", ProjectedManagerComparison::Lte),
+            ("lte", ProjectedManagerComparison::Le),
         ] {
             plan_mark(&format!("manager_field_token_filter.operator.{name}"));
             let selected = live(
@@ -663,7 +663,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         let conjunction = live(
             manager.where_(
                 PersonType::foo__bar,
-                ProjectedManagerComparison::Gte,
+                ProjectedManagerComparison::Ge,
                 &seven,
             ),
             "compose conjunction first predicate",

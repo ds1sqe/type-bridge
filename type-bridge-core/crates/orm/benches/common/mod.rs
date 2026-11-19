@@ -189,7 +189,7 @@ fn build_nested(depth: usize) -> Expr {
         Expr::And(vec![
             build_nested(depth - 1),
             Expr::Or(vec![
-                Expr::gte("age", AttributeValue::Long(18)),
+                Expr::ge("age", AttributeValue::Long(18)),
                 build_nested(depth - 1),
             ]),
         ])

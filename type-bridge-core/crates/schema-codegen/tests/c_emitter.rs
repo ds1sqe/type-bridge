@@ -4589,7 +4589,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_field_compare_function(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   if (field != HANDLE(type_bridge_query_field_t, 4u) ||
       expected_field != score_field_token ||
-      comparison != TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL ||
+      comparison != TYPE_BRIDGE_QUERY_COMPARE_LE ||
       call != HANDLE(type_bridge_query_function_call_t, 7u)) {
     valid = 0;
   }

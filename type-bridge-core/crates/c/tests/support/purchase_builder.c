@@ -11,6 +11,13 @@
 
 #include "purchase_builder.h"
 
+#if defined(TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL) || defined(TYPE_BRIDGE_PLAN_COMPARE_LESS_OR_EQUAL) || defined(TYPE_BRIDGE_PROJECTED_VALUE_LONG)
+#error "retired plan selector is still public"
+#endif
+_Static_assert(TYPE_BRIDGE_PLAN_COMPARE_GE == 6u && TYPE_BRIDGE_PLAN_COMPARE_LE == 4u,
+               "plan comparison selector values must stay stable");
+_Static_assert(TYPE_BRIDGE_PROJECTED_VALUE_INTEGER == 2, "integer selector value must stay stable");
+
 static type_bridge_byte_view_t purchase_view(const char *text) {
   type_bridge_byte_view_t view;
   view.data = (const uint8_t *)text;
@@ -101,7 +108,7 @@ type_bridge_status_t purchase_build(const type_bridge_schema_package_t *package,
       TYPE_BRIDGE_PLAN_COMPARE_GREATER, TYPE_BRIDGE_PLAN_OPERAND_VALUE, zero));
   PURCHASE_CHECK(type_bridge_plan_builder_compare(
       plan, TYPE_BRIDGE_PLAN_OPERAND_BINDING, balance,
-      TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_BINDING,
+      TYPE_BRIDGE_PLAN_COMPARE_GE, TYPE_BRIDGE_PLAN_OPERAND_BINDING,
       price));
   PURCHASE_CHECK(type_bridge_plan_builder_expr_arith(
       plan, TYPE_BRIDGE_PLAN_ARITH_SUB, TYPE_BRIDGE_PLAN_OPERAND_BINDING, stock,

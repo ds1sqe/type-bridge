@@ -86,7 +86,7 @@ __all__ = [
 PlanValueType = Literal[
     "iid",
     "string",
-    "long",
+    "integer",
     "double",
     "boolean",
     "date",
@@ -176,7 +176,7 @@ def _literal_parts(value: object, value_type: PlanValueType | None) -> tuple[Pla
     if isinstance(value, bool):
         return "boolean", value
     if isinstance(value, int):
-        return "long", value
+        return "integer", value
     if isinstance(value, float):
         return "double", value
     if isinstance(value, Iid):
@@ -723,7 +723,17 @@ class ExplainedInput(TypedDict):
     """Input declaration without its transported values."""
 
     public_name: str
-    value_type: PlanValueType
+    value_type: Literal[
+        "string",
+        "long",
+        "double",
+        "boolean",
+        "date",
+        "datetime",
+        "datetime_tz",
+        "decimal",
+        "duration",
+    ]
     optional: bool
 
 

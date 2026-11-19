@@ -46,7 +46,7 @@ export function purchase(transaction: StagedTransaction): void {
   expectType<Plan<Item[]>>(Plan.build(() => Item.putMany(rows)));
   const template = Plan.template();
   const key = template.input("key", "string");
-  const quantity = template.input("quantity", "long");
+  const quantity = template.input("quantity", "integer");
   const adjusted = template.build(() => Item.match(key).set({ stock: quantity }));
   expectType<Plan<Item[]>>(adjusted.bind([[key.value("I2"), quantity.value(4n)]]));
   expectType<Plan<[bigint, string][]>>(Plan.build((p) => {

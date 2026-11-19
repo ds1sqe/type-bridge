@@ -55,14 +55,16 @@ pub enum Expr {
         value: AttributeValue,
     },
     /// Greater than or equal: `attr >= value`.
-    Gte {
+    #[serde(rename = "Gte")]
+    Ge {
         /// Attribute name.
         attr: String,
         /// Value to compare against.
         value: AttributeValue,
     },
     /// Less than or equal: `attr <= value`.
-    Lte {
+    #[serde(rename = "Lte")]
+    Le {
         /// Attribute name.
         attr: String,
         /// Value to compare against.
@@ -114,9 +116,9 @@ impl Expr {
             Self::Eq { attr, value } => (attr, Op::Eq, value),
             Self::Neq { attr, value } => (attr, Op::Neq, value),
             Self::Gt { attr, value } => (attr, Op::Gt, value),
-            Self::Gte { attr, value } => (attr, Op::Gte, value),
+            Self::Ge { attr, value } => (attr, Op::Gte, value),
             Self::Lt { attr, value } => (attr, Op::Lt, value),
-            Self::Lte { attr, value } => (attr, Op::Lte, value),
+            Self::Le { attr, value } => (attr, Op::Lte, value),
             Self::Contains { attr, substring } => {
                 (attr, Op::Contains, AttributeValue::String(substring))
             }
@@ -177,16 +179,16 @@ impl Expr {
     }
 
     /// Create a greater-than-or-equal filter.
-    pub fn gte(attr: impl Into<String>, value: AttributeValue) -> Self {
-        Self::Gte {
+    pub fn ge(attr: impl Into<String>, value: AttributeValue) -> Self {
+        Self::Ge {
             attr: attr.into(),
             value,
         }
     }
 
     /// Create a less-than-or-equal filter.
-    pub fn lte(attr: impl Into<String>, value: AttributeValue) -> Self {
-        Self::Lte {
+    pub fn le(attr: impl Into<String>, value: AttributeValue) -> Self {
+        Self::Le {
             attr: attr.into(),
             value,
         }
@@ -235,7 +237,7 @@ impl Expr {
     /// Range filter: `attr >= low AND attr <= high`.
     pub fn in_range(attr: impl Into<String>, low: AttributeValue, high: AttributeValue) -> Self {
         let a = attr.into();
-        Self::And(vec![Self::gte(a.clone(), low), Self::lte(a, high)])
+        Self::And(vec![Self::ge(a.clone(), low), Self::le(a, high)])
     }
 
     /// String starts-with filter using regex: `attr like "^prefix.*"`.
@@ -501,8 +503,8 @@ mod tests {
         match expr {
             Expr::And(children) => {
                 assert_eq!(children.len(), 2);
-                assert!(matches!(&children[0], Expr::Gte { attr, .. } if attr == "age"));
-                assert!(matches!(&children[1], Expr::Lte { attr, .. } if attr == "age"));
+                assert!(matches!(&children[0], Expr::Ge { attr, .. } if attr == "age"));
+                assert!(matches!(&children[1], Expr::Le { attr, .. } if attr == "age"));
             }
             _ => panic!("expected And"),
         }

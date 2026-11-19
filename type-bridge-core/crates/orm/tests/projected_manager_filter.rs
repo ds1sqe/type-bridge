@@ -153,9 +153,9 @@ fn filters_are_persistent_and_admit_the_closed_scalar_operators() {
         ProjectedManagerComparison::Eq,
         ProjectedManagerComparison::Ne,
         ProjectedManagerComparison::Lt,
-        ProjectedManagerComparison::Lte,
+        ProjectedManagerComparison::Le,
         ProjectedManagerComparison::Gt,
-        ProjectedManagerComparison::Gte,
+        ProjectedManagerComparison::Ge,
     ] {
         current = current
             .try_and(
@@ -243,9 +243,9 @@ fn equality_covers_all_nine_domains_and_ordering_covers_every_ordered_domain() {
         if ordered {
             for comparison in [
                 ProjectedManagerComparison::Lt,
-                ProjectedManagerComparison::Lte,
+                ProjectedManagerComparison::Le,
                 ProjectedManagerComparison::Gt,
-                ProjectedManagerComparison::Gte,
+                ProjectedManagerComparison::Ge,
             ] {
                 empty
                     .try_and(&installed, &token(&person, attribute), comparison, &value)
@@ -556,7 +556,7 @@ async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_on
         .try_and(
             &installed,
             &token(&person, "age"),
-            ProjectedManagerComparison::Gte,
+            ProjectedManagerComparison::Ge,
             &long_value(&installed, "age", 18),
         )
         .unwrap();
@@ -655,7 +655,7 @@ async fn filtered_update_hydrates_all_matches_and_refuses_input_limits_before_io
         .try_and(
             &installed,
             &token(&person, "age"),
-            ProjectedManagerComparison::Gte,
+            ProjectedManagerComparison::Ge,
             &long_value(&installed, "age", 18),
         )
         .unwrap();
@@ -811,7 +811,7 @@ async fn empty_iid_sets_are_match_none_without_opening_a_provider_transaction() 
         .try_and(
             &installed,
             &token(&person, "age"),
-            ProjectedManagerComparison::Gte,
+            ProjectedManagerComparison::Ge,
             &long_value(&installed, "age", 18),
         )
         .unwrap();

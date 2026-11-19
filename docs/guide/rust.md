@@ -162,7 +162,7 @@ use type_bridge::ProjectedManagerComparison;
 
 let adult = db.entities::<Person>().where_(
     PersonType::age,
-    ProjectedManagerComparison::Gte,
+    ProjectedManagerComparison::Ge,
     &Age::new(18)?,
 )?;
 let people: Vec<Person> = adult.all().await?;
@@ -226,7 +226,7 @@ queries must share one snapshot:
 let read = db.read().await?;
 let adults = read.entities::<Person>().where_(
     PersonType::age,
-    ProjectedManagerComparison::Gte,
+    ProjectedManagerComparison::Ge,
     &Age::new(18)?,
 )?;
 let count = adults.count().await?;

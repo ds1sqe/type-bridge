@@ -41,10 +41,10 @@ def seed(authority: Any) -> Plan:
     """One item in stock, one funded account and one on-call doctor."""
     plan = Plan.builder()
     item_id = plan.input("item_id", "string")
-    stock = plan.input("stock", "long")
-    price = plan.input("price", "long")
+    stock = plan.input("stock", "integer")
+    price = plan.input("price", "integer")
     account_id = plan.input("account_id", "string")
-    balance = plan.input("balance", "long")
+    balance = plan.input("balance", "integer")
     doctor = plan.input("doctor", "string")
     on_call = plan.input("on_call", "boolean")
     (

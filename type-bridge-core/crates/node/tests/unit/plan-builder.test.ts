@@ -43,7 +43,7 @@ function authority(): PlanAuthority {
   return new PlanAuthority(Buffer.from(fixture.declared_hex, "hex"), fixture.scope, fixture.profile);
 }
 
-// The shapes a generated package's tokens carry (`Item`, `Item.fields.stock`,
+// The shapes a generated package's tokens carry (`Item`, `Item.stock`,
 // `Purchase.roles.buyer`).
 type Kind = "entity" | "relation";
 function model<Id extends string>(kind: Kind, label: string): PlanModelToken<Id> {

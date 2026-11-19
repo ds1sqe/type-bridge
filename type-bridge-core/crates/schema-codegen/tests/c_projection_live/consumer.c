@@ -237,7 +237,7 @@ static int emit_scalar_domain_observation(
     const sdk_person_rows_observation_t *observation,
     type_bridge_query_comparison_t comparison, int64_t operand) {
   if (observation == NULL || observation->count != 1u ||
-      comparison != TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL) {
+      comparison != TYPE_BRIDGE_QUERY_COMPARE_GE) {
     return 0;
   }
   return emit_observationf(
@@ -2605,7 +2605,7 @@ static int run_typed_query_function_and_remote(
   const int64_t minimum_number = 30;
   const int64_t threshold_number = 40;
   const type_bridge_query_comparison_t threshold_comparison =
-      TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL;
+      TYPE_BRIDGE_QUERY_COMPARE_GE;
   const uint16_t remote_port = required_remote_port();
   fixture_query_session *session = NULL;
   fixture_person_query_exact_binding *person_binding = NULL;
@@ -4756,7 +4756,7 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_integer_field_compare_field(
               fixture_person_score_query_field_integer_field_ref(
                   left_score_field),
-              TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL,
+              TYPE_BRIDGE_QUERY_COMPARE_GE,
               fixture_person_scorezuzugte_query_field_integer_field_ref(
                   left_score_gte_field),
               &field_comparison_predicate, out_diagnostics) ==

@@ -332,7 +332,7 @@ impl PyDynamicExpr {
 
     /// Attribute greater-than-or-equal.
     #[staticmethod]
-    fn gte(attr_name: &str, value: PyRef<'_, PyDynamicValue>) -> Self {
+    fn ge(attr_name: &str, value: PyRef<'_, PyDynamicValue>) -> Self {
         compare_expr(attr_name, DynamicComparisonOp::Gte, &value)
     }
 
@@ -344,7 +344,7 @@ impl PyDynamicExpr {
 
     /// Attribute less-than-or-equal.
     #[staticmethod]
-    fn lte(attr_name: &str, value: PyRef<'_, PyDynamicValue>) -> Self {
+    fn le(attr_name: &str, value: PyRef<'_, PyDynamicValue>) -> Self {
         compare_expr(attr_name, DynamicComparisonOp::Lte, &value)
     }
 

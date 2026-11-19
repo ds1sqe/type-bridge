@@ -707,14 +707,34 @@ fn reserved_member_names_check_and_generate_for_all_configured_targets() {
         "reserved names schema check",
     );
     assert!(!root.join("generated").exists());
-    assert_success(
-        &run_cli(root, &["schema", "generate"]),
-        "reserved names generation",
-    );
+    let output = run_cli(root, &["schema", "generate"]);
+    assert_success(&output, "reserved names generation");
+    let messages = String::from_utf8(output.stderr).unwrap();
+    assert!(messages.contains("TypeScript model Sample: schema member kind projects to kind_"));
     assert!(root.join("generated/python/_models.py").is_file());
     assert!(root.join("generated/typescript/src/models.ts").is_file());
     assert!(root.join("generated/rust/src/read.rs").is_file());
     assert!(root.join("generated/c/src/models.c").is_file());
+
+    fs::write(
+        root.join("schema/model.yaml"),
+        "format: typebridge.schema/v2\nattributes:\n  name: {value: string}\n  name_: {value: string}\nentities:\n  sample:\n    owns: [name, name_]\n",
+    )
+    .unwrap();
+    let config = fs::read_to_string(root.join("typebridge.yaml")).unwrap();
+    let (workspace, _) = config.split_once("bindings:").unwrap();
+    fs::write(
+        root.join("typebridge.yaml"),
+        format!("{workspace}bindings: {{typescript: {{output: generated/typescript}}}}\n"),
+    )
+    .unwrap();
+    let collision = run_cli(root, &["schema", "generate"]);
+    assert!(!collision.status.success());
+    let error = String::from_utf8_lossy(&collision.stderr);
+    assert!(
+        error.contains("projection_name_collision") && error.contains("name_"),
+        "{error}"
+    );
 }
 
 #[test]

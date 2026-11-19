@@ -132,7 +132,7 @@ def heterogeneous_plan_rows(
 ) -> None:
     assert_type(plan.returning(person, score, flag, name), Plan[list[tuple[object, ...]]])
     builder = Plan.builder()
-    count_input = builder.input("count", "long")
+    count_input = builder.input("count", "integer")
     text_input = builder.input("text", "string")
     assert_type(builder.row([count_input.value(1), text_input.value("a")]), PlanBuilder)
 

@@ -235,3 +235,4 @@ employment_var.role(Employment.employee).links(
 )
 type_bridge.TransactionType  # E: root_transaction_type:reportUnknownMemberType,reportAttributeAccessIssue
 type_bridge.create_driver_options  # E: root_driver_options:reportUnknownMemberType,reportAttributeAccessIssue
+ProjectedManagerComparison.GTE  # E: retired_manager_comparison:reportUnknownMemberType,reportAttributeAccessIssue

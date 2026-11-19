@@ -796,7 +796,27 @@ fn generate_binding_package(
                 &resources,
             )
             .map_err(display_schema_diagnostics)?;
-            emitter.emit(&projection, authority)
+            emitter.emit(&projection, authority).inspect(|_| {
+                for model in projection.models().values() {
+                    let tokens = model.query_tokens();
+                    let fields = tokens.fields().iter().map(|(id, field)| {
+                        (id.attribute().label(), field.target_name())
+                    });
+                    let roles = tokens.roles().iter().map(|(id, role)| {
+                        (id.label(), role.target_name())
+                    });
+                    for (label, target) in fields.chain(roles) {
+                        if target.as_str().strip_suffix('_').is_some_and(|name|
+                            type_bridge_contract::projection::TYPESCRIPT_MODEL_RESERVED_NAMES.contains(&name)
+                        ) {
+                            eprintln!(
+                                "TypeScript model {}: schema member {} projects to {} (reserved member name)",
+                                model.target_name().as_str(), label.as_str(), target.as_str()
+                            );
+                        }
+                    }
+                }
+            })
         }
         BindingTarget::Rust => {
             let emitter = RustEmitter::new();

@@ -45,7 +45,7 @@ def seed_accounts(authority: Any) -> Plan:
     """Three accounts, one given row each."""
     plan = Plan.builder()
     account_id = plan.input("account_id", "string")
-    balance = plan.input("balance", "long")
+    balance = plan.input("balance", "integer")
     plan.insert(Account).field(Account.account_id, account_id).field(Account.balance, balance)
     for key, value in (("A1", 100), ("A2", 30), ("R1", 100)):
         plan.row([account_id.value(key), balance.value(value)])
@@ -56,8 +56,8 @@ def seed_items(authority: Any) -> Plan:
     """Four items with a price and a stock, one given row each."""
     plan = Plan.builder()
     sku = plan.input("sku", "string")
-    price = plan.input("price", "long")
-    stock = plan.input("stock", "long")
+    price = plan.input("price", "integer")
+    stock = plan.input("stock", "integer")
     plan.insert(Item).field(Item.sku, sku).field(Item.price, price).field(Item.stock, stock)
     for key, cost, count in (("pen", 3, 10), ("book", 40, 1), ("mug", 12, 5), ("lamp", 10, 1)):
         plan.row([sku.value(key), price.value(cost), stock.value(count)])

@@ -150,7 +150,7 @@ static void incompatible_plan_inputs_fail_before_connect(void) {
   tb_complex_party_handle_t party;
   OK(tb_complex_party_subtypes(builder, &party));
   OK(type_bridge_plan_builder_input(builder, view("integer"),
-                                    TYPE_BRIDGE_PROJECTED_VALUE_LONG, 0u,
+                                    TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, 0u,
                                     &integer));
   OK(type_bridge_plan_builder_input(builder, view("boolean"),
                                     TYPE_BRIDGE_PROJECTED_VALUE_BOOLEAN, 0u,
@@ -585,14 +585,14 @@ int main(void) {
   FILTER(person, tag, p, subtypes, tag, view("z"),
          TYPE_BRIDGE_QUERY_COMPARE_EQUAL);
   FILTER(person, score, p, subtypes, score, 20,
-         TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL);
+         TYPE_BRIDGE_QUERY_COMPARE_GE);
   if (width >= 4) {
     FILTER(company, identifier, c, exact, identifier, view("C"),
            TYPE_BRIDGE_QUERY_COMPARE_STARTS_WITH);
   }
   if (width >= 10) {
     FILTER(project, priority, j, exact, priority, 1,
-           TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL);
+           TYPE_BRIDGE_QUERY_COMPARE_GE);
   }
   tb_complex_query_predicate *done = NULL, *site = NULL, *either = NULL,
                              *blocked = NULL, *unblocked = NULL;
@@ -640,7 +640,7 @@ int main(void) {
                                                           &diagnostics));
     OK(tb_complex_query_integer_field_compare_field(
         tb_complex_person_score_query_field_integer_field_ref(score),
-        TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL,
+        TYPE_BRIDGE_QUERY_COMPARE_GE,
         tb_complex_project_priority_query_field_integer_field_ref(priority),
         &comparison, &diagnostics));
     OK(tb_complex_person_score_query_field_close(&score));

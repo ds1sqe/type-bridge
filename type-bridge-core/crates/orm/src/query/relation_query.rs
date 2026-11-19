@@ -21,7 +21,7 @@ use crate::query::group_by_query::GroupByRelationQuery;
 ///
 /// ```ignore
 /// let recent = rel_manager.query()
-///     .filter(Expr::gte("start-date", AttributeValue::Date("2024-01-01".into())))
+///     .filter(Expr::ge("start-date", AttributeValue::Date("2024-01-01".into())))
 ///     .order_by("start-date", SortDir::Desc)
 ///     .limit(5)
 ///     .execute().await?;

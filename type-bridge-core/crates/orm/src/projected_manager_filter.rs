@@ -48,20 +48,20 @@ pub enum ProjectedManagerComparison {
     /// Canonical scalar less-than ordering.
     Lt,
     /// Canonical scalar less-than-or-equal ordering.
-    Lte,
+    Le,
     /// Canonical scalar greater-than ordering.
     Gt,
     /// Canonical scalar greater-than-or-equal ordering.
-    Gte,
+    Ge,
 }
 
 type_bridge_contract::enum_spellings!(ProjectedManagerComparison, "manager_comparison", canonical {
     "eq" => Eq,
     "ne" => Ne,
     "lt" => Lt,
-    "lte" => Lte,
+    "le" => Le,
     "gt" => Gt,
-    "gte" => Gte,
+    "ge" => Ge,
 });
 
 impl TryFrom<type_bridge_contract::projection::ManagerLookup> for ProjectedManagerComparison {
@@ -76,9 +76,9 @@ impl TryFrom<type_bridge_contract::projection::ManagerLookup> for ProjectedManag
             ManagerLookup::Eq => Ok(Self::Eq),
             ManagerLookup::Ne => Ok(Self::Ne),
             ManagerLookup::Lt => Ok(Self::Lt),
-            ManagerLookup::Lte => Ok(Self::Lte),
+            ManagerLookup::Lte => Ok(Self::Le),
             ManagerLookup::Gt => Ok(Self::Gt),
-            ManagerLookup::Gte => Ok(Self::Gte),
+            ManagerLookup::Gte => Ok(Self::Ge),
             other => Err(other),
         }
     }
@@ -90,9 +90,9 @@ impl ProjectedManagerComparison {
             Self::Eq => ComparisonOp::Equal,
             Self::Ne => ComparisonOp::NotEqual,
             Self::Lt => ComparisonOp::LessThan,
-            Self::Lte => ComparisonOp::LessThanOrEqual,
+            Self::Le => ComparisonOp::LessThanOrEqual,
             Self::Gt => ComparisonOp::GreaterThan,
-            Self::Gte => ComparisonOp::GreaterThanOrEqual,
+            Self::Ge => ComparisonOp::GreaterThanOrEqual,
         }
     }
 
@@ -2201,9 +2201,9 @@ fn comparison_from_match(operator: ComparisonOp) -> Option<ProjectedManagerCompa
         ComparisonOp::Equal => Some(ProjectedManagerComparison::Eq),
         ComparisonOp::NotEqual => Some(ProjectedManagerComparison::Ne),
         ComparisonOp::LessThan => Some(ProjectedManagerComparison::Lt),
-        ComparisonOp::LessThanOrEqual => Some(ProjectedManagerComparison::Lte),
+        ComparisonOp::LessThanOrEqual => Some(ProjectedManagerComparison::Le),
         ComparisonOp::GreaterThan => Some(ProjectedManagerComparison::Gt),
-        ComparisonOp::GreaterThanOrEqual => Some(ProjectedManagerComparison::Gte),
+        ComparisonOp::GreaterThanOrEqual => Some(ProjectedManagerComparison::Ge),
         ComparisonOp::Contains
         | ComparisonOp::StartsWith
         | ComparisonOp::EndsWith

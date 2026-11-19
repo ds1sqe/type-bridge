@@ -74,9 +74,9 @@ def test_context_and_implicit_update_equal_the_explicit_core_form(
     key_input = explicit.input("item_key", "string")
     explicit.where(key.eq(key_input))
     stock = explicit.field(root, Item.stock)
-    minimum = explicit.input("item_stock_2", "long")
+    minimum = explicit.input("item_stock_2", "integer")
     explicit.where(stock.gt(minimum))
-    decrement = explicit.input("item_stock_3", "long")
+    decrement = explicit.input("item_stock_3", "integer")
     next_stock = explicit.let("item_stock_4", stock - decrement)
     explicit.update(root, Item.stock, next_stock).fetch(root)
     explicit.row([key_input.value("I1"), minimum.value(0), decrement.value(1)])
@@ -144,7 +144,7 @@ def test_conditions_refuse_accidental_python_truth_tests(authority: PlanAuthorit
         bound = item(authority)
         with pytest.raises(TypeError, match="where"):
             bool(bound.stock > 0)
-        bound.set_stock(literal("long", 1))
+        bound.set_stock(literal("integer", 1))
 
 
 def test_an_aborted_context_cannot_be_reentered(authority: PlanAuthority) -> None:
@@ -168,7 +168,7 @@ def test_entity_bulk_equals_explicit_inputs_and_rows(authority: PlanAuthority) -
     p = Plan.builder()
     created = p.insert(Item)
     key = p.input("item_item_id", "string")
-    stock = p.input("item_stock", "long")
+    stock = p.input("item_stock", "integer")
     created.field(Item.item_id, key).field(Item.stock, stock)
     p.row([key.value("I1"), stock.value(2)]).row([key.value("I2"), stock.value(3)])
     p.fetch(created.thing())
@@ -227,7 +227,7 @@ def test_explicit_template_rebinds_without_mutating_the_original(
     authority: PlanAuthority,
 ) -> None:
     with Plan.template() as template:
-        minimum = template.input("minimum", "long")
+        minimum = template.input("minimum", "integer")
         _match(Item, ItemHandle, authority, "item_id", literal("string", "I1"), {}).where(
             Item.stock > minimum
         )
@@ -237,7 +237,7 @@ def test_explicit_template_rebinds_without_mutating_the_original(
     assert first.canonical_bytes() != second.canonical_bytes()
     assert counted.bind([[minimum.value(2)]]).canonical_bytes() == first.canonical_bytes()
     assert Plan(first).bind([[minimum.value(3)]]).canonical_bytes() == second.canonical_bytes()
-    unrelated = Plan.builder().input("minimum", "long")
+    unrelated = Plan.builder().input("minimum", "integer")
     with pytest.raises(TypeError, match="does not belong"):
         counted.bind([[unrelated.value(2)]])
 
@@ -245,7 +245,7 @@ def test_explicit_template_rebinds_without_mutating_the_original(
 def test_optional_trailing_input_can_be_absent(authority: PlanAuthority) -> None:
     p = Plan.builder()
     p.exact(Item)
-    required = p.input("minimum", "long")
+    required = p.input("minimum", "integer")
     p.optional_input("unused", "string")
     p.row([required.value(2)]).count()
     original = p.build(authority)
@@ -256,8 +256,8 @@ def test_built_template_refuses_mutation(authority: PlanAuthority) -> None:
     with Plan.template() as template:
         item(authority)
     for operation in [
-        lambda: template.input("late", "long"),
-        lambda: template.optional_input("late", "long"),
+        lambda: template.input("late", "integer"),
+        lambda: template.optional_input("late", "integer"),
         lambda: template.row([]),
     ]:
         with pytest.raises(PlanError, match="plan_already_built"):

@@ -628,7 +628,7 @@
       "type_bridge_write_transaction_rollback_keep"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "4cb5ce861d8d55d4334ab7585db2d7e480afd9efdc67b6379ce81ef5a45ee957"
+    "header_sha256": "84cb672d4bf05668e6bb14f53902aa31a4e39a13f3fbc68b58cef0a56eb8b480"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

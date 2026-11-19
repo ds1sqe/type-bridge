@@ -46,7 +46,7 @@ PlanError = _PlanError
 type PlanValueType = Literal[
     "iid",
     "string",
-    "long",
+    "integer",
     "double",
     "boolean",
     "date",
@@ -80,7 +80,7 @@ class PlanLiteral[T]:
 @overload
 def literal(value_type: Literal["string"], value: object) -> PlanLiteral[str]: ...
 @overload
-def literal(value_type: Literal["long"], value: object) -> PlanLiteral[int]: ...
+def literal(value_type: Literal["integer"], value: object) -> PlanLiteral[int]: ...
 @overload
 def literal(value_type: Literal["double"], value: object) -> PlanLiteral[float]: ...
 @overload
@@ -178,7 +178,7 @@ class _Inputs:
     @overload
     def input(self, name: str, value_type: Literal["string"]) -> PlanInput[str]: ...
     @overload
-    def input(self, name: str, value_type: Literal["long"]) -> PlanInput[int]: ...
+    def input(self, name: str, value_type: Literal["integer"]) -> PlanInput[int]: ...
     @overload
     def input(self, name: str, value_type: Literal["double"]) -> PlanInput[float]: ...
     @overload
@@ -198,7 +198,7 @@ class _Inputs:
     @overload
     def optional_input(self, name: str, value_type: Literal["string"]) -> PlanInput[str]: ...
     @overload
-    def optional_input(self, name: str, value_type: Literal["long"]) -> PlanInput[int]: ...
+    def optional_input(self, name: str, value_type: Literal["integer"]) -> PlanInput[int]: ...
     @overload
     def optional_input(self, name: str, value_type: Literal["double"]) -> PlanInput[float]: ...
     @overload
@@ -358,7 +358,17 @@ class ExplainedInput(TypedDict):
     """Input declaration without its transported values."""
 
     public_name: str
-    value_type: PlanValueType
+    value_type: Literal[
+        "string",
+        "long",
+        "double",
+        "boolean",
+        "date",
+        "datetime",
+        "datetime_tz",
+        "decimal",
+        "duration",
+    ]
     optional: bool
 
 class ExplainedFingerprint(TypedDict):

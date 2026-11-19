@@ -29,3 +29,4 @@ iid = builder.input("target", "iid")
 iid.value("0x1234")  # error
 builder.by_iid_input(builder.exact(Item), text)  # error
 StagedResultRef(text, 0, 0, [Item])  # error
+builder.input("quantity", "long")  # error

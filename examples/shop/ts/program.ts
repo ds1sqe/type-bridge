@@ -38,8 +38,8 @@ type CartLine = readonly [string, bigint];
 function seedAccounts(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const accountId = plan.input("account_id", "string");
-  const balance = plan.input("balance", "long");
-  plan.insert(Account).field(Account.fields.accountId, accountId).field(Account.fields.balance, balance);
+  const balance = plan.input("balance", "integer");
+  plan.insert(Account).field(Account.accountId, accountId).field(Account.balance, balance);
   const accounts = [
     ["A1", 100n],
     ["A2", 30n],
@@ -55,13 +55,13 @@ function seedAccounts(authority: PlanAuthority): Built {
 function seedItems(authority: PlanAuthority): Built {
   const plan = Plan.builder();
   const sku = plan.input("sku", "string");
-  const price = plan.input("price", "long");
-  const stock = plan.input("stock", "long");
+  const price = plan.input("price", "integer");
+  const stock = plan.input("stock", "integer");
   plan
     .insert(Item)
-    .field(Item.fields.sku, sku)
-    .field(Item.fields.price, price)
-    .field(Item.fields.stock, stock);
+    .field(Item.sku, sku)
+    .field(Item.price, price)
+    .field(Item.stock, stock);
   const items = [
     ["pen", 3n, 10n],
     ["book", 40n, 1n],
@@ -84,14 +84,14 @@ function checkout(
 ): Built {
   const plan = Plan.builder();
   const buyer = plan.exact(Account);
-  const balance = plan.field(buyer, Account.fields.balance);
-  plan.where(plan.field(buyer, Account.fields.accountId).eq(accountId));
+  const balance = plan.field(buyer, Account.balance);
+  plan.where(plan.field(buyer, Account.accountId).eq(accountId));
 
   const lines = cart.map(([sku, quantity]) => {
     const item = plan.exact(Item);
-    const stock = plan.field(item, Item.fields.stock);
-    plan.where(plan.field(item, Item.fields.sku).eq(sku)).where(stock.ge(quantity));
-    const cost = plan.field(item, Item.fields.price).mul(quantity);
+    const stock = plan.field(item, Item.stock);
+    plan.where(plan.field(item, Item.sku).eq(sku)).where(stock.ge(quantity));
+    const cost = plan.field(item, Item.price).mul(quantity);
     return { item, stock, quantity, cost };
   });
   // Expressions are built lazily, so summing after the loop is the same plan.
@@ -102,14 +102,14 @@ function checkout(
   plan.where(balance.ge(total));
 
   lines.forEach(({ item, stock, quantity }, index) => {
-    plan.update(item, Item.fields.stock, plan.let(`stock_${index + 1}`, stock.sub(quantity)));
+    plan.update(item, Item.stock, plan.let(`stock_${index + 1}`, stock.sub(quantity)));
   });
-  plan.update(buyer, Account.fields.balance, plan.let("balance_after", balance.sub(total)));
+  plan.update(buyer, Account.balance, plan.let("balance_after", balance.sub(total)));
   for (const { item, quantity } of lines) {
     plan
       .insert(OrderLine)
-      .field(OrderLine.fields.orderId, orderId)
-      .field(OrderLine.fields.quantity, quantity)
+      .field(OrderLine.orderId, orderId)
+      .field(OrderLine.quantity, quantity)
       .player(OrderLine.roles.buyer, buyer)
       .player(OrderLine.roles.item, item);
   }
@@ -122,8 +122,8 @@ function balanceIs(accountId: string, value: bigint): Builder {
   return (authority) => {
     const plan = Plan.builder();
     const account = plan.exact(Account);
-    plan.where(plan.field(account, Account.fields.accountId).eq(accountId));
-    plan.where(plan.field(account, Account.fields.balance).eq(value));
+    plan.where(plan.field(account, Account.accountId).eq(accountId));
+    plan.where(plan.field(account, Account.balance).eq(value));
     return plan.count().build(authority);
   };
 }
@@ -133,8 +133,8 @@ function stockIs(sku: string, value: bigint): Builder {
   return (authority) => {
     const plan = Plan.builder();
     const item = plan.exact(Item);
-    plan.where(plan.field(item, Item.fields.sku).eq(sku));
-    plan.where(plan.field(item, Item.fields.stock).eq(value));
+    plan.where(plan.field(item, Item.sku).eq(sku));
+    plan.where(plan.field(item, Item.stock).eq(value));
     return plan.count().build(authority);
   };
 }

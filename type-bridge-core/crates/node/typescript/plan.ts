@@ -51,7 +51,7 @@ export interface PlanModelToken<Id extends string = string> {
   readonly typeKey: Id;
 }
 
-/** A generated field token, such as `Item.fields.stock`. */
+/** A generated field token, such as `Item.stock`. */
 export interface PlanFieldToken<Owner extends string = string> {
   readonly kind: "field";
   readonly owner: Owner;
@@ -69,7 +69,7 @@ export interface PlanRoleToken<Owner extends string = string> {
 export type PlanValueType =
   | "iid"
   | "string"
-  | "long"
+  | "integer"
   | "double"
   | "boolean"
   | "date"
@@ -90,7 +90,7 @@ export type PlanLiteral = Iid | string | bigint | boolean | AttributeValue;
 export type PlanOperand = PlanValue | PlanInput<unknown> | PlanLiteral;
 type PlanHostTypes = {
   iid: Iid;
-  string: string; long: bigint; double: number; boolean: boolean;
+  string: string; integer: bigint; double: number; boolean: boolean;
   date: Date; datetime: Date; datetime_tz: Date; decimal: string; duration: string;
 };
 type LegacyInputValue = Iid | string | bigint | number | boolean | AttributeValue;
@@ -408,11 +408,11 @@ function literalParts(value: PlanLiteral, valueType?: PlanValueType): [string, u
   }
   if (value instanceof Iid) return ["string", value.toString()];
   if (typeof value === "object" && value !== null && "value_type" in value) {
-    if (value.value_type === "long" && /^-?\d+$/.test(value.value)) {
-      return ["long", BigInt(value.value)];
+    if (value.value_type === "long") {
+      // Preserve malformed host text for the native scalar diagnostic.
+      const scalar = /^-?\d+$/.test(value.value) ? BigInt(value.value) : value.value;
+      return ["integer", scalar];
     }
-    // Anything else, including a malformed long, is the native builder's
-    // to reject at build.
     return [value.value_type, value.value];
   }
   if (valueType !== undefined) {
@@ -420,14 +420,14 @@ function literalParts(value: PlanLiteral, valueType?: PlanValueType): [string, u
   }
   switch (typeof value) {
     case "bigint":
-      return ["long", value];
+      return ["integer", value];
     case "boolean":
       return ["boolean", value];
     case "string":
       return ["string", value];
     default:
       // Not a literal; the native builder records the host-type error.
-      return ["long", value];
+      return ["integer", value];
   }
 }
 
@@ -777,7 +777,7 @@ export interface PlanExplanation {
   readonly required_capabilities: readonly string[];
   readonly operation: { readonly kind: "rows" | "count" | "exists" | "write"; readonly returns?: "rows" | "matched" };
   readonly bindings: readonly { readonly id: number; readonly variable: string; readonly possible_types: readonly { readonly kind: "entity" | "relation" | "attribute"; readonly label: string }[] }[];
-  readonly inputs: readonly { readonly public_name: string; readonly value_type: PlanValueType; readonly optional: boolean }[];
+  readonly inputs: readonly { readonly public_name: string; readonly value_type: Exclude<PlanValueType, "integer" | "iid"> | "long"; readonly optional: boolean }[];
   readonly given: { readonly row_count: number; readonly canonical_bytes: number };
   readonly statements: readonly string[];
   readonly read_statements: number;

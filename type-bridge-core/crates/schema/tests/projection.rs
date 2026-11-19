@@ -1651,7 +1651,7 @@ fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
                 "where_",
                 "default_",
                 "self",
-                "kind",
+                "kind_",
                 "number_",
                 "ref",
                 "crate",

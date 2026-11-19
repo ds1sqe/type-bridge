@@ -455,7 +455,7 @@ export interface NativeProjectedManagerFilter {
   andProjected(
     fieldOwnerTypeKey: string,
     fieldAttributeKey: string,
-    comparison: "eq" | "ne" | "lt" | "lte" | "gt" | "gte",
+    comparison: "eq" | "ne" | "lt" | "le" | "gt" | "ge",
     valueJson: string,
   ): NativeProjectedManagerFilter;
   rejectForeignFieldToken(): never;

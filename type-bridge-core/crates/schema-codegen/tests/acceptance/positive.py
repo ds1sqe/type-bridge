@@ -175,7 +175,7 @@ def generated_owner_lookup_types(database: Database) -> None:
 filtered_person_manager = person_manager.filter(score__gte=Score(3))
 canonical_person_filter = person_manager.where().where(
     Person.foo__bar,
-    ProjectedManagerComparison.GTE,
+    ProjectedManagerComparison.GE,
     FooBar(7),
 )
 canonical_person_filter = canonical_person_filter.where(

@@ -217,7 +217,7 @@ export interface NativeProjectedManager {
 }
 /** @internal Immutable common field-token filter for ordered generated managers. */
 export interface NativeProjectedManagerFilter {
-    andProjected(fieldOwnerTypeKey: string, fieldAttributeKey: string, comparison: "eq" | "ne" | "lt" | "lte" | "gt" | "gte", valueJson: string): NativeProjectedManagerFilter;
+    andProjected(fieldOwnerTypeKey: string, fieldAttributeKey: string, comparison: "eq" | "ne" | "lt" | "le" | "gt" | "ge", valueJson: string): NativeProjectedManagerFilter;
     rejectForeignFieldToken(): never;
     allProjected(): readonly NativeProjectedValueEnvelope[];
     firstProjected(): NativeProjectedValueEnvelope | null;

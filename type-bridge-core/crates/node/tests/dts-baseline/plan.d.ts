@@ -41,7 +41,7 @@ export interface PlanOptions {
 export interface PlanModelToken<Id extends string = string> {
     readonly typeKey: Id;
 }
-/** A generated field token, such as `Item.fields.stock`. */
+/** A generated field token, such as `Item.stock`. */
 export interface PlanFieldToken<Owner extends string = string> {
     readonly kind: "field";
     readonly owner: Owner;
@@ -54,7 +54,7 @@ export interface PlanRoleToken<Owner extends string = string> {
     readonly role: string;
 }
 /** The scalar domain of an input column. */
-export type PlanValueType = "iid" | "string" | "long" | "double" | "boolean" | "date" | "datetime" | "datetime_tz" | "decimal" | "duration";
+export type PlanValueType = "iid" | "string" | "integer" | "double" | "boolean" | "date" | "datetime" | "datetime_tz" | "decimal" | "duration";
 /**
  * A literal: a `string`, a `bigint` (long) or a `boolean`, or a typed
  * value from `long()`, `double()`, `decimal()`, `date()` and the other
@@ -67,7 +67,7 @@ export type PlanOperand = PlanValue | PlanInput<unknown> | PlanLiteral;
 type PlanHostTypes = {
     iid: Iid;
     string: string;
-    long: bigint;
+    integer: bigint;
     double: number;
     boolean: boolean;
     date: Date;
@@ -335,7 +335,7 @@ export interface PlanExplanation {
     }[];
     readonly inputs: readonly {
         readonly public_name: string;
-        readonly value_type: PlanValueType;
+        readonly value_type: Exclude<PlanValueType, "integer" | "iid"> | "long";
         readonly optional: boolean;
     }[];
     readonly given: {

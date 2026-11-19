@@ -350,9 +350,9 @@ pub(crate) unsafe extern "C" fn filter_compare(
             1 => ProjectedManagerComparison::Eq,
             2 => ProjectedManagerComparison::Ne,
             3 => ProjectedManagerComparison::Lt,
-            4 => ProjectedManagerComparison::Lte,
+            4 => ProjectedManagerComparison::Le,
             5 => ProjectedManagerComparison::Gt,
-            6 => ProjectedManagerComparison::Gte,
+            6 => ProjectedManagerComparison::Ge,
             _ => {
                 return return_execution_error(
                     invalid("Unknown manager comparison tag"),

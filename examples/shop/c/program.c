@@ -112,7 +112,7 @@ static type_bridge_status_t seed_accounts(type_bridge_plan_builder_t *plan,
   uint32_t account_id, balance, account;
   size_t index;
   CHECK(input(plan, "account_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &account_id));
-  CHECK(input(plan, "balance", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &balance));
+  CHECK(input(plan, "balance", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &balance));
   CHECK(type_bridge_plan_builder_insert(plan, id->account, &account));
   CHECK(type_bridge_plan_builder_thing_field(plan, account, id->account_id,
                                              TYPE_BRIDGE_PLAN_OPERAND_INPUT, account_id));
@@ -137,8 +137,8 @@ static type_bridge_status_t seed_items(type_bridge_plan_builder_t *plan, const i
   uint32_t sku, price, stock, item;
   size_t index;
   CHECK(input(plan, "sku", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &sku));
-  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &price));
-  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &stock));
+  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &price));
+  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &stock));
   CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));
   CHECK(type_bridge_plan_builder_thing_field(plan, item, id->sku, TYPE_BRIDGE_PLAN_OPERAND_INPUT,
                                              sku));
@@ -188,7 +188,7 @@ static type_bridge_status_t checkout(type_bridge_plan_builder_t *plan, const ide
     CHECK(type_bridge_plan_builder_value_string(plan, view(lines[index].sku), &value));
     CHECK(against(plan, key, TYPE_BRIDGE_PLAN_COMPARE_EQUAL, value));
     CHECK(type_bridge_plan_builder_value_long(plan, lines[index].quantity, &value));
-    CHECK(against(plan, stocks[index], TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL, value));
+    CHECK(against(plan, stocks[index], TYPE_BRIDGE_PLAN_COMPARE_GE, value));
     /* cost = price * quantity; total = cost, or total + cost. */
     CHECK(type_bridge_plan_builder_field(plan, items[index], id->price, &price));
     CHECK(type_bridge_plan_builder_expr_arith(plan, TYPE_BRIDGE_PLAN_ARITH_MUL,
@@ -205,7 +205,7 @@ static type_bridge_status_t checkout(type_bridge_plan_builder_t *plan, const ide
   CHECK(type_bridge_plan_builder_let(plan, view("total"), TYPE_BRIDGE_PLAN_OPERAND_EXPR,
                                      total_expr, &total));
   CHECK(type_bridge_plan_builder_compare(plan, TYPE_BRIDGE_PLAN_OPERAND_BINDING, balance,
-                                         TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL,
+                                         TYPE_BRIDGE_PLAN_COMPARE_GE,
                                          TYPE_BRIDGE_PLAN_OPERAND_BINDING, total));
 
   for (index = 0u; index < count; ++index) {

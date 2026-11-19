@@ -441,7 +441,6 @@ export type ModelToken<
   Fields &
   Roles & {
     readonly name: string;
-    readonly fields: Fields;
     readonly roles: Roles;
     readonly valueType: ScalarValueType | null;
     readonly create: CreateFactory;
@@ -841,7 +840,6 @@ export function defineModel<
       id: definition.id,
       name: definition.name,
       valueType: definition.valueType,
-      fields: Object.freeze(definition.fields),
       roles: Object.freeze(definition.roles),
       create,
       reference,
@@ -1071,7 +1069,7 @@ export function defineModel<
       },
       metadata: definition.metadata,
     },
-    definition.fields,
+    Object.freeze(definition.fields),
     definition.roles,
   );
   Object.defineProperty(token, TYPE_TOKEN_BRAND, { value: definition.typeKey });
@@ -2144,13 +2142,13 @@ function requireProjection(): InstalledRuntimeProjection {
 
 const planDefinitions = new WeakMap<object, PlanModelAuthoring<unknown>>();
 
-function encodePlanScalar(kind: ScalarValueType | "iid", value: unknown): unknown {
+function encodePlanScalar(kind: Exclude<ScalarValueType, "long"> | "integer" | "iid", value: unknown): unknown {
   if (kind === "iid") {
     iidText(value as Iid);
     return value;
   }
-  const wire = scalarToWire(kind, value);
-  return kind === "long" || kind === "double" ? value : wire.value;
+  const wire = scalarToWire(kind === "integer" ? "long" : kind, value);
+  return kind === "integer" || kind === "double" ? value : wire.value;
 }
 
 /** @internal Reuse the installed model's identities and scalar codec. */
@@ -2173,7 +2171,8 @@ export function planDefinition<Model>(token: object): PlanModelAuthoring<Model> 
     if (typeof label !== "string") throw new TypeError("plan field has no attribute identity");
     const kind = runtimeModels.get(JSON.stringify({ kind: "attribute", label }))?.definition.valueType;
     if (kind === undefined || kind === null) throw new TypeError("plan field has no scalar domain");
-    fields[name] = { token: issued as FieldToken<string, string, unknown>, kind, site: label, encode: (value) => encodePlanScalar(kind, value) };
+    const planKind = kind === "long" ? "integer" : kind;
+    fields[name] = { token: issued as FieldToken<string, string, unknown>, kind: planKind, site: label, encode: (value) => encodePlanScalar(planKind, value) };
   }
   const roles = (Object.entries(entry.definition.roles) as [string, object][]).map(([name, issued]) => {
     const role = roleTokenStates.get(issued);
@@ -4260,9 +4259,9 @@ export type ProjectedManagerComparison =
   | "eq"
   | "ne"
   | "lt"
-  | "lte"
+  | "le"
   | "gt"
-  | "gte";
+  | "ge";
 
 /** Immutable canonical exact-model field-token filter. */
 export interface ProjectedModelFilter<Complete, Owner extends string = string> {

@@ -214,12 +214,10 @@ typedef uint32_t type_bridge_query_comparison_t;
 #define TYPE_BRIDGE_QUERY_COMPARE_EQUAL ((type_bridge_query_comparison_t)1)
 #define TYPE_BRIDGE_QUERY_COMPARE_NOT_EQUAL ((type_bridge_query_comparison_t)2)
 #define TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN ((type_bridge_query_comparison_t)3)
-#define TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL                         \
-  ((type_bridge_query_comparison_t)4)
+#define TYPE_BRIDGE_QUERY_COMPARE_LE ((type_bridge_query_comparison_t)4)
 #define TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN                              \
   ((type_bridge_query_comparison_t)5)
-#define TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL                     \
-  ((type_bridge_query_comparison_t)6)
+#define TYPE_BRIDGE_QUERY_COMPARE_GE ((type_bridge_query_comparison_t)6)
 #define TYPE_BRIDGE_QUERY_COMPARE_CONTAINS ((type_bridge_query_comparison_t)7)
 #define TYPE_BRIDGE_QUERY_COMPARE_STARTS_WITH                              \
   ((type_bridge_query_comparison_t)8)
@@ -550,7 +548,7 @@ typedef struct type_bridge_runtime_config_v1 {
 typedef int32_t type_bridge_projected_value_kind_t;
 #define TYPE_BRIDGE_PROJECTED_VALUE_STRING                                    \
   ((type_bridge_projected_value_kind_t)1)
-#define TYPE_BRIDGE_PROJECTED_VALUE_LONG                                      \
+#define TYPE_BRIDGE_PROJECTED_VALUE_INTEGER                                   \
   ((type_bridge_projected_value_kind_t)2)
 #define TYPE_BRIDGE_PROJECTED_VALUE_DOUBLE                                    \
   ((type_bridge_projected_value_kind_t)3)
@@ -1452,9 +1450,9 @@ type_bridge_plan_builder_model_role(type_bridge_plan_builder_t *builder,
 #define TYPE_BRIDGE_PLAN_COMPARE_EQUAL 1u
 #define TYPE_BRIDGE_PLAN_COMPARE_NOT_EQUAL 2u
 #define TYPE_BRIDGE_PLAN_COMPARE_LESS 3u
-#define TYPE_BRIDGE_PLAN_COMPARE_LESS_OR_EQUAL 4u
+#define TYPE_BRIDGE_PLAN_COMPARE_LE 4u
 #define TYPE_BRIDGE_PLAN_COMPARE_GREATER 5u
-#define TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL 6u
+#define TYPE_BRIDGE_PLAN_COMPARE_GE 6u
 
 #define TYPE_BRIDGE_PLAN_ARITH_ADD 1u
 #define TYPE_BRIDGE_PLAN_ARITH_SUB 2u
@@ -3362,7 +3360,7 @@ type_bridge_write_transaction_relation_count(
 /* Immutable exact-model manager filters. Each append copies its inputs and
  * returns a new owner; source filters and IID/value owners remain caller-owned.
  * An empty IID list matches none. Comparison tags are QUERY_COMPARE_EQUAL
- * through QUERY_COMPARE_GREATER_THAN_OR_EQUAL (1 through 6). */
+ * through QUERY_COMPARE_GE (1 through 6). */
 typedef struct type_bridge_manager_filter type_bridge_manager_filter_t;
 #define TYPE_BRIDGE_GENERATED_INPUT_MANAGER_FILTER ((type_bridge_generated_opaque_input_kind_t)46)
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL

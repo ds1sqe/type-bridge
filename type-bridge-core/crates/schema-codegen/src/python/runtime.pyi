@@ -240,9 +240,9 @@ class ProjectedManagerComparison(StrEnum):
     EQ = "eq"
     NE = "ne"
     LT = "lt"
-    LTE = "lte"
+    LE = "le"
     GT = "gt"
-    GTE = "gte"
+    GE = "ge"
 
 class ProjectedModelFilter[ModelT: ModelBase]:
     def where[AttributeT: AttributeBase](

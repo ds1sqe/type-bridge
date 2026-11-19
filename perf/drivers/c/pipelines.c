@@ -212,8 +212,8 @@ static type_bridge_status_t insert_items(type_bridge_plan_builder_t *plan, const
   unsigned number;
   char text[64];
   CHECK(input(plan, "item_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &key));
-  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &stock));
-  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &price));
+  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &stock));
+  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &price));
   CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));
   CHECK(type_bridge_plan_builder_thing_field(plan, item, id->item_id,
                                              TYPE_BRIDGE_PLAN_OPERAND_INPUT, key));
@@ -256,7 +256,7 @@ static type_bridge_status_t fetch_filtered(type_bridge_plan_builder_t *plan,
   CHECK(type_bridge_plan_builder_field(plan, item, id->item_id, &returned[0]));
   CHECK(type_bridge_plan_builder_field(plan, item, id->stock, &returned[1]));
   CHECK(type_bridge_plan_builder_value_long(plan, FILTER_STOCK, &floor));
-  CHECK(compare(plan, returned[1], TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL,
+  CHECK(compare(plan, returned[1], TYPE_BRIDGE_PLAN_COMPARE_GE,
                 TYPE_BRIDGE_PLAN_OPERAND_VALUE, floor));
   CHECK(type_bridge_plan_builder_returning(plan, returned, 2u));
 done:
@@ -352,7 +352,7 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *plan, const ide
   CHECK(type_bridge_plan_builder_value_long(plan, 0, &zero));
   CHECK(compare(plan, stock, TYPE_BRIDGE_PLAN_COMPARE_GREATER, TYPE_BRIDGE_PLAN_OPERAND_VALUE,
                 zero));
-  CHECK(compare(plan, balance, TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL,
+  CHECK(compare(plan, balance, TYPE_BRIDGE_PLAN_COMPARE_GE,
                 TYPE_BRIDGE_PLAN_OPERAND_BINDING, price));
   CHECK(type_bridge_plan_builder_value_long(plan, 1, &one));
   CHECK(type_bridge_plan_builder_expr_arith(plan, TYPE_BRIDGE_PLAN_ARITH_SUB,

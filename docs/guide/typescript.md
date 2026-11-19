@@ -186,7 +186,7 @@ Unfiltered `manager.update(replacement)` refuses; select all explicitly with
 `filter({})` or `where()`. Heterogeneous `updateMany` keeps ordinal per-row inputs.
 
 Delete all selected rows with `manager.filter({ iid }).delete()` or
-`manager.where(Person.fields.age, "gte", Age.create(18n)).delete()`.
+`manager.where(Person.age, "ge", Age.create(18n)).delete()`.
 `delete(iid)` permanently redirects to the same IID filter terminal.
 `deleteMany(iids)` redirects to `filter({ iid__in: iids }).delete()` and retains
 ordinal batch limits, including singleton lists. A direct
@@ -197,16 +197,16 @@ For example:
 
 ```ts
 const threshold = Person.manager(db)
-  .where(Person.fields.age, "gte", Age.create(18n));
+  .where(Person.age, "ge", Age.create(18n));
 const adults = threshold.all();
 const ada = Person.manager(db)
-  .where(Person.fields.personId, "eq", PersonId.create("ada"))
+  .where(Person.personId, "eq", PersonId.create("ada"))
   .first();
 ```
 
 Each `where` returns a reusable sibling. Canonical filters accept only generated
-field tokens, exact generated values, and `eq`, `ne`, `lt`, `lte`, `gt`, or
-`gte`; Boolean ordering rejects before I/O. Their `first` requires one IID or
+field tokens, exact generated values, and `eq`, `ne`, `lt`, `le`, `gt`, or
+`ge`; Boolean ordering rejects before I/O. Their `first` requires one IID or
 equality for every effective reference-key field and proves optional singularity. The
 object-based `filter(...)` API remains available for compatibility lookups and
 keeps its existing arbitrary-first behavior.
@@ -214,6 +214,13 @@ keeps its existing arbitrary-first behavior.
 Filter keys use generated TypeScript field names plus optional `__eq`, `__ne`,
 `__gt`, `__gte`, `__lt`, or `__lte` suffixes. Use a trailing `__eq` when a
 generated field name itself collides with a lookup suffix.
+
+Model field tokens, including inherited fields, are available directly on
+the generated model. The generator converts schema labels to camel case and
+appends an underscore for reserved members, so an attribute named `name`
+is accessed as `Person.name_`. The generation command reports the model,
+schema label, and escaped member. Two schema members resolving to the same
+projected name cause generation to fail.
 
 ## Relations
 

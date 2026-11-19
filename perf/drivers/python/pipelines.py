@@ -108,8 +108,8 @@ BUYER, BOUGHT = _role(Purchase, "buyer"), _role(Purchase, "item")
 def insert_items(authority: PlanAuthority, prefix: str, numbers: range) -> Plan:
     plan = Plan.builder()
     item_id = plan.input("item_id", "string")
-    stock = plan.input("stock", "long")
-    price = plan.input("price", "long")
+    stock = plan.input("stock", "integer")
+    price = plan.input("price", "integer")
     plan.insert(Item).field(ITEM_ID, item_id).field(STOCK, stock).field(PRICE, price)
     for number in numbers:
         plan.row([item_id.value(f"{prefix}{number}"), stock.value(number), price.value(5)])

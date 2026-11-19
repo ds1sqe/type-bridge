@@ -50,7 +50,7 @@ def purchase(transaction: Transaction, item_id: str, account_id: str, order_id: 
     assert_type(transaction.stage(bulk).result(), list[Item])
     with Plan.template() as template:
         key = template.input("key", "string")
-        quantity = template.input("quantity", "long")
+        quantity = template.input("quantity", "integer")
         adjusted = Item.match(key).set(stock=quantity)
     assert_type(adjusted.bind([[key.value("I2"), quantity.value(4)]]), Plan[list[Item]])
     with Plan() as p:

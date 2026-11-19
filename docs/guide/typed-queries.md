@@ -741,7 +741,7 @@ fresh immutable invocation; it does not change the original template.
 ```python
 with Plan.template() as template:
     key = template.input("key", "string")  # PlanInput[str]
-    quantity = template.input("quantity", "long")  # PlanInput[int]
+    quantity = template.input("quantity", "integer")  # PlanInput[int]
     adjusted = Item.match(item_id=key).set(stock=quantity)  # Plan[list[Item]]
 invocation = adjusted.bind([[key.value("I2"), quantity.value(4)]])  # Plan[list[Item]]
 ```

@@ -205,12 +205,12 @@ object.__setattr__(issued_foo, "owner", Employment)
 object.__setattr__(issued_foo, "fact", {})
 canonical_filter = canonical_manager.where(
     issued_foo,
-    ProjectedManagerComparison.GTE,
+    ProjectedManagerComparison.GE,
     FooBar(7),
 )
 assert isinstance(canonical_filter, ProjectedModelFilter)
 assert canonical_filter._native.calls[0][0:2] == (Person, "foo__bar")
-assert canonical_filter._native.calls[0][3] == "gte"
+assert canonical_filter._native.calls[0][3] == "ge"
 canonical_manager._hooks.append(object())  # Any instance-hook dispatch would fail.
 canonical_filter.delete()
 replacement_sentinel = object()

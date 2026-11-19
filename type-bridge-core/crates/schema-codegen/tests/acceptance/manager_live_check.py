@@ -452,7 +452,7 @@ def _pre_io_rejections(
     first = _expect_diagnostic(
         lambda: manager.where(
             package.Person.foo__bar,
-            comparison.GTE,
+            comparison.GE,
             package.FooBar(7),
         ).first(),
         kind="nonsingular_first",
@@ -518,9 +518,9 @@ def _run_manager_journey(package: ModuleType, database: Database) -> dict[str, o
             ("eq", comparison.EQ),
             ("ne", comparison.NE),
             ("gt", comparison.GT),
-            ("gte", comparison.GTE),
+            ("gte", comparison.GE),
             ("lt", comparison.LT),
-            ("lte", comparison.LTE),
+            ("lte", comparison.LE),
         ):
             _plan_mark(f"manager_field_token_filter.operator.{operator}")
             selected = manager.where(package.Person.foo__bar, member, package.FooBar(7)).all()
@@ -531,7 +531,7 @@ def _run_manager_journey(package: ModuleType, database: Database) -> dict[str, o
         authored_order = ["foo__bar:gte:7", "score:gt:40"]
         conjunction = manager.where(
             package.Person.foo__bar,
-            comparison.GTE,
+            comparison.GE,
             package.FooBar(7),
         ).where(package.Person.score, comparison.GT, package.Score(40))
         _plan_mark("manager_field_token_filter.conjunction")

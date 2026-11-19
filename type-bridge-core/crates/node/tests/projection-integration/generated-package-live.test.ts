@@ -2425,7 +2425,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.throws(() => filterCounters.update(counterReplacement(30n)), /requires an explicit manager filter/);
     const counterProbes = filterCounters.insertMany([counterReplacement(10n), counterReplacement(20n)]).items;
     const counterProbeIids = counterProbes.map((counter: any) => counter.iid);
-    const matchedUpdate = filterCounters.where(Counter.counterValue, "gte", CounterValue.create(10n)).update(counterReplacement(30n));
+    const matchedUpdate = filterCounters.where(Counter.counterValue, "ge", CounterValue.create(10n)).update(counterReplacement(30n));
     assert.equal(matchedUpdate.count, 2);
     assert.equal(matchedUpdate.item, null);
     assert.deepEqual(matchedUpdate.items.map((item: any) => item.iid.toString()).sort(), counterProbeIids.map((iid: IidValue) => iid.toString()).sort());

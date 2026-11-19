@@ -30,11 +30,11 @@ personManager.deleteMany([person]);
 // @ts-expect-error deleteMany accepts canonical IID strings, not numbers
 personManager.deleteMany([1]);
 // @ts-expect-error exact field values must match the field token's scalar domain
-personManager.where(Person.fields.score, "eq", Identifier.create("wrong"));
+personManager.where(Person.score, "eq", Identifier.create("wrong"));
 // @ts-expect-error manager comparisons are the closed six-operator vocabulary
-personManager.where(Person.fields.score, "contains", Score.create(1n));
+personManager.where(Person.score, "contains", Score.create(1n));
 // @ts-expect-error a relation manager rejects a field token owned by Person
-Membership.manager(database).where(Person.fields.score, "eq", Score.create(1n));
+Membership.manager(database).where(Person.score, "eq", Score.create(1n));
 const canonicalFilter = personManager.where();
 // @ts-expect-error canonical filters expose no mutation terminals
 canonicalFilter.delete(person);
@@ -50,3 +50,7 @@ void wrongUpdate;
 
 // @ts-expect-error original input indexes are immutable
 personManager.insertMany([person]).inputIndexes.push(0);
+// @ts-expect-error field tokens are direct model members
+personManager.where(Person.fields.score, "eq", Score.create(1n));
+// @ts-expect-error canonical comparisons use ge
+personManager.where(Person.score, "gte", Score.create(1n));

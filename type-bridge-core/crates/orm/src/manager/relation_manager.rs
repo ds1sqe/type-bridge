@@ -336,7 +336,7 @@ impl<'db, R: TypeBridgeRelation> RelationManager<'db, R> {
     ///
     /// ```ignore
     /// let recent = manager.query()
-    ///     .filter(Expr::gte("start-date", AttributeValue::Date("2024-01-01".into())))
+    ///     .filter(Expr::ge("start-date", AttributeValue::Date("2024-01-01".into())))
     ///     .order_by("start-date", SortDir::Desc)
     ///     .limit(5)
     ///     .execute().await?;

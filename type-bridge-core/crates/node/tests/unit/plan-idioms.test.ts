@@ -42,11 +42,11 @@ test("nested recordings restore the outer context after errors", () => {
 
 test("a built template refuses further mutation", () => {
   const template = Plan.template();
-  const input = template.input("stock", "long");
+  const input = template.input("stock", "integer");
   template.row([input.value(1n)]);
   template.build((p) => { match(); return p.count(); });
-  assert.throws(() => template.input("late", "long"), /plan_already_built/);
-  assert.throws(() => template.optionalInput("late", "long"), /plan_already_built/);
+  assert.throws(() => template.input("late", "integer"), /plan_already_built/);
+  assert.throws(() => template.optionalInput("late", "integer"), /plan_already_built/);
   assert.throws(() => template.row([input.value(2n)]), /plan_already_built/);
   assert.throws(() => template.build((p) => { match(); return p.count(); }), /plan_already_built/);
 });
@@ -75,7 +75,7 @@ function authoring(label: string, attributes: readonly string[]): PlanModelAutho
   const model = { typeKey: JSON.stringify({ kind: "entity", label }) };
   const fields = Object.fromEntries(attributes.map((attribute) => [attribute, {
     token: planFieldToken<bigint, PlanFieldToken>({ kind: "field", owner: model.typeKey, metadata: { declaring_id: { attribute, owner: { kind: "entity", label } } } }),
-    kind: "long" as const,
+    kind: "integer" as const,
     site: attribute,
     encode: (value: unknown) => value,
   }]));

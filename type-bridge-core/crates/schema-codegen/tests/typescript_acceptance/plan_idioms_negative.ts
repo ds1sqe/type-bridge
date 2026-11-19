@@ -37,7 +37,7 @@ Plan.build(() => {
 
 const template = Plan.template();
 const key = template.input("key", "string");
-const quantity = template.input("quantity", "long");
+const quantity = template.input("quantity", "integer");
 // @ts-expect-error typed input column
 key.value(4n);
 // @ts-expect-error typed input column
@@ -50,3 +50,5 @@ template.build(() => {
   item.set({ stock: key });
   return item.delete();
 });
+// @ts-expect-error integer is the plan value-type selector
+template.input("retired", "long");

@@ -88,10 +88,10 @@ static type_bridge_status_t seed(type_bridge_plan_builder_t *plan, const identit
   uint32_t item, account, doctor_thing;
   uint32_t row[7];
   CHECK(input(plan, "item_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &item_id));
-  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &stock));
-  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &price));
+  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &stock));
+  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &price));
   CHECK(input(plan, "account_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &account_id));
-  CHECK(input(plan, "balance", TYPE_BRIDGE_PROJECTED_VALUE_LONG, &balance));
+  CHECK(input(plan, "balance", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &balance));
   CHECK(input(plan, "doctor", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &doctor));
   CHECK(input(plan, "on_call", TYPE_BRIDGE_PROJECTED_VALUE_BOOLEAN, &on_call));
   CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));

@@ -6,6 +6,7 @@ import {
   Person,
   Score,
   Tag,
+  type PersonFieldTokens,
   type OrderedModelToken,
   type OrderedProjectedModelManager,
   type ProjectedBatchUpdate,
@@ -34,7 +35,7 @@ const personToken: OrderedModelToken<
   Person,
   typeof Person.create,
   typeof Person.reference,
-  typeof Person.fields,
+  PersonFieldTokens,
   typeof Person.roles
 > = Person;
 const personManager: OrderedProjectedModelManager<Person, typeof Person.typeKey> =
@@ -62,15 +63,15 @@ const filtered: OrderedProjectedModelManager<Person> = personManager.filter({
 const filteredUpdates: BatchWriteResult<Person> = filtered.updateMany(personUpdates);
 filtered.deleteMany([new Iid("0xa1")] as const);
 
-const comparison: ProjectedManagerComparison = "gte";
+const comparison: ProjectedManagerComparison = "ge";
 const canonicalFilter: ProjectedModelFilter<Person, typeof Person.typeKey> =
   personManager
-    .where(Person.fields.score, comparison, Score.create(1n))
-    .where(Person.fields.tag, "eq", Tag.create("one"));
+    .where(Person.score, comparison, Score.create(1n))
+    .where(Person.tag, "eq", Tag.create("one"));
 const canonicalRoot = personManager.where();
 const canonicalPeople: readonly Person[] = canonicalFilter.all();
 const canonicalFirst: Person | null = personManager
-  .where(Person.fields.identifier, "eq", Identifier.create("first"))
+  .where(Person.identifier, "eq", Identifier.create("first"))
   .first();
 const canonicalCount: bigint = canonicalFilter.count();
 const canonicalExists: boolean = canonicalRoot.exists();

@@ -26,7 +26,15 @@ pub enum PlanScalarInput {
 /// Parse the exact low-level scalar-domain spelling shared by both bindings.
 #[doc(hidden)]
 pub fn plan_value_type(value: &str) -> Result<ValueTypeTag, Diagnostic> {
-    value.parse().map_err(Diagnostic::from)
+    match value {
+        "integer" => Ok(ValueTypeTag::Long),
+        "long" => Err(failure(
+            DiagnosticCategory::InvalidContract,
+            "query_builder_value_type",
+            "integer plan values use the spelling integer",
+        )),
+        other => other.parse().map_err(Diagnostic::from),
+    }
 }
 
 /// Convert one checked host primitive into its exact canonical scalar.

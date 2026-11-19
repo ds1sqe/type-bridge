@@ -21,7 +21,7 @@ use crate::query::group_by_query::GroupByEntityQuery;
 ///
 /// ```ignore
 /// let adults = manager.query()
-///     .filter(Expr::gte("age", AttributeValue::Long(18)))
+///     .filter(Expr::ge("age", AttributeValue::Long(18)))
 ///     .order_by("name", SortDir::Asc)
 ///     .limit(10)
 ///     .offset(20)
