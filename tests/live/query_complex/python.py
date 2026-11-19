@@ -52,6 +52,31 @@ plan_logger.setLevel(5)
 plan_logger.addHandler(Statements(level=5))
 
 
+def assert_tuple_read_trace(has_rows: bool) -> None:
+    (program,) = programs
+    assert program["format"] == "typebridge.execution-program-explanation/v1"
+    selection, person_fetch, employment_fetch = program["steps"]
+    assert selection["kind"] == "bound"
+    (selected_rows,) = selection["plan"]["statements"]
+    explained_statements = [selected_rows]
+    for column, step in enumerate((person_fetch, employment_fetch)):
+        assert step["kind"] == "deferred_program", step
+        template = step["template"]
+        assert template["kind"] == "iid_hydration"
+        assert (template["source_plan"], template["source_column"]) == (0, column)
+        assert template["inlined_inputs"] == ["hydration_iids"]
+        statement = template["typeql"]
+        assert statement.startswith("{hydration_iids}\n")
+        chunks = provider_statements.count(statement)
+        # Both model columns of each returned tuple require hydration.
+        assert (chunks > 0) == has_rows
+        bounds = step["read_statements"]
+        assert bounds["min"] <= chunks
+        assert bounds["max"] is None or chunks <= bounds["max"]
+        explained_statements.extend([statement] * chunks)
+    assert explained_statements == provider_statements
+
+
 async def main() -> None:
     db = Database(
         address=os.environ["TYPEDB_ADDRESS"],
@@ -317,18 +342,16 @@ async def main() -> None:
         provider_statements.clear()
         rows = await query.rows(limit=limit, sort=sort)
         if width in (2, 10):
-            explained_statements: list[str] = []
-            for program in programs:
-                assert program["format"] == "typebridge.execution-program-explanation/v1"
-                for step in program["steps"]:
-                    assert step["kind"] == "bound", step
-                    explained_statements.extend(step["plan"]["statements"])
-            assert explained_statements, "core execution-program TRACE missing"
-            assert explained_statements == provider_statements
+            assert_tuple_read_trace(bool(rows))
             with open(
                 os.environ["TYPE_BRIDGE_COMPLEX_TRACE"] + f".explain-{width}.json", "w"
             ) as proof:
                 json.dump({"programs": programs, "statements": provider_statements}, proof)
+            programs.clear()
+            provider_statements.clear()
+            empty = query.where(p.field(Person.identifier).eq(Identifier("absent-from-fixture")))
+            assert await empty.rows(limit=limit, sort=sort) == []
+            assert_tuple_read_trace(False)
         first = await query.first(sort=sort)
 
         def encode(pair: tuple[Person, Employment]) -> list[str]:
