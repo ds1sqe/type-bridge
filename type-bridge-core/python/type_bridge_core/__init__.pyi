@@ -15,9 +15,19 @@ from collections.abc import Callable, Mapping, Sequence
 from os import PathLike
 from types import ModuleType as _ModuleType
 from types import TracebackType
-from typing import Any, Final, Literal, Never, Self, TypedDict, final, overload
-
-from type_bridge.migration.transaction import MigrationTransaction as _MigrationTransaction
+from typing import (
+    Any,
+    Final,
+    Literal,
+    Never,
+    NotRequired,
+    Protocol,
+    Self,
+    TypedDict,
+    final,
+    overload,
+    runtime_checkable,
+)
 
 from .json_types import JsonValue as JsonValue
 from .write_result import BatchWriteResult as BatchWriteResult
@@ -28,16 +38,59 @@ type_bridge_core: _ModuleType
 
 def _archived_generate_define_block(py_info: Mapping[str, object]) -> str: ...
 
-class _MigrationRole(TypedDict):
-    role_name: str
+type _Cardinality = tuple[int, int | None]
 
-class _MigrationRelation(TypedDict):
-    roles: list[_MigrationRole]
+class _CardAnnotation(TypedDict):
+    Card: _Cardinality
+
+class _SchemaMetadata(TypedDict):
+    doc: NotRequired[str]
+    meta: NotRequired[dict[str, str]]
+
+class _OwnedAttribute(_SchemaMetadata):
+    attr_name: str
+    value_type: str
+    annotations: list[Literal["Key", "Unique", "Distinct"] | _CardAnnotation]
+    is_ordered: bool
+
+class _SchemaRole(_SchemaMetadata):
+    role_name: str
+    player_type_names: list[str]
+    cardinality: _Cardinality | None
+    overrides: str | None
+    is_abstract: bool
+    ordered: bool
+    distinct: bool
+
+class _SchemaEntity(_SchemaMetadata):
+    type_name: str
+    is_abstract: bool
+    parent_type: str | None
+    owned_attributes: list[_OwnedAttribute]
+    plays_cardinalities: dict[str, _Cardinality]
+
+class _SchemaRelation(_SchemaEntity):
+    roles: list[_SchemaRole]
+
+class _SchemaAttribute(_SchemaMetadata):
+    attr_name: str
+    value_type: str
+    parent_type: NotRequired[str]
+    is_abstract: NotRequired[bool]
+    is_independent: NotRequired[bool]
+    regex: NotRequired[str]
+    allowed_values: NotRequired[list[str]]
+    range: NotRequired[tuple[str | None, str | None]]
 
 class _MigrationStateDescriptor(TypedDict):
-    entities: dict[str, dict[str, JsonValue]]
-    relations: dict[str, _MigrationRelation]
-    attributes: dict[str, dict[str, JsonValue]]
+    entities: dict[str, _SchemaEntity]
+    relations: dict[str, _SchemaRelation]
+    attributes: dict[str, _SchemaAttribute]
+
+@runtime_checkable
+class _MigrationTransaction(Protocol):
+    _native_tx: PyTransactionContext
+    def execute_query(self, query: str) -> dict[str, JsonValue]: ...
 
 def migration_state_schema() -> _MigrationStateDescriptor: ...
 def applied_migration_entity_label() -> str: ...
@@ -217,7 +270,7 @@ class PyDatabase:
     def supports_given_stage(self) -> bool: ...
     def schema_text(self) -> str: ...
     def is_connected(self) -> bool: ...
-    def introspect_schema(self) -> dict[str, JsonValue]: ...
+    def introspect_schema(self) -> _MigrationStateDescriptor: ...
     def database_exists(self) -> bool: ...
     def database_exists_controlled(
         self,
@@ -1169,8 +1222,7 @@ class _Plan[R]:
         self,
         authority: PlanAuthority,
         rows: list[list[tuple[int, object | None]]],
-        decoder_factory: Callable[[_Plan[Any]], Callable[[PlanAnswer], object] | None]
-        | None = None,
+        decoder_factory: Callable[[_Plan[R]], Callable[[PlanAnswer], object] | None] | None = None,
     ) -> _Plan[R]: ...
     def _scalar_rows(self, rows: Rows) -> list[tuple[Any, ...]]: ...
     def explain_json(self) -> str: ...

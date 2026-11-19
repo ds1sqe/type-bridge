@@ -3,13 +3,14 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from type_bridge_core import _MigrationTransaction as MigrationTransaction
+
     from type_bridge.migration.state_schema import (
         MIGRATION_STATE_SCHEMA,
         MigrationStateSchema,
         is_migration_state_type,
         migration_state_schema,
     )
-    from type_bridge.migration.transaction import MigrationTransaction
 
 __all__ = [
     "MigrationTransaction",

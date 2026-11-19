@@ -16,6 +16,7 @@ from type_bridge_core import (
     MigrationCancellation,
     MigrationCatalog,
     PlanAuthority,
+    PyDatabase,
     PyManagedDatabaseDeletionPlan,
     Rows,
     Transaction,
@@ -40,7 +41,7 @@ from type_bridge import (
     TransactionContext,
     WriteResult,
 )
-from type_bridge.migration import MigrationTransaction
+from type_bridge.migration import MigrationTransaction, migration_state_schema
 from type_bridge.plan import Handle, Value
 from type_bridge.plan.core import PlanBuilder, PlanThing
 from type_bridge.typedb_driver import Credentials, DriverOptions, create_driver_options
@@ -76,6 +77,7 @@ async def public_surface(
     assert_type(catalog.fingerprint_json(), str)
 
     def forward(transaction: MigrationTransaction) -> None:
+        assert_type(Person.manager(transaction), ProjectedModelManager[Person])
         assert_type(transaction.execute_query("match $x isa thing;"), dict[str, JsonValue])
 
     assert_type(catalog.register("typing", forward), None)
@@ -133,3 +135,15 @@ def heterogeneous_plan_rows(
     count_input = builder.input("count", "long")
     text_input = builder.input("text", "string")
     assert_type(builder.row([count_input.value(1), text_input.value("a")]), PlanBuilder)
+
+
+def native_schema_entries(native: PyDatabase) -> None:
+    metadata = native.introspect_schema()
+    role = metadata["relations"]["employment"]["roles"][0]
+    assert_type(role["cardinality"], tuple[int, int | None] | None)
+    assert_type(metadata["attributes"]["score"].get("range"), tuple[str | None, str | None] | None)
+    for annotation in migration_state_schema()["entities"]["ledger"]["owned_attributes"][0][
+        "annotations"
+    ]:
+        if isinstance(annotation, dict):
+            assert_type(annotation["Card"], tuple[int, int | None])

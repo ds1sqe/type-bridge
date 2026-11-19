@@ -18,22 +18,80 @@ TEMPLATES = ROOT / "type-bridge-core/crates/schema-codegen/src/python"
 NATIVE = ROOT / "type-bridge-core/python/type_bridge_core/__init__.pyi"
 
 
-def annotations(path: Path, label: str) -> Counter[str]:
-    tree = ast.parse(path.read_text())
+def module_statements(tree: ast.AST) -> Iterator[ast.stmt]:
+    for child in ast.iter_child_nodes(tree):
+        if isinstance(child, ast.stmt):
+            yield child
+        if not isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.expr)):
+            yield from module_statements(child)
+
+
+def scan_modules(files: dict[Path, tuple[str, str]]) -> Counter[str]:
+    """Resolve inherited public members across the source and stub modules in this inventory."""
+    trees = {path: ast.parse(path.read_text()) for path in files}
+    bases: dict[str, set[str]] = {}
+    aliases: dict[str, set[str]] = {}
+    public: set[str] = set()
+    for path, tree in trees.items():
+        module, _ = files[path]
+        package = module if path.stem == "__init__" else module.rpartition(".")[0]
+        for entry in module_statements(tree):
+            if isinstance(entry, ast.ImportFrom):
+                parent = entry.module or ""
+                if entry.level:
+                    parts = package.split(".")[: len(package.split(".")) - entry.level + 1]
+                    parent = ".".join([*parts, *([parent] if parent else [])])
+                for name in entry.names:
+                    alias = f"{module}.{name.asname or name.name}"
+                    aliases.setdefault(alias, set()).add(f"{parent}.{name.name}")
+            elif isinstance(entry, ast.Import):
+                for name in entry.names:
+                    local = name.asname or name.name.split(".")[0]
+                    aliases.setdefault(f"{module}.{local}", set()).add(
+                        name.name if name.asname else local
+                    )
+            elif isinstance(entry, ast.ClassDef):
+                key = f"{module}.{entry.name}"
+                if not entry.name.startswith("_"):
+                    public.add(key)
+                for base in entry.bases:
+                    parent = base.value if isinstance(base, ast.Subscript) else base
+                    bases.setdefault(key, set()).add(f"{module}.{ast.unparse(parent)}")
+
+    def resolve(key: str, seen: frozenset[str] = frozenset()) -> Iterator[str]:
+        yield key
+        prefix = key
+        while prefix:
+            if prefix in aliases and prefix not in seen:
+                for target in aliases[prefix]:
+                    yield from resolve(target + key[len(prefix) :], seen | {prefix})
+            prefix = prefix.rpartition(".")[0]
+
+    pending = list(public)
+    while pending:
+        for base in bases.get(pending.pop(), ()):
+            for target in resolve(base):
+                if target not in public:
+                    public.add(target)
+                    pending.append(target)
+
+    result: Counter[str] = Counter()
+    for path, (module, label) in files.items():
+        visible = {
+            node.name
+            for node in ast.walk(trees[path])
+            if isinstance(node, ast.ClassDef)
+            and (not node.name.startswith("_") or f"{module}.{node.name}" in public)
+        }
+        result.update(annotations(trees[path], label, visible))
+    return result
+
+
+def annotations(tree: ast.Module, label: str, visible: set[str]) -> Counter[str]:
     names = {"Any"}
     for entry in ast.walk(tree):
         if isinstance(entry, ast.ImportFrom) and entry.module in {"typing", "typing_extensions"}:
             names.update(a.asname or a.name for a in entry.names if a.name == "Any")
-    # Public classes expose inherited methods even when the defining mixin is private.
-    classes = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
-    visible = {name for name in classes if not name.startswith("_")}
-    pending = list(visible)
-    while pending:
-        for base in classes[pending.pop()].bases:
-            parent = base.value if isinstance(base, ast.Subscript) else base
-            if isinstance(parent, ast.Name) and parent.id in classes and parent.id not in visible:
-                visible.add(parent.id)
-                pending.append(parent.id)
     result: Counter[str] = Counter()
 
     def occurrences(node: ast.expr | None) -> int:
@@ -158,19 +216,31 @@ def annotations(path: Path, label: str) -> Counter[str]:
 
 
 def inventory(generated: Path | None) -> Counter[str]:
-    result: Counter[str] = Counter()
     if generated is not None:
-        for stub in sorted(generated.rglob("*.pyi")):
-            result.update(annotations(stub, "generated/" + stub.relative_to(generated).as_posix()))
         if not (generated / "_runtime.pyi").is_file():
             raise ValueError(f"missing freshly generated package stubs in {generated}")
+        paths = sorted(generated.rglob("*.pyi"))
+        root = generated.parent
+    else:
+        paths = [
+            *sorted((ROOT / "type_bridge").rglob("*.py")),
+            *sorted((ROOT / "type_bridge").rglob("*.pyi")),
+            NATIVE,
+        ]
+        root = ROOT
+    files = {}
+    for path in paths:
+        relative = path.relative_to(NATIVE.parent.parent if path == NATIVE else root)
+        module = ".".join(relative.with_suffix("").parts).removesuffix(".__init__")
+        label = (
+            "generated/" + path.relative_to(generated).as_posix()
+            if generated
+            else path.relative_to(ROOT).as_posix()
+        )
+        files[path] = module, label
+    result = scan_modules(files)
+    if generated is not None:
         return result
-    for path in [
-        *sorted((ROOT / "type_bridge").rglob("*.py")),
-        *sorted((ROOT / "type_bridge").rglob("*.pyi")),
-        NATIVE,
-    ]:
-        result.update(annotations(path, path.relative_to(ROOT).as_posix()))
     for fixture in (
         "tests/typing/public_surface.py",
         "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts",

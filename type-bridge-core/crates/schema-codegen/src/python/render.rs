@@ -1317,9 +1317,7 @@ fn compatible_role_bindings(
             .models()
             .get(player)
             .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        if !projected.declaration().is_abstract() {
-            bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
-        }
+        bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
         bindings.insert(format!(
             "_SubtypeBoundVar[{}]",
             projected.target_name().as_str()

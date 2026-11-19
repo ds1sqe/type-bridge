@@ -392,6 +392,28 @@ list contracts.
 | Python `PlanAuthority.query_only`, `plan_query_only_authority` | `PlanAuthority(...)` plus native staged execution |
 | Node `PlanAuthority.queryOnly`, `planQueryOnlyAuthority` | `new PlanAuthority(...)` plus native staged execution |
 
+### Python imports and raw query answers
+
+Import the low-level `PlanBuilder` from `type_bridge.plan.core`. The high-level
+`Plan` remains available from `type_bridge`. Driver-specific imports now live
+in `type_bridge.typedb_driver`.
+
+| Previous import from `type_bridge` | Replacement module |
+| --- | --- |
+| `PlanBuilder` | `type_bridge.plan.core` |
+| `TypeDB`, `Credentials`, `TransactionType`, `create_driver_options` | `type_bridge.typedb_driver` |
+
+Raw query answers are typed as `dict[str, JsonValue]`. Import `JsonValue` from
+`type_bridge_core` and narrow recursively when reading lists or nested objects.
+
+For `literal`, `input` and `optional_input`, pass a literal value-type name
+such as `"long"`, or annotate a variable with `type_bridge.plan.PlanValueType`.
+A variable typed as plain `str` does not identify a supported value type.
+
+For `Documents` and `Rows`, annotate constructor input as
+`list[dict[str, JsonValue]]`. Type checkers reject `list[dict[str, object]]`
+because its values can include arbitrary Python objects.
+
 V1/V2 plan bytes and envelopes are no longer accepted. Rebuild plans through
 the native builder and regenerate schema packages. Native plan inputs are part
 of the built program; there is no separate legacy invocation object.
@@ -976,17 +998,3 @@ A physical split refusal previously called `batch_statement_limit` now uses `sta
 If the staged HTTP body reader fails without observing a byte-limit violation, it retains the legacy `query_remote_envelope_oversized` refusal. Capability advertisements retain their independent `proxy_response_too_large` handshake refusal. The embedded-plan byte ceiling uses `request_byte_limit`. Invalid hexadecimal encoding still reports `query_remote_plan_bytes`.
 
 Older proxies pass their diagnostic codes through unmapped. Rust callers matching `ProxyHttpError` must handle `AdvertisementTooLarge`. Callers constructing `RawQueryError` must supply its new optional `details` field.
-
-### Python imports and raw query answers
-
-Import the low-level `PlanBuilder` from `type_bridge.plan.core`. The high-level
-`Plan` remains available from `type_bridge`. Driver-specific imports now live
-in `type_bridge.typedb_driver`.
-
-| Previous import from `type_bridge` | Replacement module |
-| --- | --- |
-| `PlanBuilder` | `type_bridge.plan.core` |
-| `TypeDB`, `Credentials`, `TransactionType`, `create_driver_options` | `type_bridge.typedb_driver` |
-
-Raw query answers are typed as `dict[str, JsonValue]`. Import `JsonValue` from
-`type_bridge_core` and narrow recursively when reading lists or nested objects.

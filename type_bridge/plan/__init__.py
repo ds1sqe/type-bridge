@@ -271,6 +271,7 @@ class PlanThing[M](_Handle):
     """A matched, inserted or put thing of ``model``."""
 
     __slots__ = ("model",)
+    model: Final[type[M]]
 
     def __init__(self, owner: PlanBuilder, index: int, model: type[M]) -> None:
         super().__init__(owner, index)
