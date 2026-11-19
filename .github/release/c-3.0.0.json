@@ -1413,7 +1413,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "e07bcd3f11196e05b2dd1bdfeba9f64ac818594ab3a4b4f9baa16d513bac270a",
+  "ci_workflow_sha256": "ebd72d8f23fb2e16e70b3b2dde2378550ef9c98ad67e3e05962b5b536420d5af",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
