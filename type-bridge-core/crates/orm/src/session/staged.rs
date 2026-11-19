@@ -2352,8 +2352,13 @@ impl Transaction {
                 statements: None,
             };
             constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
+            let deferred = plans
+                .iter()
+                .filter(|entry| entry.hydration().is_some())
+                .count();
             let need = plans
                 .iter()
+                .filter(|entry| entry.hydration().is_none())
                 .map(|entry| {
                     let (read, write) = entry.plan().statement_counts();
                     read + write
@@ -2388,7 +2393,7 @@ impl Transaction {
                 execution.fail(error.pending());
                 return Err(error);
             }
-            policy = policy.map(|policy| policy.for_adapter_statements(need));
+            policy = policy.map(|policy| policy.for_read_program(need, deferred));
         }
         if let Err(diagnostic) = deadline.check(&self.options.answer_limits.answer.cancellation) {
             let error = CommitError::new(

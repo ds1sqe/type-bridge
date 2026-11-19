@@ -861,6 +861,18 @@ fn generic_model_stack_preserves_mixed_rows_duplicates_and_core_ordinals() {
             )],
         )
         .unwrap();
+        // Authored rows may repeat a root with independent scalar evidence.
+        // Their mapping and fetch must keep the original rematch predicate.
+        let explanation = crate::execution_program::explain_stack(&stack).unwrap();
+        assert_eq!(explanation.steps.len(), stack.plans().len());
+        assert!(explanation.steps.len() >= 3);
+        for step in &explanation.steps {
+            let crate::execution_program::ExplainedStep::Bound { plan, .. } = step else {
+                panic!("authored non-unique stack requires a static selection rematch");
+            };
+            assert_eq!(plan.statements.len(), 1);
+            assert!(plan.statements[0].contains("person-name"));
+        }
         let mut row = BTreeMap::new();
         row.insert(
             "b0".to_owned(),

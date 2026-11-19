@@ -427,7 +427,16 @@ pub(crate) fn prepare_remote_model_query_with_policy(
             crate::match_request::capability::schema_function_given_rows_unsupported().into(),
         );
     }
-    let wanted = policy.for_adapter_statements(stack.plans.len());
+    let hydration_supported = advertisement.capabilities().iter().any(|capability| {
+        capability.as_str() == type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+    });
+    let deferred = if hydration_supported {
+        stack.hydration_partitions()
+    } else {
+        0
+    };
+    let fixed_reads = stack.plans.len() - deferred;
+    let wanted = policy.for_read_program(stack.plans.len(), deferred);
     let advertised = QueryExecutionResourceLimits::from_overrides(
         AnswerTransport::Proxy,
         advertisement
@@ -443,7 +452,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
         )
     })?;
     let held = wanted.constrained_by(advertised);
-    if stack.plans.len() > held.statement_limit() as usize {
+    if fixed_reads > held.statement_limit() as usize {
         return Err(MatchError::new(
             MatchErrorCategory::ResourceLimit,
             type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
@@ -452,7 +461,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
         .with_detail("limit", "statements")
         .measurement(
             type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-            stack.plans.len() as u64,
+            fixed_reads as u64,
             u64::from(held.statement_limit()),
         )
         .with_detail(
@@ -465,9 +474,6 @@ pub(crate) fn prepare_remote_model_query_with_policy(
         )
         .into());
     }
-    let hydration_supported = advertisement.capabilities().iter().any(|capability| {
-        capability.as_str() == type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
-    });
     let plans = stack.staged_entries(authority.declared(), held.bytes, hydration_supported)?;
     let mut nonce = [0u8; 16];
     OsRng.fill_bytes(&mut nonce);

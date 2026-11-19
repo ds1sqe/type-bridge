@@ -34,6 +34,7 @@ use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 pub(crate) struct CapturedManagerQueryLimits {
     limits: Option<Arc<QueryLimits>>,
     provisional: bool,
+    pub(crate) supports_hydration: bool,
 }
 
 impl CapturedManagerQueryLimits {
@@ -150,18 +151,23 @@ pub struct ProxyQueryConnection {
 struct StagedAdvertisement {
     bytes: Arc<[u8]>,
     advertised_limits: QueryLimits,
+    supports_hydration: bool,
     effective_limits: Option<Arc<QueryLimits>>,
 }
 
 impl StagedAdvertisement {
     fn new(
         bytes: Arc<[u8]>,
-        advertised_limits: QueryLimits,
+        capabilities: &RemoteCapabilities,
         requested: Option<&Arc<QueryLimits>>,
     ) -> Self {
         let mut value = Self {
             bytes,
-            advertised_limits,
+            advertised_limits: capabilities.query_limits(),
+            supports_hydration: capabilities.capabilities().iter().any(|capability| {
+                capability.as_str()
+                    == type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+            }),
             effective_limits: None,
         };
         value.apply_policy(requested);
@@ -292,9 +298,7 @@ impl ProxyQueryConnection {
             .capabilities()
             .iter()
             .any(|capability| capability.as_str() == "query.plan.v3")
-            .then(|| {
-                StagedAdvertisement::new(Arc::clone(&advertisement), decoded.query_limits(), None)
-            });
+            .then(|| StagedAdvertisement::new(Arc::clone(&advertisement), &decoded, None));
         Ok(Self {
             route: http.map(Route::Http),
             advertisement,
@@ -365,10 +369,10 @@ impl ProxyQueryConnection {
         self,
         staged_advertisement: Vec<u8>,
     ) -> Result<Self, SdkExecutionDiagnostic> {
-        let limits = self.check_staged(&staged_advertisement)?;
+        let capabilities = self.check_staged(&staged_advertisement)?;
         *self.staged_cache() = Some(StagedAdvertisement::new(
             staged_advertisement.into(),
-            limits,
+            &capabilities,
             self.requested_query_limits.as_ref(),
         ));
         Ok(self)
@@ -423,7 +427,7 @@ impl ProxyQueryConnection {
     /// A staged reply is trusted only under the signer and executor this
     /// connection already trusts: a fetched staged advertisement cannot
     /// substitute its own reply key.
-    fn check_staged(&self, staged: &[u8]) -> Result<QueryLimits, SdkExecutionDiagnostic> {
+    fn check_staged(&self, staged: &[u8]) -> Result<RemoteCapabilities, SdkExecutionDiagnostic> {
         let pinned = RemoteCapabilities::decode(&self.advertisement)
             .map_err(lower_remote_query_diagnostic)?;
         let staged = RemoteCapabilities::decode(staged).map_err(lower_remote_query_diagnostic)?;
@@ -438,7 +442,7 @@ impl ProxyQueryConnection {
                 "the staged advertisement's executor or reply key differs from the connection's",
             )));
         }
-        Ok(staged.query_limits())
+        Ok(staged)
     }
 
     /// The ceiling every terminal on this connection is constrained by.
@@ -496,11 +500,11 @@ impl ProxyQueryConnection {
         }
         let route = self.route.as_ref().ok_or_else(caller_owned_exchange)?;
         let fetched = route.capabilities(deadline, cancellation).await?;
-        let limits = self.check_staged(&fetched)?;
+        let capabilities = self.check_staged(&fetched)?;
         let fetched: Arc<[u8]> = fetched.into();
         *self.staged_cache() = Some(StagedAdvertisement::new(
             Arc::clone(&fetched),
-            limits,
+            &capabilities,
             self.requested_query_limits.as_ref(),
         ));
         Ok(fetched)
@@ -521,7 +525,7 @@ impl ProxyQueryConnection {
         exchange: StagedExchangeFn,
         options: TransactionOptions,
     ) -> Result<Transaction, SdkExecutionDiagnostic> {
-        let limits = self.check_staged(staged_advertisement)?;
+        let capabilities = self.check_staged(staged_advertisement)?;
         {
             let mut cache = self.staged_cache();
             if cache
@@ -530,7 +534,7 @@ impl ProxyQueryConnection {
             {
                 *cache = Some(StagedAdvertisement::new(
                     staged_advertisement.into(),
-                    limits,
+                    &capabilities,
                     self.requested_query_limits.as_ref(),
                 ));
             }
@@ -1021,6 +1025,9 @@ impl QueryTarget<'_> {
                         |staged| staged.effective_limits.clone(),
                     ),
                     provisional: cached.is_none(),
+                    supports_hydration: cached
+                        .as_ref()
+                        .is_none_or(|staged| staged.supports_hydration),
                 };
             }
             Self::Database(database) => database.shared_query_limits().cloned(),
@@ -1029,6 +1036,7 @@ impl QueryTarget<'_> {
         CapturedManagerQueryLimits {
             limits,
             provisional: false,
+            supports_hydration: true,
         }
     }
 

@@ -757,19 +757,22 @@ pub fn explain_match(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
-    explain_match_for(registry, request, PlanInspector::GIVEN)
+    explain_match_for(registry, request, PlanInspector::GIVEN, true)
 }
 
 pub(crate) fn explain_match_for(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
     inspector: PlanInspector,
+    supports_hydration: bool,
 ) -> Result<ExecutionProgramExplanation, Diagnostic> {
     let adapted = crate::match_request::plan_adapter::adapt_match_request(registry, request)?;
-    if let Some(prepared) = adapted.prepare_hydration(
-        registry,
-        crate::QueryExecutionResourceLimits::default().bytes,
-    )? {
+    if supports_hydration
+        && let Some(prepared) = adapted.prepare_hydration(
+            registry,
+            crate::QueryExecutionResourceLimits::default().bytes,
+        )?
+    {
         return prepared.program().explain_for(inspector);
     }
     ExecutionProgram::Bound(&adapted.plans).explain_for(inspector)

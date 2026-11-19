@@ -427,21 +427,25 @@ impl PreparedHydration {
 }
 
 impl AdaptedMatchRequest {
+    pub(crate) fn hydration_partitions(&self) -> usize {
+        match &self.layout {
+            Layout::WitnessReduction { inner, .. } => inner.hydration_partitions(),
+            Layout::Fetch {
+                mapping: Some(_),
+                hydration,
+                ..
+            } => hydration.len(),
+            _ => 0,
+        }
+    }
+
     pub(crate) fn prepare_hydration(
         &self,
         registry: &DescriptorRegistry,
         provider_bytes: u64,
     ) -> Result<Option<PreparedHydration>, Diagnostic> {
-        match &self.layout {
-            Layout::WitnessReduction { inner, .. } => {
-                return inner.prepare_hydration(registry, provider_bytes);
-            }
-            Layout::Fetch {
-                mapping: Some(_),
-                hydration,
-                ..
-            } if !hydration.is_empty() => {}
-            _ => return Ok(None),
+        if self.hydration_partitions() == 0 {
+            return Ok(None);
         }
         let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
         let entries = self.staged_entries(authority.declared(), provider_bytes, true)?;
@@ -459,7 +463,6 @@ impl AdaptedMatchRequest {
         provider_bytes: u64,
         hydration_supported: bool,
     ) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
-        use type_bridge_contract::query_remote::{StagedHydration, StagedPlan};
         let layout = match &self.layout {
             Layout::WitnessReduction { inner, .. } => {
                 return inner.staged_entries(schema, provider_bytes, hydration_supported);
@@ -471,93 +474,103 @@ impl AdaptedMatchRequest {
                 mapping: Some(mapping),
                 hydration,
                 ..
-            } if hydration_supported => Some((*mapping, hydration)),
+            } if hydration_supported => Some((*mapping, hydration.as_slice())),
             _ => None,
         };
-        self.plans
-            .iter()
-            .enumerate()
-            .map(|(index, plan)| {
-                if let Some((mapping, hydration)) = partitions
-                    && let Some((_, binding, concrete)) = hydration
-                        .iter()
-                        .find(|(partition, _, _)| *partition == index)
-                {
-                    let QueryOutput::Rows { columns } = self.plans[mapping].output() else {
-                        return Err(integrity(
-                            "query_stage_hydration_source",
-                            "hydration mapping requires selected columns",
-                        ));
-                    };
-                    let source_column = columns
-                        .iter()
-                        .position(|column| column == binding)
-                        .and_then(|position| u16::try_from(position).ok())
-                        .ok_or_else(|| {
-                            integrity(
-                                "query_stage_hydration_column",
-                                "mapping omits the document root",
-                            )
-                        })?;
-                    let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
-                        return Err(integrity(
-                            "query_stage_hydration_template",
-                            "partition requires a terminal fetch",
-                        ));
-                    };
-                    let mut types = concrete
-                        .iter()
-                        .map(|type_id| QueryPattern::Isa {
-                            binding: *binding,
-                            type_id: type_id.clone(),
-                            include_subtypes: false,
-                        })
-                        .collect::<Vec<_>>();
-                    let pattern = if types.len() == 1 {
-                        types.pop().expect("one type")
-                    } else {
-                        QueryPattern::Or {
-                            branches: types.into_iter().map(|pattern| vec![pattern]).collect(),
-                        }
-                    };
-                    let fetch = QueryPlan::new_with_limits(
-                        PlanSpec {
-                            bindings: plan.bindings().to_vec(),
-                            inputs: vec![],
-                            given_rows: None,
-                            operation: Operation::Rows,
-                            output: QueryOutput::Rows { columns: vec![] },
-                            functions: vec![],
-                            managed_semantics: plan.managed_semantics().clone(),
-                            pipeline: vec![
-                                Stage::Match {
-                                    patterns: vec![pattern.into()],
-                                },
-                                Stage::Fetch(document.clone()),
-                            ],
-                        },
-                        schema,
-                        plan.limits(),
-                    )?;
-                    return StagedPlan::new_with_hydration(
-                        &fetch,
-                        StagedHydration {
-                            source_plan: u32::try_from(mapping).map_err(|_| {
-                                integrity(
-                                    "query_stage_hydration_source",
-                                    "mapping index exceeds the staged range",
-                                )
-                            })?,
-                            source_column,
-                            provider_bytes: Some(provider_bytes),
-                        },
-                        schema,
-                    );
-                }
-                StagedPlan::new(plan, plan.given_rows().unwrap_or_default().to_vec(), schema)
-            })
-            .collect()
+        staged_fetch_entries(&self.plans, partitions, schema, provider_bytes)
     }
+}
+
+pub(crate) fn staged_fetch_entries(
+    plans: &[QueryPlan],
+    partitions: Option<(usize, &[(usize, BindingId, Vec<TypeId>)])>,
+    schema: &type_bridge_contract::schema::DeclaredSchema,
+    provider_bytes: u64,
+) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
+    use type_bridge_contract::query_remote::{StagedHydration, StagedPlan};
+    plans
+        .iter()
+        .enumerate()
+        .map(|(index, plan)| {
+            if let Some((mapping, hydration)) = partitions
+                && let Some((_, binding, concrete)) = hydration
+                    .iter()
+                    .find(|(partition, _, _)| *partition == index)
+            {
+                let QueryOutput::Rows { columns } = plans[mapping].output() else {
+                    return Err(integrity(
+                        "query_stage_hydration_source",
+                        "hydration mapping requires selected columns",
+                    ));
+                };
+                let source_column = columns
+                    .iter()
+                    .position(|column| column == binding)
+                    .and_then(|position| u16::try_from(position).ok())
+                    .ok_or_else(|| {
+                        integrity(
+                            "query_stage_hydration_column",
+                            "mapping omits the document root",
+                        )
+                    })?;
+                let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
+                    return Err(integrity(
+                        "query_stage_hydration_template",
+                        "partition requires a terminal fetch",
+                    ));
+                };
+                let mut types = concrete
+                    .iter()
+                    .map(|type_id| QueryPattern::Isa {
+                        binding: *binding,
+                        type_id: type_id.clone(),
+                        include_subtypes: false,
+                    })
+                    .collect::<Vec<_>>();
+                let pattern = if types.len() == 1 {
+                    types.pop().expect("one type")
+                } else {
+                    QueryPattern::Or {
+                        branches: types.into_iter().map(|pattern| vec![pattern]).collect(),
+                    }
+                };
+                let fetch = QueryPlan::new_with_limits(
+                    PlanSpec {
+                        bindings: plan.bindings().to_vec(),
+                        inputs: vec![],
+                        given_rows: None,
+                        operation: Operation::Rows,
+                        output: QueryOutput::Rows { columns: vec![] },
+                        functions: vec![],
+                        managed_semantics: plan.managed_semantics().clone(),
+                        pipeline: vec![
+                            Stage::Match {
+                                patterns: vec![pattern.into()],
+                            },
+                            Stage::Fetch(document.clone()),
+                        ],
+                    },
+                    schema,
+                    plan.limits(),
+                )?;
+                return StagedPlan::new_with_hydration(
+                    &fetch,
+                    StagedHydration {
+                        source_plan: u32::try_from(mapping).map_err(|_| {
+                            integrity(
+                                "query_stage_hydration_source",
+                                "mapping index exceeds the staged range",
+                            )
+                        })?,
+                        source_column,
+                        provider_bytes: Some(provider_bytes),
+                    },
+                    schema,
+                );
+            }
+            StagedPlan::new(plan, plan.given_rows().unwrap_or_default().to_vec(), schema)
+        })
+        .collect()
 }
 
 pub(crate) const LONG_SUM_BASE: i64 = 1_i64 << 32;

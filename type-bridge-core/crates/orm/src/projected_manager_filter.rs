@@ -989,6 +989,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             &registry,
             &request,
             target.captured_read_plan_inspector(),
+            limits.supports_hydration,
         )
         .map(|program| limits.annotate(program))
         .map_err(diagnostic)

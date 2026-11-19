@@ -574,6 +574,16 @@ impl QueryExecutionResourceLimits {
         self
     }
 
+    /// A deferred fetch can issue zero or more chunks after reading its source.
+    /// Keep explicit ceilings and bound an unset budget by the protocol maximum.
+    pub(crate) fn for_read_program(self, entries: usize, deferred: usize) -> Self {
+        self.for_adapter_statements(if deferred == 0 {
+            entries
+        } else {
+            MAX_QUERY_STATEMENTS as usize
+        })
+    }
+
     /// Internal stages call this so no arithmetic sees an unsupported
     /// value; a public entry point validates first and refuses instead.
     #[doc(hidden)]
@@ -760,6 +770,12 @@ mod tests {
             ..unset
         };
         assert_eq!(explicit.for_adapter_statements(4).statement_limit(), 3);
+        assert_eq!(unset.for_read_program(4, 0).statement_limit(), 4);
+        assert_eq!(
+            unset.for_read_program(4, 1).statement_limit(),
+            MAX_QUERY_STATEMENTS
+        );
+        assert_eq!(explicit.for_read_program(4, 1).statement_limit(), 3);
         assert_eq!(unset.constrained_by(explicit).statements, Some(3));
         assert_eq!(explicit.constrained_by(unset).statements, Some(3));
         assert_eq!(unset.constrained_by(unset).statements, None);

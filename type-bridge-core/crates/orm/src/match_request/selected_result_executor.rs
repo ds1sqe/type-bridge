@@ -441,11 +441,12 @@ impl<'a> SelectedResultExecutor<'a> {
         self.require_schema_authority()?;
         self.check_lifecycle_budget()?;
         let stack = adapt_match_request(self.registry, validated).map_err(adapter_diagnostic)?;
+        let fixed_reads = stack.plans.len() - stack.hydration_partitions();
         if self
             .limits
             .policy
             .statements
-            .is_some_and(|limit| stack.plans.len() > limit as usize)
+            .is_some_and(|limit| fixed_reads > limit as usize)
         {
             return Err(MatchError::new(
                 MatchErrorCategory::ResourceLimit,
@@ -454,7 +455,7 @@ impl<'a> SelectedResultExecutor<'a> {
             )
             .measurement(
                 type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                stack.plans.len() as u64,
+                fixed_reads as u64,
                 u64::from(self.limits.policy.statement_limit()),
             )
             .into());
@@ -674,7 +675,7 @@ impl<'a> SelectedResultExecutor<'a> {
         let policy = self
             .limits
             .policy
-            .for_adapter_statements(adapted.plans.len());
+            .for_read_program(adapted.plans.len(), adapted.hydration_partitions());
         let deadline = deadline
             .map(QueryExecutionDeadline::from_instant)
             .unwrap_or_else(|| QueryExecutionDeadline::for_limits(policy));
@@ -712,7 +713,7 @@ impl<'a> SelectedResultExecutor<'a> {
         let policy = self
             .limits
             .policy
-            .for_adapter_statements(adapted.plans.len());
+            .for_read_program(adapted.plans.len(), adapted.hydration_partitions());
         let deadline = self
             .limits
             .deadline()
@@ -2782,11 +2783,19 @@ mod tests {
                 .execute_match_with_limits(&registry, &request, limits)
                 .await
                 .unwrap_err();
-            assert_eq!(
-                match_error(&error).category(),
-                MatchErrorCategory::ResourceLimit,
-                "{error}"
-            );
+            match &error {
+                OrmError::ExecutionDiagnostic(diagnostic) => {
+                    assert_eq!(
+                        diagnostic.code().as_str(),
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    );
+                }
+                _ => assert_eq!(
+                    match_error(&error).category(),
+                    MatchErrorCategory::ResourceLimit,
+                    "{error}"
+                ),
+            }
             let events = events.lock().unwrap();
             assert_eq!(events.closes, events.opens);
             assert_eq!(events.commits, 0);
@@ -2932,7 +2941,7 @@ mod tests {
         context.close().await.unwrap();
     }
     #[tokio::test]
-    async fn native_adapter_default_allows_four_plans_but_explicit_three_refuses_before_io() {
+    async fn native_adapter_charges_hydration_chunks_against_explicit_statement_limit() {
         let registry = person_registry();
         let mut raw = person_with_hidden_witness_request(&registry);
         raw.operation = MatchOperation::PageBy {
@@ -2962,10 +2971,10 @@ mod tests {
         })])];
         answers.extend(hidden_answers());
         answers.push(person_documents(&[("0x02", "Grace")]));
-        let (database, events) = native_database(CapabilitySet::all(), answers);
+        let (database, events) = native_database(CapabilitySet::all(), answers.clone());
         database.execute_match(&registry, &request).await.unwrap();
         assert_eq!(events.lock().unwrap().queries.len(), 4);
-        let (database, events) = native_database(CapabilitySet::all(), vec![]);
+        let (database, events) = native_database(CapabilitySet::all(), answers);
         let error = database
             .execute_match_with_limits(
                 &registry,
@@ -2978,7 +2987,8 @@ mod tests {
             match_code(&error),
             type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
         );
-        assert_eq!(events.lock().unwrap().opens, 0);
+        assert_eq!(events.lock().unwrap().queries.len(), 3);
+        assert_eq!(events.lock().unwrap().commits, 0);
         let page = validate_match_request(&registry, person_page_request(&registry, true)).unwrap();
         let stack =
             crate::match_request::plan_adapter::adapt_match_request(&registry, &page).unwrap();
