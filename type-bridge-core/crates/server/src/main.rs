@@ -248,6 +248,7 @@ async fn build_staged_state(
     let state = state
         .with_staged_query_limits(config.staged.resolved_staged_query_limits()?)
         .map_err(|error| format!("staged query limits rejected: {error:?}"))?
+        .with_provider_bytes(config.staged.resolved_provider_bytes())
         .with_answer_limits(config.staged.resolved_answer_limits()?)
         .map_err(|error| format!("staged answer limits rejected: {error:?}"))?
         .with_admission_window(std::time::Duration::from_millis(

@@ -1026,6 +1026,10 @@ struct DeferredPlan {
     local_index: usize,
 }
 impl Item {
+    fn hydration_source(&self) -> Option<usize> {
+        let dependency = self.remote.as_ref()?.hydration()?;
+        Some(self.deferred.as_ref()?.source_base + dependency.source_plan as usize)
+    }
     fn writes(&self) -> bool {
         self.query.as_ref().is_some_and(|query| query.writes)
             || self
@@ -1407,6 +1411,8 @@ pub struct Transaction {
     options: TransactionOptions,
     stack: Execution,
     empty: Vec<(AnswerState<PlanAnswer>, Arc<PlanAnswer>)>,
+    hydration_provider_bytes: u64,
+    hydration_read_statements: u32,
     closed: bool,
 }
 enum Backend {
@@ -1473,9 +1479,18 @@ impl Transaction {
             options,
             stack: Execution(Vec::new(), Vec::new()),
             empty: Vec::new(),
+            hydration_provider_bytes: crate::QueryExecutionResourceLimits::default().bytes,
+            hydration_read_statements: type_bridge_contract::limits::DEFAULT_STAGED_READ_STATEMENTS,
             closed: false,
         }
     }
+    /// Set the receiving executor's ceilings for result-dependent hydration.
+    /// Static read statements also consume the transaction's read budget.
+    pub fn set_hydration_limits(&mut self, provider_bytes: u64, read_statements: u32) {
+        self.hydration_provider_bytes = provider_bytes;
+        self.hydration_read_statements = read_statements;
+    }
+
     fn local(&self) -> Result<&Arc<dyn DriverBackend>, PendingError> {
         match &self.backend {
             Backend::Local(backend) => Ok(backend),
@@ -1695,7 +1710,7 @@ impl Transaction {
         let start = self.stack.0.len();
         let mut pending = Vec::with_capacity(entries.len());
         for (local_index, entry) in entries.into_iter().enumerate() {
-            let staged = if entry.result_refs().is_empty() {
+            let staged = if entry.result_refs().is_empty() && entry.hydration().is_none() {
                 entry
                     .bound_plan(&schema)
                     .map_err(|error| PendingError::InvalidPlan(Box::new(error)))
@@ -2053,9 +2068,38 @@ impl Transaction {
             let supports_given = super::database::backend_supports_given_stage(backend.as_ref());
             let mut answers = Vec::with_capacity(execution.0.len());
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
+            let fixed_reads = execution.0.iter()
+                .filter_map(|item| item.remote.as_ref())
+                .filter(|entry| entry.hydration().is_none())
+                .map(|entry| entry.plan().statement_counts().0)
+                .sum();
+            let policy = crate::QueryExecutionResourceLimits {
+                bytes: self.hydration_provider_bytes,
+                items: answer_limits.max_items,
+                statements: Some(self.hydration_read_statements),
+                ..Default::default()
+            };
+            let mut hydration = crate::iid_hydration::HydrationBudget::new(policy, fixed_reads);
             for (index, item) in execution.0.iter_mut().enumerate() {
+                let resolved = if let Some(source) = item.hydration_source() {
+                    let hydrated = match (provider.as_mut(), answers.get(source)) {
+                        (None, _) => Err(provider_consumed()),
+                        (Some(ops), Some(Resolved::Plan { wire, .. })) => {
+                            let limits = AnswerLimits { answer: answer_limits.clone(), ..self.options.answer_limits.clone() };
+                            hydration.execute(item.remote.as_ref().expect("hydration entry"), source, wire, ops.as_mut(), limits).await
+                        }
+                        _ => Err(result_ref_error(proxy_refusal("hydration requires an earlier selected row answer"))),
+                    };
+                    hydrated.and_then(|answer| {
+                        let resolved = item.slot.resolve(answer).map_err(plan_answer_error)?;
+                        if let Resolved::Plan { wire, .. } = &resolved {
+                            plan_meter.accept(wire)?;
+                        }
+                        Ok(resolved)
+                    })
+                } else {
                 let prepared = item.bind_source(&answers, supports_given);
-                let resolved = match prepared { Err(error) => Err(error), Ok(()) => match (&item.query, provider.as_mut()) {
+                match prepared { Err(error) => Err(error), Ok(()) => match (&item.query, provider.as_mut()) {
                     (_, None) => Err(provider_consumed()),
                     (Some(query), Some(ops)) => {
                         let result = query
@@ -2102,7 +2146,8 @@ impl Transaction {
                         provider = owned.into_provider();
                         ran.map(|()| Resolved::Program)
                     }
-                }};
+                }}
+                };
                 match resolved {
                     Ok(answer) => answers.push(answer),
                     Err(error) => {

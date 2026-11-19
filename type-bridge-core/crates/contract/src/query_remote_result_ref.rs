@@ -82,6 +82,54 @@ fn subtype(parents: &BTreeMap<TypeId, TypeId>, actual: &TypeId, expected: &[Type
 }
 
 impl StagedPlan {
+    /// Collect this hydration partition's IIDs in first-selected order.
+    /// Repeated source rows remain available to the caller for projection.
+    pub fn hydration_iids(&self, answer: &StagedAnswer) -> Result<Vec<crate::id::Iid>, Diagnostic> {
+        let dependency = self.hydration().ok_or_else(|| {
+            invalid(
+                "query_stage_hydration_template",
+                "expected a hydration dependency",
+            )
+        })?;
+        let Some(crate::query_plan::Stage::Fetch(document)) = self.plan.pipeline().last() else {
+            return Err(invalid(
+                "query_stage_hydration_template",
+                "expected a terminal document fetch",
+            ));
+        };
+        let types = self.plan.binding_types(document.thing).ok_or_else(|| {
+            invalid(
+                "query_stage_hydration_type",
+                "hydration requires a typed document root",
+            )
+        })?;
+        let StagedAnswer::Rows { rows } = answer else {
+            return Err(result_failure(
+                "query_stage_hydration_source",
+                "hydration requires selected rows",
+            ));
+        };
+        let mut seen = BTreeSet::new();
+        let mut iids = Vec::new();
+        for row in rows {
+            match row.get(usize::from(dependency.source_column)) {
+                Some(RemoteValue::Thing { iid, type_id }) if types.contains(type_id) => {
+                    if seen.insert(iid.as_str()) {
+                        iids.push(crate::id::Iid::new(iid.as_str())?);
+                    }
+                }
+                Some(RemoteValue::Thing { .. } | RemoteValue::Absent) => {}
+                _ => {
+                    return Err(result_failure(
+                        "query_stage_hydration_column",
+                        "expected a selected thing column",
+                    ));
+                }
+            }
+        }
+        Ok(iids)
+    }
+
     /// Stage a typed IID dependency without substituting its future values.
     ///
     /// The dependency columns contain `None` in every invocation template row.
@@ -108,6 +156,7 @@ impl StagedPlan {
                 plan_bytes: hex(&plan.canonical_bytes()?),
                 rows,
                 result_refs,
+                hydration: None,
             },
             schema,
             plan.limits(),
@@ -185,8 +234,19 @@ impl StagedPlan {
     /// Rebase block-local source indexes when appending this entry to a stack.
     /// The resulting complete stack must pass graph validation before dispatch.
     pub fn rebase_result_refs(mut self, offset: u32) -> Result<Self, Diagnostic> {
-        for reference in &mut self.wire.result_refs {
-            reference.source_plan = reference.source_plan.checked_add(offset).ok_or_else(|| {
+        let sources = self
+            .wire
+            .result_refs
+            .iter_mut()
+            .map(|reference| &mut reference.source_plan)
+            .chain(
+                self.wire
+                    .hydration
+                    .iter_mut()
+                    .map(|dependency| &mut dependency.source_plan),
+            );
+        for source in sources {
+            *source = source.checked_add(offset).ok_or_else(|| {
                 invalid(
                     "query_stage_result_ref_order",
                     "result reference source index overflowed",
@@ -320,6 +380,65 @@ pub fn validate_staged_result_refs(
     plans: &[StagedPlan],
     schema: &DeclaredSchema,
 ) -> Result<(), Diagnostic> {
+    let mut hydration_budgets = BTreeMap::new();
+    for (index, entry) in plans.iter().enumerate() {
+        let Some(hydration) = entry.hydration() else {
+            continue;
+        };
+        if let Some(previous) =
+            hydration_budgets.insert(hydration.source_plan, hydration.provider_bytes)
+            && previous != hydration.provider_bytes
+        {
+            return Err(invalid(
+                "query_stage_hydration_budget",
+                "partitions of one selection must share one provider byte budget",
+            ));
+        }
+        let source = plans[..index]
+            .get(hydration.source_plan as usize)
+            .ok_or_else(|| {
+                invalid(
+                    "query_stage_hydration_source",
+                    "hydration requires an earlier row selection",
+                )
+            })?;
+        let QueryOutput::Rows { columns } = source.plan.output() else {
+            return Err(invalid(
+                "query_stage_hydration_source",
+                "hydration requires thing rows",
+            ));
+        };
+        let source_types = source.plan.selected_thing_types(schema)?;
+        let source_types = columns
+            .get(usize::from(hydration.source_column))
+            .and_then(|binding| source_types.get(binding))
+            .filter(|_| {
+                source.plan.operation() == Operation::Rows
+                    && source.plan.fetch_document_shape().is_none()
+            })
+            .ok_or_else(|| {
+                invalid(
+                    "query_stage_hydration_column",
+                    "hydration source must select a thing column",
+                )
+            })?;
+        let Some(crate::query_plan::Stage::Fetch(document)) = entry.plan.pipeline().last() else {
+            return Err(invalid(
+                "query_stage_hydration_template",
+                "hydration requires a terminal document fetch",
+            ));
+        };
+        if entry
+            .plan
+            .binding_types(document.thing)
+            .is_none_or(|types| types.is_disjoint(source_types))
+        {
+            return Err(invalid(
+                "query_stage_hydration_type",
+                "hydration partition does not intersect the selected types",
+            ));
+        }
+    }
     if plans.iter().all(|entry| entry.result_refs().is_empty()) {
         return Ok(());
     }

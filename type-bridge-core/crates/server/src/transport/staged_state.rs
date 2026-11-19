@@ -173,6 +173,7 @@ pub struct StagedQueryState {
     pub(super) advertisement: RemoteCapabilities,
     pub(super) staged_query_limits: Option<type_bridge_contract::limits::QueryLimits>,
     pub(super) ceilings: AnswerLimits,
+    pub(super) provider_bytes: u64,
     pub(super) database: Database,
     pub(super) declared: Arc<DeclaredSchema>,
     delta_context: ManagedDeltaContext,
@@ -260,6 +261,7 @@ impl StagedQueryState {
             admission_window: Duration::from_secs(60),
             advertisement,
             staged_query_limits: None,
+            provider_bytes: type_bridge_orm::QueryExecutionResourceLimits::default().bytes,
             ceilings,
             database,
             declared: Arc::new(declared),
@@ -385,6 +387,12 @@ impl StagedQueryState {
         })?;
         self.staged_query_limits = Some(limits);
         Ok(self)
+    }
+
+    /// Set the combined provider request and reply budget for one hydration call.
+    pub fn with_provider_bytes(mut self, bytes: u64) -> Self {
+        self.provider_bytes = bytes;
+        self
     }
 
     /// Advertise and enforce `ceilings` instead of the default answer

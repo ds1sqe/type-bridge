@@ -241,6 +241,7 @@ pub(super) fn staged_advertisement_for_profile(
         CAP_QUERY_REMOTE_STAGED,
         CAP_QUERY_REMOTE_WRITE,
         type_bridge_contract::query_remote::CAP_QUERY_STAGE_RESULT_REF,
+        type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1,
         type_bridge_contract::query_remote::CAP_QUERY_REMOTE_ANSWER_DIMENSIONS,
     ] {
         capabilities.insert(CapabilityId::new(capability)?);
@@ -527,7 +528,7 @@ async fn execute_inner(
         .plans()
         .iter()
         .map(|entry| {
-            if entry.result_refs().is_empty() {
+            if entry.result_refs().is_empty() && entry.hydration().is_none() {
                 entry.bound_plan(&state.query.declared)
             } else {
                 Ok(entry.plan().clone())
@@ -541,17 +542,26 @@ async fn execute_inner(
     for (index, plan) in plans.iter().enumerate() {
         let types = touched_types(plan);
         let entry = &staged.plans()[index];
-        let capabilities = (!entry.result_refs().is_empty()).then(|| {
-            let mut capabilities = plan.required_capabilities().clone();
-            capabilities.insert(
-                CapabilityId::new(type_bridge_contract::query_remote::CAP_QUERY_STAGE_RESULT_REF)
+        let capabilities =
+            (!entry.result_refs().is_empty() || entry.hydration().is_some()).then(|| {
+                let mut capabilities = plan.required_capabilities().clone();
+                capabilities.insert(
+                    CapabilityId::new(if entry.hydration().is_some() {
+                        type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+                    } else {
+                        type_bridge_contract::query_remote::CAP_QUERY_STAGE_RESULT_REF
+                    })
                     .expect("static capability"),
-            );
-            capabilities
-        });
+                );
+                capabilities
+            });
         let view = PolicyPlan::new(plan, &types);
         let view = if let Some(capabilities) = &capabilities {
-            view.with_result_refs(entry.result_refs(), entry.rows(), capabilities)
+            if let Some(dependency) = entry.hydration() {
+                view.with_hydration(dependency, capabilities)
+            } else {
+                view.with_result_refs(entry.result_refs(), entry.rows(), capabilities)
+            }
         } else {
             view
         };
@@ -820,10 +830,23 @@ async fn execute_staged(
         .with_kind(kind)
         .with_answer_limits(limits);
     let mut transaction = state.query.database.transaction(options);
+    transaction.set_hydration_limits(
+        state.query.provider_bytes,
+        requested.max_read_statements.min(
+            state
+                .query
+                .advertisement
+                .answer_limits()
+                .get("statements")
+                .copied()
+                .unwrap_or(u64::MAX)
+                .min(u64::from(u32::MAX)) as u32,
+        ),
+    );
     let pending = if staged
         .plans()
         .iter()
-        .any(|entry| !entry.result_refs().is_empty())
+        .any(|entry| !entry.result_refs().is_empty() || entry.hydration().is_some())
     {
         transaction
             .stage_plan_stack(staged.plans().to_vec(), Arc::clone(&state.query.declared))

@@ -55,6 +55,7 @@ pub mod execution_program;
 pub mod expr;
 pub mod filter;
 pub mod hooks;
+mod iid_hydration;
 #[cfg(test)]
 #[path = "../tests/support/live_database.rs"]
 mod live_database;

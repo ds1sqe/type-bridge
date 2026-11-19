@@ -146,6 +146,7 @@ level = "info"
 format = "json"
 
 [staged]
+# provider_bytes = 67108864  # Combined provider traffic per hydration call
 enabled = true
 schema_authority_file = "/run/type-bridge/schema-authority.json"
 authority_mode = "managed"

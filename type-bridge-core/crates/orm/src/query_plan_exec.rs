@@ -830,9 +830,9 @@ fn lower_inner(
     redact_inputs: bool,
     inline_inputs: bool,
 ) -> Result<LoweredPlan, Diagnostic> {
+    let mut stages = Vec::new();
     let bindings = plan.bindings();
     let inputs = plan.inputs();
-    let mut stages = Vec::new();
     let mut given = if inputs.is_empty() {
         None
     } else {
@@ -1589,7 +1589,7 @@ pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanA
 }
 
 /// Value-free schema identities of the plan's first write.
-fn failure_context(plan: &QueryPlan) -> FailureContext {
+pub(crate) fn failure_context(plan: &QueryPlan) -> FailureContext {
     for stage in plan.pipeline() {
         match stage {
             Stage::Update { sets } => {
@@ -2937,6 +2937,35 @@ mod tests {
             let mut absent = base;
             absent.as_object_mut().unwrap().remove("reference");
             assert_eq!(remote_document(&absent, plan.local()).is_ok(), optional);
+        }
+    }
+
+    #[test]
+    fn hydration_template_is_stable_across_iids_and_chunk_sizes() {
+        use type_bridge_contract::id::{Iid, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        let mut builder = PlanBuilder::new();
+        let root = builder.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        builder.fetch(root, vec![]);
+        let plan = builder
+            .build(
+                &race::schema(),
+                race::purchase_template().managed_semantics().clone(),
+            )
+            .unwrap();
+        let iid = |value: &str| Iid::new(value).unwrap();
+        let first = crate::iid_hydration::render(&plan, &[iid("0x11")]).unwrap();
+        let second = crate::iid_hydration::render(&plan, &[iid("0x22"), iid("0x33")]).unwrap();
+        assert_eq!(first.redacted_typeql, second.redacted_typeql);
+        assert_eq!(first.fingerprint, second.fingerprint);
+        assert!(first.value_bearing_inputs.contains("hydration_iids"));
+        let display = first.redacted_typeql.as_deref().unwrap();
+        assert!(!display.contains("0x"));
+        for rendered in [first.typeql, second.typeql] {
+            let base = display.strip_prefix("{hydration_iids}").unwrap();
+            let anchor = rendered.strip_suffix(base).unwrap();
+            assert!(anchor.contains(" iid 0x"));
+            assert_eq!(display.replace("{hydration_iids}", anchor), rendered);
         }
     }
 

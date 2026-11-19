@@ -103,6 +103,7 @@ pub struct PolicyPlan<'a> {
     rows_visible: bool,
     capabilities: &'a CapabilitySet,
     result_refs: &'a [type_bridge_contract::query_remote::StagedResultRef],
+    hydration: Option<type_bridge_contract::query_remote::StagedHydration>,
     template_rows: Option<&'a [InputRow]>,
 }
 
@@ -114,6 +115,7 @@ impl<'a> PolicyPlan<'a> {
             rows_visible: false,
             capabilities: plan.required_capabilities(),
             result_refs: &[],
+            hydration: None,
             template_rows: None,
         }
     }
@@ -128,6 +130,21 @@ impl<'a> PolicyPlan<'a> {
         self.template_rows = Some(rows);
         self.capabilities = capabilities;
         self
+    }
+
+    pub(crate) fn with_hydration(
+        mut self,
+        hydration: type_bridge_contract::query_remote::StagedHydration,
+        capabilities: &'a CapabilitySet,
+    ) -> Self {
+        self.hydration = Some(hydration);
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Symbolic hydration dependency and byte budget, visible before execution.
+    pub const fn hydration(&self) -> Option<type_bridge_contract::query_remote::StagedHydration> {
+        self.hydration
     }
 
     /// Symbolic IID dependencies, visible independently of invocation-row policy.

@@ -40,6 +40,24 @@ pub use result_ref::{StagedResultRef, validate_staged_result_refs};
 /// Admission capability for IID dependencies between staged plans.
 pub const CAP_QUERY_STAGE_RESULT_REF: &str = "query.stage.result_ref";
 
+/// Admission capability for document hydration from an earlier selection.
+pub const CAP_QUERY_STAGE_HYDRATION_V1: &str = "query.stage.hydration-v1";
+
+/// Source of selected thing identities for one document hydration partition.
+/// The destination fetch supplies the partition's concrete types.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StagedHydration {
+    /// Zero-based index of the earlier row selection in this transaction.
+    pub source_plan: u32,
+    /// Zero-based thing column in that selection.
+    pub source_column: u16,
+    /// Aggregate provider request and reply bytes available to hydration of
+    /// this selection. The executor also enforces its configured ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_bytes: Option<u64>,
+}
+
 /// Exact request discriminator and fingerprint canonicalization.
 pub const QUERY_REMOTE_REQUEST_FORMAT: &str = "typebridge.query-remote-request/v3";
 /// Exact staged reply payload discriminator.
@@ -227,6 +245,8 @@ struct PlanWire {
     rows: Vec<InputRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     result_refs: Vec<StagedResultRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hydration: Option<StagedHydration>,
 }
 impl<'de> Deserialize<'de> for PlanWire {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -237,12 +257,15 @@ impl<'de> Deserialize<'de> for PlanWire {
             rows: Vec<Vec<Option<crate::value::CanonicalValue>>>,
             #[serde(default)]
             result_refs: Vec<StagedResultRef>,
+            #[serde(default)]
+            hydration: Option<StagedHydration>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(Self {
             plan_bytes: raw.plan_bytes,
             rows: raw.rows.into_iter().map(InputRow::new).collect(),
             result_refs: raw.result_refs,
+            hydration: raw.hydration,
         })
     }
 }
@@ -253,12 +276,15 @@ struct RawPlanWire {
     rows: Vec<Vec<Option<PlanScalarWire>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     result_refs: Vec<StagedResultRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hydration: Option<StagedHydration>,
 }
 impl RawPlanWire {
     fn rebuild(self, limits: crate::limits::CodecLimits) -> Result<PlanWire, Diagnostic> {
         Ok(PlanWire {
             plan_bytes: self.plan_bytes,
             result_refs: self.result_refs,
+            hydration: self.hydration,
             rows: self
                 .rows
                 .into_iter()
@@ -279,6 +305,21 @@ pub struct StagedPlan {
     wire: PlanWire,
     plan: QueryPlan,
 }
+fn is_hydration_partition(plan: &QueryPlan) -> bool {
+    use crate::query_plan::{Pattern, QueryPattern, Stage};
+    let [Stage::Match { patterns }, Stage::Fetch(document)] = plan.pipeline() else {
+        return false;
+    };
+    let exact_root = |pattern: &QueryPattern| matches!(pattern, QueryPattern::Isa { binding, include_subtypes: false, .. } if binding == &document.thing);
+    match patterns.as_slice() {
+        [Pattern::Read(QueryPattern::Or { branches })] => branches
+            .iter()
+            .all(|branch| matches!(branch.as_slice(), [pattern] if exact_root(pattern))),
+        [Pattern::Read(pattern)] => exact_root(pattern),
+        _ => false,
+    }
+}
+
 impl StagedPlan {
     /// Validate one plan under schema authority and bind its invocation rows.
     pub fn new(
@@ -291,11 +332,35 @@ impl StagedPlan {
                 plan_bytes: hex(&plan.canonical_bytes()?),
                 rows,
                 result_refs: Vec::new(),
+                hydration: None,
             },
             schema,
             plan.limits(),
         )
     }
+    /// Stage a document fetch restricted to the selected identities.
+    pub fn new_with_hydration(
+        plan: &QueryPlan,
+        hydration: StagedHydration,
+        schema: &DeclaredSchema,
+    ) -> Result<Self, Diagnostic> {
+        Self::rebuild(
+            PlanWire {
+                plan_bytes: hex(&plan.canonical_bytes()?),
+                rows: Vec::new(),
+                result_refs: Vec::new(),
+                hydration: Some(hydration),
+            },
+            schema,
+            plan.limits(),
+        )
+    }
+
+    /// The earlier row selection used by this document fetch.
+    pub fn hydration(&self) -> Option<StagedHydration> {
+        self.wire.hydration
+    }
+
     fn rebuild(
         wire: PlanWire,
         schema: &DeclaredSchema,
@@ -319,6 +384,20 @@ impl StagedPlan {
             )
         })?;
         let plan = decode_query_plan_with_limits(&bytes, schema, limits)?;
+        if wire.hydration.is_some()
+            && (plan.fetch_document_shape().is_none()
+                || plan.writes()
+                || !plan.functions().is_empty()
+                || !is_hydration_partition(&plan)
+                || !plan.inputs().is_empty()
+                || !wire.rows.is_empty()
+                || !wire.result_refs.is_empty())
+        {
+            return Err(invalid(
+                "query_stage_hydration_template",
+                "hydration requires a document fetch over exact root types without invocation inputs",
+            ));
+        }
         if !wire.result_refs.is_empty() {
             if plan.given_rows().is_some() {
                 return Err(invalid(
@@ -364,6 +443,12 @@ impl StagedPlan {
     }
     /// Materialize invocation values as a trusted plan for the staged executor.
     pub fn bound_plan(&self, schema: &DeclaredSchema) -> Result<QueryPlan, Diagnostic> {
+        if self.hydration().is_some() {
+            return Err(invalid(
+                "query_stage_hydration_unresolved",
+                "hydration requires selected identities from the staged transaction",
+            ));
+        }
         if !self.result_refs().is_empty() {
             return Err(invalid(
                 "query_stage_result_ref_unresolved",
@@ -512,6 +597,10 @@ impl StagedRequest {
             .collect::<Result<Vec<_>, _>>()?;
         validate_staged_result_refs(&plans, schema)?;
         let (reads, writes) = plans.iter().fold((0, 0), |(reads, writes), entry| {
+            if entry.hydration().is_some() {
+                // An empty selection dispatches no hydration statements.
+                return (reads, writes);
+            }
             let (plan_reads, plan_writes) = entry.plan.statement_counts();
             (reads + plan_reads, writes + plan_writes)
         });
@@ -560,6 +649,9 @@ impl StagedRequest {
         }
         let mut capabilities = CapabilitySet::new();
         capabilities.insert(CapabilityId::new(CAP_QUERY_REMOTE_STAGED)?);
+        if plans.iter().any(|entry| entry.hydration().is_some()) {
+            capabilities.insert(CapabilityId::new(CAP_QUERY_STAGE_HYDRATION_V1)?);
+        }
         if plans.iter().any(|entry| !entry.result_refs().is_empty()) {
             capabilities.insert(CapabilityId::new(CAP_QUERY_STAGE_RESULT_REF)?);
         }
@@ -1540,6 +1632,27 @@ fn validate_reply(
     ];
     for (answer, entry) in wire.answers.iter().zip(request.plans()) {
         let (count, correlation) = validate_answer(answer, entry.plan())?;
+        if let Some(dependency) = entry.hydration() {
+            let iids = entry.hydration_iids(&wire.answers[dependency.source_plan as usize])?;
+            let StagedAnswer::Documents { documents } = answer else {
+                return Err(invalid(
+                    "query_stage_hydration_answer",
+                    "hydration must return documents",
+                ));
+            };
+            let document_iids = documents.iter().map(|document| match document.get("_iid") {
+                Some(RemoteFieldValue::Scalar {
+                    value: crate::value::CanonicalValue::String(iid),
+                }) => Some(iid.as_str()),
+                _ => None,
+            });
+            if !document_iids.eq(iids.iter().map(|id| Some(id.as_str()))) {
+                return Err(invalid(
+                    "query_stage_hydration_answer",
+                    "hydration documents must match the selected partition identities in first-selected order",
+                ));
+            }
+        }
         items = items.saturating_add(count);
         correlations.push(correlation.map(std::sync::Arc::new));
         for (index, count) in answer.resource_counts().into_iter().enumerate() {

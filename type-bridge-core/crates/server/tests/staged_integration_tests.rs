@@ -1196,6 +1196,39 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
     assert!(reply.committed(), "{:?}", reply.diagnostic());
     assert_eq!(reply.answers(), [expected]);
 
+    // Exercise a result-dependent fetch against the same persisted item as
+    // the direct fetch. Its IID is first known inside the staged transaction.
+    let semantics = race::purchase_template().managed_semantics().clone();
+    let item =
+        type_bridge_contract::id::TypeId::new(type_bridge_contract::id::TypeKind::Entity, "item")
+            .unwrap();
+    let mut selection = type_bridge_contract::query_plan::PlanBuilder::new();
+    let root = selection.exact(item.clone());
+    selection.returning(vec![root]);
+    let selection = selection.build(&proxy.declared, semantics.clone()).unwrap();
+    let mut fetch = type_bridge_contract::query_plan::PlanBuilder::new();
+    let root = fetch.exact(item);
+    fetch.fetch(root, vec![]);
+    let fetch = fetch.build(&proxy.declared, semantics).unwrap();
+    let direct = tx.stage_plan(&fetch).unwrap();
+    tx.commit().await.unwrap();
+    let expected = direct.get().unwrap().to_staged(&fetch).unwrap();
+    let dependency = type_bridge_contract::query_remote::StagedHydration {
+        source_plan: 0,
+        source_column: 0,
+        provider_bytes: Some(4096),
+    };
+    let hydrated = request(
+        &proxy,
+        vec![
+            plain_entry(&proxy, &selection),
+            StagedPlan::new_with_hydration(&fetch, dependency, &proxy.declared).unwrap(),
+        ],
+    );
+    let reply = verify(&proxy, &hydrated, &post(&proxy, &hydrated).await);
+    assert!(reply.committed(), "{:?}", reply.diagnostic());
+    assert_eq!(reply.answers()[1], expected);
+
     let large_name = "x".repeat(10_000);
     db.execute_raw(
         &format!("insert $d isa doctor, has name \"{large_name}\", has on-call true;"),

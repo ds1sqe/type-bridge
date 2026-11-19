@@ -593,3 +593,89 @@ fn shared_builder_authors_the_same_iid_reference_as_the_contract_constructor() {
         vec![InputRow::new(vec![iid("0x10")]); 3]
     );
 }
+
+#[test]
+fn hydration_requires_an_earlier_thing_column_and_read_only_document_fetch() {
+    use type_bridge_contract::query_plan::ThingDocument;
+    let plan = QueryPlan::new(
+        spec(
+            vec![matched(), Stage::Fetch(ThingDocument::new(id(0), vec![]))],
+            vec![],
+        ),
+        &schema(),
+    )
+    .unwrap();
+    let dependency = StagedHydration {
+        provider_bytes: Some(4096),
+        source_plan: 0,
+        source_column: 0,
+    };
+    let zero = StagedHydration {
+        provider_bytes: Some(0),
+        ..dependency
+    };
+    StagedPlan::new_with_hydration(&plan, zero, &schema()).unwrap();
+    let entry = StagedPlan::new_with_hydration(&plan, dependency, &schema()).unwrap();
+    assert_eq!(entry.hydration(), Some(dependency));
+    let rows = answer(&["0x20", "0x10", "0x20"]);
+    let iids = entry.hydration_iids(&rows).unwrap();
+    assert_eq!(
+        iids.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        ["0x20", "0x10"]
+    );
+    assert!(entry.hydration_iids(&answer(&[])).unwrap().is_empty());
+    validate_staged_result_refs(&[source(), entry.clone()], &schema()).unwrap();
+    let plans = vec![source(), entry.clone()];
+    let mut capabilities = plan.required_capabilities().clone();
+    for cap in plans[0].plan().required_capabilities().iter() {
+        capabilities.insert(cap.clone());
+    }
+    capabilities.insert(CapabilityId::new(CAP_QUERY_REMOTE_STAGED).unwrap());
+    for supported in [false, true] {
+        if supported {
+            capabilities.insert(CapabilityId::new(CAP_QUERY_STAGE_HYDRATION_V1).unwrap());
+        }
+        let advertisement = RemoteCapabilities::new(
+            capabilities.clone(),
+            RemoteExecutorBinding::new("hydration-executor", "hydration-epoch-0001").unwrap(),
+            RemoteSigningPublicKey::from_bytes([7; 32]),
+        );
+        let request = StagedRequest::new(
+            StagedRequestSpec {
+                nonce: "hydration-nonce-0001".into(),
+                kind: Some(StagedKind::Read),
+                limits: StagedLimits::default(),
+                plans: plans.clone(),
+                prepared_at_unix_ms: 1_000_000,
+            },
+            &schema(),
+            &advertisement,
+        );
+        if supported {
+            let bytes = request.unwrap().encode().unwrap();
+            let decoded = StagedRequest::decode(&bytes, &schema(), &advertisement).unwrap();
+            assert_eq!(decoded.plans()[1].hydration(), Some(dependency));
+            assert_eq!(decoded.encode().unwrap(), bytes);
+        } else {
+            assert_eq!(
+                request.unwrap_err().code().as_str(),
+                "unsupported_required_capability"
+            );
+        }
+    }
+
+    assert_eq!(
+        validate_staged_result_refs(&[entry], &schema())
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "query_stage_hydration_source"
+    );
+    assert_eq!(
+        StagedPlan::new_with_hydration(source().plan(), dependency, &schema())
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "query_stage_hydration_template"
+    );
+}

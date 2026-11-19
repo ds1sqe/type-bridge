@@ -245,6 +245,9 @@ pub struct StagedSection {
     /// default.
     #[serde(default, deserialize_with = "deserialize_answer_limits")]
     pub answer_limits: std::collections::BTreeMap<String, u64>,
+    /// Aggregate provider request and reply bytes for a hydration call.
+    #[serde(default, deserialize_with = "deserialize_provider_bytes")]
+    pub provider_bytes: Option<u64>,
     /// Finite request delivery window in milliseconds; unset defaults to 60000.
     /// This does not limit the execution time of an admitted request.
     #[serde(default)]
@@ -257,6 +260,12 @@ pub struct StagedSection {
 }
 
 impl StagedSection {
+    /// Effective hydration ceiling, defaulting to the native call byte limit.
+    pub fn resolved_provider_bytes(&self) -> u64 {
+        self.provider_bytes
+            .unwrap_or_else(|| type_bridge_orm::QueryExecutionResourceLimits::default().bytes)
+    }
+
     /// Resolve the configured answer ceilings, refusing unknown names and
     /// values past a dimension's supported maximum. An unnamed dimension
     /// keeps the proxy (wire) default, so an unconfigured server advertises
@@ -657,6 +666,14 @@ impl Default for RuntimeLoggingSectionWire {
     }
 }
 
+fn deserialize_provider_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some).map_err(|_| {
+        serde::de::Error::custom("staged.provider_bytes must be an unsigned 64-bit integer")
+    })
+}
+
 fn deserialize_answer_limits<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<std::collections::BTreeMap<String, u64>, D::Error> {
@@ -701,6 +718,8 @@ struct RuntimeStagedSectionWire {
     query_limits: std::collections::BTreeMap<String, u64>,
     #[serde(default, deserialize_with = "deserialize_answer_limits")]
     answer_limits: std::collections::BTreeMap<String, u64>,
+    #[serde(default, deserialize_with = "deserialize_provider_bytes")]
+    provider_bytes: Option<u64>,
     #[serde(default)]
     admission_window_milliseconds: Option<u64>,
     #[serde(default)]
@@ -743,6 +762,7 @@ impl From<RuntimeStagedSectionWire> for StagedSection {
             authority_mode: wire.authority_mode,
             query_limits: wire.query_limits,
             answer_limits: wire.answer_limits,
+            provider_bytes: wire.provider_bytes,
             admission_window_milliseconds: wire.admission_window_milliseconds,
             allow_unauthenticated_staged_writes: wire.allow_unauthenticated_staged_writes,
         }
@@ -3553,6 +3573,29 @@ enabled = ["audit-log", "rate-limiter", "custom"]
                 .unwrap_err()
                 .contains("canonical_depth")
         );
+    }
+
+    #[test]
+    fn hydration_budget_uses_native_range_and_default() {
+        assert_eq!(
+            StagedSection::default().resolved_provider_bytes(),
+            type_bridge_orm::QueryExecutionResourceLimits::default().bytes
+        );
+        for bytes in [0, 1, u64::MAX] {
+            let parsed: StagedSection =
+                serde_json::from_value(serde_json::json!({"provider_bytes": bytes})).unwrap();
+            assert_eq!(parsed.resolved_provider_bytes(), bytes);
+        }
+        for value in [serde_json::json!(-1), serde_json::json!("100")] {
+            assert!(
+                serde_json::from_value::<RuntimeStagedSectionWire>(
+                    serde_json::json!({"provider_bytes":value})
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("staged.provider_bytes")
+            );
+        }
     }
 
     #[test]

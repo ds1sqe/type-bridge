@@ -29,6 +29,7 @@ level = "info"
 format = "json"
 
 [staged]
+provider_bytes = 67108864
 enabled = true
 raw_enabled = false
 schema_authority_file = "schema-authority.json"

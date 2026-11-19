@@ -1,0 +1,210 @@
+//! Literal-IID hydration of a selected thing column in the current transaction.
+
+use crate::error::OrmError;
+use crate::plan_lowering::{ast, failure, local_variable};
+use crate::query_plan_exec::{failure_context, lower, plan_diagnostic_error};
+use crate::session::backend::{AnswerLimits, QueryResult, TransactionOps};
+use crate::session::staged::{StagedQuery, bounded};
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::query_plan::{QueryPlan, Stage};
+use type_bridge_contract::query_remote::StagedPlan;
+use type_bridge_core_lib::__internal as tql;
+
+fn evidence_error(message: &'static str) -> Diagnostic {
+    failure(
+        DiagnosticCategory::Integrity,
+        "query_stage_hydration_answer",
+        message,
+    )
+}
+
+/// Render an IID-fed fetch and its structural trace from the same template.
+pub(crate) fn render(
+    plan: &QueryPlan,
+    iids: &[type_bridge_contract::id::Iid],
+) -> Result<StagedQuery, Diagnostic> {
+    let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
+        return Err(failure(
+            DiagnosticCategory::InvalidContract,
+            "query_stage_hydration_template",
+            "expected a terminal document fetch",
+        ));
+    };
+    let variable = local_variable(plan.bindings(), document.thing)?;
+    let mut branches = Vec::with_capacity(iids.len());
+    for iid in iids {
+        branches.push(vec![ast(tql::thing(
+            variable,
+            vec![ast(tql::iid(iid.as_str()))?],
+        ))?]);
+    }
+    let predicate = match branches.len() {
+        0 => {
+            return Err(failure(
+                DiagnosticCategory::InvalidContract,
+                "query_stage_hydration_empty",
+                "an empty selection has no hydration statement",
+            ));
+        }
+        1 => branches.pop().expect("one branch"),
+        _ => vec![tql::or(branches)],
+    };
+    let anchor = ast(tql::render(&tql::pipeline_with_functions(
+        Vec::new(),
+        vec![tql::match_stage(predicate)],
+    )))?;
+    let base = ast(tql::render(&lower(plan)?.query))?;
+    // The placeholder denotes a whole match stage, so its name and location
+    // stay stable when a chunk contains a different number of IIDs.
+    let mut query = StagedQuery::new(format!("{anchor}\n{base}"), false)
+        .canonical()
+        .with_failure_context(failure_context(plan));
+    query.redacted_typeql = Some(format!("{{hydration_iids}}\n{base}"));
+    query
+        .value_bearing_inputs
+        .insert("hydration_iids".to_owned());
+    query.fingerprint = Some(plan.shape_fingerprint()?.digest().to_hex());
+    Ok(query)
+}
+
+/// Aggregate traffic of each selection and statement count for the transaction.
+pub(crate) struct HydrationBudget {
+    policy: crate::QueryExecutionResourceLimits,
+    selections: std::collections::BTreeMap<usize, crate::projected_batch_executor::ExecutionLedger>,
+    statements: usize,
+}
+
+impl HydrationBudget {
+    pub(crate) fn new(
+        policy: crate::QueryExecutionResourceLimits,
+        static_statements: usize,
+    ) -> Self {
+        Self {
+            policy,
+            selections: Default::default(),
+            statements: static_statements,
+        }
+    }
+
+    pub(crate) async fn execute(
+        &mut self,
+        entry: &StagedPlan,
+        source_index: usize,
+        selection: &type_bridge_contract::query_remote::StagedAnswer,
+        provider: &mut dyn TransactionOps,
+        limits: AnswerLimits,
+    ) -> Result<QueryResult, OrmError> {
+        let dependency = entry.hydration().expect("hydration entry");
+        let ledger = self.selections.entry(source_index).or_insert_with(|| {
+            let policy = crate::QueryExecutionResourceLimits {
+                bytes: dependency
+                    .provider_bytes
+                    .unwrap_or(u64::MAX)
+                    .min(self.policy.bytes),
+                ..self.policy
+            };
+            crate::projected_batch_executor::ExecutionLedger::new(policy, 0)
+        });
+        execute(
+            entry,
+            selection,
+            provider,
+            limits,
+            ledger,
+            &mut self.statements,
+        )
+        .await
+    }
+}
+
+async fn execute(
+    entry: &StagedPlan,
+    selection: &type_bridge_contract::query_remote::StagedAnswer,
+    provider: &mut dyn TransactionOps,
+    limits: AnswerLimits,
+    ledger: &mut crate::projected_batch_executor::ExecutionLedger,
+    read_count: &mut usize,
+) -> Result<QueryResult, OrmError> {
+    let plan = entry.plan();
+    let ids = entry
+        .hydration_iids(selection)
+        .map_err(plan_diagnostic_error)?;
+    let mut remaining = ids.as_slice();
+    let mut documents = Vec::new();
+    let answer_limits = &limits.answer;
+    while !remaining.is_empty() {
+        let mut take = remaining
+            .len()
+            .min(plan.limits().structural.boolean_terms)
+            .min(plan.limits().structural.input_rows)
+            .max(1);
+        let query = loop {
+            let query = render(plan, &remaining[..take]).map_err(plan_diagnostic_error)?;
+            if take == 1
+                || (query.typeql.len() <= plan.limits().codec.max_bytes
+                    && query.typeql.len() as u64 <= ledger.remaining_bytes())
+            {
+                break query;
+            }
+            take = take.div_ceil(2);
+        };
+        let sdk_error = |diagnostic| OrmError::ExecutionDiagnostic(Box::new(diagnostic));
+        if query.typeql.len() > plan.limits().codec.max_bytes {
+            return Err(sdk_error(crate::projected_batch_executor::resource_limit(
+                "request_byte_limit",
+                "Hydration statement exceeds the provider request byte ceiling",
+                "bytes",
+                query.typeql.len() as u64,
+                plan.limits().codec.max_bytes as u64,
+            )));
+        }
+        *read_count += 1;
+        ledger
+            .charge_preflight(
+                crate::projected_batch_executor::native_request_bytes(&query).map_err(sdk_error)?,
+                u32::try_from(*read_count).unwrap_or(u32::MAX),
+            )
+            .map_err(sdk_error)?;
+        let mut chunk_limits = limits.clone();
+        chunk_limits.answer.max_bytes = chunk_limits.answer.max_bytes.min(ledger.remaining_bytes());
+        chunk_limits.answer.max_items = chunk_limits.answer.max_items.min(ledger.remaining_items());
+        let (answer, stats) = bounded(
+            answer_limits,
+            query.execute_counted(provider, chunk_limits, Some(plan)),
+        )
+        .await?;
+        ledger.record_reply(stats).map_err(sdk_error)?;
+        let QueryResult::Documents(chunk) = answer else {
+            return Err(plan_diagnostic_error(evidence_error(
+                "hydration requires a document result",
+            )));
+        };
+        let mut by_id = std::collections::BTreeMap::new();
+        for document in chunk {
+            let id = document
+                .get("_iid")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    plan_diagnostic_error(evidence_error("hydration document requires a root IID"))
+                })?
+                .to_owned();
+            if by_id.insert(id, document).is_some() {
+                return Err(plan_diagnostic_error(evidence_error(
+                    "hydration returned a repeated root IID",
+                )));
+            }
+        }
+        for iid in &remaining[..take] {
+            documents.push(by_id.remove(iid.as_str()).ok_or_else(|| {
+                plan_diagnostic_error(evidence_error("hydration missed a selected root IID"))
+            })?);
+        }
+        if !by_id.is_empty() {
+            return Err(plan_diagnostic_error(evidence_error(
+                "hydration returned an unselected root IID",
+            )));
+        }
+        remaining = &remaining[take..];
+    }
+    Ok(QueryResult::Documents(documents))
+}

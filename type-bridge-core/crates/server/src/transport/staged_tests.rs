@@ -300,6 +300,7 @@ async fn staged_capabilities_match_the_executor_authority() {
         CAP_QUERY_REMOTE_STAGED,
         CAP_QUERY_REMOTE_WRITE,
         type_bridge_contract::query_remote::CAP_QUERY_STAGE_RESULT_REF,
+        type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1,
         "query.fetch.thing",
         "query.write.attach",
     ] {
@@ -1920,6 +1921,30 @@ mod raw_tests {
         assert_eq!(raw(&fixture,body).await,(StatusCode::CONFLICT,br#"{"error":"query_remote_replay"}"#.to_vec()));
         assert_eq!(host.queries.lock().unwrap().len(),1);
     }
+}
+
+#[tokio::test]
+async fn empty_hydration_signs_an_empty_document_answer_without_charging_a_read() {
+    use type_bridge_contract::query_plan::ThingDocument;
+    use type_bridge_contract::query_remote::StagedHydration;
+    let fixture = staged_fixture(default_pipeline(), false);
+    let root = BindingId::new(0).unwrap();
+    let selection = Stage::Match {
+        patterns: vec![QueryPattern::Isa { binding: root, type_id: person(), include_subtypes: false }.into()],
+    };
+    let source = QueryPlan::new(spec(Operation::Rows, vec![selection.clone()], vec![root]), &fixture.declared).unwrap();
+    let fetch = QueryPlan::new(spec(Operation::Rows, vec![selection, Stage::Fetch(ThingDocument::new(root, vec![]))], vec![]), &fixture.declared).unwrap();
+    let request = StagedRequest::new(StagedRequestSpec {
+        nonce: "server-hydration-empty-0001".into(), kind: None,
+        limits: StagedLimits { max_read_statements: 1, ..Default::default() },
+        plans: vec![StagedPlan::new(&source, vec![], &fixture.declared).unwrap(),
+            StagedPlan::new_with_hydration(&fetch, StagedHydration { source_plan: 0, source_column: 0, provider_bytes: Some(0) }, &fixture.declared).unwrap()],
+        prepared_at_unix_ms: now_ms(),
+    }, &fixture.declared, &fixture.advertisement).unwrap();
+    let reply = verify(&fixture, &request, &post(&fixture, &request).await);
+    assert!(reply.committed(), "{:?}", reply.diagnostic());
+    assert_eq!(reply.answers()[1], StagedAnswer::Documents { documents: vec![] });
+    assert_eq!(fixture.metrics.query_executions.load(Ordering::SeqCst), 1);
 }
 
 fn iid_reference_request(fixture: &StagedFixture) -> StagedRequest {
