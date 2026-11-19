@@ -4547,7 +4547,7 @@ fn remote_response_limit(actual: usize, maximum: usize) -> SdkExecutionDiagnosti
             code(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT),
             message("Response byte limit exceeded"),
         ),
-        "authenticated_snapshot",
+        type_bridge_contract::execution_limits::scope::AUTHENTICATED_SNAPSHOT,
         actual as u64,
         maximum as u64,
     )

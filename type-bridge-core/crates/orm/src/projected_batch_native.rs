@@ -1533,6 +1533,10 @@ fn input_chunks_with_row_limit(
             usize::try_from(given_rows_bytes(&canonical)?).map_err(|_| complexity_overflow())
         },
         |previous, row| !lookup && previous.first() == row.first(),
+        |row| match row.first() {
+            Some(GivenValue::Integer(n)) if !lookup => u64::try_from(*n).ok(),
+            _ => None,
+        },
     )
     .map(|chunks| {
         chunks

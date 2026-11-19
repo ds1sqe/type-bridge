@@ -3254,10 +3254,30 @@ pub(crate) fn resource_limit(
     if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
         return type_bridge_contract::execution_limits::with_measurement(
             diagnostic,
-            "batch_execution",
+            type_bridge_contract::execution_limits::scope::BATCH_EXECUTION,
             actual,
             maximum,
         );
+    }
+    if code_value == type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT {
+        let value = if dimension == "plan_bytes" {
+            SdkDiagnosticDetailValue::ByteCount
+        } else {
+            SdkDiagnosticDetailValue::Count
+        };
+        return diagnostic
+            .try_with_detail(
+                name("scope"),
+                SdkDiagnosticDetailValue::QueryIdentity(
+                    type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
+                        type_bridge_contract::execution_limits::scope::STATEMENT_SPLIT,
+                    )
+                    .expect("static scope"),
+                ),
+            )
+            .and_then(|d| d.try_with_detail(name("actual"), value(actual)))
+            .and_then(|d| d.try_with_detail(name("maximum"), value(maximum)))
+            .expect("bounded statement split measurement");
     }
     if dimension == "bytes" {
         diagnostic

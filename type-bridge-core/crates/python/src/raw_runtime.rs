@@ -26,10 +26,10 @@ pub(crate) fn raw_error(error: CoreRawError) -> PyErr {
                     "scope",
                     match measure.scope {
                         type_bridge_contract::execution_limits::RawByteScope::HttpRequest => {
-                            "http_request"
+                            type_bridge_contract::execution_limits::scope::HTTP_REQUEST
                         }
                         type_bridge_contract::execution_limits::RawByteScope::RawReply => {
-                            "raw_reply"
+                            type_bridge_contract::execution_limits::scope::RAW_REPLY
                         }
                     },
                 )?;

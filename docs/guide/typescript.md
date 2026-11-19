@@ -363,6 +363,8 @@ Both connection kinds expose `RawQueryError` with `code`, `status`,
 `providerCode`, and `commitOutcome`. An `unknown` commit outcome means a write
 may have committed; it does not authorize an automatic retry.
 
+Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+
 ## Staged transactions and plans
 
 A plan is one typed `query-plan/v3` pipeline: a match with comparisons and

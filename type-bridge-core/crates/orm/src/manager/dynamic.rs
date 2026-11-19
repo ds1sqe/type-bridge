@@ -2218,7 +2218,7 @@ impl DynamicExecutionTarget<'_> {
                     "Manager batch exceeds the provider statement ceiling",
                 )
                 .measurement(
-                    "provider_statement",
+                    type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                     statement_count as u64,
                     u64::from(policy.statement_limit()),
                 )
@@ -2269,7 +2269,7 @@ impl DynamicExecutionTarget<'_> {
                         "Manager batch exceeds the provider statement ceiling",
                     )
                     .measurement(
-                        "provider_statement",
+                        type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                         executed as u64,
                         u64::from(policy.statement_limit()),
                     )
@@ -2295,7 +2295,11 @@ impl DynamicExecutionTarget<'_> {
                         type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                         "Request byte limit exceeded",
                     )
-                    .measurement("provider_request", request_bytes, remaining.bytes)
+                    .measurement(
+                        type_bridge_contract::execution_limits::scope::PROVIDER_REQUEST,
+                        request_bytes,
+                        remaining.bytes,
+                    )
                     .into());
                 }
                 remaining.bytes -= request_bytes;
@@ -2365,7 +2369,7 @@ impl DynamicExecutionTarget<'_> {
                         "Manager key diagnostic exceeds the provider statement ceiling",
                     )
                     .measurement(
-                        "provider_statement",
+                        type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                         executed as u64,
                         u64::from(policy.statement_limit()),
                     )
@@ -2389,7 +2393,11 @@ impl DynamicExecutionTarget<'_> {
                         type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                         "Request byte limit exceeded",
                     )
-                    .measurement("provider_request", bytes, remaining.bytes)
+                    .measurement(
+                        type_bridge_contract::execution_limits::scope::PROVIDER_REQUEST,
+                        bytes,
+                        remaining.bytes,
+                    )
                     .into());
                 }
                 remaining.bytes -= bytes;
@@ -2566,7 +2574,11 @@ async fn dispatch_manager_plan<T>(
             type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             "Manager write exceeds the provider statement ceiling",
         )
-        .measurement("provider_statement", 1, u64::from(policy.statement_limit()))
+        .measurement(
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+            1,
+            u64::from(policy.statement_limit()),
+        )
         .into());
     }
     let cancellation = AnswerCancellation::default();
@@ -2593,7 +2605,11 @@ async fn dispatch_manager_plan<T>(
                 type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                 "Request byte limit exceeded",
             )
-            .measurement("provider_request", request_bytes, policy.bytes)
+            .measurement(
+                type_bridge_contract::execution_limits::scope::PROVIDER_REQUEST,
+                request_bytes,
+                policy.bytes,
+            )
             .into());
         }
         let remaining = QueryExecutionResourceLimits {

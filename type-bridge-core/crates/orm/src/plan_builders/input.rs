@@ -19,6 +19,7 @@ pub(crate) fn chunks<R>(
         upper_bound,
         exact_bytes,
         same_ordinal,
+        |_| None,
     )
 }
 
@@ -29,6 +30,7 @@ pub(crate) fn chunks_with_row_limit<R>(
     upper_bound: impl Fn(&R) -> usize,
     exact_bytes: impl Fn(&R) -> Result<usize, SdkExecutionDiagnostic>,
     same_ordinal: impl Fn(&R, &R) -> bool,
+    input_ordinal: impl Fn(&R) -> Option<u64>,
 ) -> Result<Vec<Vec<R>>, SdkExecutionDiagnostic> {
     let upper = rows.iter().fold(2_usize, |total, row| {
         total
@@ -71,7 +73,12 @@ pub(crate) fn chunks_with_row_limit<R>(
                     2,
                     &units,
                     SplitLimits::new(max_rows, MAX_INPUT_BYTES),
-                    None,
+                    match other {
+                        SplitRefusal::UnitTooLarge { unit } => input_ordinal(
+                            &rows[units[..unit].iter().map(|u| u.rows).sum::<usize>()],
+                        ),
+                        SplitRefusal::PlanTooLarge { .. } => None,
+                    },
                 ),
             }
         })?;

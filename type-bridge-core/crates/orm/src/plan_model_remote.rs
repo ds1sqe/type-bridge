@@ -451,7 +451,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
         )
         .with_detail("limit", "statements")
         .measurement(
-            "provider_statement",
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
             stack.plans.len() as u64,
             u64::from(held.statement_limit()),
         )

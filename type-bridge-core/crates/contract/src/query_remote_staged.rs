@@ -307,7 +307,7 @@ impl StagedPlan {
         if wire.plan_bytes.len() > limits.codec.max_bytes.saturating_mul(2) {
             return Err(execution_limit(
                 REQUEST_BYTE_LIMIT,
-                "embedded_plan_hex",
+                crate::execution_limits::scope::EMBEDDED_PLAN_HEX,
                 wire.plan_bytes.len() as u64,
                 limits.codec.max_bytes.saturating_mul(2) as u64,
             ));
@@ -527,9 +527,17 @@ impl StagedRequest {
             || reads > wire.limits.max_read_statements as usize
         {
             let (scope, actual, maximum) = if writes > wire.limits.max_write_statements as usize {
-                ("write_statements", writes, wire.limits.max_write_statements)
+                (
+                    crate::execution_limits::scope::WRITE_STATEMENTS,
+                    writes,
+                    wire.limits.max_write_statements,
+                )
             } else {
-                ("read_statements", reads, wire.limits.max_read_statements)
+                (
+                    crate::execution_limits::scope::READ_STATEMENTS,
+                    reads,
+                    wire.limits.max_read_statements,
+                )
             };
             return Err(execution_limit(
                 STATEMENT_COUNT_LIMIT,
@@ -543,7 +551,7 @@ impl StagedRequest {
         {
             return Err(execution_limit(
                 STATEMENT_COUNT_LIMIT,
-                "provider_statement",
+                crate::execution_limits::scope::PROVIDER_STATEMENT,
                 reads.saturating_add(writes) as u64,
                 *maximum,
             )
@@ -607,7 +615,7 @@ impl StagedRequest {
         if bytes.len() > request_ceiling {
             return Err(execution_limit(
                 REQUEST_BYTE_LIMIT,
-                "staged_request",
+                crate::execution_limits::scope::STAGED_REQUEST,
                 bytes.len() as u64,
                 request_ceiling as u64,
             ));
@@ -1374,7 +1382,7 @@ impl StagedReply {
         {
             return Err(execution_limit(
                 RESPONSE_BYTE_LIMIT,
-                "signed_reply",
+                crate::execution_limits::scope::SIGNED_REPLY,
                 bytes.len() as u64,
                 request.limits().max_bytes,
             ));
@@ -1445,7 +1453,7 @@ impl VerifiedStagedReply {
         {
             return Err(execution_limit(
                 RESPONSE_BYTE_LIMIT,
-                "signed_reply",
+                crate::execution_limits::scope::SIGNED_REPLY,
                 bytes.len() as u64,
                 request.limits().max_bytes,
             ));
@@ -1546,7 +1554,7 @@ fn validate_reply(
         if items > request.limits().max_items {
             return Err(execution_limit(
                 PROCESSED_ITEM_LIMIT,
-                "answer_stream",
+                crate::execution_limits::scope::ANSWER_STREAM,
                 items,
                 request.limits().max_items,
             ));
@@ -1921,7 +1929,7 @@ fn preflight_reply_payload(
     match outcome.kind {
         "committed" if envelope_bytes as u64 > request.limits().max_bytes => Err(execution_limit(
             RESPONSE_BYTE_LIMIT,
-            "signed_reply",
+            crate::execution_limits::scope::SIGNED_REPLY,
             envelope_bytes as u64,
             request.limits().max_bytes,
         )),

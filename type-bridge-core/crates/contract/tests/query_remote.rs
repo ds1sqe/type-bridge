@@ -1989,22 +1989,46 @@ fn sdk_upgrade_table_covers_every_execution_budget_dimension() {
     let documented: std::collections::BTreeSet<_> = table
         .lines()
         .filter_map(|line| {
-            line.strip_prefix("| `")?
-                .split_once(" | `")?
-                .1
-                .strip_suffix("` |")
+            let (previous, replacement) = line.strip_prefix("| `")?.split_once(" | `")?;
+            Some((
+                previous.split('`').next()?,
+                replacement.strip_suffix("` |")?,
+            ))
         })
         .collect();
-    assert_eq!(
-        documented,
-        [
-            REQUEST_BYTE_LIMIT,
+    let expected = [
+        ("projected_batch_transport_byte_limit", REQUEST_BYTE_LIMIT),
+        ("projected_crud_transport_byte_limit", REQUEST_BYTE_LIMIT),
+        ("batch_byte_limit", REQUEST_BYTE_LIMIT),
+        ("manager_filter_byte_limit", REQUEST_BYTE_LIMIT),
+        ("canonical_json_too_large", REQUEST_BYTE_LIMIT),
+        ("raw_request_invalid", REQUEST_BYTE_LIMIT),
+        ("query_remote_envelope_oversized", REQUEST_BYTE_LIMIT),
+        ("query_remote_plan_bytes", REQUEST_BYTE_LIMIT),
+        ("projected_batch_reply_byte_limit", RESPONSE_BYTE_LIMIT),
+        ("projected_crud_reply_byte_limit", RESPONSE_BYTE_LIMIT),
+        ("query_remote_reply_bytes", RESPONSE_BYTE_LIMIT),
+        ("query_remote_response_oversized", RESPONSE_BYTE_LIMIT),
+        ("query_remote_envelope_too_large", RESPONSE_BYTE_LIMIT),
+        ("proxy_response_too_large", RESPONSE_BYTE_LIMIT),
+        (
+            "c_query_remote_response_limit_exceeded",
             RESPONSE_BYTE_LIMIT,
-            PROCESSED_ITEM_LIMIT,
-            STATEMENT_COUNT_LIMIT,
-            STATEMENT_SIZE_LIMIT
-        ]
-        .into_iter()
-        .collect()
-    );
+        ),
+        ("raw_answer_byte_limit", RESPONSE_BYTE_LIMIT),
+        ("query_model_byte_limit", RESPONSE_BYTE_LIMIT),
+        ("projected_batch_reply_item_limit", PROCESSED_ITEM_LIMIT),
+        ("projected_crud_reply_item_limit", PROCESSED_ITEM_LIMIT),
+        ("query_remote_answer_items", PROCESSED_ITEM_LIMIT),
+        ("solution_scan_limit", PROCESSED_ITEM_LIMIT),
+        ("query_model_solution_limit", PROCESSED_ITEM_LIMIT),
+        ("query_model_item_limit", PROCESSED_ITEM_LIMIT),
+        ("projected_batch_statement_limit", STATEMENT_COUNT_LIMIT),
+        ("projected_crud_statement_limit", STATEMENT_COUNT_LIMIT),
+        ("batch_statement_limit", STATEMENT_COUNT_LIMIT),
+        ("batch_statement_limit", STATEMENT_SIZE_LIMIT),
+        ("query_remote_statement_limit", STATEMENT_COUNT_LIMIT),
+        ("provider_statement_limit", STATEMENT_COUNT_LIMIT),
+    ];
+    assert_eq!(documented, expected.into_iter().collect());
 }

@@ -485,7 +485,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 "plan stack exceeds the provider-statement ceiling",
             )
             .measurement(
-                "provider_statement",
+                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                 stack.plans().len() as u64,
                 u64::from(policy.statement_limit()),
             )
@@ -513,7 +513,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 "plan stack exceeds the provider-statement ceiling",
             )
             .measurement(
-                "provider_statement",
+                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                 statements as u64,
                 u64::from(policy.statement_limit()),
             )

@@ -621,7 +621,7 @@ fn lifecycle_statement_limit() -> SdkExecutionDiagnostic {
             type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
             "The transaction lifecycle operation exceeds its provider dispatch ceiling",
         ),
-        "provider_statement",
+        type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
         1,
         0,
     )

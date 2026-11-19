@@ -333,7 +333,7 @@ async fn handle_staged(State(shared): State<Arc<StagedExecutor>>, request: Reque
             deadline,
             &ctx,
             None,
-            body_oversized(actual, maximum, false),
+            body_oversized(actual, state.query.request_limit_bytes(), false),
         )
         .await;
         return envelope_response(outcome.reply);
@@ -351,7 +351,11 @@ async fn handle_staged(State(shared): State<Arc<StagedExecutor>>, request: Reque
                 .source()
                 .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
             {
-                body_oversized((maximum as u64).saturating_add(1), maximum, true)
+                body_oversized(
+                    (maximum as u64).saturating_add(1),
+                    state.query.request_limit_bytes(),
+                    true,
+                )
             } else {
                 super::staged_state::diagnostic(
                     type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,

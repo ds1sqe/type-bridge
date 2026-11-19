@@ -219,6 +219,8 @@ answers refuse as `response_byte_limit` before commit, without truncation.
 A lost commit reply or a committed write whose response policy withholds its
 answer reports `commit_outcome_unknown`; reconcile before retrying.
 
+Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+
 Embedded raw providers receive these bounds in `RawExecutionOptions` through
 `RawQueryExecutor::execute`. The direct runtime's `execute_raw` remains
 unbounded; hosts use `execute_raw_with_options` to apply explicit bounds.

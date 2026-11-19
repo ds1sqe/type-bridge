@@ -648,9 +648,9 @@ pub(crate) fn preflight_signed_reply_size(
         return Ok(());
     }
     let scope = if caller_max_bytes < MAX_REMOTE_ENVELOPE_BYTES as u64 {
-        "caller_reply"
+        crate::execution_limits::scope::CALLER_REPLY
     } else {
-        "signed_reply"
+        crate::execution_limits::scope::SIGNED_REPLY
     };
     Err(crate::execution_limits::diagnostic(
         crate::execution_limits::RESPONSE_BYTE_LIMIT,
@@ -749,7 +749,7 @@ fn encode_signed_reply_bounded(
     if encoded.len() > max_bytes {
         return Err(crate::execution_limits::diagnostic(
             crate::execution_limits::RESPONSE_BYTE_LIMIT,
-            "signed_reply",
+            crate::execution_limits::scope::SIGNED_REPLY,
             encoded.len() as u64,
             max_bytes as u64,
         ));

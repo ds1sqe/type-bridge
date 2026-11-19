@@ -1579,7 +1579,7 @@ impl Transaction {
             return Err(PendingError::InvalidPlan(Box::new(
                 type_bridge_contract::execution_limits::diagnostic(
                     type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-                    "model_fetch_group",
+                    type_bridge_contract::execution_limits::scope::MODEL_FETCH_GROUP,
                     need as u64,
                     u64::from(execution_limits.statement_limit()),
                 ),
@@ -2320,7 +2320,7 @@ impl Transaction {
                             "Statement count limit exceeded",
                         )
                         .measurement(
-                            "staged_model_stack",
+                            type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
                             need as u64,
                             u64::from(cap),
                         ),

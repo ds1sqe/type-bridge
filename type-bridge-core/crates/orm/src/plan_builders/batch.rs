@@ -64,7 +64,6 @@ fn split_units(
                     _ => None,
                 }
             }
-            SplitRefusal::UnitTooLarge { unit } => Some(unit as u64),
             _ => None,
         };
         statement_size_refusal(refusal, plan_bytes, &units, limits, ordinal)
@@ -110,7 +109,6 @@ pub(super) fn statement_size_refusal(
             plan_bytes.saturating_add(units[unit].bytes),
             limits.max_bytes,
         ),
-        _ => return SdkExecutionDiagnostic::internal_failure(),
     };
     let name = |value| SdkDiagnosticName::new(value).expect("static detail");
     let diagnostic = resource_limit(

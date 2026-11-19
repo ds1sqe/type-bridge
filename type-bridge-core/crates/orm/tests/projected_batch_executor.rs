@@ -4780,7 +4780,6 @@ async fn execution_diagnostic_matrix_additional_paths() {
                         .map(|error| error.into_diagnostic(SdkProviderOperation::Write));
                     let expected = match case {
                         "batch-empty" => "ok",
-                        "batch-bytes" => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                         _ => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
                     };
                     assert_eq!(
@@ -5107,12 +5106,12 @@ fn expected_meter_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDi
     .unwrap()
     .try_with_detail(
         SdkDiagnosticName::new("actual").unwrap(),
-        SdkDiagnosticDetailValue::Count(actual),
+        type_bridge_contract::execution_limits::measurement_value(code, actual).unwrap(),
     )
     .unwrap()
     .try_with_detail(
         SdkDiagnosticName::new("maximum").unwrap(),
-        SdkDiagnosticDetailValue::Count(maximum),
+        type_bridge_contract::execution_limits::measurement_value(code, maximum).unwrap(),
     )
     .unwrap()
 }

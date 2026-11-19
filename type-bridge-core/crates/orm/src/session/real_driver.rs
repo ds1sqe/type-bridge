@@ -911,7 +911,11 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
-                .measurement("answer_stream", next_items, self.max_items)
+                .measurement(
+                    type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
+                    next_items,
+                    self.max_items,
+                )
                 .into(),
             ));
         }
@@ -936,7 +940,11 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
-                .measurement("answer_stream", next_bytes, self.max_bytes)
+                .measurement(
+                    type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
+                    next_bytes,
+                    self.max_bytes,
+                )
                 .into(),
             ));
         }
@@ -1098,21 +1106,14 @@ impl From<runtime::RuntimeError> for OrmError {
                     .into()
             }
             runtime::RuntimeError::AnswerLimit {
+                scope,
                 code,
                 message,
                 actual,
                 maximum,
             } => MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
                 .at(MatchErrorPathSegment::ProviderEvidence)
-                .measurement(
-                    if code == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT {
-                        "provider_statement"
-                    } else {
-                        "answer_stream"
-                    },
-                    actual,
-                    maximum,
-                )
+                .measurement(scope, actual, maximum)
                 .into(),
             runtime::RuntimeError::AnswerConsumer => {
                 Self::QueryExecution("answer consumer rejected provider data".into())

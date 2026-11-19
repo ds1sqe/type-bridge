@@ -104,6 +104,8 @@ pub enum RuntimeError {
     /// A row or byte ceiling with its measured counter.
     #[error("Resource limit [{code}]: {message}")]
     AnswerLimit {
+        /// Location that owns the counter.
+        scope: &'static str,
         /// Stable resource code.
         code: &'static str,
         /// Human-readable diagnostic.
@@ -1257,6 +1259,7 @@ impl ConnectionMeter {
             .is_some_and(|control| control.max_items == 0)
         {
             return Err(RuntimeError::AnswerLimit {
+                scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
                 code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 message: "Processed item limit exceeded",
                 actual: 1,
@@ -1280,6 +1283,7 @@ impl ConnectionMeter {
             })?;
         if next > control.max_statements {
             return Err(RuntimeError::AnswerLimit {
+                scope: type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                 code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
                 message: "Statement count limit exceeded",
                 actual: u64::from(next),
@@ -1312,6 +1316,7 @@ impl ConnectionMeter {
             })?;
         if next > control.max_bytes {
             return Err(RuntimeError::AnswerLimit {
+                scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
                 code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
                 message: "Response byte limit exceeded",
                 actual: next,
@@ -1335,6 +1340,7 @@ impl ConnectionMeter {
             })?;
         if next > control.max_items {
             return Err(RuntimeError::AnswerLimit {
+                scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
                 code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
                 message: "Processed item limit exceeded",
                 actual: next,
@@ -2575,6 +2581,7 @@ fn runtime_accept(
         })?;
     if next_items > limits.max_items {
         return Err(RuntimeError::AnswerLimit {
+            scope: type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
             actual: next_items,
             maximum: limits.max_items,
             code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
@@ -2603,6 +2610,7 @@ fn runtime_accept(
             })?;
     if next_bytes > limits.max_bytes {
         return Err(RuntimeError::AnswerLimit {
+            scope: type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
             actual: next_bytes,
             maximum: limits.max_bytes,
             code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,

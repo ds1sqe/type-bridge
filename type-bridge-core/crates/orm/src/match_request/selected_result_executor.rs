@@ -453,7 +453,7 @@ impl<'a> SelectedResultExecutor<'a> {
                 "plan stack exceeds the provider-statement ceiling",
             )
             .measurement(
-                "provider_statement",
+                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
                 stack.plans.len() as u64,
                 u64::from(self.limits.policy.statement_limit()),
             )
@@ -559,7 +559,11 @@ impl<'a> SelectedResultExecutor<'a> {
                 "Statement count limit exceeded",
             )
             .at(MatchErrorPathSegment::ProviderEvidence)
-            .measurement("provider_statement", 1, 0)
+            .measurement(
+                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+                1,
+                0,
+            )
             .into());
         }
         Ok(())
@@ -907,7 +911,11 @@ fn sanitized_provider_statement_error(error: MatchError) -> Option<OrmError> {
             error.details().get("actual"),
             error.details().get("maximum"),
         ) {
-            sanitized = sanitized.measurement("answer_stream", *actual, *maximum);
+            sanitized = sanitized.measurement(
+                type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
+                *actual,
+                *maximum,
+            );
         }
     }
     Some(sanitized.into())

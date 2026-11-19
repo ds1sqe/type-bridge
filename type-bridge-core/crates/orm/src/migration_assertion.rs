@@ -294,7 +294,11 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
                     "Response byte limit exceeded",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
-                .measurement("assertion_evidence", next_bytes, max_diagnostic_bytes)
+                .measurement(
+                    type_bridge_contract::execution_limits::scope::ASSERTION_EVIDENCE,
+                    next_bytes,
+                    max_diagnostic_bytes,
+                )
                 .into(),
             ));
             return Ok(AnswerControl::Continue);

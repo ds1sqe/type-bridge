@@ -947,14 +947,14 @@ Python, TypeScript, Rust and C report the same four codes for execution budgets.
 | `manager_filter_byte_limit` | `request_byte_limit` |
 | `canonical_json_too_large` (staged request body) | `request_byte_limit` |
 | `raw_request_invalid` (raw request body over its byte ceiling) | `request_byte_limit` |
-| `query_remote_envelope_oversized` | `request_byte_limit` |
-| `query_remote_plan_bytes` | `request_byte_limit` |
+| `query_remote_envelope_oversized` (body length only, kept for other body read failures) | `request_byte_limit` |
+| `query_remote_plan_bytes` (encoded length only, kept for invalid hexadecimal input) | `request_byte_limit` |
 | `projected_batch_reply_byte_limit` | `response_byte_limit` |
 | `projected_crud_reply_byte_limit` | `response_byte_limit` |
 | `query_remote_reply_bytes` | `response_byte_limit` |
 | `query_remote_response_oversized` | `response_byte_limit` |
 | `query_remote_envelope_too_large` | `response_byte_limit` |
-| `proxy_response_too_large` | `response_byte_limit` |
+| `proxy_response_too_large` (execution responses only, kept for capability advertisements) | `response_byte_limit` |
 | `c_query_remote_response_limit_exceeded` | `response_byte_limit` |
 | `raw_answer_byte_limit` | `response_byte_limit` |
 | `query_model_byte_limit` | `response_byte_limit` |
@@ -974,3 +974,5 @@ Python, TypeScript, Rust and C report the same four codes for execution budgets.
 A physical split refusal previously called `batch_statement_limit` now uses `statement_size_limit`. Its `dimension` is `rows` or `plan_bytes`, and its details include the input ordinal when known.
 
 If the staged HTTP body reader fails without observing a byte-limit violation, it retains the legacy `query_remote_envelope_oversized` refusal. Capability advertisements retain their independent `proxy_response_too_large` handshake refusal. The embedded-plan byte ceiling uses `request_byte_limit`. Invalid hexadecimal encoding still reports `query_remote_plan_bytes`.
+
+Older proxies pass their diagnostic codes through unmapped. Rust callers matching `ProxyHttpError` must handle `AdvertisementTooLarge`. Callers constructing `RawQueryError` must supply its new optional `details` field.

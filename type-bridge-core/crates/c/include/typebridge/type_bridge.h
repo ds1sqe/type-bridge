@@ -4284,7 +4284,9 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  * Raw errors reuse diagnostics_json/diagnostics_close: an array containing code,
  * verbatim message, category "provider", path [], and details with status,
  * provider_code (nullable) and commit_outcome (nullable, "unknown" or
- * "definitely_aborted"). These provider fields are not redacted or bounded by
+ * "definitely_aborted"). Byte-limit details also include scope (http_request or
+ * raw_reply), actual and maximum bytes, and actual_is_lower_bound.
+ * These provider fields are not redacted or bounded by
  * the typed diagnostic policy. All outputs must be disjoint from live inputs.
  * Raw transaction handles require exclusive access. Close never commits;
  * commit/rollback keep the handle, and close consumes and clears its slot.

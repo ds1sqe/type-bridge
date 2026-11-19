@@ -99,7 +99,10 @@ impl AnswerMeter {
 fn limit(code: &'static str, message: &'static str, actual: u64, maximum: u64) -> OrmError {
     let error = MatchError::new(MatchErrorCategory::ResourceLimit, code, message);
     let error = if type_bridge_contract::execution_limits::message(code).is_some() {
-        error.with_detail("scope", "answer_stream")
+        error.with_detail(
+            "scope",
+            type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
+        )
     } else {
         error
     };

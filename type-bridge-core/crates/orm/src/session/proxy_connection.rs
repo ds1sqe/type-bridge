@@ -232,7 +232,7 @@ fn lower(error: ProxyHttpError, operation: SdkProviderOperation) -> SdkExecution
                     static_code(code),
                     static_message("Response byte limit exceeded"),
                 ),
-                "http_reply",
+                type_bridge_contract::execution_limits::scope::HTTP_REPLY,
                 (limit as u64).saturating_add(1),
                 limit as u64,
             )

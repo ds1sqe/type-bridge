@@ -5588,7 +5588,7 @@ fn crud_resource_limit(
     if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
         return type_bridge_contract::execution_limits::with_measurement(
             diagnostic,
-            "crud_execution",
+            type_bridge_contract::execution_limits::scope::CRUD_EXECUTION,
             actual,
             maximum,
         );

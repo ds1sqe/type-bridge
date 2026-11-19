@@ -1272,3 +1272,32 @@ The shared `PlanBuilder::by_iid_input` matches a thing using a declared IID
 input. `PlanBuilder::build_staged` finalizes the ordinary plan with invocation
 templates and `StagedResultRef` metadata. Referenced cells are absent in those
 templates; validating the complete stack proves their earlier source columns.
+
+### Execution budget scopes
+
+| Scope | Measurement | Execution path |
+| --- | --- | --- |
+| `answer_stream` | Provider answers consumed | Native stream or staged answers |
+| `assertion_evidence` | Diagnostic evidence retained | Migration assertions |
+| `authenticated_snapshot` | Authenticated response bytes | C remote query |
+| `batch_execution` | Cumulative usage across the batch, including request and reply bytes on one ledger | Projected batch executor |
+| `batch_input` | Logical batch admission | Projected batch |
+| `caller_reply` | Signed reply bytes under a caller-specific ceiling | Proxy client |
+| `crud_execution` | Cumulative projected CRUD usage | Projected CRUD executor |
+| `deletion_request` | Encoded deletion request | Returning manager |
+| `embedded_plan_hex` | Hexadecimal plan bytes before decoding | Staged plan decoder |
+| `fetch_documents` | Fetched documents used for hydration | Native result hydration |
+| `filter_input` | Encoded filter request | Projected manager |
+| `http_reply` | HTTP response body | Proxy client |
+| `http_request` | HTTP request body, including framing | Staged or raw HTTP collector |
+| `model_fetch_group` | Statements for a group of model fetches | Staged model execution |
+| `provider_connection` | Provider connection and version evidence | Native connection |
+| `provider_request` | Encoded provider request | Native manager |
+| `provider_statement` | Provider statement dispatches | Native or staged execution |
+| `raw_reply` | Encoded raw answer bytes | Raw executor or proxy |
+| `read_statements` | Read statement admission | Staged decoder |
+| `signed_reply` | Encoded signed reply | Staged transport |
+| `staged_model_stack` | Nested model execution | Staged model executor |
+| `staged_request` | Encoded staged request | Staged decoder |
+| `statement_split` | Rows or bytes of one indivisible unit or plan | Batch splitter |
+| `write_statements` | Write statement admission | Staged decoder |

@@ -419,10 +419,12 @@ impl StagedQueryState {
     /// Largest HTTP body the collector reads: the advertised request budget
     /// plus framing slack.
     pub(super) fn body_limit_bytes(&self) -> usize {
-        self.advertisement
-            .query_limits()
-            .remote_request_bytes
+        self.request_limit_bytes()
             .saturating_add(STAGED_BODY_FRAMING_SLACK_BYTES)
+    }
+
+    pub(super) fn request_limit_bytes(&self) -> usize {
+        self.advertisement.query_limits().remote_request_bytes
     }
 
     /// Admit staged write transactions that no interceptor vouches for.

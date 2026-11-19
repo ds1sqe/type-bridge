@@ -175,5 +175,7 @@ transaction holds one query, because `/v3/raw` runs each request as its own
 transaction. A second query raises `RawQueryError` with code
 `raw_transaction_single_query`; rollback after a proxy write raises
 `raw_transaction_already_committed`. A disabled host raises `raw_disabled`.
+Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+
 Provider errors retain `code`, `message`, `status`, `provider_code` and
 `commit_outcome`; `commit_outcome_unknown` means durability must be checked.

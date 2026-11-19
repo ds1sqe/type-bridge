@@ -546,7 +546,7 @@
     },
     {
       "old_code": "query_remote_v2_item_limit",
-      "new_code": "query_remote_item_limit",
+      "new_code": "processed_item_limit",
       "category": "unchanged"
     },
     {

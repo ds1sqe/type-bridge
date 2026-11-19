@@ -1545,7 +1545,7 @@ fn with_limit_details(
     if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
         return type_bridge_contract::execution_limits::with_measurement(
             diagnostic,
-            "batch_input",
+            type_bridge_contract::execution_limits::scope::BATCH_INPUT,
             actual,
             ceiling,
         );

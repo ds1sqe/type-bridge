@@ -122,7 +122,7 @@ pub(super) async fn handle_raw(
                     RawByteMeasurement {
                         scope: RawByteScope::HttpRequest,
                         actual: maximum.saturating_add(1) as u64,
-                        maximum: maximum as u64,
+                        maximum: state.query.request_limit_bytes() as u64,
                         actual_is_lower_bound: true,
                     },
                 );

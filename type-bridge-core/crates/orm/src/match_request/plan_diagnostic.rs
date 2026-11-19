@@ -533,6 +533,9 @@ mod tests {
             }
             let old = entry["old_code"].as_str().unwrap();
             let expected = match old {
+                "query_remote_v2_item_limit" => {
+                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT.to_owned()
+                }
                 "query_remote_v2_statement_limit" => {
                     type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT.to_owned()
                 }

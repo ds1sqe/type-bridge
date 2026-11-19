@@ -186,7 +186,7 @@ pub(crate) fn prepare_deletion(
             "Statement count limit exceeded",
         )
         .measurement(
-            "provider_statement",
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
             statement_count as u64,
             u64::from(policy.statement_limit()),
         )
@@ -452,7 +452,11 @@ fn charge_request(
             type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
             "Deletion requests exceed the captured byte ceiling",
         )
-        .measurement("deletion_request", bytes, remaining.bytes)
+        .measurement(
+            type_bridge_contract::execution_limits::scope::DELETION_REQUEST,
+            bytes,
+            remaining.bytes,
+        )
         .into());
     }
     remaining.bytes -= bytes;

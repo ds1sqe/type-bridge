@@ -193,7 +193,7 @@ pub fn lower_match_error(error: &MatchError) -> SdkExecutionDiagnostic {
         let Ok(key) = SdkDiagnosticName::new(key.clone()) else {
             continue;
         };
-        let Some(value) = lower_match_detail(key.as_str(), value) else {
+        let Some(value) = lower_match_detail(error.code().as_str(), key.as_str(), value) else {
             continue;
         };
         diagnostic = diagnostic
@@ -278,7 +278,7 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
         let Ok(name) = SdkDiagnosticName::new(key.clone()) else {
             continue;
         };
-        let Some(value) = lower_remote_detail(name.as_str(), value) else {
+        let Some(value) = lower_remote_detail(error.code().as_str(), name.as_str(), value) else {
             continue;
         };
         let Ok(next) = diagnostic.try_with_detail(name, value) else {
@@ -290,11 +290,17 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
 }
 
 fn lower_remote_detail(
+    code: &str,
     key: &str,
     value: &DiagnosticDetailValue,
 ) -> Option<SdkDiagnosticDetailValue> {
     match value {
-        DiagnosticDetailValue::Long(value) => Some(SdkDiagnosticDetailValue::Signed(*value)),
+        DiagnosticDetailValue::Long(value) => {
+            if matches!(key, "actual" | "maximum") && type_bridge_contract::execution_limits::message(code).is_some() {
+                return type_bridge_contract::execution_limits::measurement_value(code, u64::try_from(*value).ok()?);
+            }
+            Some(SdkDiagnosticDetailValue::Signed(*value))
+        }
         DiagnosticDetailValue::Boolean(value) => {
             Some(SdkDiagnosticDetailValue::Boolean(*value))
         }
@@ -412,11 +418,18 @@ fn lower_match_path(segment: &MatchErrorPathSegment) -> Option<SdkDiagnosticPath
 }
 
 fn lower_match_detail(
+    code: &str,
     key: &str,
     value: &MatchErrorDetailValue,
 ) -> Option<SdkDiagnosticDetailValue> {
     match value {
         MatchErrorDetailValue::Unsigned(value) => {
+            if matches!(key, "actual" | "maximum")
+                && let Some(measured) =
+                    type_bridge_contract::execution_limits::measurement_value(code, *value)
+            {
+                return Some(measured);
+            }
             if key.ends_with("_bytes") {
                 Some(SdkDiagnosticDetailValue::ByteCount(*value))
             } else {
@@ -586,6 +599,31 @@ mod tests {
             SdkDiagnosticCategory::UnsupportedCapability
         );
         assert_eq!(diagnostic.code().as_str(), "provider_version_unsupported");
+    }
+
+    #[test]
+    fn budget_measurements_have_equal_native_and_proxy_types() {
+        use type_bridge_contract::execution_limits::*;
+        for code in [
+            REQUEST_BYTE_LIMIT,
+            RESPONSE_BYTE_LIMIT,
+            PROCESSED_ITEM_LIMIT,
+            STATEMENT_COUNT_LIMIT,
+        ] {
+            let native = lower_match_error(
+                &MatchError::new(MatchErrorCategory::ResourceLimit, code, "limit").measurement(
+                    scope::ANSWER_STREAM,
+                    7,
+                    6,
+                ),
+            );
+            let remote =
+                lower_remote_query_diagnostic(diagnostic(code, scope::ANSWER_STREAM, 7, 6));
+            for key in ["scope", "actual", "maximum"] {
+                let key = SdkDiagnosticName::new(key).unwrap();
+                assert_eq!(native.details()[&key], remote.details()[&key]);
+            }
+        }
     }
 
     #[test]

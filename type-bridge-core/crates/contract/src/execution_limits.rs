@@ -48,6 +48,19 @@ pub fn diagnostic(
     .with_detail("maximum", i64::try_from(maximum).unwrap_or(i64::MAX))
 }
 
+/// Typed counter shared by native and wire diagnostic adapters.
+pub fn measurement_value(code: &str, value: u64) -> Option<SdkDiagnosticDetailValue> {
+    match code {
+        REQUEST_BYTE_LIMIT | RESPONSE_BYTE_LIMIT => {
+            Some(SdkDiagnosticDetailValue::ByteCount(value))
+        }
+        PROCESSED_ITEM_LIMIT | STATEMENT_COUNT_LIMIT => {
+            Some(SdkDiagnosticDetailValue::Count(value))
+        }
+        _ => None,
+    }
+}
+
 /// Attach measured execution counters and a producer-defined scope to an SDK refusal.
 ///
 /// # Panics
@@ -58,10 +71,8 @@ pub fn with_measurement(
     actual: u64,
     maximum: u64,
 ) -> SdkExecutionDiagnostic {
-    let value = match diagnostic.code().as_str() {
-        REQUEST_BYTE_LIMIT | RESPONSE_BYTE_LIMIT => SdkDiagnosticDetailValue::ByteCount,
-        _ => SdkDiagnosticDetailValue::Count,
-    };
+    let actual = measurement_value(diagnostic.code().as_str(), actual).expect("execution budget");
+    let maximum = measurement_value(diagnostic.code().as_str(), maximum).expect("execution budget");
     let name = |key| SdkDiagnosticName::new(key).expect("static detail name");
     diagnostic
         .try_with_detail(
@@ -70,8 +81,8 @@ pub fn with_measurement(
                 SdkQueryDiagnosticIdentity::new(scope).expect("static execution scope"),
             ),
         )
-        .and_then(|d| d.try_with_detail(name("actual"), value(actual)))
-        .and_then(|d| d.try_with_detail(name("maximum"), value(maximum)))
+        .and_then(|d| d.try_with_detail(name("actual"), actual))
+        .and_then(|d| d.try_with_detail(name("maximum"), maximum))
         .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure())
 }
 
@@ -97,4 +108,56 @@ pub enum RawByteScope {
     HttpRequest,
     /// Encoded answer from unchecked execution.
     RawReply,
+}
+
+/// Stable locations where execution budgets are measured.
+pub mod scope {
+    /// Caller-specific signed reply ceiling.
+    pub const CALLER_REPLY: &str = "caller_reply";
+    /// Provider answers consumed.
+    pub const ANSWER_STREAM: &str = "answer_stream";
+    /// Diagnostic evidence retained.
+    pub const ASSERTION_EVIDENCE: &str = "assertion_evidence";
+    /// Authenticated response bytes.
+    pub const AUTHENTICATED_SNAPSHOT: &str = "authenticated_snapshot";
+    /// Cumulative usage across the batch, including request and reply bytes on one ledger.
+    pub const BATCH_EXECUTION: &str = "batch_execution";
+    /// Logical batch admission.
+    pub const BATCH_INPUT: &str = "batch_input";
+    /// Cumulative projected CRUD usage.
+    pub const CRUD_EXECUTION: &str = "crud_execution";
+    /// Encoded deletion request.
+    pub const DELETION_REQUEST: &str = "deletion_request";
+    /// Hexadecimal plan bytes before decoding.
+    pub const EMBEDDED_PLAN_HEX: &str = "embedded_plan_hex";
+    /// Fetched documents used for hydration.
+    pub const FETCH_DOCUMENTS: &str = "fetch_documents";
+    /// Encoded filter request.
+    pub const FILTER_INPUT: &str = "filter_input";
+    /// HTTP response body.
+    pub const HTTP_REPLY: &str = "http_reply";
+    /// HTTP request body, including framing.
+    pub const HTTP_REQUEST: &str = "http_request";
+    /// Statements for a group of model fetches.
+    pub const MODEL_FETCH_GROUP: &str = "model_fetch_group";
+    /// Provider connection and version evidence.
+    pub const PROVIDER_CONNECTION: &str = "provider_connection";
+    /// Encoded provider request.
+    pub const PROVIDER_REQUEST: &str = "provider_request";
+    /// Provider statement dispatches.
+    pub const PROVIDER_STATEMENT: &str = "provider_statement";
+    /// Encoded raw answer bytes.
+    pub const RAW_REPLY: &str = "raw_reply";
+    /// Read statement admission.
+    pub const READ_STATEMENTS: &str = "read_statements";
+    /// Encoded signed reply.
+    pub const SIGNED_REPLY: &str = "signed_reply";
+    /// Nested model execution.
+    pub const STAGED_MODEL_STACK: &str = "staged_model_stack";
+    /// Encoded staged request.
+    pub const STAGED_REQUEST: &str = "staged_request";
+    /// Rows or bytes of one indivisible unit or plan.
+    pub const STATEMENT_SPLIT: &str = "statement_split";
+    /// Write statement admission.
+    pub const WRITE_STATEMENTS: &str = "write_statements";
 }
