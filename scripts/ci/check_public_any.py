@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,20 +36,72 @@ def annotations(path: Path, label: str) -> Counter[str]:
                 pending.append(parent.id)
     result: Counter[str] = Counter()
 
-    def check(node: ast.expr | None, symbol: str) -> None:
+    def occurrences(node: ast.expr | None) -> int:
         if node is None:
-            return
+            return 0
+        count = 0
         for child in ast.walk(node):
             if (isinstance(child, ast.Name) and child.id in names) or (
                 isinstance(child, ast.Attribute) and child.attr == "Any"
             ):
-                result[f"annotation {label} {symbol}"] += 1
+                count += 1
             elif isinstance(child, ast.Constant) and isinstance(child.value, str):
                 try:
                     nested = ast.parse(child.value, mode="eval").body
                 except SyntaxError:
                     continue
-                check(nested, symbol)
+                count += occurrences(nested)
+        return count
+
+    def assignment_value(value: ast.expr) -> ast.expr | None:
+        if isinstance(value, ast.Call):
+            if ast.unparse(value.func).split(".")[-1] in {"TypeVar", "TypeAliasType"}:
+                # The first argument names the declaration, not a referenced type.
+                return ast.Tuple(
+                    elts=[*value.args[1:], *(kw.value for kw in value.keywords)], ctx=ast.Load()
+                )
+        elif isinstance(value, (ast.Name, ast.Subscript, ast.Attribute, ast.BinOp)):
+            return value
+        return None
+
+    def declarations(body: list[ast.stmt]) -> Iterator[tuple[str, ast.expr | None]]:
+        for node in body:
+            if isinstance(node, ast.TypeAlias):
+                yield node.name.id, node.value
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+                "_"
+            ):
+                for arg in [
+                    *node.args.posonlyargs,
+                    *node.args.args,
+                    *node.args.kwonlyargs,
+                    node.args.vararg,
+                    node.args.kwarg,
+                ]:
+                    if arg is not None:
+                        yield node.name, arg.annotation
+                yield node.name, node.returns
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                yield node.target.id, node.annotation
+                if ast.unparse(node.annotation).split(".")[-1] == "TypeAlias":
+                    yield node.target.id, node.value
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        yield target.id, assignment_value(node.value)
+            elif isinstance(node, ast.If):
+                yield from declarations(node.body)
+                yield from declarations(node.orelse)
+
+    aliases = list(declarations(tree.body))
+    while additions := {
+        name for name, value in aliases if name not in names and occurrences(value)
+    }:
+        names.update(additions)
+
+    def check(node: ast.expr | None, symbol: str) -> None:
+        if count := occurrences(node):
+            result[f"annotation {label} {symbol}"] += count
 
     def visit(body: list[ast.stmt], prefix: str) -> None:
         for node in body:
@@ -65,6 +118,18 @@ def annotations(path: Path, label: str) -> Counter[str]:
                 if node.name.startswith("_") and not node.name.endswith("__"):
                     continue
                 name = prefix + node.name
+                if prefix and node.name == "__init__":
+                    for item in ast.walk(node):
+                        if isinstance(item, ast.AnnAssign) and isinstance(
+                            item.target, ast.Attribute
+                        ):
+                            target = item.target
+                            if (
+                                isinstance(target.value, ast.Name)
+                                and target.value.id == "self"
+                                and not target.attr.startswith("_")
+                            ):
+                                check(item.annotation, prefix + target.attr)
                 args = node.args
                 for arg in [
                     *args.posonlyargs,
@@ -86,10 +151,7 @@ def annotations(path: Path, label: str) -> Counter[str]:
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     if isinstance(target, ast.Name) and not target.id.startswith("_"):
-                        if isinstance(
-                            node.value, (ast.Name, ast.Subscript, ast.Attribute, ast.BinOp)
-                        ):
-                            check(node.value, prefix + target.id)
+                        check(assignment_value(node.value), prefix + target.id)
 
     visit(tree.body, "")
     return result
@@ -113,10 +175,25 @@ def inventory(generated: Path | None) -> Counter[str]:
         "tests/typing/public_surface.py",
         "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts",
     ):
-        for probe in re.findall(
-            r"(?:#|//) known-gap: ([a-z-]+)$", (ROOT / fixture).read_text(), re.MULTILINE
-        ):
-            result[f"probe {fixture} {probe}"] += 1
+        source = (ROOT / fixture).read_text()
+        # Pin the expression as well as its marker. Python probes can span lines.
+        expressions = {}
+        if fixture.endswith(".py"):
+            expressions = {
+                node.end_lineno: ast.unparse(node.value)
+                for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+            }
+        for number, line in enumerate(source.splitlines(), 1):
+            if match := re.search(r"(?:#|//) known-gap: ([a-z-]+)$", line):
+                code = (
+                    expressions.get(number, "")
+                    if fixture.endswith(".py")
+                    else line[: match.start()].strip()
+                )
+                if not code or code.startswith(("//", "/*")):
+                    continue
+                result[f"probe {fixture} {match[1]} {code}"] += 1
     lint = subprocess.run(
         [
             "ruff",
@@ -176,6 +253,13 @@ def main() -> int:
     for key, count in actual.items():
         categories[key.split()[0]] += count
     print("Reviewed public typing inventory:", dict(sorted(categories.items())))
+    if actual != expected:
+        print(
+            "Review scripts/ci/public_any_allowlist.json: count pins occurrences and owner names the fixing minor. "
+            "Reduce count or remove the entry when fixed. Remove a fixed TS known-gap probe entry "
+            "and pin its expected diagnostic in negative.ts.",
+            file=sys.stderr,
+        )
     return int(actual != expected)
 
 

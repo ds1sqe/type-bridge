@@ -254,3 +254,13 @@ The public site is <https://ds1sqe.github.io/type-bridge/>.
 
 For deeper setup, container, IDE, and debugging guidance, see
 [Development setup](docs/development/setup.md).
+
+### Typing guards
+
+Run `scripts/check.sh python` and `scripts/check.sh node` to check the public
+SDK annotations and generated consumer fixtures. Each reviewed Python finding
+or known-gap probe in `scripts/ci/public_any_allowlist.json` has an occurrence
+`count` and an `owner` minor. When a fix lands, reduce its count or remove the
+retired entry. Move a newly rejected Python call to the negative fixture.
+For TypeScript, replace its known-gap marker with the expected diagnostic code
+in `negative.ts` and delete the corresponding JSON probe entry.

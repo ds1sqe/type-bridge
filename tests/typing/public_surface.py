@@ -5,11 +5,13 @@ from typing import Any, assert_type
 import type_bridge_core
 from generated_package import (
     Employment,
+    Page,
     Person,
     ProjectedModelManager,
     Robot,
     Score,
     ValBool,
+    aggregate,
     open_migration_catalog,
 )
 from type_bridge_core import MigrationCatalog, PlanAuthority, Transaction, blocking
@@ -32,8 +34,6 @@ from type_bridge import (
     StagedPlan,
     StagedResultRef,
     TransactionContext,
-    TransactionType,
-    TypeDB,
     WriteResult,
     create_driver_options,
 )
@@ -81,9 +81,23 @@ async def public_surface(
     assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)
     assert_type(result.source_column, int)
     assert_type(Person.manager(connection), ProjectedModelManager[Person])
-    assert_type(TypeDB, type[TypeDB])
-    assert_type(TransactionType, type[TransactionType])
+    manager = Person.manager(db)
+    assert_type(manager.filter(iid=Iid("0x1")), ProjectedModelManager[Person])
+    assert_type(manager.get_by_iid(Iid("0x1")), Person | None)
+    assert_type(manager.update(person), WriteResult[Person])
+    assert_type(manager.delete(person), Person)
+    assert_type(await query.page_by(root, limit=1), Page[Person])
+    assert_type(await query.reduce(root, aggregate.count()), tuple[int])
+    grouped = query.group_by(root, root.field(Person.score))
+    assert_type(await grouped.reduce(aggregate.count()), tuple[tuple[Score, tuple[int]], ...])
+    with db.transaction() as transaction:
+        assert_type(transaction, TransactionContext)
+    with db.staged_transaction() as staged:
+        pending = staged.stage(plan)
+        staged.commit()
+        assert_type(pending.result(), int)
 
+    # Move a fixed rejected-call probe into negative.py.
     # Expected holes: narrowing these results or rejecting these calls retires the probe.
     assert_type(blocking(session), Any)  # known-gap: blocking-result
     assert_type(db.plan_database_delete(), Any)  # known-gap: planned-deletion

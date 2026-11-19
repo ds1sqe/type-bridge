@@ -263,6 +263,10 @@
     "count": 1,
     "owner": "11.1"
   },
+  "annotation type_bridge/plan.pyi PlanBuilder.let.expr": {
+    "count": 1,
+    "owner": "11.1"
+  },
   "annotation type_bridge/plan.pyi PlanBuilder.put.model": {
     "count": 1,
     "owner": "11.1"
@@ -271,11 +275,127 @@
     "count": 1,
     "owner": "11.1"
   },
+  "annotation type_bridge/plan.pyi PlanBuilder.update.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.__add__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.__mod__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.__mul__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.__sub__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.__truediv__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.abs.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.ceil.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.floor.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.length.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.max.left": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.max.right": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.min.left": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.min.right": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.pow.base": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.pow.exponent": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanExpr.round.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi PlanNewThing.field.value": {
+    "count": 1,
+    "owner": "11.1"
+  },
   "annotation type_bridge/plan.pyi PlanThing.model": {
     "count": 1,
     "owner": "11.1"
   },
   "annotation type_bridge/plan.pyi StagedResultRef.expected_types": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.__add__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.__mod__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.__mul__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.__sub__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.__truediv__.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.eq.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.ge.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.gt.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.le.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.lt.other": {
+    "count": 1,
+    "owner": "11.1"
+  },
+  "annotation type_bridge/plan.pyi _Comparable.ne.other": {
     "count": 1,
     "owner": "11.1"
   },
@@ -323,43 +443,43 @@
     "count": 1,
     "owner": "11.1"
   },
-  "probe tests/typing/public_surface.py blocking-result": {
+  "probe tests/typing/public_surface.py blocking-result assert_type(blocking(session), Any)": {
     "count": 1,
     "owner": "11.10"
   },
-  "probe tests/typing/public_surface.py boolean-order": {
+  "probe tests/typing/public_surface.py boolean-order root.field(Person.val_bool).lt(ValBool(True))": {
     "count": 1,
     "owner": "11.3"
   },
-  "probe tests/typing/public_surface.py inline-role": {
+  "probe tests/typing/public_surface.py inline-role session.exact(Employment).role(Employment.employee).links(session.exact(Robot))": {
     "count": 1,
     "owner": "11.1"
   },
-  "probe tests/typing/public_surface.py integer-contains": {
+  "probe tests/typing/public_surface.py integer-contains root.field(Person.score).contains(Score(1))": {
     "count": 1,
     "owner": "11.3"
   },
-  "probe tests/typing/public_surface.py native-module-typo": {
+  "probe tests/typing/public_surface.py native-module-typo assert_type(type_bridge_core.typo_in_public_name, Any)": {
     "count": 1,
     "owner": "11.1"
   },
-  "probe tests/typing/public_surface.py planned-deletion": {
+  "probe tests/typing/public_surface.py planned-deletion assert_type(db.plan_database_delete(), Any)": {
     "count": 1,
     "owner": "11.1"
   },
-  "probe tests/typing/public_surface.py unknown-filter": {
+  "probe tests/typing/public_surface.py unknown-filter Person.manager(db).filter(nonexistent_field=1)": {
     "count": 1,
     "owner": "11.8"
   },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts boolean-order": {
+  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts boolean-order personVar.field(Person.valBool).lt(ValBool.create(true));": {
     "count": 1,
     "owner": "11.3"
   },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts integer-contains": {
+  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts integer-contains personVar.field(Person.score).contains(Score.create(2n));": {
     "count": 1,
     "owner": "11.3"
   },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts unknown-filter": {
+  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts unknown-filter exactPersonManager.filter({ nonexistent_field: Score.create(1n) });": {
     "count": 1,
     "owner": "11.8"
   }

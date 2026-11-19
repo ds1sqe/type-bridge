@@ -8,10 +8,14 @@ export function checkPublicTypes(stage, nodePackage, packages) {
   let reviewedAny = 0;
   for (const directory of [nodePackage, ...packages]) {
     const dist = join(directory, "dist");
-    const allowed = new Set(directory === nodePackage ? [] : [
-      "schema.d.ts:SEMANTIC_SCHEMA_FINGERPRINT", // 11.1
-      "schema.d.ts:PROJECTION_FINGERPRINT", // 11.1
-    ]);
+    const entries = directory === nodePackage ? [] : [
+      ["schema.d.ts:SEMANTIC_SCHEMA_FINGERPRINT", "11.1"],
+      ["schema.d.ts:PROJECTION_FINGERPRINT", "11.1"],
+    ];
+    const allowed = new Map(entries);
+    for (const [symbol, owner] of allowed) {
+      if (!/^11\.\d+$/.test(owner)) throw new Error(`missing owner minor for ${symbol}`);
+    }
     reviewedAny += allowed.size;
     for (const filename of readdirSync(dist, { recursive: true }).filter(name => name.endsWith(".d.ts"))) {
       const file = ts.createSourceFile(filename, readFileSync(join(dist, filename), "utf8"), ts.ScriptTarget.Latest, true);
@@ -48,7 +52,7 @@ export function checkPublicTypes(stage, nodePackage, packages) {
     return `${d.file.getLineAndCharacterOfPosition(d.start).line + 1}:TS${d.code}`;
   });
   if (actual.sort().join("\n") !== expected.sort().join("\n")) {
-    throw new Error(`negative.ts diagnostic mismatch\nexpected ${expected}\nreceived ${actual}`);
+    throw new Error(`When fixing a TS known-gap, remove its probe entry in scripts/ci/public_any_allowlist.json and pin the expected diagnostic in negative.ts.\nnegative.ts diagnostic mismatch\nexpected ${expected}\nreceived ${actual}`);
   }
-  console.log(`Public declarations: ${reviewedAny} reviewed any occurrences (two generated symbols, owner 11.1); ${expected.length} pinned negative diagnostics`);
+  console.log(`Public declarations: ${reviewedAny} reviewed any occurrences (generated declarations); ${expected.length} pinned negative diagnostics`);
 }
