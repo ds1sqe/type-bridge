@@ -309,7 +309,7 @@ def test_ci_release_and_local_rust_checks_share_the_closed_rustdoc_gate() -> Non
     assert local_checks.count(VALIDATOR_COMMAND) == 2
     assert local_checks.count(f"{VALIDATOR_COMMAND} --toolchain 1.88.0") == 1
     run_rust = local_checks.split("run_rust() {", maxsplit=1)[1].split("\n}", maxsplit=1)[0]
-    assert run_rust.count(VALIDATOR_COMMAND) == 2
+    assert "run_stable_docs" in run_rust and "run_msrv_docs" in run_rust
 
 
 def test_repository_metadata_resolves_the_declared_target_shape() -> None:
