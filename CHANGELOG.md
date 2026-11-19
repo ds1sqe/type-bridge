@@ -1775,7 +1775,32 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - A size-parameterized complex-query fixture relating up to twelve types runs
   in the live SDK tier for all four SDKs, checked against raw TypeQL.
 
+- The Rust core can describe the complete ordered program a model read or
+  manager call sends, without opening a transaction: every statement,
+  statements that depend on earlier answers, and conditional key checks with
+  minimum and maximum statement counts. The description is produced by the
+  same preparation code that executes the call and refuses exactly the calls
+  execution refuses. Values passed as Given rows are redacted. The
+  `type_bridge.plan.program` TRACE event carries the same description once
+  per call. SDK methods for it come later in 3.0; `Plan.explain()` is
+  unchanged.
+
+- A benchmark harness under `perf/` compares TypeBridge 2.3.3 with 3.0 on
+  identical workloads, including a large complex-query sweep and an
+  ablation tool for emitted TypeQL. See `perf/README.md`.
+
 ### Fixed
+
+- A native keyed batch update whose missing rows needed more than one key
+  check (more than 64 missing rows, or fewer under a lower input-row
+  limit) failed with an internal error after
+  checking only the first group. Every group is now checked, a changed key in
+  any group is reported with its row, and the transaction rolls back. A key
+  check answer with a wrong row number is refused instead of accepted.
+
+- The generated Rust consumer test no longer overflows the default 2 MiB test
+  thread stack. Offline tests now fail when a public SDK future grows past its
+  size budget.
 
 - A proxy request that exceeds the advertised budgets, such as more staged
   plans than one request admits, now reports its contract code (for example
