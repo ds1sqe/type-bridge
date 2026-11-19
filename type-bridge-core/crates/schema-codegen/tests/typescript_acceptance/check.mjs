@@ -1,3 +1,4 @@
+import { checkPublicTypes } from "./public-types.mjs";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -279,6 +280,7 @@ writeFileSync(
     ],
   }, null, 2)}\n`,
 );
+checkPublicTypes(STAGE, NODE_PACKAGE, [GENERATED, BLOCKERS, ORDERED, PLAN_IDIOMS, PLAN_NAMES, FOREIGN, PROJECTED, PROJECTED_FOREIGN]);
 command(TSC, ["--project", resolve(STAGE, "tsconfig.json")]);
 command("node", [resolve(STAGE, "authority_rejection_check.mjs")]);
 command("node", [resolve(STAGE, "blockers_check.mjs")]);

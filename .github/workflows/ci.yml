@@ -2555,7 +2555,9 @@ jobs:
 
       - name: Run ruff lint check
         if: matrix.check == 'ruff-lint'
-        run: uv run ruff check .
+        run: |
+          uv run ruff check .
+          uv run python scripts/ci/check_public_any.py
 
       - name: Run ruff format check
         if: matrix.check == 'ruff-format'

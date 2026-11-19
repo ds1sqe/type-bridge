@@ -22,6 +22,10 @@ import {
   TYPEDB_USERNAME,
 } from "../integration/common/index.js";
 
+function modelIid(model: { iid: IidValue | null }): IidValue | null {
+  return model.iid;
+}
+
 const NODE_SOURCE_PACKAGE = process.cwd();
 const NODE_RUNTIME_PACKAGE = process.env.TYPE_BRIDGE_NODE_PACKAGE_ROOT ?? NODE_SOURCE_PACKAGE;
 const { Iid } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
@@ -2398,21 +2402,21 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     })));
     assertIidsEqual(putPerson.iid, insertedPerson.iid);
     assertIidsEqual(
-      personManager.filter({ score__gte: Score.create(3n) }).all().map((candidate) => candidate.iid),
+      personManager.filter({ score__gte: Score.create(3n) }).all().map(modelIid),
       [insertedPerson.iid],
     );
     assertIidsEqual(
       personManager.filter({ score__in: [Score.create(2n), Score.create(3n)] })
         .all()
-        .map((candidate) => candidate.iid),
+        .map(modelIid),
       [insertedPerson.iid],
     );
     assertIidsEqual(
-      personManager.filter({ aliases__isnull: false }).all().map((candidate) => candidate.iid),
+      personManager.filter({ aliases__isnull: false }).all().map(modelIid),
       [insertedPerson.iid],
     );
     assertIidsEqual(
-      personManager.filter({ iid__in: [insertedPerson.iid] }).all().map((candidate) => candidate.iid),
+      personManager.filter({ iid__in: [insertedPerson.iid] }).all().map(modelIid),
       [insertedPerson.iid],
     );
     const filteredManager = personManager.filter({ score__gte: Score.create(3n) });
@@ -2494,7 +2498,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.equal(missingManager.count(), 0n);
     assert.equal(missingManager.exists(), false);
     assertIidsEqual(
-      personManager.filter({ scoreGte__eq: ScoreGte.create(8n) }).all().map((candidate) => candidate.iid),
+      personManager.filter({ scoreGte__eq: ScoreGte.create(8n) }).all().map(modelIid),
       [insertedPerson.iid],
     );
     assertUnknownEnumValue(
@@ -2502,7 +2506,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       "manager_lookup",
     );
     assertIidsEqual(
-      personManager.filter({ fooBar: FooBar.create(7n) }).all().map((candidate) => candidate.iid),
+      personManager.filter({ fooBar: FooBar.create(7n) }).all().map(modelIid),
       [insertedPerson.iid],
     );
 
@@ -2539,7 +2543,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     const replacedOwnerships = personManager.getByIid(insertedPerson.iid);
     assert.notEqual(replacedOwnerships, null);
     assert.equal(replacedOwnerships.nickname, null);
-    assert.deepEqual(replacedOwnerships.aliases.map((alias) => alias.value), [specialAlias]);
+    assert.deepEqual(replacedOwnerships.aliases.map((alias: { value: string }) => alias.value), [specialAlias]);
     oneWritten(personManager.update(
       insertedPerson.iid,
       generatedPersonWithOwnerships("person-1", 3n, null, []),
@@ -2579,13 +2583,13 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       generatedPerson("person-3", 7n),
     ] as const;
     const insertedBatch = personManager.insertMany(batchPeople).items;
-    assert.ok(insertedBatch.every((candidate) => candidate.iid !== null));
-    const batchIids = insertedBatch.map((candidate) => candidate.iid);
+    assert.ok(insertedBatch.every((candidate: { iid: IidValue | null }) => candidate.iid !== null));
+    const batchIids = insertedBatch.map(modelIid);
     assertIidsEqual(
-      personManager.filter({ aliases__isnull: true }).all().map((candidate) => candidate.iid),
+      personManager.filter({ aliases__isnull: true }).all().map(modelIid),
       batchIids,
     );
-    assertIidsEqual(personManager.putMany(insertedBatch).items.map((candidate) => candidate.iid), batchIids);
+    assertIidsEqual(personManager.putMany(insertedBatch).items.map(modelIid), batchIids);
 
     const insertedEmployee = oneWritten(Employee.manager(database).insert(Employee.create({
       identifier: Identifier.create("employee-1"),
@@ -2725,7 +2729,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assertIidsEqual(updatedNetwork.iid, insertedNetwork.iid);
     assertIidsEqual(networkManager.getByIid(insertedNetwork.iid)?.nickname?.value, "updated");
     const filteredNetworks = networkManager.filter({ identifier: Identifier.create("network-1") });
-    assertIidsEqual(filteredNetworks.all().map((candidate) => candidate.iid), [insertedNetwork.iid]);
+    assertIidsEqual(filteredNetworks.all().map(modelIid), [insertedNetwork.iid]);
     assertIidsEqual(filteredNetworks.first()?.iid, insertedNetwork.iid);
     assert.equal(filteredNetworks.count(), 1n);
     assert.equal(filteredNetworks.exists(), true);
@@ -2767,7 +2771,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         valDecimal__gte: ValDecimal.create("3.5"),
         valDouble__gte: ValDouble.create(3.5),
         valDuration: ValDuration.create("PT3S"),
-      }).all().map((candidate) => candidate.iid),
+      }).all().map(modelIid),
       [insertedPerson.iid],
     );
 
@@ -2841,7 +2845,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         robotManager
           .filter({ robotId__in: [RobotId.create(-42n), RobotId.create(9999n)] })
           .all()
-          .map((candidate) => candidate.robotId.value),
+          .map((candidate: { robotId: { value: bigint } }) => candidate.robotId.value),
       ),
       new Set([-42n, 9999n]),
     );
@@ -2893,11 +2897,11 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         sort: [interactionVariable.field(Interaction.identifier).asc()],
       });
     assert.deepEqual(
-      new Set(polymorphicActorRows.map((relation) => relation.actor?.__typebridgeModel)),
+      new Set(polymorphicActorRows.map((relation: { actor?: { __typebridgeModel: string } }) => relation.actor?.__typebridgeModel)),
       new Set([Person.typeKey, Robot.typeKey]),
     );
     assertIidsEqual(
-      new Set(polymorphicActorRows.map((relation) => relation.iid)),
+      new Set(polymorphicActorRows.map(modelIid)),
       new Set([robotInteraction.iid, personInteraction.iid]),
     );
 
@@ -3534,26 +3538,26 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         participant: [insertedBatch[1], insertedPerson],
       }),
     ]).items;
-    assert.ok(relationBatch.every((candidate) => candidate.iid !== null));
+    assert.ok(relationBatch.every((candidate: { iid: IidValue | null }) => candidate.iid !== null));
     assertIidsEqual(
-      networkManager.putMany(relationBatch).items.map((candidate) => candidate.iid),
-      relationBatch.map((candidate) => candidate.iid),
+      networkManager.putMany(relationBatch).items.map(modelIid),
+      relationBatch.map(modelIid),
     );
     const deletedRelations = networkManager.deleteManyReturning(
-      relationBatch.map((relation) => relation.iid).reverse(),
+      relationBatch.map(modelIid).reverse(),
     ).items;
     assertIidsEqual(
-      deletedRelations.map((relation) => relation.iid),
-      relationBatch.map((relation) => relation.iid).reverse(),
+      deletedRelations.map(modelIid),
+      relationBatch.map(modelIid).reverse(),
     );
     assert.deepEqual(
-      deletedRelations.map((relation) => relation.identifier.value),
-      relationBatch.map((relation) => relation.identifier.value).reverse(),
+      deletedRelations.map((relation: { identifier: { value: string } }) => relation.identifier.value),
+      relationBatch.map((relation: { identifier: { value: string } }) => relation.identifier.value).reverse(),
     );
     const playerIids = (relation: typeof relationBatch[number]) => ({
       origin: relation.origin.iid,
       destination: relation.destination.iid,
-      participants: relation.participant.map((person) => person.iid).sort(),
+      participants: relation.participant.map(modelIid).sort(),
     });
     assertIidsEqual(
       deletedRelations.map(playerIids),
@@ -3583,7 +3587,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       insertedBatch[1].iid, transactionPersonIid, insertedBatch[0].iid,
     ]).items;
     assertIidsEqual(
-      deletedPeople.map((person) => person.iid),
+      deletedPeople.map(modelIid),
       [insertedBatch[1].iid, insertedBatch[0].iid],
     );
     for (const person of deletedPeople) {
@@ -3729,11 +3733,11 @@ test(
       ]).items;
       frozenBatch(insertedPeople);
       assert.deepEqual(
-        insertedPeople.map((person) => person.identifier.value),
+        insertedPeople.map((person: { identifier: { value: string } }) => person.identifier.value),
         personKeys,
       );
-      assert.ok(insertedPeople.every((person) => Object.isFrozen(person)));
-      const personIids = insertedPeople.map((person) => {
+      assert.ok(insertedPeople.every((person: unknown) => Object.isFrozen(person)));
+      const personIids = insertedPeople.map((person: { iid: IidValue | null }) => {
         assertIid(person.iid);
         return person.iid;
       });
@@ -3761,11 +3765,11 @@ test(
       ]).items;
       frozenBatch(updatedPeople);
       assert.deepEqual(
-        updatedPeople.map((person) => person.identifier.value),
+        updatedPeople.map((person: { identifier: { value: string } }) => person.identifier.value),
         [personKeys[1], personKeys[0]],
       );
       assert.deepEqual(
-        updatedPeople.map((person) => person.score.value),
+        updatedPeople.map((person: { score: { value: bigint } }) => person.score.value),
         [12n, 11n],
       );
       const personB = updatedPeople[0];
@@ -3783,7 +3787,7 @@ test(
         Counter.create({ counterValue: CounterValue.create(1n) }),
         Counter.create({ counterValue: CounterValue.create(2n) }),
       ]).items;
-      const counterIids = insertedCounters.map((counter) => {
+      const counterIids = insertedCounters.map((counter: { iid: IidValue | null }) => {
         assertIid(counter.iid);
         return counter.iid;
       });
@@ -3792,7 +3796,7 @@ test(
         [counterIids[0], Counter.create({ counterValue: CounterValue.create(11n) })],
         [counterIids[1], Counter.create({ counterValue: CounterValue.create(12n) })],
       ]).items;
-      assertIidsEqual(updatedCounters.map((counter) => counter.iid), counterIids);
+      assertIidsEqual(updatedCounters.map(modelIid), counterIids);
       assert.throws(() => counterManager.updateMany([
         [counterIids[0], Counter.create({ counterValue: CounterValue.create(13n) })],
         [counterIids[0], Counter.create({ counterValue: CounterValue.create(14n) })],
@@ -3803,7 +3807,7 @@ test(
         Membership.create({ member: personA }),
         Membership.create({ member: personB }),
       ]).items;
-      const membershipIids = insertedMemberships.map((membership) => {
+      const membershipIids = insertedMemberships.map((membership: { iid: IidValue | null }) => {
         assertIid(membership.iid);
         return membership.iid;
       });
@@ -3812,7 +3816,7 @@ test(
         [membershipIids[0], Membership.create({ member: personB })],
         [membershipIids[1], Membership.create({ member: personA })],
       ]).items;
-      assertIidsEqual(updatedMemberships.map((membership) => membership.iid), membershipIids);
+      assertIidsEqual(updatedMemberships.map(modelIid), membershipIids);
       assertIidsEqual(membershipManager.getByIid(membershipIids[0])?.member.iid, personB.iid);
       assert.throws(() => membershipManager.updateMany([
         [membershipIids[0], Membership.create({ member: personA })],
@@ -3843,10 +3847,10 @@ test(
       ]).items;
       frozenBatch(insertedNetworks);
       assert.deepEqual(
-        insertedNetworks.map((network) => network.identifier.value),
+        insertedNetworks.map((network: { identifier: { value: string } }) => network.identifier.value),
         networkKeys,
       );
-      const networkIids = insertedNetworks.map((network) => {
+      const networkIids = insertedNetworks.map((network: { iid: IidValue | null }) => {
         assertIid(network.iid);
         return network.iid;
       });
@@ -3875,7 +3879,7 @@ test(
       ]).items;
       frozenBatch(updatedNetworks);
       assert.deepEqual(
-        updatedNetworks.map((network) => network.identifier.value),
+        updatedNetworks.map((network: { identifier: { value: string } }) => network.identifier.value),
         [networkKeys[1], networkKeys[0]],
       );
       assertIidsEqual(
@@ -3883,13 +3887,13 @@ test(
         personKeys[0],
       );
       assertIidsEqual(networkManager.deleteMany(networkIids), undefined);
-      assert.ok(networkIids.every((iid) => networkManager.getByIid(iid) === null));
+      assert.ok(networkIids.every((iid: IidValue) => networkManager.getByIid(iid) === null));
       assertIidsEqual(membershipManager.deleteMany(membershipIids), undefined);
-      assert.ok(membershipIids.every((iid) => membershipManager.getByIid(iid) === null));
+      assert.ok(membershipIids.every((iid: IidValue) => membershipManager.getByIid(iid) === null));
       assertIidsEqual(counterManager.deleteMany(counterIids), undefined);
-      assert.ok(counterIids.every((iid) => counterManager.getByIid(iid) === null));
+      assert.ok(counterIids.every((iid: IidValue) => counterManager.getByIid(iid) === null));
       assertIidsEqual(personManager.deleteMany(personIids), undefined);
-      assert.ok(personIids.every((iid) => personManager.getByIid(iid) === null));
+      assert.ok(personIids.every((iid: IidValue) => personManager.getByIid(iid) === null));
 
       const transactionPersonKeys = [
         `ordered-transaction-person-a-${nonce}`,
@@ -3917,7 +3921,7 @@ test(
         frozenBatch(transactionNetworks);
         assertIidsEqual(
           transactionNetworkManager.putMany(transactionNetworks).items.map(
-            (network) => network.iid,
+            modelIid,
           ),
           transactionNetworks.map((network) => network.iid),
         );

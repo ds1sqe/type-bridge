@@ -288,6 +288,24 @@ def main() -> None:
     command([sys.executable, str(STAGE / "fingerprint_check.py")])
     command([sys.executable, str(STAGE / "authority_rejection_check.py")])
 
+    for package in (
+        "generated_package",
+        "generated_ordered",
+        "generated_variant",
+        "generated_projected",
+        "generated_projected_foreign",
+    ):
+        command(
+            [
+                sys.executable,
+                str(ROOT / "scripts/ci/check_public_any.py"),
+                "--generated",
+                str(STAGE / package),
+            ]
+        )
+    surface = STAGE / "public_surface.py"
+    shutil.copy2(ROOT / "tests/typing/public_surface.py", surface)
+    pyright(surface, expected_exit=0)
     positive = pyright(STAGE / "positive.py", expected_exit=0)
     if positive["summary"]["errorCount"] != 0:
         raise AssertionError(f"positive Pyright fixture failed: {positive}")

@@ -91,6 +91,8 @@ run_python() {
 
     run_step "3.0 upgrade guide coverage" python scripts/ci/check_upgrade_guide.py
 
+    run_step "public Python Any inventory" uv run python scripts/ci/check_public_any.py
+
     run_step "ruff check ." \
         uv run ruff check .
 
