@@ -300,8 +300,12 @@ fn main() {
             "RolePlayerBinding",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().le(buyer.balance())); p.count() }).unwrap(); }"#,
+            r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().eq(buyer.balance())); p.count() }).unwrap(); }"#,
             "Comparable<String>",
+        ),
+        (
+            r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().le(buyer.balance())); p.count() }).unwrap(); }"#,
+            "String: OrderedValued",
         ),
     ] {
         fs::write(consumer.join("src/main.rs"), source).unwrap();
