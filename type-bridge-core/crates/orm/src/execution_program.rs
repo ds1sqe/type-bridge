@@ -109,7 +109,7 @@ pub(crate) fn lower_statement(
     if result.is_ok() {
         #[cfg(type_bridge_test_plan_capture)]
         if !span.is_disabled() {
-            crate::debug::plan_capture::record(plan);
+            crate::debug::plan_capture::record(plan, None);
         }
         span.record(
             "statements",

@@ -3327,6 +3327,8 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .map(|entries| &entries[index])
                 .filter(|entry| entry.hydration().is_some())
             {
+                #[cfg(type_bridge_test_plan_capture)]
+                crate::debug::plan_capture::record(entry.plan(), entry.hydration());
                 let selection = answers[0]
                     .to_staged(&stack.plans()[0])
                     .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;

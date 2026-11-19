@@ -297,6 +297,10 @@ impl<'a> ExecutionProgram<'a> {
                                 .map_err(&diagnostic)?;
                             Ok(Some((plan, query)))
                         } else {
+                            #[cfg(type_bridge_test_plan_capture)]
+                            if record_lowering && entry.hydration().is_some() {
+                                crate::debug::plan_capture::record(entry.plan(), entry.hydration());
+                            }
                             // Binding needs provider answers; the same prepared template
                             // is described now and bound by next() after that I/O.
                             Ok(None)

@@ -14,7 +14,10 @@ struct Sink {
     lock: Mutex<()>,
 }
 
-pub(crate) fn record(plan: &QueryPlan) {
+pub(crate) fn record(
+    plan: &QueryPlan,
+    hydration: Option<type_bridge_contract::query_remote::StagedHydration>,
+) {
     static SINK: OnceLock<Option<Sink>> = OnceLock::new();
     let sink = SINK.get_or_init(|| {
         std::env::var_os("TYPE_BRIDGE_TEST_PLAN_CAPTURE").map(|output| Sink {
@@ -27,12 +30,17 @@ pub(crate) fn record(plan: &QueryPlan) {
     });
     if let Some(sink) = sink {
         let _lock = sink.lock.lock().expect("internal plan capture lock");
-        append(&sink.output, &sink.label, &[plan])
+        append(&sink.output, &sink.label, &[plan], hydration)
             .expect("the internal plan capture must retain every selected stack");
     }
 }
 
-fn append(output: &Path, label: &Path, plans: &[&QueryPlan]) -> std::io::Result<()> {
+fn append(
+    output: &Path,
+    label: &Path,
+    plans: &[&QueryPlan],
+    hydration: Option<type_bridge_contract::query_remote::StagedHydration>,
+) -> std::io::Result<()> {
     let label = fs::read_to_string(label)?;
     let label = label.trim();
     if label.is_empty() {
@@ -52,7 +60,10 @@ fn append(output: &Path, label: &Path, plans: &[&QueryPlan]) -> std::io::Result<
             serde_json::from_slice::<serde_json::Value>(&bytes).map_err(std::io::Error::other)
         })
         .collect::<std::io::Result<Vec<_>>>()?;
-    let value = serde_json::json!({ "call": label, "plans": plans });
+    let mut value = serde_json::json!({ "call": label, "plans": plans });
+    if let Some(dependency) = hydration {
+        value["hydration"] = serde_json::json!(dependency);
+    }
     let mut bytes = to_canonical_json(&value).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     OpenOptions::new()
@@ -77,17 +88,22 @@ mod tests {
         let output = directory.join("stacks.jsonl");
         let label = directory.join("label");
         fs::write(&label, "").unwrap();
-        append(&output, &label, &[]).unwrap();
+        append(&output, &label, &[], None).unwrap();
         assert!(!output.exists());
         fs::write(&label, "manager_field_token_filter.count").unwrap();
-        append(&output, &label, &[]).unwrap();
+        append(&output, &label, &[], None).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({ "call":"manager_field_token_filter.count", "plans":[] })
         );
         fs::write(&label, "manager_field_token_filter.first").unwrap();
-        append(&output, &label, &[]).unwrap();
+        let dependency = type_bridge_contract::query_remote::StagedHydration {
+            source_plan: 0,
+            source_column: 1,
+            provider_bytes: Some(0),
+        };
+        append(&output, &label, &[], Some(dependency)).unwrap();
         let frames = fs::read_to_string(&output)
             .unwrap()
             .lines()
@@ -96,8 +112,10 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0]["call"], "manager_field_token_filter.count");
         assert_eq!(frames[1]["call"], "manager_field_token_filter.first");
+        assert!(frames[0].get("hydration").is_none());
+        assert_eq!(frames[1]["hydration"], serde_json::json!(dependency));
         fs::write(&label, "invalid\nlabel").unwrap();
-        assert!(append(&output, &label, &[]).is_err());
+        assert!(append(&output, &label, &[], None).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 }
