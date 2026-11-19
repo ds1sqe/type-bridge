@@ -1896,6 +1896,27 @@ pub(crate) enum ManagerRead {
 }
 
 impl ManagerRead {
+    pub(crate) fn prepare_hydration(
+        &mut self,
+        registry: &DescriptorRegistry,
+        supported: bool,
+        provider_bytes: u64,
+    ) -> Result<()> {
+        if supported && let Self::Fetch(stack) = self {
+            stack
+                .prepare_manager_hydration(registry, provider_bytes)
+                .map_err(diagnostic)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn execution_program(&self) -> crate::execution_program::ExecutionProgram<'_> {
+        match self {
+            Self::Fetch(stack) => stack.execution_program(),
+            _ => crate::execution_program::ExecutionProgram::Bound(self.plans()),
+        }
+    }
+
     pub(crate) fn plans(&self) -> &[type_bridge_contract::query_plan::QueryPlan] {
         match self {
             Self::Fetch(stack) => stack.plans(),
@@ -2359,7 +2380,7 @@ plays:
             "non-selected role witnesses keep one complete fetch"
         );
         assert!(role_lookup.plans()[0].fetch_document_shape().is_some());
-        let heterogeneous = plans
+        let mut heterogeneous = plans
             .read(
                 "person",
                 false,
@@ -2376,13 +2397,30 @@ plays:
             4,
             "selection, mapping and two hydration partitions"
         );
+        heterogeneous
+            .prepare_hydration(&plans.registry, false, 4096)
+            .unwrap();
+        assert_eq!(heterogeneous.plans().len(), 4);
+        heterogeneous
+            .prepare_hydration(&plans.registry, true, 4096)
+            .unwrap();
+        let explanation = heterogeneous.execution_program().explain().unwrap();
+        assert_eq!(explanation.steps.len(), 3);
+        assert!(matches!(
+            explanation.steps[0],
+            crate::execution_program::ExplainedStep::Bound { .. }
+        ));
+        assert!(explanation.steps[1..].iter().all(|step| matches!(
+            step,
+            crate::execution_program::ExplainedStep::DeferredProgram { .. }
+        )));
         let ManagerRead::Fetch(stack) = heterogeneous else {
             panic!("model fetch")
         };
         assert_eq!(
-            stack.selection,
+            stack.mapping,
             Some(0),
-            "split hydration keeps its independent selection proof"
+            "split manager hydration uses the selection itself as its mapping"
         );
     }
 

@@ -413,8 +413,8 @@ pub(crate) struct AdaptedMatchRequest {
 }
 
 pub(crate) struct PreparedHydration {
-    entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
-    authority: MatchRequestAdapterAuthority,
+    pub(super) entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
+    pub(super) authority: MatchRequestAdapterAuthority,
 }
 
 impl PreparedHydration {
@@ -481,9 +481,11 @@ impl AdaptedMatchRequest {
     }
 }
 
+pub(crate) type HydrationPartition = (usize, BindingId, Vec<TypeId>);
+
 pub(crate) fn staged_fetch_entries(
     plans: &[QueryPlan],
-    partitions: Option<(usize, &[(usize, BindingId, Vec<TypeId>)])>,
+    partitions: Option<(usize, &[HydrationPartition])>,
     schema: &type_bridge_contract::schema::DeclaredSchema,
     provider_bytes: u64,
 ) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
@@ -604,12 +606,12 @@ pub(crate) enum Layout {
         reducers: Vec<type_bridge_contract::query_plan::ModelReductionTerm>,
         anchor: usize,
         terms: Vec<Option<ReductionInput>>,
-        hydration: Vec<(usize, BindingId, Vec<TypeId>)>,
+        hydration: Vec<HydrationPartition>,
     },
     Fetch {
         selection: Option<usize>,
         mapping: Option<usize>,
-        hydration: Vec<(usize, BindingId, Vec<TypeId>)>,
+        hydration: Vec<HydrationPartition>,
         total: Option<usize>,
         witnesses: Vec<(type_bridge_contract::query_plan::ModelField, BindingId)>,
         output: type_bridge_contract::query_plan::ModelOutput,

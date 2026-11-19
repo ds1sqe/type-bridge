@@ -2722,10 +2722,15 @@ pub(crate) fn plan_relation_row(
 fn plan_fetch<T>(
     target: &DynamicExecutionTarget<'_>,
     plans: &ManagerPlans,
-    program: ManagerRead,
+    mut program: ManagerRead,
     map: impl Fn(&DescriptorRegistry, &HydratedThing) -> Result<T>,
 ) -> impl std::future::Future<Output = Result<Vec<T>>> {
     async move {
+        program.prepare_hydration(
+            &plans.registry,
+            true,
+            QueryExecutionResourceLimits::default().bytes,
+        )?;
         let answers = target.read_plan(&program).await?;
         let ManagerRead::Fetch(stack) = program else {
             unreachable!("model fetch program")

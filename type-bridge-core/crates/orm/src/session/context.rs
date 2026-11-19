@@ -177,33 +177,33 @@ impl TransactionContextMutationLease {
         .await
     }
 
-    /// Capture a polymorphic model stack under the same deletion snapshot.
-    pub(crate) async fn execute_plans(
+    /// Execute a read under the mutation lease before its first write.
+    pub(crate) async fn execute_read_program(
         &mut self,
-        plans: &[type_bridge_contract::query_plan::QueryPlan],
+        program: crate::execution_program::ExecutionProgram<'_>,
         policy: QueryExecutionResourceLimits,
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
-        queries: Option<Vec<super::staged::StagedQuery>>,
+        prepared: Option<crate::query_plan_exec::PreparedPlanStack<'_>>,
     ) -> Result<(Vec<super::staged::PlanAnswer>, BoundedAnswerStats)> {
         if self.phase != MutationLeasePhase::PreDispatch {
             return Err(OrmError::Transaction(
                 "Deletion capture must precede mutation".into(),
             ));
         }
-        for plan in plans {
+        for plan in program.plans() {
             crate::query_plan_exec::check_provider(plan, self.server_version)
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
         }
         let supports_given = self.transaction()?.supports_given_rows();
-        crate::query_plan_exec::execute_plans_counted::<false>(
+        crate::query_plan_exec::execute_plan_stack_counted::<false>(
             self.transaction()?,
             supports_given,
-            plans,
+            program,
             policy,
             cancellation,
             deadline,
-            queries,
+            prepared,
         )
         .await
     }
@@ -2335,13 +2335,17 @@ mod tests {
         // Already lowered queries must not bypass the same check at execution.
         let query = crate::query_plan_exec::staged_query(&plan, true).unwrap();
         let policy = QueryExecutionResourceLimits::default();
+        let plans = [plan];
         let error = lease
-            .execute_plans(
-                &[plan],
+            .execute_read_program(
+                crate::execution_program::ExecutionProgram::Bound(&plans),
                 policy,
                 &crate::AnswerCancellation::default(),
                 crate::QueryExecutionDeadline::for_limits(policy),
-                Some(vec![query]),
+                Some(crate::query_plan_exec::PreparedPlanStack::Bound {
+                    plans: plans.iter(),
+                    queries: vec![query].into_iter(),
+                }),
             )
             .await
             .unwrap_err();

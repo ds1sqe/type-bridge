@@ -951,7 +951,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
     {
-        use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
+        use crate::execution_program::ExecutionProgramExplanation;
         let (control, prepared) = self.prepare_filter_read(target, filter, terminal, control)?;
         let limits = target.captured_manager_query_limits();
         let diagnostic = |error| {
@@ -964,11 +964,11 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     .map_err(diagnostic);
             }
             Some(PreparedFilterRead::Iid(iid)) => {
-                self.prepare_compatibility_input(target, filter.model(), control)?;
+                let control = self.prepare_compatibility_input(target, filter.model(), control)?;
                 let expressions = [crate::_dynamic::DynamicExpr::Iid {
                     iid: iid.as_str().to_owned(),
                 }];
-                let (_, program) = self.prepare_compatibility_program(
+                let (registry, mut program) = self.prepare_compatibility_program(
                     filter.model(),
                     &expressions,
                     CompatibilityRead {
@@ -978,7 +978,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     },
                     limits.as_ref(),
                 )?;
-                return ExecutionProgram::Bound(program.plans())
+                program.prepare_hydration(
+                    &registry,
+                    limits.supports_hydration,
+                    control.limits.bytes,
+                )?;
+                return program
+                    .execution_program()
                     .explain_for(target.captured_compatibility_read_plan_inspector()?)
                     .map(|program| limits.annotate(program))
                     .map_err(diagnostic);
@@ -1007,7 +1013,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
     {
-        self.prepare_compatibility_input(target, model, control)?;
+        let control = self.prepare_compatibility_input(target, model, control)?;
         let limits = target.captured_manager_query_limits();
         let (kind, limit) = match terminal {
             ProjectedManagerReadTerminal::All => {
@@ -1023,7 +1029,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                 (crate::plan_builders::manager::ReadTerminal::Exists, None)
             }
         };
-        let (_, program) = self.prepare_compatibility_program(
+        let (registry, mut program) = self.prepare_compatibility_program(
             model,
             expressions,
             CompatibilityRead {
@@ -1033,7 +1039,9 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             },
             limits.as_ref(),
         )?;
-        crate::execution_program::ExecutionProgram::Bound(program.plans())
+        program.prepare_hydration(&registry, limits.supports_hydration, control.limits.bytes)?;
+        program
+            .execution_program()
             .explain_for(target.captured_compatibility_read_plan_inspector()?)
             .map(|program| limits.annotate(program))
             .map_err(|error| {
@@ -1417,7 +1425,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         let limits = target
             .manager_query_limits(control.deadline, &control.cancellation)
             .await?;
-        let (registry, program) = self.prepare_compatibility_program(
+        let (registry, mut program) = self.prepare_compatibility_program(
             model,
             expressions,
             CompatibilityRead {
@@ -1426,6 +1434,11 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                 limit,
             },
             limits.as_ref(),
+        )?;
+        program.prepare_hydration(
+            &registry,
+            target.captured_manager_query_limits().supports_hydration,
+            control.limits.bytes,
         )?;
         let answers = target
             .execute_manager_read(

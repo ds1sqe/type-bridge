@@ -25,10 +25,11 @@ use type_bridge_contract::query_plan::{
 /// publishing any model or scalar result.
 pub struct PlanFetchStack {
     pub(crate) plans: Vec<QueryPlan>,
+    manager_hydration: Option<Box<super::plan_adapter::PreparedHydration>>,
     bulk: Option<Box<type_bridge_contract::query_plan::BuiltPlans>>,
     pub(crate) selection: Option<usize>,
     pub(crate) mapping: Option<usize>,
-    pub(crate) partitions: Vec<(usize, BindingId, Vec<TypeId>)>,
+    pub(crate) partitions: Vec<super::plan_adapter::HydrationPartition>,
     pub(crate) hydration: HydrationProjection,
     pub(crate) model_slots: Vec<(BindingId, DescriptorId)>,
     schema_proof: Option<(
@@ -38,6 +39,66 @@ pub struct PlanFetchStack {
 }
 
 impl PlanFetchStack {
+    /// Use the unique manager root as both selection and mapping. The manager
+    /// proof consumes only this root, even when filters have helper bindings.
+    pub(crate) fn prepare_manager_hydration(
+        &mut self,
+        registry: &DescriptorRegistry,
+        provider_bytes: u64,
+    ) -> Result<(), Diagnostic> {
+        if self.manager_hydration.is_some() || self.mapping.is_none() {
+            return Ok(());
+        }
+        let [(root, _)] = self.model_slots.as_slice() else {
+            return Err(integrity(
+                "manager_hydration_layout",
+                "expected one manager root",
+            ));
+        };
+        if self.selection != Some(0)
+            || self.mapping != Some(1)
+            || !matches!(self.plans[0].output(), QueryOutput::Rows { columns } if columns.as_slice() == [*root])
+            || self
+                .partitions
+                .iter()
+                .any(|(index, binding, _)| *index < 2 || binding != root)
+        {
+            return Err(integrity(
+                "manager_hydration_layout",
+                "manager partitions require a unique selected root",
+            ));
+        }
+        let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
+        let mut entries = super::plan_adapter::staged_fetch_entries(
+            &self.plans,
+            Some((0, &self.partitions)),
+            authority.declared(),
+            provider_bytes,
+        )?;
+        entries.remove(1);
+        type_bridge_contract::query_remote::validate_staged_result_refs(
+            &entries,
+            authority.declared(),
+        )?;
+        self.plans.remove(1);
+        self.mapping = Some(0);
+        for (index, _, _) in &mut self.partitions {
+            *index -= 1;
+        }
+        self.manager_hydration = Some(Box::new(super::plan_adapter::PreparedHydration {
+            entries,
+            authority,
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn execution_program(&self) -> crate::execution_program::ExecutionProgram<'_> {
+        self.manager_hydration.as_ref().map_or(
+            crate::execution_program::ExecutionProgram::Bound(self.plans()),
+            |prepared| prepared.program(),
+        )
+    }
+
     /// Executed selection metadata for native scalar decoding.
     pub fn selection_plan(&self) -> &QueryPlan {
         self.bulk.as_ref().map_or_else(
@@ -320,6 +381,7 @@ pub(crate) fn build_under_authority(
                     hydration,
                     model_slots: slots,
                     schema_proof: None,
+                    manager_hydration: None,
                     bulk: None,
                 });
             }
@@ -445,6 +507,7 @@ pub(crate) fn build_under_authority(
         hydration,
         model_slots: slots,
         schema_proof: None,
+        manager_hydration: None,
         bulk: None,
     })
 }
@@ -727,7 +790,14 @@ impl PlanFetchStack {
         &self,
         limits: crate::QueryExecutionResourceLimits,
     ) -> crate::QueryExecutionResourceLimits {
-        limits.for_adapter_statements(self.plans().len())
+        limits.for_read_program(
+            self.plans().len(),
+            if self.manager_hydration.is_some() {
+                self.partitions.len()
+            } else {
+                0
+            },
+        )
     }
 
     /// Validate the entire stack and publish model proofs atomically.
@@ -1304,6 +1374,7 @@ fn build_single_fetch(
         hydration,
         model_slots: model_slots.to_vec(),
         schema_proof: None,
+        manager_hydration: None,
         bulk: None,
     })
 }
@@ -1381,7 +1452,7 @@ pub(crate) fn append_hydration_partitions(
     hydration: &HydrationProjection,
     authority: &MatchRequestAdapterAuthority,
     plans: &mut Vec<QueryPlan>,
-) -> Result<Vec<(usize, BindingId, Vec<TypeId>)>, Diagnostic> {
+) -> Result<Vec<super::plan_adapter::HydrationPartition>, Diagnostic> {
     let mut partitions = Vec::new();
     for binding in bindings {
         let mut groups: Vec<(

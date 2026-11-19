@@ -648,6 +648,21 @@ impl Database {
         cancellation: &AnswerCancellation,
         deadline: QueryExecutionDeadline,
     ) -> impl std::future::Future<Output = Result<Vec<super::staged::PlanAnswer>>> {
+        self.execute_read_program(
+            crate::execution_program::ExecutionProgram::Bound(plans),
+            limits,
+            cancellation,
+            deadline,
+        )
+    }
+
+    pub(crate) fn execute_read_program(
+        &self,
+        program: crate::execution_program::ExecutionProgram<'_>,
+        limits: &QueryExecutionResourceLimits,
+        cancellation: &AnswerCancellation,
+        deadline: QueryExecutionDeadline,
+    ) -> impl std::future::Future<Output = Result<Vec<super::staged::PlanAnswer>>> {
         use tracing::Instrument;
         let collect = limits.collect_phase_timestamps
             || self
@@ -657,7 +672,7 @@ impl Database {
         crate::execution_phases::observe_orm(
             deadline.started(),
             collect,
-            self.execute_plans_inner(plans, limits, cancellation, deadline),
+            self.execute_plans_inner(program, limits, cancellation, deadline),
         )
         .instrument(span)
     }
@@ -668,7 +683,7 @@ impl Database {
     )]
     fn execute_plans_inner(
         &self,
-        plans: &[type_bridge_contract::query_plan::QueryPlan],
+        program: crate::execution_program::ExecutionProgram<'_>,
         limits: &QueryExecutionResourceLimits,
         cancellation: &AnswerCancellation,
         deadline: QueryExecutionDeadline,
@@ -678,7 +693,7 @@ impl Database {
                 ExecutionBudget, catch_execution_unwind, close_after_execution_panic,
                 finish_failed_execution_close,
             };
-            for plan in plans {
+            for plan in program.plans() {
                 crate::query_plan_exec::check_provider(plan, self.server_version())
                     .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
             }
@@ -703,17 +718,18 @@ impl Database {
             crate::execution_phases::record(
                 type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted,
             );
-            let result =
-                catch_execution_unwind(crate::query_plan_exec::execute_plans_counted::<false>(
+            let result = catch_execution_unwind(
+                crate::query_plan_exec::execute_plan_stack_counted::<false>(
                     transaction.provider_mut()?,
                     self.supports_given_stage(),
-                    plans,
+                    program,
                     policy,
                     cancellation,
                     deadline,
                     None,
-                ))
-                .await;
+                ),
+            )
+            .await;
             match result {
                 Err(payload) => {
                     close_after_execution_panic(transaction).await;

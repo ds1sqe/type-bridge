@@ -697,11 +697,27 @@ impl ProxyQueryConnection {
         cancellation: &AnswerCancellation,
         deadline: QueryExecutionDeadline,
     ) -> Result<Vec<crate::query_plan_exec::PlanAnswer>, QueryTargetError> {
+        self.execute_read_program(
+            crate::execution_program::ExecutionProgram::Bound(plans),
+            resources,
+            cancellation,
+            deadline,
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_read_program(
+        &self,
+        program: crate::execution_program::ExecutionProgram<'_>,
+        resources: QueryExecutionResourceLimits,
+        cancellation: &AnswerCancellation,
+        deadline: QueryExecutionDeadline,
+    ) -> Result<Vec<crate::query_plan_exec::PlanAnswer>, QueryTargetError> {
         use type_bridge_contract::query_remote::StagedPlan;
         let (resources, deadline) = QueryTarget::Proxy(self).budget(resources, deadline);
         deadline.check(cancellation)?;
-        if plans
-            .iter()
+        if program
+            .plans()
             .any(type_bridge_contract::query_plan::QueryPlan::writes)
         {
             return Err(QueryTargetError::Direct(
@@ -713,7 +729,7 @@ impl ProxyQueryConnection {
                 .into(),
             ));
         }
-        if plans.is_empty() {
+        if program.plans().len() == 0 {
             return Ok(vec![]);
         }
         let route = self.route.as_ref().ok_or_else(caller_owned_exchange)?;
@@ -721,24 +737,34 @@ impl ProxyQueryConnection {
             .ensure_staged_advertisement(deadline, cancellation)
             .await?;
         let staging = self.staging(route.clone(), &advertisement)?;
+        let deferred = match program {
+            crate::execution_program::ExecutionProgram::Bound(_) => 0,
+            crate::execution_program::ExecutionProgram::Staged { entries, .. } => entries
+                .iter()
+                .filter(|entry| entry.hydration().is_some())
+                .count(),
+        };
         let resources = resources
-            .for_adapter_statements(plans.len())
+            .for_read_program(program.plans().len(), deferred)
             .constrained_by(
                 staging
                     .match_limits()
                     .map_err(lower_remote_query_diagnostic)?,
             );
-        let entries = plans
-            .iter()
-            .map(|plan| {
-                StagedPlan::new(
-                    plan,
-                    plan.given_rows().unwrap_or_default().to_vec(),
-                    staging.declared(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(lower_remote_query_diagnostic)?;
+        let entries = match program {
+            crate::execution_program::ExecutionProgram::Staged { entries, .. } => entries.to_vec(),
+            crate::execution_program::ExecutionProgram::Bound(plans) => plans
+                .iter()
+                .map(|plan| {
+                    StagedPlan::new(
+                        plan,
+                        plan.given_rows().unwrap_or_default().to_vec(),
+                        staging.declared(),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(lower_remote_query_diagnostic)?,
+        };
         let timeout = deadline.remaining_milliseconds();
         let request = staging
             .request_with_policy(
@@ -769,7 +795,7 @@ impl ProxyQueryConnection {
         verified
             .answers()
             .iter()
-            .zip(plans)
+            .zip(program.plans())
             .map(|(answer, plan)| {
                 crate::query_plan_exec::PlanAnswer::from_staged(answer, plan)
                     .map_err(|error| QueryTargetError::Reply(error.into()))
@@ -1072,17 +1098,33 @@ impl QueryTarget<'_> {
         let (resources, deadline) = self.budget(resources, deadline);
         match self.compatibility_read_route()? {
             CompatibilityReadRoute::Owned(database) => database
-                .execute_plans(program.plans(), &resources, cancellation, deadline)
+                .execute_read_program(
+                    program.execution_program(),
+                    &resources,
+                    cancellation,
+                    deadline,
+                )
                 .await
                 .map_err(Into::into),
             CompatibilityReadRoute::BorrowedRead(transaction) => transaction
-                .execute_plans(program.plans(), &resources, cancellation, deadline)
+                .execute_plan_stack(
+                    program.execution_program(),
+                    &resources,
+                    cancellation,
+                    deadline,
+                )
                 .await
                 .map_err(Into::into),
             CompatibilityReadRoute::BorrowedWrite(transaction) => {
                 let mut lease = transaction.acquire_mutation_lease().await?;
                 match lease
-                    .execute_plans(program.plans(), resources, cancellation, deadline, None)
+                    .execute_read_program(
+                        program.execution_program(),
+                        resources,
+                        cancellation,
+                        deadline,
+                        None,
+                    )
                     .await
                 {
                     Ok((answers, _)) => {
@@ -1100,7 +1142,12 @@ impl QueryTarget<'_> {
             }
             CompatibilityReadRoute::Proxy(proxy) => {
                 proxy
-                    .execute_read_plans(program.plans(), resources, cancellation, deadline)
+                    .execute_read_program(
+                        program.execution_program(),
+                        resources,
+                        cancellation,
+                        deadline,
+                    )
                     .await
             }
         }

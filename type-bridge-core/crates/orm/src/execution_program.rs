@@ -372,6 +372,14 @@ impl ExplainedStep {
             } => {
                 serde_json::json!({"kind":"conditional","condition":condition,"known":known,"when_true":when_true.iter().map(Self::shape).collect::<Vec<_>>(),"when_false":when_false.iter().map(Self::shape).collect::<Vec<_>>()})
             }
+            Self::DeferredProgram { template, .. } if template["kind"] == "iid_hydration" => {
+                serde_json::json!({
+                    "kind": "iid_hydration",
+                    "source_plan": template["source_plan"],
+                    "source_column": template["source_column"],
+                    "plan": template["plan_fingerprint"],
+                })
+            }
             Self::DeferredProgram { template, .. } => {
                 serde_json::json!({"kind":"deferred_program", "template":template})
             }
