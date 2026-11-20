@@ -1402,6 +1402,29 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `c_naming_policy_requires_regeneration`. The runtime header, the ABI 2.0
   exports and the token values are unchanged.
 
+- Rust: one write input per model. `Item::new("I1", 3).stock(2)` (type
+  `ItemNew`) replaces `ItemCreate`, `ItemInsert` and `ItemValues` and
+  works in manager, recording and bulk writes. Required fields are
+  positional in schema `owns` order, then required roles by role id;
+  each generated `new` documents them. A model whose required fields
+  share a value type, or whose required roles admit the same player,
+  uses named setters instead, and omitting one reports
+  `missing_required_member` before anything is sent. A write input
+  carries an inferred mode (literal, recording, manager); using it in
+  the wrong place is a compile error. Field and role tokens are
+  constants on the model (`Item::STOCK` instead of `ItemType::stock`).
+  Generated handle methods no longer take the recorder, and a handle
+  borrows the recorder that created it.
+- Generated packages carry new policy tags: `typebridge.rust/v2`,
+  `typebridge.rust.validated-create-input/v2`, `typebridge.python/v2` and
+  `typebridge.typescript/v2`. Regenerate packages; opening older
+  evidence reports `rust_naming_policy_requires_regeneration`,
+  `rust_create_policy_requires_regeneration`,
+  `python_naming_policy_requires_regeneration` or
+  `typescript_naming_policy_requires_regeneration`.
+- Plan explanations report `integer` instead of `long` as the value type
+  of an input.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
@@ -1885,6 +1908,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   setting `[staged].provider_bytes` (default 64 MiB) caps the combined
   provider traffic of one hydration source. Peers without the capability
   keep the static fetch stack.
+
+- Python and TypeScript writes accept plain values:
+  `Item(sku="M1", stock=5)` and `Item.create({ sku: "M1", stock: 5n })`.
+  Each value is wrapped and validated as before, wrappers are still
+  accepted, and reads still return wrappers. Python accepts an exactly
+  representable `int` for a double field and takes a list or tuple for
+  repeated text and temporal fields; a value the type checker cannot
+  reject (a `datetime` for a date field, a `bool` for a number) is
+  refused at construction with the model, field, received type and
+  accepted types. The upgrade guide lists the accepted host type for
+  every value type in each SDK. Rust recording accepts the checked
+  `type_bridge::value` decimal, duration, date and datetime types.
 
 ### Fixed
 
