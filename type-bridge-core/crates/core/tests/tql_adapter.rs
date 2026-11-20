@@ -516,3 +516,33 @@ fn remote_inspection_masks_nested_values_and_identity_constraints() {
     );
     assert!(!first.contains("private-key") && !first.contains("0x1234"));
 }
+
+#[test]
+fn scalar_placeholders_accept_the_exact_wire_spelling_for_each_value_type() {
+    for value in [
+        "5",
+        "5.25",
+        "true",
+        "5.25dec",
+        "2024-01-01",
+        "2024-01-01T12:30:00",
+        "P2D",
+        "\"private-value\"",
+    ] {
+        let input = format!("match $p isa person; let $v = {value}; select $p;");
+        let wire = tql::render(&tql::parse(&input).unwrap()).unwrap();
+        let inspected = tql::render_remote_inspection(tql::parse(&input).unwrap()).unwrap();
+        let literal = wire
+            .split_once("let $v = ")
+            .unwrap()
+            .1
+            .split_once(';')
+            .unwrap()
+            .0;
+        assert_eq!(inspected.replace("{value_0}", literal), wire);
+        assert_eq!(
+            tql::render_expression(&tql::literal_placeholder("filter_value_0").unwrap()),
+            "{filter_value_0}"
+        );
+    }
+}

@@ -198,18 +198,28 @@ impl StagedQuery {
         // Custom providers may echo the full statement. Preserve runtime-
         // classified failures, whose parser accepts only value-free messages.
         if self.canonical && error.failure().is_none() {
-            match error {
-                OrmError::QueryExecution(_) => {
-                    return OrmError::QueryExecution("Provider query failed".into());
+            let scrub = |message: String, description: &str| {
+                let code = message
+                    .strip_prefix('[')
+                    .and_then(|s| s.split_once(']'))
+                    .and_then(|(code, _)| type_bridge_contract::failure::Code::new(code));
+                code.map_or_else(
+                    || description.to_owned(),
+                    |code| format!("[{}] {description}", code.as_str()),
+                )
+            };
+            return match error {
+                OrmError::QueryExecution(text) => {
+                    OrmError::QueryExecution(scrub(text, "Provider query failed"))
                 }
-                OrmError::Connection(_) => {
-                    return OrmError::Connection("Provider connection failed".into());
+                OrmError::Connection(text) => {
+                    OrmError::Connection(scrub(text, "Provider connection failed"))
                 }
-                OrmError::Transaction(_) => {
-                    return OrmError::Transaction("Provider transaction failed".into());
+                OrmError::Transaction(text) => {
+                    OrmError::Transaction(scrub(text, "Provider transaction failed"))
                 }
-                _ => {}
-            }
+                other => other,
+            };
         }
         error
     }
@@ -2746,6 +2756,20 @@ mod tests {
     fn signed(diagnostic: &SdkExecutionDiagnostic) -> SdkDiagnosticProjection {
         let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
         serde_json::from_value(host).expect("a valid projection")
+    }
+
+    #[test]
+    fn typed_provider_errors_keep_a_leading_code_and_their_error_class() {
+        let query = StagedQuery::new("match $x isa item;", false).canonical();
+        for code in ["STC2", "REP254"] {
+            let raw = format!("[{code}] echoed private-value");
+            let OrmError::QueryExecution(safe) =
+                query.provider_error(OrmError::QueryExecution(raw))
+            else {
+                panic!("lost query failure class")
+            };
+            assert_eq!(safe, format!("[{code}] Provider query failed"));
+        }
     }
 
     #[test]

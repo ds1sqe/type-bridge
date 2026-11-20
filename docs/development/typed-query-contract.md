@@ -1058,3 +1058,22 @@ Collected timelines retain the first 8192 statement records and bounded
 lifecycle/terminal records. Larger direct calls continue executing, but their
 additional statement records are omitted. Invalid collected lifecycle data
 produces a typed internal diagnostic rather than a reporting panic.
+
+Local staging retains operand positions when revalidating embedded canonical
+bytes under receiver limits. Fetch and guard programs carry the positions
+through copies of their match stages. A copied or shifted match maps source
+pattern indices to destination indices. Decoding an authenticated request
+begins with server-owned inspection. Execution equality ignores inspection
+positions and the server inspection flag.
+
+The contract crate exposes its inspection helpers to the ORM for marking
+and reading root, player, probe, assignment, comparison and write-field
+positions, deriving fetch/probe plans, and serializing their structural
+shape. The staged server enables remote inspection through the contract
+crate. The ORM uses the core TypeQL helpers to render checked placeholders,
+count physical predicate nodes, and redact remote statements. These
+cross-crate implementation methods are outside the SDK wire format.
+Debug output for staged requests, plans, statements and failed pending
+handles omits caller data. Unstructured custom-provider errors keep their
+ORM error class and a validated leading TypeDB code. Runtime-classified
+provider failures retain their structured fields.
