@@ -54,6 +54,9 @@ run_rust_tests() {
 run_rust() {
     printf "${BOLD}━━━ Rust ━━━${RESET}\n\n"
 
+    run_step "Rust workspace formatting" \
+        cargo "+${RUST_STABLE_TOOLCHAIN:-1.94.1}" fmt --manifest-path type-bridge-core/Cargo.toml --all -- --check
+
     run_step "internal eager dependency boundary" python3 scripts/ci/check_internal_eager.py
     run_step "TypeQL text construction boundary" \
         python scripts/ci/check_typeql_text.py
