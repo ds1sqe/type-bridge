@@ -157,14 +157,14 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 164_246);
+        assert_eq!(RUNTIME_SOURCE.len(), 165_155);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "b0e8cef174304f38515aeb6e052509529535991877836fd6817839215a5b032f"
+            "3e0a67d7fe938697019dbfbcc6be23596f70f37e19ed2d295da730ebccf2a04b"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "f1e00a1d888b455cc973579538979a60ef487241924a35b1829320107908f5aa"
+            "366fd4dc34dba51740f42d27e1f1121838491689d90fea26acb2c24d80db1f7f"
         );
     }
 
@@ -260,6 +260,11 @@ mod tests {
             exact_source_slice(
                 &source,
                 "function validateAccepted(",
+                "\n\nfunction matchesScalar(",
+            ),
+            exact_source_slice(
+                &source,
+                "function matchesScalar(",
                 "\n\nfunction validateScalar(",
             ),
             exact_source_slice(
@@ -286,6 +291,11 @@ mod tests {
                 &source,
                 "function isScalarValueType(",
                 "\n\ndeclare const SELECTION_BRAND",
+            ),
+            exact_source_slice(
+                &source,
+                "function fieldAttributeTypeKey(",
+                "\n\nfunction validateProjectedBatchField(",
             ),
             exact_source_slice(
                 &source,
@@ -346,6 +356,7 @@ mod tests {
                 "defineDeletedState".to_owned(),
                 "for".to_owned(),
                 "forEach".to_owned(),
+                "fieldAttributeTypeKey".to_owned(),
                 "freeze".to_owned(),
                 "get".to_owned(),
                 "getOwnPropertyDescriptor".to_owned(),
@@ -361,6 +372,7 @@ mod tests {
                 "isScalarValueType".to_owned(),
                 "keys".to_owned(),
                 "map".to_owned(),
+                "matchesScalar".to_owned(),
                 "parse".to_owned(),
                 "parseProjectedWire".to_owned(),
                 "projectedBatchDeleted".to_owned(),
