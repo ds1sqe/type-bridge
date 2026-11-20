@@ -183,6 +183,8 @@ enum RustCreatePolicyWire {
 
 #[derive(Deserialize, Serialize)]
 enum CNamingPolicyWire {
+    #[serde(rename = "typebridge.c/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.c/v1")]
     TypeBridgeV1,
 }
@@ -202,6 +204,15 @@ impl ProjectionConfigWire {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::rust(), type_name_overrides),
+            Self::C {
+                naming_policy: CNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(invalid(
+                    "c_naming_policy_requires_regeneration",
+                    "this C package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
             Self::C {
                 symbol_prefix,
                 type_name_overrides,

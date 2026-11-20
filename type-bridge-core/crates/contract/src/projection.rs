@@ -851,9 +851,9 @@ pub enum RustCreatePolicy {
 /// The exact label-to-C-name transformation consumed by the C emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum CNamingPolicy {
-    /// The first collision-checked TypeBridge C naming policy.
-    #[serde(rename = "typebridge.c/v1")]
-    TypeBridgeV1,
+    /// Readable C identifiers with deterministic collision allocation.
+    #[serde(rename = "typebridge.c/v2")]
+    TypeBridgeV2,
 }
 
 /// A validated prefix for generated symbols in C's global link namespace.
@@ -1002,7 +1002,7 @@ impl ProjectionConfig {
     #[must_use]
     pub fn c(symbol_prefix: CSymbolPrefix) -> Self {
         Self::C {
-            naming_policy: CNamingPolicy::TypeBridgeV1,
+            naming_policy: CNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
             symbol_prefix,
         }

@@ -96,7 +96,7 @@ impl CEmitter {
         let handlers = self.handlers_for_ordered(ordered);
         let resources = self.resources()?;
         if projection.target() != BindingTarget::C
-            || projection.config().c_naming_policy() != Some(CNamingPolicy::TypeBridgeV1)
+            || projection.config().c_naming_policy() != Some(CNamingPolicy::TypeBridgeV2)
             || projection.config().c_symbol_prefix().is_none()
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources

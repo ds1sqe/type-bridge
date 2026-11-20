@@ -177,7 +177,7 @@ struct ProjectionNamer<'a> {
 impl<'a> ProjectionNamer<'a> {
     fn new(target: BindingTarget, config: &'a ProjectionConfig) -> Result<Self, SchemaDiagnostics> {
         let c_symbol_prefix = if target == BindingTarget::C {
-            if config.c_naming_policy() != Some(CNamingPolicy::TypeBridgeV1) {
+            if config.c_naming_policy() != Some(CNamingPolicy::TypeBridgeV2) {
                 return Err(projection_error(
                     "unsupported_c_naming_policy",
                     "C projection does not recognize the configured naming policy",

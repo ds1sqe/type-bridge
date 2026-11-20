@@ -273,6 +273,18 @@ entities:
             decode_runtime_projection_verified(&projection_bytes, &semantic_bytes, &binding_bytes)
                 .unwrap();
         assert_eq!(decoded, projected);
+        if projected.target() == BindingTarget::C {
+            let old = std::str::from_utf8(&projection_bytes)
+                .unwrap()
+                .replace("typebridge.c/v2", "typebridge.c/v1");
+            let error =
+                decode_runtime_projection_verified(old.as_bytes(), &semantic_bytes, &binding_bytes)
+                    .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "c_naming_policy_requires_regeneration"
+            );
+        }
     }
 }
 

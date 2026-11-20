@@ -369,9 +369,9 @@ fn c_projection_has_versioned_config_prefix_handler_and_identifiers() {
     assert_eq!(to_canonical_json(&target).unwrap(), br#""c""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"c","naming_policy":"typebridge.c/v1","symbol_prefix":"acme_hr"}"#,
+        br#"{"binding":"c","naming_policy":"typebridge.c/v2","symbol_prefix":"acme_hr"}"#,
     );
-    assert_eq!(config.c_naming_policy(), Some(CNamingPolicy::TypeBridgeV1));
+    assert_eq!(config.c_naming_policy(), Some(CNamingPolicy::TypeBridgeV2));
     assert_eq!(config.c_symbol_prefix(), Some(&prefix));
     assert_eq!(config.target(), BindingTarget::C);
 

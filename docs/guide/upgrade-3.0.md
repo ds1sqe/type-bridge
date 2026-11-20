@@ -1070,7 +1070,8 @@ Older proxies pass their diagnostic codes through unmapped. Rust callers matchin
 
 ### Generated C identifiers
 
-Regenerate C packages and update callers to use the new spellings. For example,
+C naming policy `typebridge.c/v2` replaces `typebridge.c/v1`. Opening a v1
+package reports `c_naming_policy_requires_regeneration`. Regenerate C packages and update callers to use the new spellings. For example,
 a schema label `order-line` previously generated `tb_shop_orderzhline` and now
 generates `tb_shop_order_line`. Literal `z` and interior underscores retain
 their spelling. Boundary separators and non-ASCII bytes are encoded to keep
