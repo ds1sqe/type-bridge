@@ -1,23 +1,12 @@
 //! Borrowed nominal markers; the native recording owns compilation and staging.
 use super::*;
+use crate::c::render::CProjection;
+use type_bridge_contract::projection::RuntimeProjection;
 
 pub(super) fn symbols(projection: &RuntimeProjection) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection) {
-        for suffix in [
-            "plan_t",
-            "pending_t",
-            "result_t",
-            "row",
-            "column",
-            "delete",
-            "delete_returning",
-            "stage",
-            "pending_result",
-            "pending_free",
-            "result_count",
-            "result_free",
-        ] {
+        for &suffix in type_bridge_contract::projection::C_PLAN_TERMINAL_SUFFIXES {
             symbols.push(name(model, suffix)?);
         }
         if has_values(model) {
@@ -57,7 +46,7 @@ _Static_assert(_Alignof({plan}) == 8u, \"plan marker alignment\");
 }
 pub(super) fn render_functions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let [add, preflight] = generated_alias_helper_symbols(prefix)?;
@@ -139,7 +128,7 @@ pub(super) fn render_functions(
 
 fn render_bulk(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -149,7 +138,7 @@ fn render_bulk(
     let values = name(model, "values_t")?;
     let row = name(model, "row")?;
     let bind = name(model, "plan_bind_rows")?;
-    let token = model_token_symbol(projection, prefix, model.id())?;
+    let token = model_token_symbol(projection, model.id())?;
     let opener = generated_symbol(prefix, "plan_open")?;
     let text_fields = model
         .create()

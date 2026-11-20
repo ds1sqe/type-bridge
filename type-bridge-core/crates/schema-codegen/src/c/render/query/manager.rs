@@ -1,8 +1,10 @@
+use crate::c::render::CProjection;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use type_bridge_contract::projection::RuntimeProjection;
 
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::projection::{ModelProjection, RuntimeProjection};
+use type_bridge_contract::projection::ModelProjection;
 
 use super::super::{
     attribute_type_id, field_token_symbol, generated_symbol, model_token_symbol,
@@ -136,7 +138,7 @@ pub(super) fn function_names(
 
 pub(super) fn render_declarations(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     for model in query_models(projection) {
@@ -250,7 +252,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL {manager}_filter_{suffix}(
 
 pub(super) fn render_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     for model in query_models(projection) {
@@ -309,7 +311,7 @@ fn input_fence(
 
 fn render_manager_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -319,7 +321,7 @@ fn render_manager_definitions(
     let filter = filter_name(model)?;
     let result = result_name(model)?;
     let filter_ref = filter_ref_name(model)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
     let add_input = generated_symbol(prefix, "generated_alias_input_v1")?;
     let preflight = generated_symbol(prefix, "generated_alias_preflight_v1")?;
     let _ = write!(
@@ -462,7 +464,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL {manager}_filter_{suffix}(
     }
 
     for field in model.query_tokens().fields().values() {
-        let field_token = field_token_symbol(projection, prefix, model.id(), field.id())?;
+        let field_token = field_token_symbol(projection, model.id(), field.id())?;
         let attribute = projection
             .models()
             .get(&attribute_type_id(field.id())?)
@@ -646,7 +648,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL {result}_close({result} **result) {{
 
 fn render_writes(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
     definitions: bool,
@@ -658,7 +660,7 @@ fn render_writes(
     let target = model.target_name().as_str();
     let manager = manager_name(model)?;
     let filter_ref = filter_ref_name(model)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
     let add_input = generated_symbol(prefix, "generated_alias_input_v1")?;
     let preflight = generated_symbol(prefix, "generated_alias_preflight_v1")?;
     for (scope, owner, owner_kind) in [

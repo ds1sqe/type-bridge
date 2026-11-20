@@ -1714,14 +1714,14 @@ int main(int argc, char **argv) {
       shop_purchase_insert_t created; shop_purchase_handle_t purchase;
       memset(&created, 0, sizeof(created));
       OK(shop_account_match_by(p, &accounts, &account)); OK(shop_item_match_by(p, &items, &item));
-      created.orderzhid = "O1"; created.has_orderzhid = true;
+      created.order_id = "O1"; created.has_order_id = true;
       @PURCHASE_PLAYERS@
       OK(shop_purchase_plan_create_handle(p, mode == 15, &created, &purchase));
     } else {
       shop_item_insert_t created; shop_item_handle_t inserted;
       memset(&created, 0, sizeof(created));
       created.price = 3; created.has_price = true;
-      if (mode != 17) { created.itemzhid = mode == 16 ? NULL : "I1"; created.has_itemzhid = true; }
+      if (mode != 17) { created.item_id = mode == 16 ? NULL : "I1"; created.has_item_id = true; }
       if (mode == 12) { created.stock = 0; created.has_stock = true; }
       if (mode == 16) {
         type_bridge_execution_diagnostic_view_v1_t view;
@@ -1752,7 +1752,7 @@ int main(int argc, char **argv) {
     type_bridge_byte_view_t view; type_bridge_status_t status;
     memset(&literal, 0xa5, sizeof(literal)); literal.bytes[0] = 'I'; literal.bytes[1] = '1';
     memcpy(&before, &literal, sizeof(literal)); view.data = literal.bytes; view.length = 2u;
-    items.itemzhid = tb_string(view);
+    items.item_id = tb_string(view);
     status = shop_item_match_by(p, &items, (shop_item_handle_t *)(void *)literal.bytes);
     if (status != TYPE_BRIDGE_STATUS_INVALID_ARGUMENT || memcmp(&before, &literal, sizeof(literal)) != 0) return 11;
     fputs("literal_alias_refused", stdout);
@@ -1773,12 +1773,12 @@ int main(int argc, char **argv) {
     char *names = (char *)malloc(10000u * 16u);
     type_bridge_byte_view_t opener = {(const uint8_t *)"shop_plan_open", 14u};
     if (rows == NULL || names == NULL) return 8;
-    memset(&bulk, 0, sizeof(bulk)); bulk.recording = p; bulk.model_ordinal = @ITEM_ORDINAL@u;
-    OK(type_bridge_plan_builder_type_token(p, &shop_projected_model_token_@ITEM_ORDINAL@, opener, &model));
+    memset(&bulk, 0, sizeof(bulk)); bulk.recording = p; bulk.model_ordinal = shop_item_model.ordinal;
+    OK(type_bridge_plan_builder_type_token(p, &shop_item_model, opener, &model));
     OK(type_bridge_plan_builder_insert(p, model, &bulk.binding));
     for (index = 0u; index < 10000u; ++index) {
       (void)snprintf(names + index * 16u, 16u, "I%zu", index);
-      rows[index].itemzhid = names + index * 16u; rows[index].has_itemzhid = true;
+      rows[index].item_id = names + index * 16u; rows[index].has_item_id = true;
       rows[index].price = 3; rows[index].has_price = true;
       rows[index].stock = 10; rows[index].has_stock = true;
     }
@@ -1830,7 +1830,7 @@ emit_plan:
   free(bytes); type_bridge_plan_free(&plan); type_bridge_plan_builder_free(&p);
   OK(type_bridge_schema_package_close(&package)); return 0;
 }
-"#.replace("@ITEM_ORDINAL@", &item_model_token(&fixture).ordinal.to_string()).replace("@PURCHASE_PLAYERS@", &purchase_players)).unwrap();
+"#.replace("@PURCHASE_PLAYERS@", &purchase_players)).unwrap();
     let include = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("include");
     let object = stage.path().join("models.o");
     let output = Command::new("cc")

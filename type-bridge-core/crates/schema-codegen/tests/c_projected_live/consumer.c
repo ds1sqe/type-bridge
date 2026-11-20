@@ -40,16 +40,16 @@ typedef struct person_inputs {
   projected_identifier *identifier;
   projected_nickname *nickname;
   projected_score *score;
-  projected_foozuzubar *foo_bar;
-  projected_scorezuzugte *score_gte;
-  projected_valzubool *boolean_value;
-  projected_valzuconstrained *constrained;
-  projected_valzudate *date;
-  projected_valzudatetime *datetime;
-  projected_valzudatetimezutzz *datetime_tz;
-  projected_valzudecimal *decimal;
-  projected_valzudouble *double_value;
-  projected_valzuduration *duration;
+  projected_foo_zubar *foo_bar;
+  projected_score_zugte *score_gte;
+  projected_val_bool *boolean_value;
+  projected_val_constrained *constrained;
+  projected_val_date *date;
+  projected_val_datetime *datetime;
+  projected_val_datetime_tz *datetime_tz;
+  projected_val_decimal *decimal;
+  projected_val_double *double_value;
+  projected_val_duration *duration;
 } person_inputs_t;
 
 static type_bridge_byte_view_t view_of(const char *text) {
@@ -96,24 +96,24 @@ static type_bridge_byte_view_t iid_view(const iid_copy_t *iid) {
 }
 
 static int close_person_inputs(person_inputs_t *values) {
-  return projected_valzuduration_close(&values->duration) ==
+  return projected_val_duration_close(&values->duration) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudouble_close(&values->double_value) ==
+         projected_val_double_close(&values->double_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudecimal_close(&values->decimal) ==
+         projected_val_decimal_close(&values->decimal) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudatetimezutzz_close(&values->datetime_tz) ==
+         projected_val_datetime_tz_close(&values->datetime_tz) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudatetime_close(&values->datetime) ==
+         projected_val_datetime_close(&values->datetime) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudate_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
-         projected_valzuconstrained_close(&values->constrained) ==
+         projected_val_date_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
+         projected_val_constrained_close(&values->constrained) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzubool_close(&values->boolean_value) ==
+         projected_val_bool_close(&values->boolean_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_scorezuzugte_close(&values->score_gte) ==
+         projected_score_zugte_close(&values->score_gte) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_foozuzubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
+         projected_foo_zubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
          projected_score_close(&values->score) == TYPE_BRIDGE_STATUS_OK &&
          projected_nickname_close(&values->nickname) == TYPE_BRIDGE_STATUS_OK &&
          projected_identifier_close(&values->identifier) == TYPE_BRIDGE_STATUS_OK;
@@ -134,26 +134,26 @@ static int open_person_create(
                              diagnostics) != TYPE_BRIDGE_STATUS_OK ||
       projected_score_open(package, score, &values.score, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      projected_foozuzubar_open(package, foo_bar, &values.foo_bar, diagnostics) !=
+      projected_foo_zubar_open(package, foo_bar, &values.foo_bar, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      projected_scorezuzugte_open(package, score_gte, &values.score_gte,
+      projected_score_zugte_open(package, score_gte, &values.score_gte,
                                diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzubool_open(package, boolean_value, &values.boolean_value,
+      projected_val_bool_open(package, boolean_value, &values.boolean_value,
                             diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzuconstrained_open(package, constrained, &values.constrained,
+      projected_val_constrained_open(package, constrained, &values.constrained,
                                    diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzudate_open(package, view_of(date), &values.date, diagnostics) !=
+      projected_val_date_open(package, view_of(date), &values.date, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      projected_valzudatetime_open(package, view_of(datetime), &values.datetime,
+      projected_val_datetime_open(package, view_of(datetime), &values.datetime,
                                 diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzudatetimezutzz_open(package, view_of(datetime_tz),
+      projected_val_datetime_tz_open(package, view_of(datetime_tz),
                                      &values.datetime_tz, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      projected_valzudecimal_open(package, view_of(decimal), &values.decimal,
+      projected_val_decimal_open(package, view_of(decimal), &values.decimal,
                                diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzudouble_open(package, double_bits, &values.double_value,
+      projected_val_double_open(package, double_bits, &values.double_value,
                               diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_valzuduration_open(package, view_of(duration), &values.duration,
+      projected_val_duration_open(package, view_of(duration), &values.duration,
                                 diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     goto close;
   }
@@ -167,16 +167,16 @@ static int open_person_create(
   args.field_identifier = values.identifier;
   args.field_nickname = values.nickname;
   args.field_score = values.score;
-  args.field_foozuzubar = values.foo_bar;
-  args.field_scorezuzugte = values.score_gte;
-  args.field_valzubool = values.boolean_value;
-  args.field_valzuconstrained = values.constrained;
-  args.field_valzudate = values.date;
-  args.field_valzudatetime = values.datetime;
-  args.field_valzudatetimezutzz = values.datetime_tz;
-  args.field_valzudecimal = values.decimal;
-  args.field_valzudouble = values.double_value;
-  args.field_valzuduration = values.duration;
+  args.field_foo_zubar = values.foo_bar;
+  args.field_score_zugte = values.score_gte;
+  args.field_val_bool = values.boolean_value;
+  args.field_val_constrained = values.constrained;
+  args.field_val_date = values.date;
+  args.field_val_datetime = values.datetime;
+  args.field_val_datetime_tz = values.datetime_tz;
+  args.field_val_decimal = values.decimal;
+  args.field_val_double = values.double_value;
+  args.field_val_duration = values.duration;
   ok = projected_person_create_open(package, &args, out_create, diagnostics) ==
            TYPE_BRIDGE_STATUS_OK &&
        *out_create != NULL && *diagnostics == NULL;
@@ -192,24 +192,24 @@ static int open_robot_create(
     const type_bridge_schema_package_t *package, int64_t key,
     int64_t constrained, projected_robot_create **out_create,
     type_bridge_execution_diagnostics_t **diagnostics) {
-  projected_robotzuid *robot_id = NULL;
-  projected_valzuconstrained *value = NULL;
+  projected_robot_id *robot_id = NULL;
+  projected_val_constrained *value = NULL;
   projected_robot_create_args_v1_t args = {0};
-  int ok = projected_robotzuid_open(package, key, &robot_id, diagnostics) ==
+  int ok = projected_robot_id_open(package, key, &robot_id, diagnostics) ==
                TYPE_BRIDGE_STATUS_OK &&
-           projected_valzuconstrained_open(package, constrained, &value,
+           projected_val_constrained_open(package, constrained, &value,
                                         diagnostics) == TYPE_BRIDGE_STATUS_OK;
   if (ok) {
     args.struct_size = sizeof(args);
     args.version = PROJECTED_CREATE_ARGS_VERSION;
-    args.field_robotzuid = robot_id;
-    args.field_valzuconstrained = value;
+    args.field_robot_id = robot_id;
+    args.field_val_constrained = value;
     ok = projected_robot_create_open(package, &args, out_create, diagnostics) ==
              TYPE_BRIDGE_STATUS_OK &&
          *out_create != NULL && *diagnostics == NULL;
   }
-  return projected_valzuconstrained_close(&value) == TYPE_BRIDGE_STATUS_OK &&
-         projected_robotzuid_close(&robot_id) == TYPE_BRIDGE_STATUS_OK && ok;
+  return projected_val_constrained_close(&value) == TYPE_BRIDGE_STATUS_OK &&
+         projected_robot_id_close(&robot_id) == TYPE_BRIDGE_STATUS_OK && ok;
 }
 
 static int person_ref_from_iid(
@@ -224,13 +224,13 @@ static int person_ref_from_iid(
 static int observe_person_scalars(
     const projected_person *person,
     type_bridge_execution_diagnostics_t **diagnostics) {
-  projected_valzubool *boolean_value = NULL;
-  projected_valzudate *date = NULL;
-  projected_valzudatetime *datetime = NULL;
-  projected_valzudatetimezutzz *datetime_tz = NULL;
-  projected_valzudecimal *decimal = NULL;
-  projected_valzudouble *double_value = NULL;
-  projected_valzuduration *duration = NULL;
+  projected_val_bool *boolean_value = NULL;
+  projected_val_date *date = NULL;
+  projected_val_datetime *datetime = NULL;
+  projected_val_datetime_tz *datetime_tz = NULL;
+  projected_val_decimal *decimal = NULL;
+  projected_val_double *double_value = NULL;
+  projected_val_duration *duration = NULL;
   projected_score *score = NULL;
   projected_nickname *nickname = NULL;
   uint8_t bool_value = 1u;
@@ -238,38 +238,38 @@ static int observe_person_scalars(
   uint64_t bits = 0u;
   type_bridge_byte_view_t text = {0};
   int ok =
-      projected_person_valzubool(person, &boolean_value, diagnostics) ==
+      projected_person_val_bool(person, &boolean_value, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzubool_value(boolean_value, &bool_value, diagnostics) ==
+      projected_val_bool_value(boolean_value, &bool_value, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       bool_value == 0u &&
-      projected_person_valzudate(person, &date, diagnostics) ==
+      projected_person_val_date(person, &date, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzudate_value(date, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+      projected_val_date_value(date, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
       text_is(text, "2026-08-12") &&
-      projected_person_valzudatetime(person, &datetime, diagnostics) ==
+      projected_person_val_datetime(person, &datetime, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzudatetime_value(datetime, &text, diagnostics) ==
+      projected_val_datetime_value(datetime, &text, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       text_is(text, "2026-08-12T09:30:00") &&
-      projected_person_valzudatetimezutzz(person, &datetime_tz, diagnostics) ==
+      projected_person_val_datetime_tz(person, &datetime_tz, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzudatetimezutzz_value(datetime_tz, &text, diagnostics) ==
+      projected_val_datetime_tz_value(datetime_tz, &text, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       text_is(text, "2026-08-12T09:30:00Z") &&
-      projected_person_valzudecimal(person, &decimal, diagnostics) ==
+      projected_person_val_decimal(person, &decimal, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzudecimal_value(decimal, &text, diagnostics) ==
+      projected_val_decimal_value(decimal, &text, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       text_is(text, "38.5") &&
-      projected_person_valzudouble(person, &double_value, diagnostics) ==
+      projected_person_val_double(person, &double_value, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzudouble_value(double_value, &bits, diagnostics) ==
+      projected_val_double_value(double_value, &bits, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       bits == UINT64_C(0x4043000000000000) &&
-      projected_person_valzuduration(person, &duration, diagnostics) ==
+      projected_person_val_duration(person, &duration, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      projected_valzuduration_value(duration, &text, diagnostics) ==
+      projected_val_duration_value(duration, &text, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
       text_is(text, "PT38S") &&
       projected_person_score(person, &score, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
@@ -283,13 +283,13 @@ static int observe_person_scalars(
       text_is(text, "Ada");
   ok = projected_nickname_close(&nickname) == TYPE_BRIDGE_STATUS_OK &&
        projected_score_close(&score) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzudouble_close(&double_value) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzudecimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzudatetimezutzz_close(&datetime_tz) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK &&
-       projected_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK && ok;
+       projected_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_datetime_tz_close(&datetime_tz) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK &&
+       projected_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK && ok;
   return ok && *diagnostics == NULL;
 }
 
@@ -320,16 +320,16 @@ static int interaction_actor_is(
          projected_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK && ok;
   } else {
     projected_robot_ref *robot = NULL;
-    projected_robotzuid *key = NULL;
+    projected_robot_id *key = NULL;
     int64_t value = 0;
     ok = projected_interaction_actor_player_as_robot(actor, &robot, diagnostics) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_robot_ref_robotzuid_key(robot, &key, diagnostics) ==
+         projected_robot_ref_robot_id_key(robot, &key, diagnostics) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_robotzuid_value(key, &value, diagnostics) ==
+         projected_robot_id_value(key, &value, diagnostics) ==
              TYPE_BRIDGE_STATUS_OK &&
          value == 7;
-    ok = projected_robotzuid_close(&key) == TYPE_BRIDGE_STATUS_OK &&
+    ok = projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK &&
          projected_robot_ref_close(&robot) == TYPE_BRIDGE_STATUS_OK && ok;
   }
   return projected_interaction_actor_player_close(&actor) == TYPE_BRIDGE_STATUS_OK &&
@@ -342,7 +342,7 @@ int main(void) {
   projected_event_insert_batch_result *projected_event_insert_result = NULL;
   projected_interaction_insert_batch_result *projected_interaction_insert_result = NULL;
   projected_person_insert_batch_result *projected_person_insert_result = NULL;
-  projected_plainzhactivity_insert_batch_result *projected_plainzhactivity_insert_result = NULL;
+  projected_plain_activity_insert_batch_result *projected_plain_activity_insert_result = NULL;
   projected_robot_insert_batch_result *projected_robot_insert_result = NULL;
   const char *address = getenv("TYPE_BRIDGE_PROJECTED_LIVE_ADDRESS");
   const char *database_name = getenv("TYPE_BRIDGE_PROJECTED_LIVE_DATABASE");
@@ -383,9 +383,9 @@ int main(void) {
   projected_identifier *interaction_ids[3] = {NULL, NULL, NULL};
   projected_interaction_create *interaction_creates[3] = {NULL, NULL, NULL};
   projected_interaction *interaction = NULL;
-  projected_plainzhactivity_participant_player *plain_player = NULL;
-  projected_plainzhactivity_create *plain_create = NULL;
-  projected_plainzhactivity *plain = NULL;
+  projected_plain_activity_participant_player *plain_player = NULL;
+  projected_plain_activity_create *plain_create = NULL;
+  projected_plain_activity *plain = NULL;
   projected_event_subject_player *event_subject = NULL;
   projected_event_create *event_create = NULL;
   projected_event *event = NULL;
@@ -432,8 +432,8 @@ int main(void) {
   {
     projected_foreign_identifier *foreign_key = NULL;
     projected_foreign_person_ref *foreign_ref = NULL;
-    projected_plainzhactivity_participant_player *rejected =
-        (projected_plainzhactivity_participant_player *)(uintptr_t)1u;
+    projected_plain_activity_participant_player *rejected =
+        (projected_plain_activity_participant_player *)(uintptr_t)1u;
     CHECK(projected_foreign_identifier_open(foreign_package, VIEW("data-ada"),
                                          &foreign_key,
                                          &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
@@ -441,7 +441,7 @@ int main(void) {
                                              &foreign_ref,
                                              &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK);
-    CHECK(projected_plainzhactivity_participant_player_from_person(
+    CHECK(projected_plain_activity_participant_player_from_person(
               (const projected_person_ref *)foreign_ref, &rejected,
               &diagnostics) == TYPE_BRIDGE_STATUS_EXECUTION_FAILED &&
           rejected == NULL && diagnostics != NULL);
@@ -487,15 +487,15 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
   {
     type_bridge_byte_view_t iid = {0};
-    projected_robotzuid *key = NULL;
+    projected_robot_id *key = NULL;
     int64_t value = 0;
     CHECK(projected_robot_iid(robot, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
           copy_iid(iid, &iids[2]) &&
-          projected_robot_robotzuid(robot, &key, &diagnostics) ==
+          projected_robot_robot_id(robot, &key, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_robotzuid_value(key, &value, &diagnostics) ==
+          projected_robot_id_value(key, &value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          value == 7 && projected_robotzuid_close(&key) == TYPE_BRIDGE_STATUS_OK);
+          value == 7 && projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(projected_robot_close(&robot) == TYPE_BRIDGE_STATUS_OK);
   CHECK(open_robot_create(package, -7, 13, &robot_negative_create,
@@ -504,15 +504,15 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
   {
     type_bridge_byte_view_t iid = {0};
-    projected_robotzuid *key = NULL;
+    projected_robot_id *key = NULL;
     int64_t value = 0;
     CHECK(projected_robot_iid(robot, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
           copy_iid(iid, &iids[3]) &&
-          projected_robot_robotzuid(robot, &key, &diagnostics) ==
+          projected_robot_robot_id(robot, &key, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_robotzuid_value(key, &value, &diagnostics) ==
+          projected_robot_id_value(key, &value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          value == -7 && projected_robotzuid_close(&key) == TYPE_BRIDGE_STATUS_OK);
+          value == -7 && projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(projected_robot_close(&robot) == TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_robot_ref_from_iid(package, iid_view(&iids[2]), &robot_ref,
@@ -562,30 +562,30 @@ int main(void) {
     }
   }
 
-  CHECK(projected_plainzhactivity_participant_player_from_person(
+  CHECK(projected_plain_activity_participant_player_from_person(
             ada_ref, &plain_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   {
-    projected_plainzhactivity_create_args_v1_t args = {0};
+    projected_plain_activity_create_args_v1_t args = {0};
     type_bridge_byte_view_t iid = {0};
-    projected_plainzhactivity_participant_player *hydrated = NULL;
+    projected_plain_activity_participant_player *hydrated = NULL;
     projected_person_ref *participant = NULL;
     projected_identifier *key = NULL;
     type_bridge_byte_view_t text = {0};
     args.struct_size = sizeof(args);
     args.version = PROJECTED_CREATE_ARGS_VERSION;
     args.role_participant = plain_player;
-    CHECK(projected_plainzhactivity_create_open(package, &args, &plain_create,
+    CHECK(projected_plain_activity_create_open(package, &args, &plain_create,
                                              &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(TEST_SINGLE_WRITE(projected_plainzhactivity, insert, projected_plainzhactivity_database_insert(
-              database, plain_create, NULL,  NULL,&projected_plainzhactivity_insert_result, &diagnostics), &plain, &diagnostics) ==
+    CHECK(TEST_SINGLE_WRITE(projected_plain_activity, insert, projected_plain_activity_database_insert(
+              database, plain_create, NULL,  NULL,&projected_plain_activity_insert_result, &diagnostics), &plain, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_iid(plain, &iid, &diagnostics) ==
+          projected_plain_activity_iid(plain, &iid, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           copy_iid(iid, &iids[7]) &&
-          projected_plainzhactivity_participant(plain, &hydrated, &diagnostics) ==
+          projected_plain_activity_participant(plain, &hydrated, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_participant_player_as_person(
+          projected_plain_activity_participant_player_as_person(
               hydrated, &participant, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
           projected_person_ref_identifier_key(participant, &key, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
@@ -594,14 +594,14 @@ int main(void) {
           text_is(text, "data-ada"));
     CHECK(projected_identifier_close(&key) == TYPE_BRIDGE_STATUS_OK &&
           projected_person_ref_close(&participant) == TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_participant_player_close(&hydrated) ==
+          projected_plain_activity_participant_player_close(&hydrated) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(projected_plainzhactivity_database_get_by_iid(
+          projected_plain_activity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(projected_plain_activity_database_get_by_iid(
               database, iids[7].typed, NULL,  NULL, &plain, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           plain != NULL && diagnostics == NULL);
-    CHECK(projected_plainzhactivity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(projected_plain_activity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
   }
 
   CHECK(projected_event_subject_player_from_person(ada_ref, &event_subject,
@@ -672,14 +672,14 @@ int main(void) {
   CHECK(projected_event_database_delete_by_iid(database, iids[8].typed, NULL,  NULL,
                                             &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_plainzhactivity_database_delete_by_iid(
+  CHECK(projected_plain_activity_database_delete_by_iid(
             database, iids[7].typed, NULL,  NULL, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_plainzhactivity_database_get_by_iid(
+  CHECK(projected_plain_activity_database_get_by_iid(
             database, iids[7].typed, NULL,  NULL, &plain, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         plain == NULL && diagnostics == NULL);
-  CHECK(projected_plainzhactivity_database_count(database, NULL,  NULL, &count,
+  CHECK(projected_plain_activity_database_count(database, NULL,  NULL, &count,
                                               &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         count == 0u);
@@ -729,9 +729,9 @@ int main(void) {
         projected_event_create_close(&event_create) == TYPE_BRIDGE_STATUS_OK &&
         projected_event_subject_player_close(&event_subject) ==
             TYPE_BRIDGE_STATUS_OK &&
-        projected_plainzhactivity_create_close(&plain_create) ==
+        projected_plain_activity_create_close(&plain_create) ==
             TYPE_BRIDGE_STATUS_OK &&
-        projected_plainzhactivity_participant_player_close(&plain_player) ==
+        projected_plain_activity_participant_player_close(&plain_player) ==
             TYPE_BRIDGE_STATUS_OK);
   {
     size_t index;

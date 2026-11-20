@@ -416,6 +416,7 @@ impl<'a> ProjectionNamer<'a> {
 #[derive(Default)]
 struct NameRegistry {
     c_escapes: Option<Vec<MemberEscape>>,
+    c_surface_symbols: BTreeSet<String>,
     names: BTreeMap<(String, String), String>,
 }
 
@@ -436,6 +437,147 @@ impl NameRegistry {
                 Ok((label, name))
             })
             .collect()
+    }
+
+    fn c_model(
+        &mut self,
+        id: &TypeId,
+        base: TargetIdentifier,
+    ) -> Result<TargetIdentifier, SchemaDiagnostics> {
+        use type_bridge_contract::projection::{C_PLAN_HANDLE_SUFFIXES, C_PLAN_TERMINAL_SUFFIXES};
+        let additional: &[&str] = match id.kind() {
+            TypeKind::Attribute => &["open", "value", "close"],
+            TypeKind::Entity | TypeKind::Relation => &[
+                "iid",
+                "reference",
+                "close",
+                "query_exact_binding",
+                "query_subtypes_binding",
+                "query_exact_one_selection",
+                "query_exact_collect_selection",
+                "query_subtypes_one_selection",
+                "query_subtypes_collect_selection",
+                "query_subtypes_result",
+                "query_subtypes_result_kind_t",
+                "plan_exact_view_t",
+                "plan_view_t",
+                "plan_player_view_t",
+                "plan_player_exact_view_t",
+                "result_at",
+                "rows_model_at",
+            ],
+            _ => &[],
+        };
+        let mut name = base.clone();
+        for index in 2_u32.. {
+            let mut family = vec![name.as_str().to_owned()];
+            let suffixes = additional.iter().copied().chain(
+                [C_PLAN_HANDLE_SUFFIXES, C_PLAN_TERMINAL_SUFFIXES]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|_| matches!(id.kind(), TypeKind::Entity | TypeKind::Relation)),
+            );
+            for suffix in suffixes {
+                family.push(
+                    c_identifier(format!("{}_{suffix}", name.as_str()))?
+                        .as_str()
+                        .to_owned(),
+                );
+            }
+            if family.iter().all(|symbol| {
+                !self.c_surface_symbols.contains(symbol)
+                    && !self
+                        .names
+                        .contains_key(&("root".to_owned(), symbol.clone()))
+            }) {
+                self.c_surface_symbols.extend(family);
+                break;
+            }
+            name = c_identifier(format!("{}_{index}", base.as_str()))?;
+        }
+        if name != base {
+            self.c_escapes
+                .as_mut()
+                .expect("C naming reports enabled")
+                .push(MemberEscape {
+                    target: BindingTarget::C,
+                    owner: "root".to_owned(),
+                    label: id.label().as_str().to_owned(),
+                    projected: name.as_str().to_owned(),
+                });
+        }
+        Ok(name)
+    }
+
+    fn c_members<'a>(
+        &mut self,
+        namer: &ProjectionNamer<'_>,
+        owner: &TargetIdentifier,
+        namespace: &str,
+        fields: impl Iterator<Item = (&'a str, bool, bool)>,
+    ) -> Result<BTreeMap<&'a str, TargetIdentifier>, SchemaDiagnostics> {
+        let mut fields: Vec<_> = fields.collect();
+        // Allocate shorter labels first so physical has-stock cannot take
+        // the presence flag or the plan getter belonging to stock.
+        fields.sort_by_key(|(label, _, _)| (label.len(), *label));
+        let prefix = format!("{}_", namer.c_symbol_prefix());
+        let mut names = BTreeMap::new();
+        for (label, optional, sequence) in fields {
+            let base = namer.c_member_identifier(label)?;
+            let mut name = base.clone();
+            for index in 2_u32.. {
+                let raw = name
+                    .as_str()
+                    .strip_prefix(&prefix)
+                    .expect("prefixed C member");
+                let bare = if type_bridge_contract::projection::C_AUTHORING_MEMBER_RESERVED_NAMES
+                    .contains(&raw)
+                {
+                    format!("{raw}zk")
+                } else {
+                    raw.to_owned()
+                };
+                let mut family = vec![
+                    format!("{}_{raw}", owner.as_str()),
+                    format!("{}_plan_{raw}", owner.as_str()),
+                ];
+                if matches!(raw, "kind" | "deleted") {
+                    family.push(format!("{}_{raw}zk", owner.as_str()));
+                }
+                if bare != raw {
+                    family.push(format!("{}_{bare}", owner.as_str()));
+                }
+                if sequence {
+                    family.push(format!("{}_{bare}_count", owner.as_str()));
+                    family.push(format!("{}_{raw}_at", owner.as_str()));
+                }
+                if optional {
+                    family.push(format!("{}_has_{bare}", owner.as_str()));
+                }
+                if family
+                    .iter()
+                    .all(|symbol| !self.c_surface_symbols.contains(symbol))
+                {
+                    self.c_surface_symbols.extend(family);
+                    break;
+                }
+                name = c_identifier(format!("{}_{index}", base.as_str()))?;
+            }
+            if name != base {
+                self.c_escapes
+                    .as_mut()
+                    .expect("C naming reports enabled")
+                    .push(MemberEscape {
+                        target: BindingTarget::C,
+                        owner: owner.as_str().to_owned(),
+                        label: label.to_owned(),
+                        projected: name.as_str().to_owned(),
+                    });
+            }
+            names.insert(label, self.insert(namespace, name, label)?);
+        }
+        Ok(names)
     }
 
     fn insert(
@@ -825,6 +967,9 @@ pub fn project_with_member_escapes(
             .find(|item| item.type_id() == id)
         {
             Some(item) => item.name().clone(),
+            None if target == BindingTarget::C => {
+                names.c_model(id, namer.class_identifier(id.label().as_str())?)?
+            }
             None => namer.class_identifier(id.label().as_str())?,
         };
         let target_name = names.insert("root", target_name, format!("model:{id:?}"))?;
@@ -850,13 +995,28 @@ pub fn project_with_member_escapes(
         let mut direct_fields = Vec::new();
         let mut create_fields = Vec::new();
         let mut read_fields = Vec::new();
-        let field_names = names.members(
-            &format!("model:{id:?}"),
-            ordered_field_ids
-                .iter()
-                .map(|field| field.attribute().label().as_str()),
-            |label| namer.model_member_identifier(&target_name, label, &mut escapes),
-        )?;
+        let field_names = if target == BindingTarget::C {
+            names.c_members(
+                &namer,
+                &target_name,
+                &format!("model:{id:?}"),
+                resolved_type.owns().values().map(|owns| {
+                    (
+                        owns.id().attribute().label().as_str(),
+                        owns.cardinality().min() == 0,
+                        owns.cardinality().max() != Some(1),
+                    )
+                }),
+            )?
+        } else {
+            names.members(
+                &format!("model:{id:?}"),
+                ordered_field_ids
+                    .iter()
+                    .map(|field| field.attribute().label().as_str()),
+                |label| namer.model_member_identifier(&target_name, label, &mut escapes),
+            )?
+        };
         for owns_id in &ordered_field_ids {
             let owns = resolved_type
                 .owns()
@@ -925,16 +1085,40 @@ pub fn project_with_member_escapes(
         let mut create_roles = BTreeMap::new();
         let mut read_roles = BTreeMap::new();
         let mut create_enabled = resolved_type.is_constructible() && !resolved_type.is_abstract();
+        let c_role_names = if target == BindingTarget::C {
+            names.c_members(
+                &namer,
+                &target_name,
+                &format!("model:{id:?}"),
+                resolved_type
+                    .relates()
+                    .iter()
+                    .filter(|(role, _)| !replaced.contains(*role))
+                    .map(|(role, relates)| {
+                        (
+                            role.label().as_str(),
+                            false,
+                            relates.cardinality().max() != Some(1),
+                        )
+                    }),
+            )?
+        } else {
+            BTreeMap::new()
+        };
         for (role_id, relates) in resolved_type.relates() {
             if replaced.contains(role_id) {
                 continue;
             }
-            let name = namer.model_member_identifier(
-                &target_name,
-                role_id.label().as_str(),
-                &mut escapes,
-            )?;
-            let name = names.insert(format!("model:{id:?}"), name, format!("role:{role_id:?}"))?;
+            let name = if target == BindingTarget::C {
+                c_role_names[role_id.label().as_str()].clone()
+            } else {
+                let name = namer.model_member_identifier(
+                    &target_name,
+                    role_id.label().as_str(),
+                    &mut escapes,
+                )?;
+                names.insert(format!("model:{id:?}"), name, format!("role:{role_id:?}"))?
+            };
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(
                     "invalid_projection_reference",

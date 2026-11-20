@@ -1,11 +1,12 @@
+use crate::c::render::CProjection;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use type_bridge_contract::projection::RuntimeProjection;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{
     FunctionProjection, FunctionReturnProjection, ModelProjection, ProjectedTypeRef,
-    RuntimeProjection,
 };
 use type_bridge_contract::value::ValueTypeTag;
 
@@ -553,7 +554,7 @@ fn argument_initializer(kind: &str, binding: &str, value: &str, call: &str) -> S
 
 pub(super) fn render_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     if public_functions(projection).next().is_none() {
@@ -623,7 +624,7 @@ pub(super) fn render_definitions(
         for (owner, projected_field) in query_fields(projection, domain) {
             let base = field_base(owner, prefix, projected_field)?;
             let constructor = generated_symbol(&base, "function_field")?;
-            let token = field_token_symbol(projection, prefix, owner.id(), projected_field.id())?;
+            let token = field_token_symbol(projection, owner.id(), projected_field.id())?;
             let _ = write!(
                 output,
                 "{field} TYPE_BRIDGE_CALL {constructor}(const {base} *field) {{\n\
@@ -684,7 +685,7 @@ pub(super) fn render_definitions(
 
 fn render_function_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     function: SupportedFunction<'_>,
     session: &str,
@@ -693,7 +694,7 @@ fn render_function_definitions(
     let target = function.projection.target_name().as_str();
     let call = function_call_name(function.projection)?;
     let arguments = function_arguments_name(function.projection)?;
-    let token = function_token_symbol(projection, prefix, function.projection.id())?;
+    let token = function_token_symbol(projection, function.projection.id())?;
     let members = function_members_name(function.projection)?;
     let (members_pointer, member_count) = if function.projection.parameters().is_empty() {
         ("NULL".to_owned(), "0u".to_owned())

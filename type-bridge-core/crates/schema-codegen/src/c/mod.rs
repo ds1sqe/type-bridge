@@ -82,6 +82,16 @@ impl CEmitter {
         projection: &RuntimeProjection,
         authority: &VerifiedSchemaAuthority,
     ) -> Result<GeneratedPackage, Diagnostic> {
+        self.emit_with_token_escapes(projection, authority)
+            .map(|(package, _)| package)
+    }
+
+    /// Emit a C package and report disambiguated token identifiers.
+    pub fn emit_with_token_escapes(
+        &self,
+        projection: &RuntimeProjection,
+        authority: &VerifiedSchemaAuthority,
+    ) -> Result<(GeneratedPackage, Vec<type_bridge_schema::MemberEscape>), Diagnostic> {
         let ordered = projection_uses_ordered_collections(projection);
         let handlers = self.handlers_for_ordered(ordered);
         let resources = self.resources()?;

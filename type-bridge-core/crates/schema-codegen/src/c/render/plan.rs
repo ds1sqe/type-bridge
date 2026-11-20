@@ -1,5 +1,7 @@
 //! Nominal C authoring wrappers; the native recorder owns all plan rules.
 use super::*;
+use crate::c::render::CProjection;
+use type_bridge_contract::projection::RuntimeProjection;
 mod roles;
 mod terminals;
 mod views;
@@ -20,7 +22,7 @@ fn raw_member<'a>(prefix: &str, field: &'a FieldTokenProjection) -> Result<&'a s
 }
 fn member(prefix: &str, field: &FieldTokenProjection) -> Result<String, Diagnostic> {
     let raw = raw_member(prefix, field)?;
-    // Encoded physical labels escape every z, so a keyword's zk suffix is distinct.
+    // Projection reserves this bare member alongside the prefixed field spelling.
     Ok(if AUTHORING_KEYWORDS.contains(&raw) {
         format!("{raw}zk")
     } else {
@@ -132,21 +134,7 @@ pub(super) fn symbols(
 ) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection) {
-        for suffix in [
-            "handle_t",
-            "match_t",
-            "set_t",
-            "unset_t",
-            "plan_handle_init",
-            "match",
-            "match_by",
-            "subtypes",
-            "subtypes_by",
-            "by_iid",
-            "where",
-            "set",
-            "unset",
-        ] {
+        for &suffix in type_bridge_contract::projection::C_PLAN_HANDLE_SUFFIXES {
             symbols.push(name(model, suffix)?);
         }
         if has_values(model) {
@@ -173,7 +161,7 @@ pub(super) fn symbols(
 
 pub(super) fn render(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
@@ -268,7 +256,7 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
         let matched = name(model, "match_t")?;
         let set = name(model, "set_t")?;
         let init = name(model, "plan_handle_init")?;
-        let token = model_token_symbol(projection, prefix, model.id())?;
+        let token = model_token_symbol(projection, model.id())?;
         let opener = generated_symbol(prefix, "plan_open")?;
         let fields = model.query_tokens().fields();
         let _ = writeln!(output, "static inline type_bridge_status_t {init}(type_bridge_plan_builder_t *p, bool subtypes, {handle} *out) {{
@@ -484,7 +472,7 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
     }
     roles::render_functions(output, projection, prefix)?;
     terminals::render_functions(output, projection, prefix)?;
-    views::render_functions(output, projection, prefix)?;
+    views::render_functions(output, projection)?;
     Ok(())
 }
 
@@ -535,7 +523,7 @@ pub(super) fn render_open(
 
 fn render_create_handle(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -543,7 +531,7 @@ fn render_create_handle(
     let function = name(model, "plan_create_handle_checked")?;
     let input = name(model, "insert_t")?;
     let handle = name(model, "handle_t")?;
-    let token = model_token_symbol(projection, prefix, model.id())?;
+    let token = model_token_symbol(projection, model.id())?;
     let opener = generated_symbol(prefix, "plan_open")?;
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
     let capacity = 2 + model.create().fields().len() + model.create().roles().len();

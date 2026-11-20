@@ -20,8 +20,8 @@ def test_c_projected_producer_uses_generated_public_projection_paths() -> None:
     assert '"projected"' in harness and '"projected_foreign"' in harness
     assert "type_bridge_projected_thing_open_v1" in consumer
     assert "projected_person_create_open" in consumer
-    assert "projected_plainzhactivity_create_open" in consumer
-    assert "projected_networkzhlink_create_open" in consumer
+    assert "projected_plain_activity_create_open" in consumer
+    assert "projected_network_link_create_open" in consumer
     assert "projected_interaction_create_open" in consumer
     assert "projected_container_create_open" in consumer
     assert "generated_token_package_mismatch" in consumer

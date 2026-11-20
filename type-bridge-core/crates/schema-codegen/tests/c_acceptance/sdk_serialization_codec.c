@@ -144,14 +144,14 @@ int main(int argc, char **argv) {
         !read_file(path, &inputs[index], &input_lengths[index])) return 4;
   }
 
-  ROUND_TRIP(0, tb_serializationc_robotzuid,
-             tb_serializationc_robotzuid_canonical_decode,
-             tb_serializationc_robotzuid_canonical_encode,
-             tb_serializationc_robotzuid_close);
-  ROUND_TRIP(1, tb_serializationc_playerzhstats,
-             tb_serializationc_playerzhstats_canonical_decode,
-             tb_serializationc_playerzhstats_canonical_encode,
-             tb_serializationc_playerzhstats_canonical_close);
+  ROUND_TRIP(0, tb_serializationc_robot_id,
+             tb_serializationc_robot_id_canonical_decode,
+             tb_serializationc_robot_id_canonical_encode,
+             tb_serializationc_robot_id_close);
+  ROUND_TRIP(1, tb_serializationc_player_stats,
+             tb_serializationc_player_stats_canonical_decode,
+             tb_serializationc_player_stats_canonical_encode,
+             tb_serializationc_player_stats_canonical_close);
   ROUND_TRIP(2, tb_serializationc_person_create,
              tb_serializationc_person_create_canonical_decode,
              tb_serializationc_person_create_canonical_encode,

@@ -403,19 +403,6 @@ fn emitted_function_definition<'header>(header: &'header str, name: &str) -> &'h
     panic!("generated inline function {name} has an unterminated body")
 }
 
-#[cfg(unix)]
-fn emitted_function_model_token<'header>(header: &'header str, name: &str) -> &'header str {
-    const MARKER: &str = "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &";
-    let body = emitted_function_definition(header, name);
-    let tail = body
-        .split_once(MARKER)
-        .unwrap_or_else(|| panic!("generated inline function {name} omits its model token"))
-        .1;
-    tail.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-        .next()
-        .expect("generated model token has an identifier")
-}
-
 #[test]
 fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
     let emitter = CEmitter::new();
@@ -478,16 +465,28 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
             assert!(source.contains(&format!("TYPE_BRIDGE_CALL {symbol}(")));
         }
     }
-    for (kind, kind_name) in [
-        (ProjectedTokenKind::Struct, "struct"),
-        (ProjectedTokenKind::Attribute, "attribute"),
+    for (kind, symbols) in [
+        (
+            ProjectedTokenKind::Struct,
+            projection
+                .structs()
+                .values()
+                .map(|item| format!("{}_struct", item.target_name().as_str()))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            ProjectedTokenKind::Attribute,
+            projection
+                .models()
+                .values()
+                .filter(|model| model.id().kind() == TypeKind::Attribute)
+                .map(|item| format!("{}_attribute", item.target_name().as_str()))
+                .collect(),
+        ),
     ] {
-        let mut ordinal = 0_u32;
-        while projection.projected_token_identity(kind, ordinal).is_some() {
-            let symbol = format!("acme_nominal_projected_{kind_name}_token_{ordinal}");
-            assert!(header.contains(&symbol));
+        for (ordinal, symbol) in symbols.iter().enumerate() {
+            assert!(header.contains(symbol));
             assert!(source.contains(&format!("\n  {}u,\n  {ordinal}u,", kind.as_u32())));
-            ordinal += 1;
         }
     }
 
@@ -878,12 +877,11 @@ fn ordered_c_nominal_alias_and_recovery_wrappers_execute_provider_free() {
     let stage = TempDirectory::new();
     write_package(&package, stage.path());
     let runtime_include = runtime_include();
-    let header =
-        std::str::from_utf8(package.get("include/acme_nominal/models.h").unwrap()).unwrap();
-    let model_token = emitted_function_model_token(header, "acme_nominal_keyed_database_insert");
-    let probe = include_str!("c_crud/recovery.c").replace("@MODEL_TOKEN@", model_token);
-    assert!(!probe.contains("@MODEL_TOKEN@"));
-    fs::write(stage.path().join("recovery.c"), probe).expect("recovery probe is written");
+    fs::write(
+        stage.path().join("recovery.c"),
+        include_str!("c_crud/recovery.c"),
+    )
+    .expect("recovery probe is written");
 
     let mut invocations = 0usize;
     for compiler in ["cc", "clang"] {
@@ -1028,28 +1026,28 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert!(!inline_query_signatures.is_empty());
     assert!(header.contains("have no cross-TU identity contract"));
     for declaration in [
-        "extern const type_bridge_projected_token_v1_t acme_projected_function_token_0;",
-        "extern const type_bridge_projected_token_v1_t acme_projected_function_token_1;",
-        "extern const type_bridge_projected_token_v1_t acme_projected_function_token_2;",
-        "typedef struct acme_qualifyingzhscore_query_call acme_qualifyingzhscore_query_call;",
+        "extern const type_bridge_projected_token_v1_t acme_find_events_function;",
+        "extern const type_bridge_projected_token_v1_t acme_qualifying_score_function;",
+        "extern const type_bridge_projected_token_v1_t acme_string_identity_function;",
+        "typedef struct acme_qualifying_score_query_call acme_qualifying_score_query_call;",
         "typedef struct acme_query_function_integer_input acme_query_function_integer_input;",
         "typedef struct acme_person_query_function_argument_v1_t {",
         "typedef struct acme_query_function_integer_argument_v1_t {",
-        "typedef struct acme_qualifyingzhscore_query_arguments_v1_t {",
+        "typedef struct acme_qualifying_score_query_arguments_v1_t {",
         "type_bridge_query_function_arguments_header_v1_t header;",
         "acme_person_query_function_argument_v1_t argument_person;",
         "acme_query_function_integer_argument_v1_t argument_minimum;",
-        "offsetof(acme_qualifyingzhscore_query_arguments_v1_t, argument_person)",
-        "offsetof(acme_qualifyingzhscore_query_arguments_v1_t, argument_minimum)",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifyingzhscore_query_open(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifyingzhscore_query_call_open(",
-        "static inline acme_query_function_integer_call_v1_t TYPE_BRIDGE_CALL acme_qualifyingzhscore_query_call_ref(",
+        "offsetof(acme_qualifying_score_query_arguments_v1_t, argument_person)",
+        "offsetof(acme_qualifying_score_query_arguments_v1_t, argument_minimum)",
+        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_open(",
+        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_open(",
+        "static inline acme_query_function_integer_call_v1_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_ref(",
         "static inline acme_person_query_function_argument_v1_t TYPE_BRIDGE_CALL acme_person_query_function_argument_v1_t_from_person_exact(",
         "static inline acme_person_query_function_argument_v1_t TYPE_BRIDGE_CALL acme_person_query_function_argument_v1_t_from_employee_subtypes(",
         "static inline acme_query_function_integer_argument_v1_t TYPE_BRIDGE_CALL acme_query_function_integer_argument_from_input(",
         "static inline acme_query_function_integer_argument_v1_t TYPE_BRIDGE_CALL acme_query_function_integer_argument_from_call(",
         "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_score_query_function_input_open(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifyingzhscore_query_call_ge_field(",
+        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_ge_field(",
         "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_query_function_integer_field_lt_call(",
     ] {
         assert!(
@@ -1058,7 +1056,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         );
     }
     assert!(
-        !header.contains("acme_findzhevents_query_open("),
+        !header.contains("acme_find_events_query_open("),
         "stream-return functions must remain token-only in the scalar query facade",
     );
     assert!(
@@ -1090,20 +1088,20 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         "emitter-derived nominal query identifiers must remain bounded",
     );
     for expected in [
-        "acme_personzhrecord",
-        "acme_personzhrecord_create",
-        "acme_personzhrecord_ref",
-        "acme_personzhrecord_type",
-        "acme_dualzhkeyzhrecord",
-        "acme_dualzhkeyzhrecord_create",
-        "acme_dualzhkeyzhrecord_ref",
+        "acme_person_record",
+        "acme_person_record_create",
+        "acme_person_record_ref",
+        "acme_person_record_type",
+        "acme_dual_key_record",
+        "acme_dual_key_record_create",
+        "acme_dual_key_record_ref",
         "acme_container_item_player",
         "acme_membership",
         "acme_membership_create",
         "acme_membership_ref",
         "acme_membership_member_player",
-        "acme_playerzhstats",
-        "acme_findzhevents",
+        "acme_player_stats",
+        "acme_find_events",
         "acme_plays_event_relation_container_role_item",
     ] {
         assert!(
@@ -1120,7 +1118,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert_eq!(
         parameter_counts
             .iter()
-            .find(|(name, _)| *name == "acme_personzhrecord_create_open")
+            .find(|(name, _)| *name == "acme_person_record_create_open")
             .map(|(_, count)| *count),
         Some(4),
         "generated create open must retain its frozen four-parameter surface",
@@ -1128,48 +1126,48 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert!(source.contains("type_bridge_schema_package_open_chunked("));
     assert!(source.contains("acme_schema_package_chunks_v1"));
     for parameter in [
-        "const acme_displayzhname *field_displayzhname;",
-        "const acme_personzhrecord_create_field_aliases_chunks_v1_t *field_aliases_chunks;",
-        "const acme_countzhvalue *field_countzhvalue;",
-        "const acme_personzhrecord_create_args_v1_t *args,",
+        "const acme_display_name *field_display_name;",
+        "const acme_person_record_create_field_aliases_chunks_v1_t *field_aliases_chunks;",
+        "const acme_count_value *field_count_value;",
+        "const acme_person_record_create_args_v1_t *args,",
     ] {
         assert!(header.contains(parameter));
     }
     assert!(header.contains("ACME_SEQUENCE_OBJECT_BYTES_MAX / sizeof(values[0])"));
     assert!(header.contains("The aggregate chain count is at most"));
     assert!(
-        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_ref_from_key(")
+        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_ref_from_key(")
     );
     assert!(header.contains(
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_dualzhkeyzhrecord_ref_from_displayzhname("
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_dual_key_record_ref_from_display_name("
     ));
     assert!(header.contains(
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_dualzhkeyzhrecord_ref_from_secondaryzhid("
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_dual_key_record_ref_from_secondary_id("
     ));
-    assert!(!header.contains("acme_dualzhkeyzhrecord_ref_from_key("));
+    assert!(!header.contains("acme_dual_key_record_ref_from_key("));
     assert!(
-        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_displayzhname(")
+        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_display_name(")
     );
     assert!(
-        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_ratiozhvalue(")
+        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_ratio_value(")
     );
     assert!(
-        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_aliases_count(")
+        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_aliases_count(")
     );
     assert!(
-        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_aliases_at(")
+        header.contains("type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_aliases_at(")
     );
-    assert!(!header.contains("acme_personzhrecord_countzhvalue_count("));
+    assert!(!header.contains("acme_person_record_count_value_count("));
     assert!(!header.contains("acme_actor_database_"));
     for declaration in [
         "typedef uint32_t acme_membership_member_player_kind_t;",
         "#define acme_membership_member_player_kind_unknown UINT32_C(0)",
-        "#define acme_membership_member_player_kind_dualzhkeyzhrecord UINT32_C(1)",
-        "#define acme_membership_member_player_kind_personzhrecord UINT32_C(2)",
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_from_personzhrecord(",
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_as_personzhrecord(",
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_from_dualzhkeyzhrecord(",
-        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_as_dualzhkeyzhrecord(",
+        "#define acme_membership_member_player_kind_dual_key_record UINT32_C(1)",
+        "#define acme_membership_member_player_kind_person_record UINT32_C(2)",
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_from_person_record(",
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_as_person_record(",
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_from_dual_key_record(",
+        "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_as_dual_key_record(",
         "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_kind(",
         "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_member_player_close(",
         "const acme_membership_member_player *role_member;",
@@ -1201,7 +1199,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     ] {
         assert!(
             header.contains(&format!(
-                "type_bridge_status_t TYPE_BRIDGE_CALL acme_personzhrecord_{suffix}("
+                "type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_{suffix}("
             )),
             "generated header omitted typed entity CRUD wrapper {suffix}",
         );
@@ -1213,7 +1211,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         );
     }
     assert!(header.contains("status = type_bridge_database_entity_insert("));
-    assert!(header.contains("owner, &acme_projected_model_token_"));
+    assert!(header.contains("owner, &acme_person_model"));
     assert!(
         header.contains("(const type_bridge_projected_create_t *)create, limits, cancellation,")
     );
@@ -1231,17 +1229,15 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     );
     assert!(source.contains("status = type_bridge_projected_reference_validate_model("));
     assert!(source.contains("status = type_bridge_projected_value_validate_model("));
-    assert!(source.contains("&acme_projected_model_token_"));
+    assert!(source.contains("&acme_person_model"));
     assert!(header.contains("type_bridge_generated_opaque_alias_preflight_v1("));
     assert!(!source.contains("generated_ranges_overlap"));
     assert!(!header.contains("generated_ranges_overlap"));
     assert!(source.contains("TYPE_BRIDGE_GENERATED_INPUT_CREATE_ARGS_GRAPH"));
-    assert!(source.contains("acme_personzhrecord_create_members_v1[]"));
-    assert!(
-        source.contains("offsetof(acme_personzhrecord_create_args_v1_t, field_aliases_chunks)")
-    );
-    assert!(header.contains("acme_personzhrecord_create_args_v1_t"));
-    assert!(header.contains("acme_personzhrecord_create_field_aliases_chunks_v1_t"));
+    assert!(source.contains("acme_person_record_create_members_v1[]"));
+    assert!(source.contains("offsetof(acme_person_record_create_args_v1_t, field_aliases_chunks)"));
+    assert!(header.contains("acme_person_record_create_args_v1_t"));
+    assert!(header.contains("acme_person_record_create_field_aliases_chunks_v1_t"));
     assert!(source.contains("type_bridge_projected_create_builder_open_v1("));
     assert!(source.contains("type_bridge_projected_create_builder_add_v1("));
     assert!(source.contains("type_bridge_projected_create_builder_finish("));
@@ -1252,7 +1248,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert!(source.contains("stream_count = 0u;"));
     assert!(source.contains("value_chunk[stream_count + copy_index]"));
     assert!(source.contains("if (stream_count != 0u)"));
-    assert!(source.contains("if (args->field_ratiozhvalue != NULL)"));
+    assert!(source.contains("if (args->field_ratio_value != NULL)"));
     assert!(!source.contains("args->field_aliases_chunks == NULL"));
     assert!(!source.contains("== NULL ? NULL : value_chunk"));
     assert!(!source.contains("== NULL ? NULL : reference_chunk"));
@@ -1260,47 +1256,47 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert!(!source.contains("type_bridge_projected_field_input_v1_t fields["));
     for (target, runtime_open, runtime_value) in [
         (
-            "acme_displayzhname",
+            "acme_display_name",
             "type_bridge_projected_value_string_open",
             "type_bridge_projected_value_text",
         ),
         (
-            "acme_countzhvalue",
+            "acme_count_value",
             "type_bridge_projected_value_long_open",
             "type_bridge_projected_value_long",
         ),
         (
-            "acme_ratiozhvalue",
+            "acme_ratio_value",
             "type_bridge_projected_value_double_open",
             "type_bridge_projected_value_double_bits",
         ),
         (
-            "acme_enabledzhvalue",
+            "acme_enabled_value",
             "type_bridge_projected_value_boolean_open",
             "type_bridge_projected_value_boolean",
         ),
         (
-            "acme_datezhvalue",
+            "acme_date_value",
             "type_bridge_projected_value_date_open",
             "type_bridge_projected_value_text",
         ),
         (
-            "acme_datetimezhvalue",
+            "acme_datetime_value",
             "type_bridge_projected_value_datetime_open",
             "type_bridge_projected_value_text",
         ),
         (
-            "acme_zzonedzhvalue",
+            "acme_zoned_value",
             "type_bridge_projected_value_datetime_tz_open",
             "type_bridge_projected_value_text",
         ),
         (
-            "acme_decimalzhvalue",
+            "acme_decimal_value",
             "type_bridge_projected_value_decimal_open",
             "type_bridge_projected_value_text",
         ),
         (
-            "acme_durationzhvalue",
+            "acme_duration_value",
             "type_bridge_projected_value_duration_open",
             "type_bridge_projected_value_text",
         ),
@@ -1342,15 +1338,58 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         .map(|byte| format!("0x{byte:02x}u, "))
         .collect::<String>();
     let mut token_count = 0_usize;
-    for (kind, kind_name) in [
-        (ProjectedTokenKind::Model, "model"),
-        (ProjectedTokenKind::Field, "field"),
-        (ProjectedTokenKind::Role, "role"),
-        (ProjectedTokenKind::Function, "function"),
+    let member_suffix = |name: &str| name.strip_prefix("acme_").unwrap().to_owned();
+    for (kind, symbols) in [
+        (
+            ProjectedTokenKind::Model,
+            projection
+                .models()
+                .values()
+                .map(|m| format!("{}_model", m.target_name().as_str()))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            ProjectedTokenKind::Field,
+            projection
+                .models()
+                .values()
+                .flat_map(|m| {
+                    m.query_tokens().fields().values().map(move |f| {
+                        format!(
+                            "{}_{}_field",
+                            m.target_name().as_str(),
+                            member_suffix(f.target_name().as_str())
+                        )
+                    })
+                })
+                .collect(),
+        ),
+        (
+            ProjectedTokenKind::Role,
+            projection
+                .models()
+                .values()
+                .flat_map(|m| {
+                    m.query_tokens().roles().values().map(move |r| {
+                        format!(
+                            "{}_{}_role",
+                            m.target_name().as_str(),
+                            member_suffix(r.target_name().as_str())
+                        )
+                    })
+                })
+                .collect(),
+        ),
+        (
+            ProjectedTokenKind::Function,
+            projection
+                .functions()
+                .values()
+                .map(|f| format!("{}_function", f.target_name().as_str()))
+                .collect(),
+        ),
     ] {
-        let mut ordinal = 0_u32;
-        while projection.projected_token_identity(kind, ordinal).is_some() {
-            let symbol = format!("acme_projected_{kind_name}_token_{ordinal}");
+        for (ordinal, symbol) in symbols.iter().enumerate() {
             assert!(header.contains(&format!(
                 "extern const type_bridge_projected_token_v1_t {symbol};"
             )));
@@ -1365,12 +1404,11 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
                 "generated source omitted exact token initializer {symbol}",
             );
             token_count += 1;
-            ordinal += 1;
         }
     }
     assert_eq!(
         source
-            .matches("const type_bridge_projected_token_v1_t acme_projected_")
+            .matches("const type_bridge_projected_token_v1_t acme_")
             .count(),
         token_count,
     );
@@ -1475,18 +1513,18 @@ type_bridge_projected_create_builder_close(
 int main(void) {
   const acme_aliases *const value =
       (const acme_aliases *)(uintptr_t)1u;
-  acme_personzhrecord_create_field_aliases_chunks_v1_t *head = NULL;
-  acme_personzhrecord_create_args_v1_t args = {0};
+  acme_person_record_create_field_aliases_chunks_v1_t *head = NULL;
+  acme_person_record_create_args_v1_t args = {0};
   const type_bridge_schema_package_t *package =
       (const type_bridge_schema_package_t *)(uintptr_t)1u;
-  acme_personzhrecord_create *create = NULL;
+  acme_person_record_create *create = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_status_t status;
   size_t index;
 
   for (index = 0u; index < TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX; ++index) {
-    acme_personzhrecord_create_field_aliases_chunks_v1_t *chunk =
-        (acme_personzhrecord_create_field_aliases_chunks_v1_t *)
+    acme_person_record_create_field_aliases_chunks_v1_t *chunk =
+        (acme_person_record_create_field_aliases_chunks_v1_t *)
             calloc(1u, sizeof(*chunk));
     if (chunk == NULL) {
       return 1;
@@ -1501,17 +1539,17 @@ int main(void) {
   args.struct_size = sizeof(args);
   args.version = ACME_CREATE_ARGS_VERSION;
   args.field_aliases_chunks = head;
-  status = acme_personzhrecord_create_open(
+  status = acme_person_record_create_open(
       package, &args, &create, &diagnostics);
   while (head != NULL) {
-    acme_personzhrecord_create_field_aliases_chunks_v1_t *next =
-        (acme_personzhrecord_create_field_aliases_chunks_v1_t *)head->next;
+    acme_person_record_create_field_aliases_chunks_v1_t *next =
+        (acme_person_record_create_field_aliases_chunks_v1_t *)head->next;
     free(head);
     head = next;
   }
 
   return status == TYPE_BRIDGE_STATUS_OK &&
-                 create == (acme_personzhrecord_create *)(uintptr_t)1u &&
+                 create == (acme_person_record_create *)(uintptr_t)1u &&
                  diagnostics == NULL && stream_shape_valid != 0 &&
                  alias_preflight_calls == 2u && builder_add_calls == 256u &&
                  builder_value_count == TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX &&
@@ -2715,9 +2753,9 @@ int main(void) {
   acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
   acme_membership_put_batch_result *acme_membership_put_result = NULL;
   acme_membership_update_batch_result *acme_membership_update_result = NULL;
-  acme_personzhrecord_insert_batch_result *acme_personzhrecord_insert_result = NULL;
-  acme_personzhrecord_put_batch_result *acme_personzhrecord_put_result = NULL;
-  acme_personzhrecord_update_batch_result *acme_personzhrecord_update_result = NULL;
+  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
+  acme_person_record_put_batch_result *acme_person_record_put_result = NULL;
+  acme_person_record_update_batch_result *acme_person_record_update_result = NULL;
   const type_bridge_schema_package_t *package = 0;
   type_bridge_schema_package_t *opened_package = 0;
   type_bridge_execution_diagnostics_t *package_diagnostics = 0;
@@ -2726,10 +2764,10 @@ int main(void) {
   const type_bridge_write_transaction_t *write_tx = 0;
   const type_bridge_cancellation_t *cancellation = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_personzhrecord *person = 0;
-  acme_personzhrecord_create *create = 0;
-  acme_personzhrecord_ref *reference = 0;
-  acme_dualzhkeyzhrecord_ref *dual_reference = 0;
+  acme_person_record *person = 0;
+  acme_person_record_create *create = 0;
+  acme_person_record_ref *reference = 0;
+  acme_dual_key_record_ref *dual_reference = 0;
   acme_event_ref *event_reference = 0;
   acme_membership *membership = 0;
   acme_membership_create *membership_create = 0;
@@ -2740,18 +2778,18 @@ int main(void) {
   acme_container_item_player *item_player = 0;
   acme_aliases *alias = 0;
   const acme_aliases *aliases[1] = {alias};
-  acme_personzhrecord_create_field_aliases_chunks_v1_t aliases_chunk = {0};
-  acme_personzhrecord_create_args_v1_t create_args = {0};
+  acme_person_record_create_field_aliases_chunks_v1_t aliases_chunk = {0};
+  acme_person_record_create_args_v1_t create_args = {0};
   acme_membership_create_args_v1_t membership_args = {0};
-  acme_countzhvalue *count_value = 0;
-  acme_datezhvalue *date_value = 0;
-  acme_datetimezhvalue *datetime_value = 0;
-  acme_decimalzhvalue *decimal_value = 0;
-  acme_displayzhname *display_name = 0;
-  acme_durationzhvalue *duration_value = 0;
-  acme_enabledzhvalue *enabled_value = 0;
-  acme_ratiozhvalue *ratio_value = 0;
-  acme_zzonedzhvalue *zoned_value = 0;
+  acme_count_value *count_value = 0;
+  acme_date_value *date_value = 0;
+  acme_datetime_value *datetime_value = 0;
+  acme_decimal_value *decimal_value = 0;
+  acme_display_name *display_name = 0;
+  acme_duration_value *duration_value = 0;
+  acme_enabled_value *enabled_value = 0;
+  acme_ratio_value *ratio_value = 0;
+  acme_zoned_value *zoned_value = 0;
   type_bridge_byte_view_t text = {0};
   const type_bridge_iid_t *iid = 0;
   int64_t scalar = 0;
@@ -2766,42 +2804,42 @@ int main(void) {
   create_args.struct_size = sizeof(create_args);
   create_args.version = ACME_CREATE_ARGS_VERSION;
   create_args.field_aliases_chunks = &aliases_chunk;
-  create_args.field_countzhvalue = count_value;
-  create_args.field_datezhvalue = date_value;
-  create_args.field_datetimezhvalue = datetime_value;
-  create_args.field_decimalzhvalue = decimal_value;
-  create_args.field_displayzhname = display_name;
-  create_args.field_durationzhvalue = duration_value;
-  create_args.field_enabledzhvalue = enabled_value;
-  create_args.field_ratiozhvalue = ratio_value;
-  create_args.field_zzonedzhvalue = zoned_value;
+  create_args.field_count_value = count_value;
+  create_args.field_date_value = date_value;
+  create_args.field_datetime_value = datetime_value;
+  create_args.field_decimal_value = decimal_value;
+  create_args.field_display_name = display_name;
+  create_args.field_duration_value = duration_value;
+  create_args.field_enabled_value = enabled_value;
+  create_args.field_ratio_value = ratio_value;
+  create_args.field_zoned_value = zoned_value;
 
-  (void)acme_personzhrecord_create_open(
+  (void)acme_person_record_create_open(
       package, &create_args, &create, &diagnostics);
-  (void)acme_personzhrecord_ref_from_iid(
+  (void)acme_person_record_ref_from_iid(
       package, text, &reference, &diagnostics);
-  (void)acme_personzhrecord_ref_from_key(
+  (void)acme_person_record_ref_from_key(
       package, display_name, &reference, &diagnostics);
-  (void)acme_personzhrecord_ref_iid(reference, &text, &diagnostics);
-  (void)acme_personzhrecord_ref_displayzhname_key(
+  (void)acme_person_record_ref_iid(reference, &text, &diagnostics);
+  (void)acme_person_record_ref_display_name_key(
       reference, &display_name, &diagnostics);
-  (void)acme_personzhrecord_iid(person, &text, &diagnostics);
-  (void)acme_personzhrecord_reference(person, &reference, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue(person, &count_value, &diagnostics);
-  (void)acme_personzhrecord_ratiozhvalue(person, &ratio_value, &diagnostics);
-  (void)acme_personzhrecord_aliases_count(person, &field_count, &diagnostics);
-  (void)acme_personzhrecord_aliases_at(person, 0u, &alias, &diagnostics);
-  (void)acme_countzhvalue_value(count_value, &scalar, &diagnostics);
+  (void)acme_person_record_iid(person, &text, &diagnostics);
+  (void)acme_person_record_reference(person, &reference, &diagnostics);
+  (void)acme_person_record_count_value(person, &count_value, &diagnostics);
+  (void)acme_person_record_ratio_value(person, &ratio_value, &diagnostics);
+  (void)acme_person_record_aliases_count(person, &field_count, &diagnostics);
+  (void)acme_person_record_aliases_at(person, 0u, &alias, &diagnostics);
+  (void)acme_count_value_value(count_value, &scalar, &diagnostics);
 
-  (void)acme_membership_member_player_from_personzhrecord(
+  (void)acme_membership_member_player_from_person_record(
       reference, &member_player, &diagnostics);
   (void)acme_membership_member_player_kind(
       member_player, &member_kind, &diagnostics);
-  (void)acme_membership_member_player_as_personzhrecord(
+  (void)acme_membership_member_player_as_person_record(
       member_player, &reference, &diagnostics);
-  (void)acme_membership_member_player_from_dualzhkeyzhrecord(
+  (void)acme_membership_member_player_from_dual_key_record(
       dual_reference, &member_player, &diagnostics);
-  (void)acme_membership_member_player_as_dualzhkeyzhrecord(
+  (void)acme_membership_member_player_as_dual_key_record(
       member_player, &dual_reference, &diagnostics);
   (void)acme_container_item_player_from_event(
       event_reference, &item_player, &diagnostics);
@@ -2815,33 +2853,33 @@ int main(void) {
       membership, &membership_reference, &diagnostics);
   (void)acme_membership_member(membership, &member_player, &diagnostics);
 
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_database_insert(
-      database, create, NULL,  cancellation,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, put, acme_personzhrecord_database_put(
-      database, create, NULL,  cancellation,&acme_personzhrecord_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_database_get_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
+      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
+  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_database_put(
+      database, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_database_get_by_iid(
       database, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, update, acme_personzhrecord_database_update(
-      database, iid, create, NULL,  cancellation,&acme_personzhrecord_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_database_delete_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_database_update(
+      database, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_database_delete_by_iid(
       database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_personzhrecord_database_count(
+  (void)acme_person_record_database_count(
       database, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)acme_personzhrecord_read_transaction_get_by_iid(
+  (void)acme_person_record_read_transaction_get_by_iid(
       read_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)acme_personzhrecord_read_transaction_count(
+  (void)acme_person_record_read_transaction_count(
       read_tx, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_write_transaction_insert(
-      write_tx, create, NULL,  cancellation,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, put, acme_personzhrecord_write_transaction_put(
-      write_tx, create, NULL,  cancellation,&acme_personzhrecord_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_get_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
+      write_tx, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
+  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_write_transaction_put(
+      write_tx, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_write_transaction_get_by_iid(
       write_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, update, acme_personzhrecord_write_transaction_update(
-      write_tx, iid, create, NULL,  cancellation,&acme_personzhrecord_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_delete_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_write_transaction_update(
+      write_tx, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_write_transaction_delete_by_iid(
       write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_count(
+  (void)acme_person_record_write_transaction_count(
       write_tx, NULL,  cancellation, &entity_count, &diagnostics);
   (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
       database, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
@@ -2878,9 +2916,9 @@ int main(void) {
   (void)acme_membership_ref_close(&membership_reference);
   (void)acme_membership_create_close(&membership_create);
   (void)acme_membership_close(&membership);
-  (void)acme_personzhrecord_ref_close(&reference);
-  (void)acme_personzhrecord_create_close(&create);
-  (void)acme_personzhrecord_close(&person);
+  (void)acme_person_record_ref_close(&reference);
+  (void)acme_person_record_create_close(&create);
+  (void)acme_person_record_close(&person);
   (void)type_bridge_execution_diagnostics_close(&package_diagnostics);
   (void)type_bridge_schema_package_close(&opened_package);
 
@@ -3189,11 +3227,11 @@ fn generated_query_facade_is_complete_and_function_pointer_compatible() {
 #include <acme/models.h>
 
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *person_binding_open_fn)(
-    const acme_query_session *, acme_personzhrecord_query_exact_binding **,
+    const acme_query_session *, acme_person_record_query_exact_binding **,
     type_bridge_execution_diagnostics_t **);
 
 typedef struct application_row {
-  acme_personzhrecord *person;
+  acme_person_record *person;
   acme_actor_query_subtypes_result *actor;
 } application_row;
 
@@ -3224,13 +3262,13 @@ int main(void) {
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   acme_query_remote_context *remote_context = 0;
   acme_query_session *session = 0;
-  acme_personzhrecord_query_exact_binding *person = 0;
-  acme_personzhrecord_query_subtypes_binding *people = 0;
+  acme_person_record_query_exact_binding *person = 0;
+  acme_person_record_query_subtypes_binding *people = 0;
   acme_actor_query_subtypes_binding *actors = 0;
-  acme_dualzhkeyzhrecord_query_exact_binding *dual = 0;
+  acme_dual_key_record_query_exact_binding *dual = 0;
   acme_membership_query_exact_binding *membership = 0;
   acme_person_query_exact_binding *function_person = 0;
-  acme_personzhrecord_query_exact_one_selection *person_one = 0;
+  acme_person_record_query_exact_one_selection *person_one = 0;
   acme_actor_query_subtypes_collect_selection *actor_many = 0;
   acme_query *query = 0;
   acme_query *named_query = 0;
@@ -3242,10 +3280,10 @@ int main(void) {
   acme_query_predicate *reachable = 0;
   acme_query_predicate *combined = 0;
   acme_query_order *order = 0;
-  acme_personzhrecord_countzhvalue_query_field *count_field = 0;
-  acme_personzhrecord_ratiozhvalue_query_field *ratio_field = 0;
+  acme_person_record_count_value_query_field *count_field = 0;
+  acme_person_record_ratio_value_query_field *ratio_field = 0;
   acme_membership_member_query_role *member_role = 0;
-  acme_countzhvalue *literal = 0;
+  acme_count_value *literal = 0;
   const acme_query_order *orders[1];
   acme_query_rows_terminal *one_terminal = 0;
   acme_query_rows_terminal *rows_terminal = 0;
@@ -3263,11 +3301,11 @@ int main(void) {
   acme_query_reduction_result *reduction_result = 0;
   acme_query_field_reduction_result *field_result = 0;
   acme_query_field_tuple_reduction_result *tuple_result = 0;
-  acme_qualifyingzhscore *schema_function = 0;
+  acme_qualifying_score *schema_function = 0;
   acme_query_function_integer_input *function_input = 0;
-  acme_qualifyingzhscore_query_call *function_call = 0;
+  acme_qualifying_score_query_call *function_call = 0;
   acme_score *function_score = 0;
-  acme_qualifyingzhscore_query_arguments_v1_t function_arguments;
+  acme_qualifying_score_query_arguments_v1_t function_arguments;
   acme_query_reducer_ref_v1_t reducers[2];
   acme_query_field_group_ref_v1_t field_groups[2];
   type_bridge_query_page_metadata_v1_t page_metadata;
@@ -3286,7 +3324,7 @@ int main(void) {
   int64_t long_value = 0;
   uint8_t exists_value = 0;
   application_row app;
-  person_binding_open_fn open_person = &acme_personzhrecord_query_exact_binding_open;
+  person_binding_open_fn open_person = &acme_person_record_query_exact_binding_open;
 
   output_name.data = output_name_data;
   output_name.length = sizeof(output_name_data);
@@ -3298,41 +3336,41 @@ int main(void) {
 
   (void)open_person(session, &person, &diagnostics);
   (void)acme_query_session_open(package, &session, &diagnostics);
-  (void)acme_personzhrecord_query_subtypes_binding_open(
+  (void)acme_person_record_query_subtypes_binding_open(
       session, &people, &diagnostics);
   (void)acme_actor_query_subtypes_binding_open(session, &actors, &diagnostics);
-  (void)acme_dualzhkeyzhrecord_query_exact_binding_open(
+  (void)acme_dual_key_record_query_exact_binding_open(
       session, &dual, &diagnostics);
   (void)acme_membership_query_exact_binding_open(
       session, &membership, &diagnostics);
   (void)acme_person_query_exact_binding_open(
       session, &function_person, &diagnostics);
-  (void)acme_personzhrecord_query_exact_binding_iid(
+  (void)acme_person_record_query_exact_binding_iid(
       person, NULL, &predicate, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue_query_field_from_exact(
+  (void)acme_person_record_count_value_query_field_from_exact(
       person, &count_field, &diagnostics);
-  (void)acme_personzhrecord_ratiozhvalue_query_field_from_exact(
+  (void)acme_person_record_ratio_value_query_field_from_exact(
       person, &ratio_field, &diagnostics);
   (void)acme_query_integer_field_compare_field(
-      acme_personzhrecord_countzhvalue_query_field_integer_field_ref(count_field),
+      acme_person_record_count_value_query_field_integer_field_ref(count_field),
       TYPE_BRIDGE_QUERY_COMPARE_EQUAL,
-      acme_personzhrecord_countzhvalue_query_field_integer_field_ref(count_field),
+      acme_person_record_count_value_query_field_integer_field_ref(count_field),
       &predicate, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue_query_field_compare_value(
+  (void)acme_person_record_count_value_query_field_compare_value(
       count_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, literal,
       &predicate, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue_query_field_presence(
+  (void)acme_person_record_count_value_query_field_presence(
       count_field, 1u, &predicate, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue_query_field_order(
+  (void)acme_person_record_count_value_query_field_order(
       count_field, TYPE_BRIDGE_QUERY_SORT_ASCENDING,
       &order, &diagnostics);
   (void)acme_membership_member_query_role_from_exact(
       membership, &member_role, &diagnostics);
   {
     acme_membership_member_query_role_player_binding_v1_t player =
-        acme_membership_member_query_role_player_personzhrecord_exact(person);
+        acme_membership_member_query_role_player_person_record_exact(person);
     acme_membership_member_query_role_player_binding_v1_t other =
-        acme_membership_member_query_role_player_dualzhkeyzhrecord_exact(dual);
+        acme_membership_member_query_role_player_dual_key_record_exact(dual);
     acme_membership_query_reachable_endpoint_v1_t source =
         acme_membership_query_reachable_endpoint_v1_t_from_member(player);
     acme_membership_query_reachable_endpoint_v1_t target =
@@ -3348,7 +3386,7 @@ int main(void) {
       combined, reachable, &predicate, &diagnostics);
   (void)acme_query_predicate_not(predicate, &combined, &diagnostics);
 
-  (void)acme_qualifyingzhscore_query_open(
+  (void)acme_qualifying_score_query_open(
       session, &schema_function, &diagnostics);
   (void)acme_score_query_function_input_open(
       session, function_score, &function_input, &diagnostics);
@@ -3359,28 +3397,28 @@ int main(void) {
       acme_person_query_function_argument_v1_t_from_person_exact(function_person);
   function_arguments.argument_minimum =
       acme_query_function_integer_argument_from_input(function_input);
-  (void)acme_qualifyingzhscore_query_call_open(
+  (void)acme_qualifying_score_query_call_open(
       schema_function, &function_arguments, &function_call, &diagnostics);
 
-  (void)acme_personzhrecord_query_exact_one_selection_open(
+  (void)acme_person_record_query_exact_one_selection_open(
       person, &person_one, &diagnostics);
   (void)acme_actor_query_subtypes_collect_selection_open(
       actors, 1u, orders, 1u, &actor_many, &diagnostics);
   (void)acme_query_positional_1(
-      session, acme_personzhrecord_query_exact_one_selection_ref(person_one),
+      session, acme_person_record_query_exact_one_selection_ref(person_one),
       &query, &diagnostics);
   (void)acme_query_named_2(
       session, output_name,
-      acme_personzhrecord_query_exact_one_selection_ref(person_one),
+      acme_person_record_query_exact_one_selection_ref(person_one),
       actor_output_name, acme_actor_query_subtypes_collect_selection_ref(actor_many),
       &named_query, &diagnostics);
   (void)acme_query_where(named_query, combined, &filtered, &diagnostics);
   (void)acme_query_match(
-      filtered, acme_dualzhkeyzhrecord_query_exact_binding_ref(dual),
+      filtered, acme_dual_key_record_query_exact_binding_ref(dual),
       &hidden, &diagnostics);
   (void)acme_query_allow_cross_join(
-      hidden, acme_personzhrecord_query_exact_binding_ref(person),
-      acme_dualzhkeyzhrecord_query_exact_binding_ref(dual),
+      hidden, acme_person_record_query_exact_binding_ref(person),
+      acme_dual_key_record_query_exact_binding_ref(dual),
       &crossed, &diagnostics);
 
   (void)acme_query_one(query, orders, 1u, &one_terminal, &diagnostics);
@@ -3388,25 +3426,25 @@ int main(void) {
   (void)acme_query_rows(query, orders, 1u, 0u, 16u, &rows_terminal, &diagnostics);
   {
     acme_query_root_v1_t root =
-        acme_personzhrecord_query_exact_binding_root(query, person);
+        acme_person_record_query_exact_binding_root(query, person);
     (void)acme_query_page_by(
         root, orders, 1u, 0u, 16u, 1u, &page_terminal, &diagnostics);
     (void)acme_query_count_by(root, &count_terminal, &diagnostics);
     (void)acme_query_exists_by(root, &exists_terminal, &diagnostics);
     reducers[0] = acme_query_reducer_count();
     reducers[1] =
-        acme_personzhrecord_countzhvalue_query_field_reduce_sum_long(count_field);
+        acme_person_record_count_value_query_field_reduce_sum_long(count_field);
     field_groups[0] =
-        acme_personzhrecord_countzhvalue_query_field_reduction_group_slot_v1_t_from(
+        acme_person_record_count_value_query_field_reduction_group_slot_v1_t_from(
             count_field);
     field_groups[1] =
-        acme_personzhrecord_ratiozhvalue_query_field_reduction_group_slot_v1_t_from(
+        acme_person_record_ratio_value_query_field_reduction_group_slot_v1_t_from(
             ratio_field);
     (void)acme_query_reduce(
         root, reducers, 2u, &reduction_terminal, &diagnostics);
     (void)acme_query_reduce_grouped(
         root,
-        acme_personzhrecord_query_exact_reduction_group_slot_v1_t_from(person),
+        acme_person_record_query_exact_reduction_group_slot_v1_t_from(person),
         reducers, 2u, &reduction_terminal, &diagnostics);
     (void)acme_query_reduce_field(
         root, field_groups[0], reducers, 2u, &field_terminal, &diagnostics);
@@ -3456,26 +3494,26 @@ int main(void) {
   (void)acme_query_count_result_value(count_result, &count_value, &diagnostics);
   (void)acme_query_exists_result_value(exists_result, &exists_value, &diagnostics);
   {
-    acme_personzhrecord_query_exact_one_result_slot_v1_t person_slot =
-        acme_personzhrecord_query_exact_one_result_slot_v1_t_rows(rows_result, 0u);
+    acme_person_record_query_exact_one_result_slot_v1_t person_slot =
+        acme_person_record_query_exact_one_result_slot_v1_t_rows(rows_result, 0u);
     acme_actor_query_subtypes_collect_result_slot_v1_t actor_slot =
         acme_actor_query_subtypes_collect_result_slot_v1_t_page(page_result, 1u);
-    (void)acme_personzhrecord_query_exact_one_at(
+    (void)acme_person_record_query_exact_one_at(
         person_slot, 0u, &app.person, &diagnostics);
     (void)acme_actor_query_subtypes_collect_count(
         actor_slot, 0u, &size_value, &diagnostics);
     (void)acme_actor_query_subtypes_collect_at(
         actor_slot, 0u, 0u, &app.actor, &diagnostics);
-    (void)acme_actor_query_subtypes_result_as_personzhrecord(
+    (void)acme_actor_query_subtypes_result_as_person_record(
         app.actor, &app.person, &diagnostics);
   }
   {
     acme_query_reduction_result_ref_v1_t reduction =
         acme_query_reduction_result_ref(reduction_result);
-    acme_personzhrecord_query_exact_reduction_group_slot_v1_t thing_group =
-        acme_personzhrecord_query_exact_reduction_group_slot_v1_t_thing(reduction);
-    acme_personzhrecord_countzhvalue_query_field_reduction_group_slot_v1_t field_group =
-        acme_personzhrecord_countzhvalue_query_field_reduction_group_slot_v1_t_from_result(
+    acme_person_record_query_exact_reduction_group_slot_v1_t thing_group =
+        acme_person_record_query_exact_reduction_group_slot_v1_t_thing(reduction);
+    acme_person_record_count_value_query_field_reduction_group_slot_v1_t field_group =
+        acme_person_record_count_value_query_field_reduction_group_slot_v1_t_from_result(
             reduction, 0u);
     (void)acme_query_reduction_result_row_count(
         reduction, &size_value, &diagnostics);
@@ -3483,9 +3521,9 @@ int main(void) {
         reduction, 0u, &group_kind, &diagnostics);
     (void)acme_query_reduction_group_field_count(
         reduction, 0u, &size_value, &diagnostics);
-    (void)acme_personzhrecord_query_exact_reduction_group_slot_v1_t_thing_at(
+    (void)acme_person_record_query_exact_reduction_group_slot_v1_t_thing_at(
         thing_group, 0u, &app.person, &diagnostics);
-    (void)acme_personzhrecord_countzhvalue_query_field_reduction_group_slot_v1_t_value(
+    (void)acme_person_record_count_value_query_field_reduction_group_slot_v1_t_value(
         field_group, 0u, &literal, &diagnostics);
     (void)acme_query_reduced_count_value(
         acme_query_reduced_count_slot(reduction, 0u), 0u,
@@ -3511,9 +3549,9 @@ int main(void) {
   (void)acme_query_count_result_close(&count_result);
   (void)acme_query_page_result_close(&page_result);
   (void)acme_query_rows_result_close(&rows_result);
-  (void)acme_qualifyingzhscore_query_call_close(&function_call);
+  (void)acme_qualifying_score_query_call_close(&function_call);
   (void)acme_query_function_integer_input_close(&function_input);
-  (void)acme_qualifyingzhscore_query_close(&schema_function);
+  (void)acme_qualifying_score_query_close(&schema_function);
   (void)acme_query_field_tuple_reduction_terminal_close(&tuple_terminal);
   (void)acme_query_field_reduction_terminal_close(&field_terminal);
   (void)acme_query_reduction_terminal_close(&reduction_terminal);
@@ -3529,10 +3567,10 @@ int main(void) {
   (void)acme_query_close(&named_query);
   (void)acme_query_close(&query);
   (void)acme_actor_query_subtypes_collect_selection_close(&actor_many);
-  (void)acme_personzhrecord_query_exact_one_selection_close(&person_one);
+  (void)acme_person_record_query_exact_one_selection_close(&person_one);
   (void)acme_membership_member_query_role_close(&member_role);
-  (void)acme_personzhrecord_ratiozhvalue_query_field_close(&ratio_field);
-  (void)acme_personzhrecord_countzhvalue_query_field_close(&count_field);
+  (void)acme_person_record_ratio_value_query_field_close(&ratio_field);
+  (void)acme_person_record_count_value_query_field_close(&count_field);
   (void)acme_query_order_close(&order);
   (void)acme_query_predicate_close(&combined);
   (void)acme_query_predicate_close(&reachable);
@@ -3540,10 +3578,10 @@ int main(void) {
   (void)acme_query_predicate_close(&predicate);
   (void)acme_membership_query_exact_binding_close(&membership);
   (void)acme_person_query_exact_binding_close(&function_person);
-  (void)acme_dualzhkeyzhrecord_query_exact_binding_close(&dual);
+  (void)acme_dual_key_record_query_exact_binding_close(&dual);
   (void)acme_actor_query_subtypes_binding_close(&actors);
-  (void)acme_personzhrecord_query_subtypes_binding_close(&people);
-  (void)acme_personzhrecord_query_exact_binding_close(&person);
+  (void)acme_person_record_query_subtypes_binding_close(&people);
+  (void)acme_person_record_query_exact_binding_close(&person);
   (void)acme_query_session_close(&session);
   return app.person != 0 || app.actor != 0 || exists_value != 0u;
 }
@@ -3993,13 +4031,13 @@ int main(void) {
       HANDLE(type_bridge_schema_package_t, 1u);
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   acme_query_session *session = NULL;
-  acme_personzhrecord_query_exact_binding *person = NULL;
-  acme_personzhrecord_query_exact_binding *sibling = NULL;
+  acme_person_record_query_exact_binding *person = NULL;
+  acme_person_record_query_exact_binding *sibling = NULL;
   acme_membership_query_exact_binding *membership = NULL;
   acme_membership_member_query_role *role = NULL;
   acme_query_predicate *predicate = NULL;
   acme_query_predicate *reachable = NULL;
-  acme_personzhrecord_query_exact_one_selection *selection = NULL;
+  acme_person_record_query_exact_one_selection *selection = NULL;
   acme_query *positional = NULL;
   acme_query *named = NULL;
   acme_query *branch_a = NULL;
@@ -4016,9 +4054,9 @@ int main(void) {
   name.data = name_data;
   name.length = sizeof(name_data);
   status |= acme_query_session_open(package, &session, &diagnostics);
-  status |= acme_personzhrecord_query_exact_binding_open(
+  status |= acme_person_record_query_exact_binding_open(
       session, &person, &diagnostics);
-  status |= acme_personzhrecord_query_exact_binding_open(
+  status |= acme_person_record_query_exact_binding_open(
       session, &sibling, &diagnostics);
   status |= acme_membership_query_exact_binding_open(
       session, &membership, &diagnostics);
@@ -4029,9 +4067,9 @@ int main(void) {
       membership, &role, &diagnostics);
   {
     acme_membership_member_query_role_player_binding_v1_t player =
-        acme_membership_member_query_role_player_personzhrecord_exact(person);
+        acme_membership_member_query_role_player_person_record_exact(person);
     acme_membership_member_query_role_player_binding_v1_t target_player =
-        acme_membership_member_query_role_player_personzhrecord_exact(sibling);
+        acme_membership_member_query_role_player_person_record_exact(sibling);
     acme_membership_query_reachable_endpoint_v1_t source =
         acme_membership_query_reachable_endpoint_v1_t_from_member(player);
     acme_membership_query_reachable_endpoint_v1_t target =
@@ -4041,14 +4079,14 @@ int main(void) {
     status |= acme_membership_query_reachable(
         session, source, target, 1u, 4u, &reachable, &diagnostics);
   }
-  status |= acme_personzhrecord_query_exact_one_selection_open(
+  status |= acme_person_record_query_exact_one_selection_open(
       person, &selection, &diagnostics);
   status |= acme_query_positional_1(
-      session, acme_personzhrecord_query_exact_one_selection_ref(selection),
+      session, acme_person_record_query_exact_one_selection_ref(selection),
       &positional, &diagnostics);
   status |= acme_query_named_1(
       session, name,
-      acme_personzhrecord_query_exact_one_selection_ref(selection),
+      acme_person_record_query_exact_one_selection_ref(selection),
       &named, &diagnostics);
   status |= acme_query_where(named, predicate, &branch_a, &diagnostics);
   status |= acme_query_where(named, predicate, &branch_b, &diagnostics);
@@ -4057,7 +4095,7 @@ int main(void) {
       branch_b, NULL, 0u, 0u, 8u, &rows, &diagnostics);
   {
     acme_query_root_v1_t root =
-        acme_personzhrecord_query_exact_binding_root(positional, sibling);
+        acme_person_record_query_exact_binding_root(positional, sibling);
     status |= acme_query_page_by(
         root, NULL, 0u, 2u, 4u, 1u, &page, &diagnostics);
     status |= acme_query_count_by(root, &count, &diagnostics);
@@ -4073,13 +4111,13 @@ int main(void) {
   status |= acme_query_close(&branch_b);
   status |= acme_query_close(&named);
   status |= acme_query_close(&positional);
-  status |= acme_personzhrecord_query_exact_one_selection_close(&selection);
+  status |= acme_person_record_query_exact_one_selection_close(&selection);
   status |= acme_query_predicate_close(&reachable);
   status |= acme_query_predicate_close(&predicate);
   status |= acme_membership_member_query_role_close(&role);
   status |= acme_membership_query_exact_binding_close(&membership);
-  status |= acme_personzhrecord_query_exact_binding_close(&sibling);
-  status |= acme_personzhrecord_query_exact_binding_close(&person);
+  status |= acme_person_record_query_exact_binding_close(&sibling);
+  status |= acme_person_record_query_exact_binding_close(&person);
   status |= acme_query_session_close(&session);
 
   return status == TYPE_BRIDGE_STATUS_OK && diagnostics == NULL && valid != 0 &&
@@ -4459,7 +4497,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_function_call_open(
       graph->struct_size != sizeof(*graph) ||
       graph->version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
       graph->args == NULL ||
-      graph->args_size != sizeof(acme_qualifyingzhscore_query_arguments_v1_t) ||
+      graph->args_size != sizeof(acme_qualifying_score_query_arguments_v1_t) ||
       graph->members == NULL || graph->member_count != 2u ||
       out_call == NULL) {
     valid = 0;
@@ -4468,9 +4506,9 @@ type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_function_call_open(
     if (header->struct_size != graph->args_size ||
         header->version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
         graph->members[0].args_offset !=
-            offsetof(acme_qualifyingzhscore_query_arguments_v1_t, argument_person) ||
+            offsetof(acme_qualifying_score_query_arguments_v1_t, argument_person) ||
         graph->members[1].args_offset !=
-            offsetof(acme_qualifyingzhscore_query_arguments_v1_t, argument_minimum)) {
+            offsetof(acme_qualifying_score_query_arguments_v1_t, argument_minimum)) {
       valid = 0;
     }
     memcpy(&person,
@@ -4611,13 +4649,13 @@ int main(void) {
   acme_query_session *session = NULL;
   acme_person_query_exact_binding *person = NULL;
   acme_person_score_query_field *score_field = NULL;
-  acme_qualifyingzhscore *function = NULL;
+  acme_qualifying_score *function = NULL;
   acme_query_function_integer_input *minimum = NULL;
-  acme_qualifyingzhscore_query_call *call = NULL;
-  acme_qualifyingzhscore_query_call *nested = NULL;
+  acme_qualifying_score_query_call *call = NULL;
+  acme_qualifying_score_query_call *nested = NULL;
   acme_query_predicate *predicate = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  acme_qualifyingzhscore_query_arguments_v1_t arguments;
+  acme_qualifying_score_query_arguments_v1_t arguments;
 
   if (acme_query_session_open(HANDLE(type_bridge_schema_package_t, 1u),
                               &session, &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
@@ -4628,7 +4666,7 @@ int main(void) {
       acme_score_query_function_input_open(
           session, HANDLE(acme_score, 40u), &minimum,
           &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      acme_qualifyingzhscore_query_open(
+      acme_qualifying_score_query_open(
           session, &function, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 1;
   }
@@ -4642,45 +4680,45 @@ int main(void) {
       acme_person_query_function_argument_v1_t_from_person_exact(person);
   arguments.argument_minimum =
       acme_query_function_integer_argument_from_input(minimum);
-  if (acme_qualifyingzhscore_query_call_open(
+  if (acme_qualifying_score_query_call_open(
           function, &arguments, &call, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 2;
   }
   arguments.argument_minimum =
       acme_query_function_integer_argument_from_call(
-          acme_qualifyingzhscore_query_call_ref(call));
-  if (acme_qualifyingzhscore_query_call_open(
+          acme_qualifying_score_query_call_ref(call));
+  if (acme_qualifying_score_query_call_open(
           function, &arguments, &nested, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 3;
   }
-  if (acme_qualifyingzhscore_query_call_eq_field(
+  if (acme_qualifying_score_query_call_eq_field(
           call, acme_person_score_query_field_function_field(score_field),
           &predicate, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 4;
   }
   (void)acme_query_predicate_close(&predicate);
-  if (acme_qualifyingzhscore_query_call_lt_value(
+  if (acme_qualifying_score_query_call_lt_value(
           call, minimum, &predicate, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 5;
   }
   (void)acme_query_predicate_close(&predicate);
-  if (acme_qualifyingzhscore_query_call_gt_call(
-          nested, acme_qualifyingzhscore_query_call_ref(call),
+  if (acme_qualifying_score_query_call_gt_call(
+          nested, acme_qualifying_score_query_call_ref(call),
           &predicate, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 6;
   }
   (void)acme_query_predicate_close(&predicate);
   if (acme_query_function_integer_field_le_call(
           acme_person_score_query_field_function_field(score_field),
-          acme_qualifyingzhscore_query_call_ref(nested),
+          acme_qualifying_score_query_call_ref(nested),
           &predicate, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     return 7;
   }
   (void)acme_query_predicate_close(&predicate);
-  (void)acme_qualifyingzhscore_query_call_close(&nested);
-  (void)acme_qualifyingzhscore_query_call_close(&call);
+  (void)acme_qualifying_score_query_call_close(&nested);
+  (void)acme_qualifying_score_query_call_close(&call);
   (void)acme_query_function_integer_input_close(&minimum);
-  (void)acme_qualifyingzhscore_query_close(&function);
+  (void)acme_qualifying_score_query_close(&function);
   (void)acme_person_score_query_field_close(&score_field);
   (void)acme_person_query_exact_binding_close(&person);
   (void)acme_query_session_close(&session);
@@ -5014,9 +5052,9 @@ int main() {
   acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
   acme_membership_put_batch_result *acme_membership_put_result = NULL;
   acme_membership_update_batch_result *acme_membership_update_result = NULL;
-  acme_personzhrecord_insert_batch_result *acme_personzhrecord_insert_result = NULL;
-  acme_personzhrecord_put_batch_result *acme_personzhrecord_put_result = NULL;
-  acme_personzhrecord_update_batch_result *acme_personzhrecord_update_result = NULL;
+  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
+  acme_person_record_put_batch_result *acme_person_record_put_result = NULL;
+  acme_person_record_update_batch_result *acme_person_record_update_result = NULL;
   const type_bridge_schema_package_t *package = nullptr;
   type_bridge_schema_package_t *opened_package = nullptr;
   type_bridge_execution_diagnostics_t *package_diagnostics = nullptr;
@@ -5025,10 +5063,10 @@ int main() {
   const type_bridge_write_transaction_t *write_tx = nullptr;
   const type_bridge_cancellation_t *cancellation = nullptr;
   type_bridge_execution_diagnostics_t *diagnostics = nullptr;
-  acme_personzhrecord *person = nullptr;
-  acme_personzhrecord_create *create = nullptr;
-  acme_personzhrecord_ref *reference = nullptr;
-  acme_dualzhkeyzhrecord_ref *dual_reference = nullptr;
+  acme_person_record *person = nullptr;
+  acme_person_record_create *create = nullptr;
+  acme_person_record_ref *reference = nullptr;
+  acme_dual_key_record_ref *dual_reference = nullptr;
   acme_event_ref *event_reference = nullptr;
   acme_membership *membership = nullptr;
   acme_membership_create *membership_create = nullptr;
@@ -5039,18 +5077,18 @@ int main() {
   acme_container_item_player *item_player = nullptr;
   acme_aliases *alias = nullptr;
   const acme_aliases *aliases[1] = {alias};
-  acme_personzhrecord_create_field_aliases_chunks_v1_t aliases_chunk{};
-  acme_personzhrecord_create_args_v1_t create_args{};
+  acme_person_record_create_field_aliases_chunks_v1_t aliases_chunk{};
+  acme_person_record_create_args_v1_t create_args{};
   acme_membership_create_args_v1_t membership_args{};
-  acme_countzhvalue *count_value = nullptr;
-  acme_datezhvalue *date_value = nullptr;
-  acme_datetimezhvalue *datetime_value = nullptr;
-  acme_decimalzhvalue *decimal_value = nullptr;
-  acme_displayzhname *display_name = nullptr;
-  acme_durationzhvalue *duration_value = nullptr;
-  acme_enabledzhvalue *enabled_value = nullptr;
-  acme_ratiozhvalue *ratio_value = nullptr;
-  acme_zzonedzhvalue *zoned_value = nullptr;
+  acme_count_value *count_value = nullptr;
+  acme_date_value *date_value = nullptr;
+  acme_datetime_value *datetime_value = nullptr;
+  acme_decimal_value *decimal_value = nullptr;
+  acme_display_name *display_name = nullptr;
+  acme_duration_value *duration_value = nullptr;
+  acme_enabled_value *enabled_value = nullptr;
+  acme_ratio_value *ratio_value = nullptr;
+  acme_zoned_value *zoned_value = nullptr;
   type_bridge_byte_view_t text{};
   const type_bridge_iid_t *iid = nullptr;
   int64_t scalar = 0;
@@ -5064,40 +5102,40 @@ int main() {
   create_args.struct_size = sizeof(create_args);
   create_args.version = ACME_CREATE_ARGS_VERSION;
   create_args.field_aliases_chunks = &aliases_chunk;
-  create_args.field_countzhvalue = count_value;
-  create_args.field_datezhvalue = date_value;
-  create_args.field_datetimezhvalue = datetime_value;
-  create_args.field_decimalzhvalue = decimal_value;
-  create_args.field_displayzhname = display_name;
-  create_args.field_durationzhvalue = duration_value;
-  create_args.field_enabledzhvalue = enabled_value;
-  create_args.field_ratiozhvalue = ratio_value;
-  create_args.field_zzonedzhvalue = zoned_value;
-  (void)acme_personzhrecord_create_open(
+  create_args.field_count_value = count_value;
+  create_args.field_date_value = date_value;
+  create_args.field_datetime_value = datetime_value;
+  create_args.field_decimal_value = decimal_value;
+  create_args.field_display_name = display_name;
+  create_args.field_duration_value = duration_value;
+  create_args.field_enabled_value = enabled_value;
+  create_args.field_ratio_value = ratio_value;
+  create_args.field_zoned_value = zoned_value;
+  (void)acme_person_record_create_open(
       package, &create_args, &create, &diagnostics);
-  (void)acme_personzhrecord_ref_from_key(
+  (void)acme_person_record_ref_from_key(
       package, display_name, &reference, &diagnostics);
-  (void)acme_personzhrecord_ref_iid(reference, &text, &diagnostics);
-  (void)acme_personzhrecord_ref_displayzhname_key(
+  (void)acme_person_record_ref_iid(reference, &text, &diagnostics);
+  (void)acme_person_record_ref_display_name_key(
       reference, &display_name, &diagnostics);
-  (void)acme_personzhrecord_iid(person, &text, &diagnostics);
-  (void)acme_personzhrecord_reference(person, &reference, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_database_insert(
-      database, create, NULL,  cancellation,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_countzhvalue(person, &count_value, &diagnostics);
-  (void)acme_personzhrecord_ratiozhvalue(person, &ratio_value, &diagnostics);
-  (void)acme_personzhrecord_aliases_count(person, &field_count, &diagnostics);
-  (void)acme_personzhrecord_aliases_at(person, 0u, &alias, &diagnostics);
-  (void)acme_countzhvalue_value(count_value, &scalar, &diagnostics);
-  (void)acme_membership_member_player_from_personzhrecord(
+  (void)acme_person_record_iid(person, &text, &diagnostics);
+  (void)acme_person_record_reference(person, &reference, &diagnostics);
+  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
+      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_count_value(person, &count_value, &diagnostics);
+  (void)acme_person_record_ratio_value(person, &ratio_value, &diagnostics);
+  (void)acme_person_record_aliases_count(person, &field_count, &diagnostics);
+  (void)acme_person_record_aliases_at(person, 0u, &alias, &diagnostics);
+  (void)acme_count_value_value(count_value, &scalar, &diagnostics);
+  (void)acme_membership_member_player_from_person_record(
       reference, &member_player, &diagnostics);
   (void)acme_membership_member_player_kind(
       member_player, &member_kind, &diagnostics);
-  (void)acme_membership_member_player_as_personzhrecord(
+  (void)acme_membership_member_player_as_person_record(
       member_player, &reference, &diagnostics);
-  (void)acme_membership_member_player_from_dualzhkeyzhrecord(
+  (void)acme_membership_member_player_from_dual_key_record(
       dual_reference, &member_player, &diagnostics);
-  (void)acme_membership_member_player_as_dualzhkeyzhrecord(
+  (void)acme_membership_member_player_as_dual_key_record(
       member_player, &dual_reference, &diagnostics);
   (void)acme_container_item_player_from_event(
       event_reference, &item_player, &diagnostics);
@@ -5113,33 +5151,33 @@ int main() {
       membership, &membership_reference, &diagnostics);
   (void)acme_membership_member(membership, &member_player, &diagnostics);
 
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_database_insert(
-      database, create, NULL,  cancellation,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, put, acme_personzhrecord_database_put(
-      database, create, NULL,  cancellation,&acme_personzhrecord_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_database_get_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
+      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
+  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_database_put(
+      database, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_database_get_by_iid(
       database, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, update, acme_personzhrecord_database_update(
-      database, iid, create, NULL,  cancellation,&acme_personzhrecord_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_database_delete_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_database_update(
+      database, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_database_delete_by_iid(
       database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_personzhrecord_database_count(
+  (void)acme_person_record_database_count(
       database, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)acme_personzhrecord_read_transaction_get_by_iid(
+  (void)acme_person_record_read_transaction_get_by_iid(
       read_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)acme_personzhrecord_read_transaction_count(
+  (void)acme_person_record_read_transaction_count(
       read_tx, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_write_transaction_insert(
-      write_tx, create, NULL,  cancellation,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, put, acme_personzhrecord_write_transaction_put(
-      write_tx, create, NULL,  cancellation,&acme_personzhrecord_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_get_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
+      write_tx, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
+  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_write_transaction_put(
+      write_tx, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_write_transaction_get_by_iid(
       write_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_personzhrecord, update, acme_personzhrecord_write_transaction_update(
-      write_tx, iid, create, NULL,  cancellation,&acme_personzhrecord_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_delete_by_iid(
+  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_write_transaction_update(
+      write_tx, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
+  (void)acme_person_record_write_transaction_delete_by_iid(
       write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_personzhrecord_write_transaction_count(
+  (void)acme_person_record_write_transaction_count(
       write_tx, NULL,  cancellation, &thing_count, &diagnostics);
 
   (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
@@ -5178,9 +5216,9 @@ int main() {
   (void)acme_membership_ref_close(&membership_reference);
   (void)acme_membership_create_close(&membership_create);
   (void)acme_membership_close(&membership);
-  (void)acme_personzhrecord_ref_close(&reference);
-  (void)acme_personzhrecord_create_close(&create);
-  (void)acme_personzhrecord_close(&person);
+  (void)acme_person_record_ref_close(&reference);
+  (void)acme_person_record_create_close(&create);
+  (void)acme_person_record_close(&person);
   (void)type_bridge_execution_diagnostics_close(&package_diagnostics);
   (void)type_bridge_schema_package_close(&opened_package);
   return person != nullptr || display_name != nullptr || text.length != 0u ||
@@ -5273,14 +5311,14 @@ fn generated_nominal_entity_and_relation_apis_reject_wrong_types() {
             r#"#include <acme/models.h>
 int main(void) {
   const type_bridge_schema_package_t *package = 0;
-  acme_displayzhname *wrong_count = 0;
-  acme_personzhrecord_create_args_v1_t args = {0};
-  acme_personzhrecord_create *create = 0;
+  acme_display_name *wrong_count = 0;
+  acme_person_record_create_args_v1_t args = {0};
+  acme_person_record_create *create = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   args.struct_size = sizeof(args);
   args.version = ACME_CREATE_ARGS_VERSION;
-  args.field_countzhvalue = wrong_count;
-  return acme_personzhrecord_create_open(
+  args.field_count_value = wrong_count;
+  return acme_person_record_create_open(
       package, &args, &create, &diagnostics);
 }
 
@@ -5291,10 +5329,10 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const type_bridge_schema_package_t *package = 0;
-  acme_countzhvalue *wrong = 0;
-  acme_personzhrecord_ref *reference = 0;
+  acme_count_value *wrong = 0;
+  acme_person_record_ref *reference = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_personzhrecord_ref_from_key(
+  return acme_person_record_ref_from_key(
       package, wrong, &reference, &diagnostics);
 }
 "#,
@@ -5303,10 +5341,10 @@ int main(void) {
             "wrong-scalar-accessor.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_ratiozhvalue *wrong = 0;
+  const acme_ratio_value *wrong = 0;
   int64_t value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_countzhvalue_value(wrong, &value, &diagnostics);
+  return acme_count_value_value(wrong, &value, &diagnostics);
 }
 "#,
         ),
@@ -5327,13 +5365,13 @@ int main(void) {
 
 int main(void) {
   type_bridge_status_t write_status;
-  acme_personzhrecord_insert_batch_result *acme_personzhrecord_insert_result = NULL;
+  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
   const type_bridge_read_transaction_t *read_tx = 0;
-  const acme_personzhrecord_create *create = 0;
-  acme_personzhrecord *person = 0;
+  const acme_person_record_create *create = 0;
+  acme_person_record *person = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_write_transaction_insert(
-      read_tx, create, NULL,  0,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
+  return TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
+      read_tx, create, NULL,  0,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
 }
 "#,
         ),
@@ -5354,13 +5392,13 @@ int main(void) {
 
 int main(void) {
   type_bridge_status_t write_status;
-  acme_personzhrecord_insert_batch_result *acme_personzhrecord_insert_result = NULL;
+  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
   const type_bridge_database_t *database = 0;
-  acme_dualzhkeyzhrecord_create *wrong = 0;
-  acme_personzhrecord *person = 0;
+  acme_dual_key_record_create *wrong = 0;
+  acme_person_record *person = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_personzhrecord, insert, acme_personzhrecord_database_insert(
-      database, wrong, NULL,  0,&acme_personzhrecord_insert_result, &diagnostics), &person, &diagnostics);
+  return TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
+      database, wrong, NULL,  0,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
 }
 "#,
         ),
@@ -5368,10 +5406,10 @@ int main(void) {
             "wrong-model.c",
             r#"#include <acme/models.h>
 int main(void) {
-  acme_dualzhkeyzhrecord *wrong = 0;
-  acme_displayzhname *value = 0;
+  acme_dual_key_record *wrong = 0;
+  acme_display_name *value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_personzhrecord_displayzhname(wrong, &value, &diagnostics);
+  return acme_person_record_display_name(wrong, &value, &diagnostics);
 }
 "#,
         ),
@@ -5382,7 +5420,7 @@ int main(void) {
   const acme_event_ref *wrong = 0;
   acme_membership_member_player *player = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_membership_member_player_from_personzhrecord(
+  return acme_membership_member_player_from_person_record(
       wrong, &player, &diagnostics);
 }
 "#,
@@ -5474,9 +5512,9 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const type_bridge_schema_package_t *wrong = 0;
-  acme_personzhrecord_query_exact_binding *binding = 0;
+  acme_person_record_query_exact_binding *binding = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_personzhrecord_query_exact_binding_open(
+  return acme_person_record_query_exact_binding_open(
       wrong, &binding, &diagnostics);
 }
 "#,
@@ -5485,10 +5523,10 @@ int main(void) {
             "wrong-query-field-owner.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_dualzhkeyzhrecord_query_exact_binding *wrong = 0;
-  acme_personzhrecord_countzhvalue_query_field *field = 0;
+  const acme_dual_key_record_query_exact_binding *wrong = 0;
+  acme_person_record_count_value_query_field *field = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_personzhrecord_countzhvalue_query_field_from_exact(
+  return acme_person_record_count_value_query_field_from_exact(
       wrong, &field, &diagnostics);
 }
 "#,
@@ -5497,14 +5535,14 @@ int main(void) {
             "wrong-query-field-scalar-domain.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_personzhrecord_countzhvalue_query_field *integer_field = 0;
-  const acme_actor_displayzhname_query_field *string_field = 0;
+  const acme_person_record_count_value_query_field *integer_field = 0;
+  const acme_actor_display_name_query_field *string_field = 0;
   acme_query_predicate *predicate = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_query_integer_field_compare_field(
-      acme_personzhrecord_countzhvalue_query_field_integer_field_ref(integer_field),
+      acme_person_record_count_value_query_field_integer_field_ref(integer_field),
       TYPE_BRIDGE_QUERY_COMPARE_EQUAL,
-      acme_actor_displayzhname_query_field_string_field_ref(string_field),
+      acme_actor_display_name_query_field_string_field_ref(string_field),
       &predicate, &diagnostics);
 }
 "#,
@@ -5513,7 +5551,7 @@ int main(void) {
             "wrong-query-role-owner.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_personzhrecord_query_exact_binding *wrong = 0;
+  const acme_person_record_query_exact_binding *wrong = 0;
   acme_membership_member_query_role *role = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_membership_member_query_role_from_exact(
@@ -5527,7 +5565,7 @@ int main(void) {
 int main(void) {
   const acme_event_query_exact_binding *wrong = 0;
   acme_membership_member_query_role_player_binding_v1_t player =
-      acme_membership_member_query_role_player_personzhrecord_exact(wrong);
+      acme_membership_member_query_role_player_person_record_exact(wrong);
   (void)player;
   return 0;
 }
@@ -5555,7 +5593,7 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_session *session = 0;
-  const acme_personzhrecord_query_exact_one_selection *wrong = 0;
+  const acme_person_record_query_exact_one_selection *wrong = 0;
   acme_query *query = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_query_positional_1(session, wrong, &query, &diagnostics);
@@ -5566,7 +5604,7 @@ int main(void) {
             "wrong-query-root.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_personzhrecord_query_exact_binding *wrong = 0;
+  const acme_person_record_query_exact_binding *wrong = 0;
   acme_query_page_terminal *terminal = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_query_page_by(
@@ -5592,8 +5630,8 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_page_result *wrong = 0;
-  acme_personzhrecord_query_exact_one_result_slot_v1_t slot =
-      acme_personzhrecord_query_exact_one_result_slot_v1_t_rows(wrong, 0u);
+  acme_person_record_query_exact_one_result_slot_v1_t slot =
+      acme_person_record_query_exact_one_result_slot_v1_t_rows(wrong, 0u);
   (void)slot;
   return 0;
 }
@@ -5630,11 +5668,11 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_rows_result *result = 0;
-  acme_personzhrecord *value = 0;
+  acme_person_record *value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_personzhrecord_query_exact_collect_result_slot_v1_t wrong =
-      acme_personzhrecord_query_exact_collect_result_slot_v1_t_rows(result, 0u);
-  return acme_personzhrecord_query_exact_one_at(
+  acme_person_record_query_exact_collect_result_slot_v1_t wrong =
+      acme_person_record_query_exact_collect_result_slot_v1_t_rows(result, 0u);
+  return acme_person_record_query_exact_one_at(
       wrong, 0u, &value, &diagnostics);
 }
 "#,
@@ -5644,11 +5682,11 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_rows_result *result = 0;
-  acme_personzhrecord *value = 0;
+  acme_person_record *value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_personzhrecord_query_subtypes_one_result_slot_v1_t wrong =
-      acme_personzhrecord_query_subtypes_one_result_slot_v1_t_rows(result, 0u);
-  return acme_personzhrecord_query_exact_one_at(
+  acme_person_record_query_subtypes_one_result_slot_v1_t wrong =
+      acme_person_record_query_subtypes_one_result_slot_v1_t_rows(result, 0u);
+  return acme_person_record_query_exact_one_at(
       wrong, 0u, &value, &diagnostics);
 }
 "#,
@@ -5657,9 +5695,9 @@ int main(void) {
             "wrong-query-reducer-field.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_actor_displayzhname_query_field *wrong = 0;
+  const acme_actor_display_name_query_field *wrong = 0;
   acme_query_reducer_ref_v1_t reducer =
-      acme_personzhrecord_countzhvalue_query_field_reduce_sum_long(wrong);
+      acme_person_record_count_value_query_field_reduce_sum_long(wrong);
   (void)reducer;
   return 0;
 }
@@ -5669,10 +5707,10 @@ int main(void) {
             "wrong-query-reduction-group-model.c",
             r#"#include <acme/models.h>
 int main(void) {
-  acme_personzhrecord *value = 0;
+  acme_person_record *value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   acme_actor_query_exact_reduction_group_slot_v1_t wrong;
-  return acme_personzhrecord_query_exact_reduction_group_slot_v1_t_thing_at(
+  return acme_person_record_query_exact_reduction_group_slot_v1_t_thing_at(
       wrong, 0u, &value, &diagnostics);
 }
 "#,
@@ -5681,10 +5719,10 @@ int main(void) {
             "wrong-query-reduction-group-field.c",
             r#"#include <acme/models.h>
 int main(void) {
-  acme_countzhvalue *value = 0;
+  acme_count_value *value = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_actor_displayzhname_query_field_reduction_group_slot_v1_t wrong;
-  return acme_personzhrecord_countzhvalue_query_field_reduction_group_slot_v1_t_value(
+  acme_actor_display_name_query_field_reduction_group_slot_v1_t wrong;
+  return acme_person_record_count_value_query_field_reduction_group_slot_v1_t_value(
       wrong, 0u, &value, &diagnostics);
 }
 "#,
@@ -5731,7 +5769,7 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_session *session = 0;
-  const acme_displayzhname *wrong = 0;
+  const acme_display_name *wrong = 0;
   acme_query_function_integer_input *input = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_score_query_function_input_open(
@@ -5743,10 +5781,10 @@ int main(void) {
             "wrong-query-function-nested-call-domain.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_stringzhidentity_query_call *wrong = 0;
+  const acme_string_identity_query_call *wrong = 0;
   acme_query_function_integer_argument_v1_t argument =
       acme_query_function_integer_argument_from_call(
-          acme_stringzhidentity_query_call_ref(wrong));
+          acme_string_identity_query_call_ref(wrong));
   (void)argument;
   return 0;
 }
@@ -5756,12 +5794,12 @@ int main(void) {
             "wrong-query-function-comparison-domain.c",
             r#"#include <acme/models.h>
 int main(void) {
-  const acme_qualifyingzhscore_query_call *call = 0;
-  const acme_actor_displayzhname_query_field *wrong = 0;
+  const acme_qualifying_score_query_call *call = 0;
+  const acme_actor_display_name_query_field *wrong = 0;
   acme_query_predicate *predicate = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_qualifyingzhscore_query_call_eq_field(
-      call, acme_actor_displayzhname_query_field_function_field(wrong),
+  return acme_qualifying_score_query_call_eq_field(
+      call, acme_actor_display_name_query_field_function_field(wrong),
       &predicate, &diagnostics);
 }
 "#,
@@ -5771,9 +5809,9 @@ int main(void) {
             r#"#include <acme/models.h>
 int main(void) {
   const acme_query_session *session = 0;
-  acme_stringzhidentity *wrong = 0;
+  acme_string_identity *wrong = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_qualifyingzhscore_query_open(
+  return acme_qualifying_score_query_open(
       session, &wrong, &diagnostics);
 }
 "#,

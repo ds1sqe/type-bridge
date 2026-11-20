@@ -602,6 +602,12 @@ fn c_v1_projection_shortens_long_names_deterministically() {
     assert_eq!(second_name.len(), 255);
     assert!(first_name.starts_with(&format!("acme_{}", "z".repeat(185))));
     assert!(second_name.starts_with(&format!("acme_{}", "z".repeat(185))));
+    assert!(
+        first_name.ends_with("_15ba3751a6f2a9883f7ae1a4a08a89301223c627c14da6afd78142eaf034e282")
+    );
+    assert!(
+        second_name.ends_with("_ae914e601dbb8623eba0eaa75633ccb43536e6ea4ce34f086b313f6c705ab067")
+    );
     assert_ne!(first_name, second_name);
     for name in [first_name, second_name] {
         let (_, digest) = name.rsplit_once('_').unwrap();

@@ -1,8 +1,10 @@
+use crate::c::render::CProjection;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use type_bridge_contract::projection::RuntimeProjection;
 
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::projection::{ModelProjection, ProjectedContainer, RuntimeProjection};
+use type_bridge_contract::projection::{ModelProjection, ProjectedContainer};
 use type_bridge_contract::value::ValueTypeTag;
 
 use super::{QUERY_MODES, field_base, model_name, package_name, query_models};
@@ -213,7 +215,7 @@ pub(super) fn function_names(
 
 pub(super) fn render_declarations(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let reducer = reducer_ref(prefix)?;
@@ -260,7 +262,7 @@ pub(super) fn render_declarations(
     }
 
     for model in query_models(projection) {
-        let model_token = model_token_symbol(projection, prefix, model.id())?;
+        let model_token = model_token_symbol(projection, model.id())?;
         for (mode, _) in QUERY_MODES {
             let binding = model_name(model, &format!("query_{mode}_binding"))?;
             let slot = group_slot(model, mode, prefix)?;
@@ -453,7 +455,7 @@ fn render_common_declarations(
 
 pub(super) fn render_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     render_reducer_definitions(output, projection, prefix)?;
@@ -463,7 +465,7 @@ pub(super) fn render_definitions(
 
 fn render_reducer_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let reducer = reducer_ref(prefix)?;
@@ -482,7 +484,7 @@ fn render_reducer_definitions(
          }}\n\n",
     );
     for model in query_models(projection) {
-        let model_token = model_token_symbol(projection, prefix, model.id())?;
+        let model_token = model_token_symbol(projection, model.id())?;
         for (mode, mode_constant) in QUERY_MODES {
             let binding = model_name(model, &format!("query_{mode}_binding"))?;
             let slot = group_slot(model, mode, prefix)?;
@@ -522,7 +524,7 @@ fn render_reducer_definitions(
         for field in model.query_tokens().fields().values() {
             let base = field_base(model, prefix, field)?;
             let slot = field_group_slot(&base)?;
-            let token = field_token_symbol(projection, prefix, model.id(), field.id())?;
+            let token = field_token_symbol(projection, model.id(), field.id())?;
             let attribute = projected_attribute_model(
                 projection,
                 &type_bridge_contract::projection::ProjectedTypeRef::Model(

@@ -145,6 +145,41 @@ pub const PYTHON_MODEL_RESERVED_NAMES: &[&str] = &[
 pub const C_MODEL_MEMBER_RESERVED_NAMES: &[&str] =
     &["iid", "where", "set", "unset", "ref", "type", "subtypes"];
 
+/// Fixed C model-scoped names shared by projection and plan emission.
+#[doc(hidden)]
+pub const C_PLAN_HANDLE_SUFFIXES: &[&str] = &[
+    "handle_t",
+    "match_t",
+    "set_t",
+    "unset_t",
+    "plan_handle_init",
+    "match",
+    "match_by",
+    "subtypes",
+    "subtypes_by",
+    "by_iid",
+    "where",
+    "set",
+    "unset",
+];
+
+/// Fixed C model-scoped names shared by projection and plan emission.
+#[doc(hidden)]
+pub const C_PLAN_TERMINAL_SUFFIXES: &[&str] = &[
+    "plan_t",
+    "pending_t",
+    "result_t",
+    "row",
+    "column",
+    "delete",
+    "delete_returning",
+    "stage",
+    "pending_result",
+    "pending_free",
+    "result_count",
+    "result_free",
+];
+
 /// Keywords requiring escapes in bare C/C++ authoring struct members.
 #[doc(hidden)]
 pub const C_AUTHORING_MEMBER_RESERVED_NAMES: &[&str] = &[

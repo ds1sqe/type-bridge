@@ -50,7 +50,11 @@ fn nominal_match_field_and_set_wrappers_compile_in_both_languages() {
         &consumer,
         r#"
 #include <acme/models.h>
+static const type_bridge_projected_token_v1_t *const tokens[] = {
+  &acme_item_model, &acme_item_stock_field, &acme_purchase_buyer_role
+};
 void author(type_bridge_plan_builder_t *p) {
+  (void)tokens;
   acme_item_handle_t item;
   acme_account_handle_t buyer;
   acme_purchase_handle_t purchase;

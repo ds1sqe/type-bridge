@@ -122,7 +122,7 @@ fn field_identity_observation(
             let expected_target = match (*binding, expected) {
                 ("node", "foo__bar") => "fooBar".to_owned(),
                 ("node", "score__gte") => "scoreGte".to_owned(),
-                ("c", value) => format!("fixture_{}", value.replace("__", "zuzu")),
+                ("c", value) => format!("fixture_{}", value.replace("__", "_zu")),
                 (_, value) => value.to_owned(),
             };
             assert_eq!(target_name, expected_target);

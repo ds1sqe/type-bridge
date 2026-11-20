@@ -835,19 +835,19 @@ static int open_person_create(
   fixture_person_create *empty_optional_create = NULL;
   fixture_person_create *missing_required_create =
       (fixture_person_create *)(uintptr_t)1u;
-  fixture_foozuzubar *foo = NULL;
+  fixture_foo_zubar *foo = NULL;
   fixture_identifier *identifier = NULL;
   fixture_nickname *nickname = NULL;
   fixture_score *score = NULL;
-  fixture_scorezuzugte *score_gte = NULL;
-  fixture_valzubool *boolean_value = NULL;
-  fixture_valzuconstrained *constrained = NULL;
-  fixture_valzudate *date = NULL;
-  fixture_valzudatetime *datetime = NULL;
-  fixture_valzudatetimezutzz *datetime_tz = NULL;
-  fixture_valzudecimal *decimal = NULL;
-  fixture_valzudouble *double_value = NULL;
-  fixture_valzuduration *duration = NULL;
+  fixture_score_zugte *score_gte = NULL;
+  fixture_val_bool *boolean_value = NULL;
+  fixture_val_constrained *constrained = NULL;
+  fixture_val_date *date = NULL;
+  fixture_val_datetime *datetime = NULL;
+  fixture_val_datetime_tz *datetime_tz = NULL;
+  fixture_val_decimal *decimal = NULL;
+  fixture_val_double *double_value = NULL;
+  fixture_val_duration *duration = NULL;
   const int is_temporal = strcmp(identifier_text, "temporal-fidelity") == 0;
   const int is_query_ada = strcmp(identifier_text, "query-ada") == 0;
   const int is_query_dana = strcmp(identifier_text, "query-dana") == 0;
@@ -872,7 +872,7 @@ static int open_person_create(
     CHECK(fixture_aliases_open(package, view_of(alias_value), &alias,
                                out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     aliases[0] = alias;
-    CHECK(fixture_foozuzubar_open(package, score_number + 100, &foo,
+    CHECK(fixture_foo_zubar_open(package, score_number + 100, &foo,
                                   out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(fixture_identifier_open(package, view_of(identifier_text), &identifier,
@@ -885,15 +885,15 @@ static int open_person_create(
   CHECK(fixture_score_open(package, score_number, &score, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   if (!is_serialization_live) {
-    CHECK(fixture_scorezuzugte_open(package,
+    CHECK(fixture_score_zugte_open(package,
                                     is_sdk ? 40 : score_number - 1,
                                     &score_gte,
                                     out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   }
-  CHECK(fixture_valzubool_open(package, is_query_ada ? 0u : 1u,
+  CHECK(fixture_val_bool_open(package, is_query_ada ? 0u : 1u,
                                &boolean_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuconstrained_open(package,
+  CHECK(fixture_val_constrained_open(package,
                                       is_serialization_live
                                           ? 55
                                           : is_sdk
@@ -902,13 +902,13 @@ static int open_person_create(
                                       &constrained,
                                       out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudate_open(
+  CHECK(fixture_val_date_open(
             package,
             view_of(is_temporal ? "-0001-01-01" : is_serialization_live ? "2026-08-03"
                                : (is_sdk ? date_value : "2026-08-11")),
             &date,
                                out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_open(
+  CHECK(fixture_val_datetime_open(
             package,
             view_of(is_temporal ? "2024-01-01T00:00:00.123456789" : is_serialization_live
                         ? "2026-08-03T03:55:00"
@@ -916,7 +916,7 @@ static int open_person_create(
                                         : "2026-08-11T07:30:00.5")),
             &datetime,
             out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_open(
+  CHECK(fixture_val_datetime_tz_open(
             package,
             view_of(is_temporal ? "2024-01-01T00:00:00.123456789[Asia/Seoul]" : is_serialization_live
                         ? "2026-08-03T03:55:00Z"
@@ -924,20 +924,20 @@ static int open_person_create(
                                         : "2026-08-11T07:30:00Z")),
             &datetime_tz,
             out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudecimal_open(
+  CHECK(fixture_val_decimal_open(
             package,
             view_of(is_serialization_live ? "128.45"
                                : (is_sdk ? decimal_value_text : "12.5")),
             &decimal,
                                   out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudouble_open(
+  CHECK(fixture_val_double_open(
             package,
             is_serialization_live ? UINT64_C(0x402047ae147ae148)
                        : (is_sdk ? double_bits
                                        : UINT64_C(0x3ff8000000000000)),
             &double_value,
             out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_open(
+  CHECK(fixture_val_duration_open(
             package,
             view_of(is_temporal ? "P1M" : is_serialization_live ? "P6D"
                                : (is_sdk ? duration_value : "P1D")),
@@ -951,19 +951,19 @@ static int open_person_create(
   args.struct_size = sizeof(args);
   args.version = FIXTURE_CREATE_ARGS_VERSION;
   args.field_aliases_chunks = is_serialization_live ? NULL : &aliases_chunk;
-  args.field_foozuzubar = foo;
+  args.field_foo_zubar = foo;
   args.field_identifier = identifier;
   args.field_nickname = nickname;
   args.field_score = score;
-  args.field_scorezuzugte = score_gte;
-  args.field_valzubool = boolean_value;
-  args.field_valzuconstrained = constrained;
-  args.field_valzudate = date;
-  args.field_valzudatetime = datetime;
-  args.field_valzudatetimezutzz = datetime_tz;
-  args.field_valzudecimal = decimal;
-  args.field_valzudouble = double_value;
-  args.field_valzuduration = duration;
+  args.field_score_zugte = score_gte;
+  args.field_val_bool = boolean_value;
+  args.field_val_constrained = constrained;
+  args.field_val_date = date;
+  args.field_val_datetime = datetime;
+  args.field_val_datetime_tz = datetime_tz;
+  args.field_val_decimal = decimal;
+  args.field_val_double = double_value;
+  args.field_val_duration = duration;
 
   CHECK(fixture_person_create_open(package, &args, out_create,
                                    out_diagnostics) ==
@@ -973,9 +973,9 @@ static int open_person_create(
   /* NULL optional scalar and sequence inputs are omitted from the streaming
      builder and normalized by the projected-create contract. */
   args.field_aliases_chunks = NULL;
-  args.field_foozuzubar = NULL;
+  args.field_foo_zubar = NULL;
   args.field_nickname = NULL;
-  args.field_scorezuzugte = NULL;
+  args.field_score_zugte = NULL;
   CHECK(fixture_person_create_open(package, &args, &empty_optional_create,
                                    out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -993,20 +993,20 @@ static int open_person_create(
         TYPE_BRIDGE_STATUS_OK);
 
   CHECK(fixture_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_foozuzubar_close(&foo) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_foo_zubar_close(&foo) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_nickname_close(&nickname) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_score_close(&score) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_scorezuzugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuconstrained_close(&constrained) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_close(&datetime_tz) ==
+  CHECK(fixture_score_zugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_constrained_close(&constrained) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_tz_close(&datetime_tz) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudecimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudouble_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
 
@@ -1016,26 +1016,26 @@ static int open_employee_create(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   fixture_employee_create_args_v1_t args = {0};
   fixture_identifier *identifier = NULL;
-  fixture_partyzuname *party_name = NULL;
+  fixture_party_name *party_name = NULL;
   fixture_rank *rank = NULL;
 
   CHECK(fixture_identifier_open(package, view_of(identifier_text), &identifier,
                                 out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_partyzuname_open(package, view_of("Query Employee"), &party_name,
+  CHECK(fixture_party_name_open(package, view_of("Query Employee"), &party_name,
                                  out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_rank_open(package, rank_number, &rank, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   args.struct_size = sizeof(args);
   args.version = FIXTURE_CREATE_ARGS_VERSION;
   args.field_identifier = identifier;
-  args.field_partyzuname = party_name;
+  args.field_party_name = party_name;
   args.field_rank = rank;
   CHECK(fixture_employee_create_open(package, &args, out_create,
                                      out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(*out_create != NULL && *out_diagnostics == NULL);
   CHECK(fixture_rank_close(&rank) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_partyzuname_close(&party_name) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_party_name_close(&party_name) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
@@ -1046,30 +1046,30 @@ static int open_manager_create(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   fixture_manager_create_args_v1_t args = {0};
   fixture_identifier *identifier = NULL;
-  fixture_managerzunote *manager_note = NULL;
-  fixture_partyzuname *party_name = NULL;
+  fixture_manager_note *manager_note = NULL;
+  fixture_party_name *party_name = NULL;
   fixture_rank *rank = NULL;
 
   CHECK(fixture_identifier_open(package, view_of(identifier_text), &identifier,
                                 out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_managerzunote_open(package, view_of("query lead"), &manager_note,
+  CHECK(fixture_manager_note_open(package, view_of("query lead"), &manager_note,
                                    out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_partyzuname_open(package, view_of("Query Manager"), &party_name,
+  CHECK(fixture_party_name_open(package, view_of("Query Manager"), &party_name,
                                  out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_rank_open(package, rank_number, &rank, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   args.struct_size = sizeof(args);
   args.version = FIXTURE_CREATE_ARGS_VERSION;
   args.field_identifier = identifier;
-  args.field_managerzunote = manager_note;
-  args.field_partyzuname = party_name;
+  args.field_manager_note = manager_note;
+  args.field_party_name = party_name;
   args.field_rank = rank;
   CHECK(fixture_manager_create_open(package, &args, out_create,
                                     out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(*out_create != NULL && *out_diagnostics == NULL);
   CHECK(fixture_rank_close(&rank) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_partyzuname_close(&party_name) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_managerzunote_close(&manager_note) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_party_name_close(&party_name) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_manager_note_close(&manager_note) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
@@ -1078,20 +1078,20 @@ static int open_network_link_create(
     const type_bridge_schema_package_t *package,
     type_bridge_byte_view_t origin_iid,
     type_bridge_byte_view_t destination_iid,
-    fixture_networkzhlink_create **out_create,
+    fixture_network_link_create **out_create,
     type_bridge_execution_diagnostics_t **out_diagnostics) {
-  fixture_networkzhlink_create_args_v1_t args = {0};
-  fixture_networkzhlink_create_role_participant_chunks_v1_t participants_chunk =
+  fixture_network_link_create_args_v1_t args = {0};
+  fixture_network_link_create_role_participant_chunks_v1_t participants_chunk =
       {0};
   fixture_identifier *identifier = NULL;
   fixture_nickname *nickname = NULL;
   fixture_person_ref *origin_reference = NULL;
   fixture_person_ref *destination_reference = NULL;
-  fixture_networkzhlink_origin_player *origin = NULL;
-  fixture_networkzhlink_destination_player *destination = NULL;
-  fixture_networkzhlink_participant_player *origin_participant = NULL;
-  fixture_networkzhlink_participant_player *destination_participant = NULL;
-  const fixture_networkzhlink_participant_player *participants[2];
+  fixture_network_link_origin_player *origin = NULL;
+  fixture_network_link_destination_player *destination = NULL;
+  fixture_network_link_participant_player *origin_participant = NULL;
+  fixture_network_link_participant_player *destination_participant = NULL;
+  const fixture_network_link_participant_player *participants[2];
 
   CHECK(fixture_identifier_open(package, view_of("query-link"), &identifier,
                                 out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -1104,16 +1104,16 @@ static int open_network_link_create(
                                     &destination_reference,
                                     out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_origin_player_from_person(
+  CHECK(fixture_network_link_origin_player_from_person(
             origin_reference, &origin, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_destination_player_from_person(
+  CHECK(fixture_network_link_destination_player_from_person(
             destination_reference, &destination, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_participant_player_from_person(
+  CHECK(fixture_network_link_participant_player_from_person(
             origin_reference, &origin_participant, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_participant_player_from_person(
+  CHECK(fixture_network_link_participant_player_from_person(
             destination_reference, &destination_participant,
             out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   participants[0] = origin_participant;
@@ -1129,17 +1129,17 @@ static int open_network_link_create(
   args.role_destination = destination;
   args.role_origin = origin;
   args.role_participant_chunks = &participants_chunk;
-  CHECK(fixture_networkzhlink_create_open(package, &args, out_create,
+  CHECK(fixture_network_link_create_open(package, &args, out_create,
                                           out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(*out_create != NULL && *out_diagnostics == NULL);
-  CHECK(fixture_networkzhlink_participant_player_close(
+  CHECK(fixture_network_link_participant_player_close(
             &destination_participant) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_participant_player_close(&origin_participant) ==
+  CHECK(fixture_network_link_participant_player_close(&origin_participant) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_destination_player_close(&destination) ==
+  CHECK(fixture_network_link_destination_player_close(&destination) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_origin_player_close(&origin) ==
+  CHECK(fixture_network_link_origin_player_close(&origin) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_ref_close(&destination_reference) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -1155,19 +1155,19 @@ static int check_person(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   char expected_alias[96];
   fixture_aliases *alias = NULL;
-  fixture_foozuzubar *foo = NULL;
+  fixture_foo_zubar *foo = NULL;
   fixture_identifier *identifier = NULL;
   fixture_nickname *nickname = NULL;
   fixture_score *score = NULL;
-  fixture_scorezuzugte *score_gte = NULL;
-  fixture_valzubool *boolean_value = NULL;
-  fixture_valzuconstrained *constrained = NULL;
-  fixture_valzudate *date = NULL;
-  fixture_valzudatetime *datetime = NULL;
-  fixture_valzudatetimezutzz *datetime_tz = NULL;
-  fixture_valzudecimal *decimal = NULL;
-  fixture_valzudouble *double_value = NULL;
-  fixture_valzuduration *duration = NULL;
+  fixture_score_zugte *score_gte = NULL;
+  fixture_val_bool *boolean_value = NULL;
+  fixture_val_constrained *constrained = NULL;
+  fixture_val_date *date = NULL;
+  fixture_val_datetime *datetime = NULL;
+  fixture_val_datetime_tz *datetime_tz = NULL;
+  fixture_val_decimal *decimal = NULL;
+  fixture_val_double *double_value = NULL;
+  fixture_val_duration *duration = NULL;
   fixture_person_ref *reference = NULL;
   type_bridge_byte_view_t text = {NULL, 0u};
   int64_t long_value = 0;
@@ -1193,12 +1193,12 @@ static int check_person(
   CHECK(same_text(text, expected_alias_value));
   CHECK(fixture_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);
 
-  CHECK(fixture_person_foozuzubar(person, &foo, out_diagnostics) ==
+  CHECK(fixture_person_foo_zubar(person, &foo, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_foozuzubar_value(foo, &long_value, out_diagnostics) ==
+  CHECK(fixture_foo_zubar_value(foo, &long_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(long_value == expected_score + 100);
-  CHECK(fixture_foozuzubar_close(&foo) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_foo_zubar_close(&foo) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_identifier(person, &identifier, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_identifier_value(identifier, &text, out_diagnostics) ==
@@ -1221,48 +1221,48 @@ static int check_person(
         TYPE_BRIDGE_STATUS_OK);
   CHECK(long_value == expected_score);
   CHECK(fixture_score_close(&score) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_scorezuzugte(person, &score_gte, out_diagnostics) ==
+  CHECK(fixture_person_score_zugte(person, &score_gte, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_scorezuzugte_value(score_gte, &long_value, out_diagnostics) ==
+  CHECK(fixture_score_zugte_value(score_gte, &long_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(long_value == (is_sdk ? 40 : expected_score - 1));
-  CHECK(fixture_scorezuzugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzubool(person, &boolean_value, out_diagnostics) ==
+  CHECK(fixture_score_zugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_bool(person, &boolean_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzubool_value(boolean_value, &bool_value, out_diagnostics) ==
+  CHECK(fixture_val_bool_value(boolean_value, &bool_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(bool_value == (is_query_ada ? 0u : 1u));
-  CHECK(fixture_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzuconstrained(person, &constrained,
+  CHECK(fixture_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_constrained(person, &constrained,
                                         out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuconstrained_value(constrained, &long_value,
+  CHECK(fixture_val_constrained_value(constrained, &long_value,
                                        out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(long_value == (is_sdk ? (is_query_dana ? 45 : 38) : 40));
-  CHECK(fixture_valzuconstrained_close(&constrained) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudate(person, &date, out_diagnostics) ==
+  CHECK(fixture_val_constrained_close(&constrained) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_date(person, &date, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudate_value(date, &text, out_diagnostics) ==
+  CHECK(fixture_val_date_value(date, &text, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, is_sdk
                             ? (is_query_dana ? "2026-08-13" : "2026-08-12")
                             : "2026-08-11"));
-  CHECK(fixture_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudatetime(person, &datetime, out_diagnostics) ==
+  CHECK(fixture_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime(person, &datetime, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_value(datetime, &text, out_diagnostics) ==
+  CHECK(fixture_val_datetime_value(datetime, &text, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text,
                   is_sdk
                       ? (is_query_dana ? "2026-08-13T10:45:00"
                                        : "2026-08-12T09:30:00")
                       : "2026-08-11T07:30:00.5"));
-  CHECK(fixture_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudatetimezutzz(person, &datetime_tz,
+  CHECK(fixture_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime_tz(person, &datetime_tz,
                                           out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_value(datetime_tz, &text,
+  CHECK(fixture_val_datetime_tz_value(datetime_tz, &text,
                                          out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text,
@@ -1270,33 +1270,33 @@ static int check_person(
                       ? (is_query_dana ? "2026-08-13T10:45:00Z"
                                        : "2026-08-12T09:30:00Z")
                       : "2026-08-11T07:30:00Z"));
-  CHECK(fixture_valzudatetimezutzz_close(&datetime_tz) ==
+  CHECK(fixture_val_datetime_tz_close(&datetime_tz) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudecimal(person, &decimal, out_diagnostics) ==
+  CHECK(fixture_person_val_decimal(person, &decimal, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudecimal_value(decimal, &text, out_diagnostics) ==
+  CHECK(fixture_val_decimal_value(decimal, &text, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, is_sdk
                             ? (is_query_dana ? "45.5" : "38.5")
                             : "12.5"));
-  CHECK(fixture_valzudecimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudouble(person, &double_value, out_diagnostics) ==
+  CHECK(fixture_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_double(person, &double_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudouble_value(double_value, &bits, out_diagnostics) ==
+  CHECK(fixture_val_double_value(double_value, &bits, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(bits == (is_sdk
                      ? (is_query_dana ? UINT64_C(0x4046800000000000)
                                       : UINT64_C(0x4043000000000000))
                      : UINT64_C(0x3ff8000000000000)));
-  CHECK(fixture_valzudouble_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzuduration(person, &duration, out_diagnostics) ==
+  CHECK(fixture_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_duration(person, &duration, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_value(duration, &text, out_diagnostics) ==
+  CHECK(fixture_val_duration_value(duration, &text, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, is_sdk
                             ? (is_query_dana ? "PT45S" : "PT38S")
                             : "P1D"));
-  CHECK(fixture_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
 
   CHECK(fixture_person_reference(person, &reference, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -1531,13 +1531,13 @@ static int observe_query_person_model_values(
     sdk_person_rows_observation_t *observation,
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   fixture_aliases *alias = NULL;
-  fixture_valzubool *boolean_value = NULL;
-  fixture_valzudate *date = NULL;
-  fixture_valzudatetime *datetime = NULL;
-  fixture_valzudatetimezutzz *datetime_tz = NULL;
-  fixture_valzudecimal *decimal = NULL;
-  fixture_valzudouble *double_value = NULL;
-  fixture_valzuduration *duration = NULL;
+  fixture_val_bool *boolean_value = NULL;
+  fixture_val_date *date = NULL;
+  fixture_val_datetime *datetime = NULL;
+  fixture_val_datetime_tz *datetime_tz = NULL;
+  fixture_val_decimal *decimal = NULL;
+  fixture_val_double *double_value = NULL;
+  fixture_val_duration *duration = NULL;
   fixture_identifier *identifier = NULL;
   fixture_nickname *nickname = NULL;
   fixture_person_ref *reference = NULL;
@@ -1582,51 +1582,51 @@ static int observe_query_person_model_values(
   CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_ref_close(&reference) == TYPE_BRIDGE_STATUS_OK);
 
-  CHECK(fixture_person_valzubool(person, &boolean_value, out_diagnostics) ==
+  CHECK(fixture_person_val_bool(person, &boolean_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzubool_value(boolean_value, &bool_value, out_diagnostics) ==
+  CHECK(fixture_val_bool_value(boolean_value, &bool_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 0;
-  CHECK(fixture_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudate(person, &date, out_diagnostics) ==
+  CHECK(fixture_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_date(person, &date, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudate_value(date, &value, out_diagnostics) ==
+  CHECK(fixture_val_date_value(date, &value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 1;
-  CHECK(fixture_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudatetime(person, &datetime, out_diagnostics) ==
+  CHECK(fixture_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime(person, &datetime, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_value(datetime, &value, out_diagnostics) ==
+  CHECK(fixture_val_datetime_value(datetime, &value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 2;
-  CHECK(fixture_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudatetimezutzz(person, &datetime_tz,
+  CHECK(fixture_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime_tz(person, &datetime_tz,
                                          out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_value(datetime_tz, &value,
+  CHECK(fixture_val_datetime_tz_value(datetime_tz, &value,
                                          out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 3;
-  CHECK(fixture_valzudatetimezutzz_close(&datetime_tz) ==
+  CHECK(fixture_val_datetime_tz_close(&datetime_tz) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudecimal(person, &decimal, out_diagnostics) ==
+  CHECK(fixture_person_val_decimal(person, &decimal, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudecimal_value(decimal, &value, out_diagnostics) ==
+  CHECK(fixture_val_decimal_value(decimal, &value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 4;
-  CHECK(fixture_valzudecimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzudouble(person, &double_value, out_diagnostics) ==
+  CHECK(fixture_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_double(person, &double_value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudouble_value(double_value, &double_bits, out_diagnostics) ==
+  CHECK(fixture_val_double_value(double_value, &double_bits, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 5;
-  CHECK(fixture_valzudouble_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_valzuduration(person, &duration, out_diagnostics) ==
+  CHECK(fixture_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_duration(person, &duration, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_value(duration, &value, out_diagnostics) ==
+  CHECK(fixture_val_duration_value(duration, &value, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   observation->first_scalar_domain_mask |= UINT32_C(1) << 6;
-  CHECK(fixture_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_score(person, &score, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_score_value(score, &long_value, out_diagnostics) ==
@@ -1881,39 +1881,39 @@ static int check_network_topology_result(
     size_t source_key_capacity, char *out_target_key,
     size_t target_key_capacity,
     type_bridge_execution_diagnostics_t **out_diagnostics) {
-  fixture_networkzhlink *link = NULL;
+  fixture_network_link *link = NULL;
   fixture_identifier *identifier = NULL;
   fixture_person_ref *source = NULL;
   fixture_person_ref *target = NULL;
-  fixture_networkzhlink_origin_player *origin = NULL;
-  fixture_networkzhlink_destination_player *destination = NULL;
+  fixture_network_link_origin_player *origin = NULL;
+  fixture_network_link_destination_player *destination = NULL;
   type_bridge_byte_view_t text = {NULL, 0u};
   size_t row_count = 0u;
   CHECK(fixture_query_result_row_count(fixture_query_rows_result_ref(result),
                                        &row_count, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(row_count == 1u);
-  CHECK(fixture_networkzhlink_query_exact_one_at(
-            fixture_networkzhlink_query_exact_one_result_slot_v1_t_rows(result,
+  CHECK(fixture_network_link_query_exact_one_at(
+            fixture_network_link_query_exact_one_result_slot_v1_t_rows(result,
                                                                          0u),
             0u, &link, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_identifier(link, &identifier, out_diagnostics) ==
+  CHECK(fixture_network_link_identifier(link, &identifier, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_identifier_value(identifier, &text, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, "query-link"));
   CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_origin(link, &origin, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_destination(link, &destination, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_origin_player_as_person(origin, &source, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_destination_player_as_person(destination, &target, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_origin(link, &origin, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_destination(link, &destination, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_origin_player_as_person(origin, &source, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_destination_player_as_person(destination, &target, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(read_person_reference_key(source, "query-ada", out_source_key, source_key_capacity, out_diagnostics) == 0);
   CHECK(read_person_reference_key(target, "query-dana", out_target_key, target_key_capacity, out_diagnostics) == 0);
   CHECK(fixture_person_ref_close(&target) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_ref_close(&source) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_origin_player_close(&origin) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_destination_player_close(&destination) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_networkzhlink_close(&link) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_origin_player_close(&origin) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_destination_player_close(&destination) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
 
@@ -2249,7 +2249,7 @@ static int check_sdk_field_tuple_groups(
   CHECK(row_count == 2u);
   for (row_index = 0u; row_index < row_count; ++row_index) {
     fixture_score *score = NULL;
-    fixture_scorezuzugte *score_gte = NULL;
+    fixture_score_zugte *score_gte = NULL;
     type_bridge_query_reduction_group_kind_t group_kind = 0u;
     size_t field_count = 0u;
     int64_t score_value = 0;
@@ -2267,14 +2267,14 @@ static int check_sdk_field_tuple_groups(
               fixture_person_score_query_field_reduction_group_slot_v1_t_from_result(
                   result, 0u),
               row_index, &score, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_scorezuzugte_query_field_reduction_group_slot_v1_t_value(
-              fixture_person_scorezuzugte_query_field_reduction_group_slot_v1_t_from_result(
+    CHECK(fixture_person_score_zugte_query_field_reduction_group_slot_v1_t_value(
+              fixture_person_score_zugte_query_field_reduction_group_slot_v1_t_from_result(
                   result, 1u),
               row_index, &score_gte, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_score_value(score, &score_value, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_scorezuzugte_value(score_gte, &score_gte_value,
+    CHECK(fixture_score_zugte_value(score_gte, &score_gte_value,
                                      out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(score_gte_value == 40);
@@ -2294,7 +2294,7 @@ static int check_sdk_field_tuple_groups(
       observation->tuple_keys[1][1] = score_gte_value;
       observation->tuple_counts[1] = count;
     }
-    CHECK(fixture_scorezuzugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_score_zugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_score_close(&score) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(seen_38 == 1 && seen_45 == 1);
@@ -2442,8 +2442,8 @@ static int check_staged_write_then_typed_read(
   fixture_robot_handle_t robot;
   type_bridge_matched_plan_t deletion;
   type_bridge_matched_pending_t *deleted = NULL;
-  values.robotzuid = 27004;
-  values.valzuconstrained = 10;
+  values.robot_id = 27004;
+  values.val_constrained = 10;
   CHECK(fixture_plan_open(NULL, &builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_robot_insert(builder, &values, &insert) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_session_open(package, &session, diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -2613,8 +2613,8 @@ static int run_typed_query_function_and_remote(
   fixture_person_nickname_query_field *nickname_field = NULL;
   fixture_person_score_query_field *score_field = NULL;
   fixture_person_query_exact_one_selection *selection = NULL;
-  fixture_qualifyingzhscore *function = NULL;
-  fixture_qualifyingzhscore_query_call *call = NULL;
+  fixture_qualifying_score *function = NULL;
+  fixture_qualifying_score_query_call *call = NULL;
   fixture_query_function_integer_input *minimum_input = NULL;
   fixture_query_predicate *predicate = NULL;
   fixture_query_predicate *iid_predicate = NULL;
@@ -2678,7 +2678,7 @@ static int run_typed_query_function_and_remote(
       .role_players = 65536u,
       .statements = 3u,
   };
-  fixture_qualifyingzhscore_query_arguments_v1_t arguments = {0};
+  fixture_qualifying_score_query_arguments_v1_t arguments = {0};
   size_t response_limit = 0u;
   size_t remote_exchange_count = 0u;
   size_t remote_one_exchange_count = 0u;
@@ -2768,7 +2768,7 @@ static int run_typed_query_function_and_remote(
   CHECK(fixture_score_query_function_input_open(
             session, minimum, &minimum_input, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_qualifyingzhscore_query_open(session, &function,
+  CHECK(fixture_qualifying_score_query_open(session, &function,
                                              out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   arguments.header.struct_size = sizeof(arguments);
@@ -2778,10 +2778,10 @@ static int run_typed_query_function_and_remote(
           person_binding);
   arguments.argument_minimum =
       fixture_query_function_integer_argument_from_input(minimum_input);
-  CHECK(fixture_qualifyingzhscore_query_call_open(
+  CHECK(fixture_qualifying_score_query_call_open(
             function, &arguments, &call, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_qualifyingzhscore_query_call_ge_field(
+  CHECK(fixture_qualifying_score_query_call_ge_field(
             call,
             fixture_person_score_query_field_function_field(score_field),
             &predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -3076,8 +3076,8 @@ static int run_typed_query_function_and_remote(
       fixture_query_predicate *extra_predicate = NULL;
       fixture_query_predicate *extra_conjunction = NULL;
       fixture_query_predicate *boolean_predicate = NULL;
-      fixture_person_valzubool_query_field *boolean_field = NULL;
-      fixture_valzubool *true_value = NULL;
+      fixture_person_val_bool_query_field *boolean_field = NULL;
+      fixture_val_bool *true_value = NULL;
       fixture_query *extra_query = NULL;
       fixture_query_rows_terminal *extra_terminal = NULL;
       fixture_query_rows_result *extra_result = NULL;
@@ -3090,9 +3090,9 @@ static int run_typed_query_function_and_remote(
       } else if (index == 2u) {
         CHECK(fixture_person_query_exact_binding_iid_in(person_binding, sdk_iids, 2u, &extra_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       } else if (index == 3u) {
-        CHECK(fixture_person_valzubool_query_field_from_exact(person_binding, &boolean_field, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-        CHECK(fixture_valzubool_open(package, 1u, &true_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-        CHECK(fixture_person_valzubool_query_field_compare_value(boolean_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, true_value, &boolean_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(fixture_person_val_bool_query_field_from_exact(person_binding, &boolean_field, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(fixture_val_bool_open(package, 1u, &true_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(fixture_person_val_bool_query_field_compare_value(boolean_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, true_value, &boolean_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
         CHECK(fixture_query_predicate_and(threshold_predicate, boolean_predicate, &extra_conjunction, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
         CHECK(fixture_query_predicate_and(people_scope, extra_conjunction, &extra_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       } else {
@@ -3128,8 +3128,8 @@ static int run_typed_query_function_and_remote(
       CHECK(fixture_query_predicate_close(&extra_predicate) == TYPE_BRIDGE_STATUS_OK);
       CHECK(fixture_query_predicate_close(&extra_conjunction) == TYPE_BRIDGE_STATUS_OK);
       CHECK(fixture_query_predicate_close(&boolean_predicate) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_valzubool_close(&true_value) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_person_valzubool_query_field_close(&boolean_field) == TYPE_BRIDGE_STATUS_OK);
+      CHECK(fixture_val_bool_close(&true_value) == TYPE_BRIDGE_STATUS_OK);
+      CHECK(fixture_person_val_bool_query_field_close(&boolean_field) == TYPE_BRIDGE_STATUS_OK);
     }
   }
 
@@ -3238,8 +3238,8 @@ static int run_typed_query_function_and_remote(
   puts("C28 scalar-domain comparison direct/remote: passed");
 
   {
-    fixture_qualifyingzhscore_query_arguments_v1_t nested_arguments = {0};
-    fixture_qualifyingzhscore_query_call *nested_call = NULL;
+    fixture_qualifying_score_query_arguments_v1_t nested_arguments = {0};
+    fixture_qualifying_score_query_call *nested_call = NULL;
     fixture_query_predicate *nested_predicate = NULL;
     fixture_query_predicate *nested_filtered_predicate = NULL;
     fixture_query *nested_query = NULL;
@@ -3253,11 +3253,11 @@ static int run_typed_query_function_and_remote(
             person_binding);
     nested_arguments.argument_minimum =
         fixture_query_function_integer_argument_from_call(
-            fixture_qualifyingzhscore_query_call_ref(call));
-    CHECK(fixture_qualifyingzhscore_query_call_open(
+            fixture_qualifying_score_query_call_ref(call));
+    CHECK(fixture_qualifying_score_query_call_open(
               function, &nested_arguments, &nested_call, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_qualifyingzhscore_query_call_ge_field(
+    CHECK(fixture_qualifying_score_query_call_ge_field(
               nested_call,
               fixture_person_score_query_field_function_field(score_field),
               &nested_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -3300,7 +3300,7 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_predicate_close(&nested_predicate) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_qualifyingzhscore_query_call_close(&nested_call) ==
+    CHECK(fixture_qualifying_score_query_call_close(&nested_call) ==
           TYPE_BRIDGE_STATUS_OK);
   }
 
@@ -4052,7 +4052,7 @@ static int run_typed_query_function_and_remote(
     fixture_query_predicate *group_equal_predicate = NULL;
     fixture_query *group_hidden = NULL;
     fixture_query *grouped_query = NULL;
-    fixture_person_scorezuzugte_query_field *score_gte_field = NULL;
+    fixture_person_score_zugte_query_field *score_gte_field = NULL;
     fixture_query_reducer_ref_v1_t reducers[7];
     fixture_query_reducer_ref_v1_t count_reducer[1];
     fixture_query_field_group_ref_v1_t tuple_groups[2];
@@ -4092,7 +4092,7 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     grouped_root = fixture_person_query_exact_binding_root(grouped_query,
                                                             person_binding);
-    CHECK(fixture_person_scorezuzugte_query_field_from_exact(
+    CHECK(fixture_person_score_zugte_query_field_from_exact(
               person_binding, &score_gte_field, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     reducers[0] = fixture_query_reducer_count();
@@ -4110,7 +4110,7 @@ static int run_typed_query_function_and_remote(
         fixture_person_score_query_field_reduction_group_slot_v1_t_from(
             score_field);
     tuple_groups[1] =
-        fixture_person_scorezuzugte_query_field_reduction_group_slot_v1_t_from(
+        fixture_person_score_zugte_query_field_reduction_group_slot_v1_t_from(
             score_gte_field);
 
     CHECK(fixture_query_reduce(root, reducers, 7u, &global_terminal,
@@ -4203,7 +4203,7 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_reduction_terminal_close(&global_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_scorezuzugte_query_field_close(&score_gte_field) ==
+    CHECK(fixture_person_score_zugte_query_field_close(&score_gte_field) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_close(&grouped_query) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_close(&group_hidden) == TYPE_BRIDGE_STATUS_OK);
@@ -4459,12 +4459,12 @@ static int run_typed_query_function_and_remote(
   }
 
   {
-    fixture_networkzhlink_query_exact_binding *relation = NULL;
+    fixture_network_link_query_exact_binding *relation = NULL;
     fixture_person_query_exact_binding *source = NULL;
     fixture_person_query_exact_binding *target = NULL;
-    fixture_networkzhlink_origin_query_role *origin_role = NULL;
-    fixture_networkzhlink_destination_query_role *destination_role = NULL;
-    fixture_networkzhlink_query_exact_one_selection *relation_selection = NULL;
+    fixture_network_link_origin_query_role *origin_role = NULL;
+    fixture_network_link_destination_query_role *destination_role = NULL;
+    fixture_network_link_query_exact_one_selection *relation_selection = NULL;
     fixture_person_query_exact_one_selection *source_selection = NULL;
     fixture_person_query_exact_one_selection *target_selection = NULL;
     fixture_query_predicate *relation_iid_predicate = NULL;
@@ -4489,36 +4489,36 @@ static int run_typed_query_function_and_remote(
     fixture_query_rows_terminal *reachable_terminal = NULL;
     fixture_query_rows_result *topology_result = NULL;
     fixture_query_rows_result *reachable_result = NULL;
-    fixture_networkzhlink_origin_query_role_player_binding_v1_t source_origin;
-    fixture_networkzhlink_destination_query_role_player_binding_v1_t
+    fixture_network_link_origin_query_role_player_binding_v1_t source_origin;
+    fixture_network_link_destination_query_role_player_binding_v1_t
         target_destination;
     const size_t reachable_max_hops = 1u;
     size_t row_count = 0u;
 
-    CHECK(fixture_networkzhlink_query_exact_binding_open(
+    CHECK(fixture_network_link_query_exact_binding_open(
               session, &relation, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_open(
               session, &source, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_open(
               session, &target, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_origin_query_role_from_exact(
+    CHECK(fixture_network_link_origin_query_role_from_exact(
               relation, &origin_role, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_destination_query_role_from_exact(
+    CHECK(fixture_network_link_destination_query_role_from_exact(
               relation, &destination_role, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     source_origin =
-        fixture_networkzhlink_origin_query_role_player_person_exact(source);
+        fixture_network_link_origin_query_role_player_person_exact(source);
     target_destination =
-        fixture_networkzhlink_destination_query_role_player_person_exact(
+        fixture_network_link_destination_query_role_player_person_exact(
             target);
-    CHECK(fixture_networkzhlink_origin_query_role_links(
+    CHECK(fixture_network_link_origin_query_role_links(
               origin_role, source_origin, &origin_predicate,
               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_destination_query_role_links(
+    CHECK(fixture_network_link_destination_query_role_links(
               destination_role, target_destination, &destination_predicate,
               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_binding_iid(
+    CHECK(fixture_network_link_query_exact_binding_iid(
               relation, checked_iid(network_link_iid, &iid_argument), &relation_iid_predicate,
               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(person_identifier_predicate(package, source, "query-ada", &source_iid_predicate, out_diagnostics) == 0);
@@ -4538,7 +4538,7 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_predicate_and(
               topology_predicate_3, target_iid_predicate,
               &topology_predicate, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_one_selection_open(
+    CHECK(fixture_network_link_query_exact_one_selection_open(
               relation, &relation_selection, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_one_selection_open(
@@ -4547,7 +4547,7 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_person_query_exact_one_selection_open(
               target, &target_selection, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_positional_1(session, fixture_networkzhlink_query_exact_one_selection_ref(relation_selection), &topology_shape, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_query_positional_1(session, fixture_network_link_query_exact_one_selection_ref(relation_selection), &topology_shape, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_match(topology_shape, fixture_person_query_exact_binding_ref(source), &topology_hidden_1, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_match(topology_hidden_1, fixture_person_query_exact_binding_ref(target), &topology_hidden_2, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_where(topology_hidden_2, topology_predicate,
@@ -4582,11 +4582,11 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows_result_close(&topology_result) ==
           TYPE_BRIDGE_STATUS_OK);
 
-    CHECK(fixture_networkzhlink_query_reachable(
+    CHECK(fixture_network_link_query_reachable(
               session,
-              fixture_networkzhlink_query_reachable_endpoint_v1_t_from_origin(
+              fixture_network_link_query_reachable_endpoint_v1_t_from_origin(
                   source_origin),
-              fixture_networkzhlink_query_reachable_endpoint_v1_t_from_destination(
+              fixture_network_link_query_reachable_endpoint_v1_t_from_destination(
                   target_destination),
               1u, reachable_max_hops, &reachable_predicate,
               out_diagnostics) ==
@@ -4669,17 +4669,17 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_one_selection_close(&source_selection) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_one_selection_close(
+    CHECK(fixture_network_link_query_exact_one_selection_close(
               &relation_selection) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_destination_query_role_close(
+    CHECK(fixture_network_link_destination_query_role_close(
               &destination_role) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_origin_query_role_close(&origin_role) ==
+    CHECK(fixture_network_link_origin_query_role_close(&origin_role) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_close(&target) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_close(&source) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_binding_close(&relation) ==
+    CHECK(fixture_network_link_query_exact_binding_close(&relation) ==
           TYPE_BRIDGE_STATUS_OK);
   }
 
@@ -4688,9 +4688,9 @@ static int run_typed_query_function_and_remote(
     fixture_person_query_exact_binding *right = NULL;
     fixture_person_identifier_query_field *left_identifier_field = NULL;
     fixture_person_score_query_field *left_score_field = NULL;
-    fixture_person_valzubool_query_field *left_boolean_field = NULL;
-    fixture_valzubool *true_value = NULL;
-    fixture_person_scorezuzugte_query_field *left_score_gte_field = NULL;
+    fixture_person_val_bool_query_field *left_boolean_field = NULL;
+    fixture_val_bool *true_value = NULL;
+    fixture_person_score_zugte_query_field *left_score_gte_field = NULL;
     fixture_query_order *left_identifier_order = NULL;
     fixture_person_identifier_query_field *right_identifier_field = NULL;
     fixture_query_order *right_identifier_order = NULL;
@@ -4750,20 +4750,20 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_person_score_query_field_from_exact(
               left, &left_score_field, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_scorezuzugte_query_field_from_exact(
+    CHECK(fixture_person_score_zugte_query_field_from_exact(
               left, &left_score_gte_field, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_integer_field_compare_field(
               fixture_person_score_query_field_integer_field_ref(
                   left_score_field),
               TYPE_BRIDGE_QUERY_COMPARE_GE,
-              fixture_person_scorezuzugte_query_field_integer_field_ref(
+              fixture_person_score_zugte_query_field_integer_field_ref(
                   left_score_gte_field),
               &field_comparison_predicate, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_valzubool_query_field_from_exact(left, &left_boolean_field, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_valzubool_open(package, 1u, &true_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_valzubool_query_field_compare_value(left_boolean_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, true_value, &left_high, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_person_val_bool_query_field_from_exact(left, &left_boolean_field, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_val_bool_open(package, 1u, &true_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_person_val_bool_query_field_compare_value(left_boolean_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, true_value, &left_high, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_predicate_not(left_high, &left_not_high,
                                       out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4956,11 +4956,11 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_identifier_query_field_close(
               &left_identifier_field) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_valzubool_close(&true_value) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_valzubool_query_field_close(&left_boolean_field) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_val_bool_close(&true_value) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_person_val_bool_query_field_close(&left_boolean_field) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_score_query_field_close(&left_score_field) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_person_scorezuzugte_query_field_close(
+    CHECK(fixture_person_score_zugte_query_field_close(
               &left_score_gte_field) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_close(&right) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4969,11 +4969,11 @@ static int run_typed_query_function_and_remote(
   }
 
   {
-    fixture_networkzhlink_query_exact_binding *relation = NULL;
+    fixture_network_link_query_exact_binding *relation = NULL;
     fixture_person_query_exact_binding *origin = NULL;
     fixture_person_query_exact_binding *participant = NULL;
-    fixture_networkzhlink_origin_query_role *origin_role = NULL;
-    fixture_networkzhlink_participant_query_role *participant_role = NULL;
+    fixture_network_link_origin_query_role *origin_role = NULL;
+    fixture_network_link_participant_query_role *participant_role = NULL;
     fixture_person_identifier_query_field *origin_identifier = NULL;
     fixture_person_identifier_query_field *participant_identifier = NULL;
     fixture_query_order *origin_order = NULL;
@@ -5014,32 +5014,32 @@ static int run_typed_query_function_and_remote(
     remote_selection_shape.collected_distinct = collected_distinct;
     remote_selection_shape.collection_order = collection_order;
 
-    CHECK(fixture_networkzhlink_query_exact_binding_open(
+    CHECK(fixture_network_link_query_exact_binding_open(
               session, &relation, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_open(
               session, &origin, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_open(
               session, &participant, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_origin_query_role_from_exact(
+    CHECK(fixture_network_link_origin_query_role_from_exact(
               relation, &origin_role, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_participant_query_role_from_exact(
+    CHECK(fixture_network_link_participant_query_role_from_exact(
               relation, &participant_role, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_origin_query_role_links(
+    CHECK(fixture_network_link_origin_query_role_links(
               origin_role,
-              fixture_networkzhlink_origin_query_role_player_person_exact(
+              fixture_network_link_origin_query_role_player_person_exact(
                   origin),
               &origin_role_predicate, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_participant_query_role_links(
+    CHECK(fixture_network_link_participant_query_role_links(
               participant_role,
-              fixture_networkzhlink_participant_query_role_player_person_exact(
+              fixture_network_link_participant_query_role_player_person_exact(
                   participant),
               &participant_role_predicate, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_binding_iid(
+    CHECK(fixture_network_link_query_exact_binding_iid(
               relation, checked_iid(network_link_iid, &iid_argument), &relation_iid_predicate,
               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_iid(
@@ -5082,7 +5082,7 @@ static int run_typed_query_function_and_remote(
               &named_shape, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_match(
               named_shape,
-              fixture_networkzhlink_query_exact_binding_ref(relation),
+              fixture_network_link_query_exact_binding_ref(relation),
               &named_hidden, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_where(named_hidden, shape_predicate, &named_query,
                               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -5130,7 +5130,7 @@ static int run_typed_query_function_and_remote(
               &positional_shape, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_match(
               positional_shape,
-              fixture_networkzhlink_query_exact_binding_ref(relation),
+              fixture_network_link_query_exact_binding_ref(relation),
               &positional_hidden, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_where(positional_hidden, shape_predicate,
                               &positional_query, out_diagnostics) ==
@@ -5221,15 +5221,15 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_predicate_close(&relation_iid_predicate) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_participant_query_role_close(
+    CHECK(fixture_network_link_participant_query_role_close(
               &participant_role) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_origin_query_role_close(&origin_role) ==
+    CHECK(fixture_network_link_origin_query_role_close(&origin_role) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_close(&participant) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_binding_close(&origin) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_query_exact_binding_close(&relation) ==
+    CHECK(fixture_network_link_query_exact_binding_close(&relation) ==
           TYPE_BRIDGE_STATUS_OK);
   }
 
@@ -5284,9 +5284,9 @@ static int run_typed_query_function_and_remote(
   CHECK(fixture_query_predicate_close(&people_scope) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_predicate_close(&iid_predicate) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_predicate_close(&predicate) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_qualifyingzhscore_query_call_close(&call) ==
+  CHECK(fixture_qualifying_score_query_call_close(&call) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_qualifyingzhscore_query_close(&function) ==
+  CHECK(fixture_qualifying_score_query_close(&function) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_function_integer_input_close(&minimum_input) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -5657,27 +5657,27 @@ static int run_sdk_serialization_live_codec(
 static int temporal_person_fields_match(
     const fixture_person *person,
     type_bridge_execution_diagnostics_t **diagnostics) {
-  fixture_valzudate *date = NULL;
-  fixture_valzudatetime *datetime = NULL;
-  fixture_valzudatetimezutzz *timezone = NULL;
-  fixture_valzuduration *duration = NULL;
+  fixture_val_date *date = NULL;
+  fixture_val_datetime *datetime = NULL;
+  fixture_val_datetime_tz *timezone = NULL;
+  fixture_val_duration *duration = NULL;
   type_bridge_byte_view_t text = {NULL, 0u};
-  CHECK(fixture_person_valzudate(person, &date, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudate_value(date, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_date(person, &date, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_date_value(date, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, "-0001-01-01"));
-  CHECK(fixture_person_valzudatetime(person, &datetime, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_value(datetime, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime(person, &datetime, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_value(datetime, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, "2024-01-01T00:00:00.123456789"));
-  CHECK(fixture_person_valzudatetimezutzz(person, &timezone, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_value(timezone, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_datetime_tz(person, &timezone, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_tz_value(timezone, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, "2024-01-01T00:00:00.123456789[Asia/Seoul]"));
-  CHECK(fixture_person_valzuduration(person, &duration, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_value(duration, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_val_duration(person, &duration, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_duration_value(duration, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(same_text(text, "P1M"));
-  CHECK(fixture_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzudatetimezutzz_close(&timezone) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_datetime_tz_close(&timezone) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
 
@@ -5713,14 +5713,14 @@ static int check_temporal_replacement_live(
   CHECK(fixture_person_##member(person, &member, diagnostics) == TYPE_BRIDGE_STATUS_OK); \
   args.field_##member = member
   RETAIN_TEMPORAL_FIELD(identifier, fixture_identifier);
-  RETAIN_TEMPORAL_FIELD(valzubool, fixture_valzubool);
-  RETAIN_TEMPORAL_FIELD(valzuconstrained, fixture_valzuconstrained);
-  RETAIN_TEMPORAL_FIELD(valzudate, fixture_valzudate);
-  RETAIN_TEMPORAL_FIELD(valzudatetime, fixture_valzudatetime);
-  RETAIN_TEMPORAL_FIELD(valzudatetimezutzz, fixture_valzudatetimezutzz);
-  RETAIN_TEMPORAL_FIELD(valzudecimal, fixture_valzudecimal);
-  RETAIN_TEMPORAL_FIELD(valzudouble, fixture_valzudouble);
-  RETAIN_TEMPORAL_FIELD(valzuduration, fixture_valzuduration);
+  RETAIN_TEMPORAL_FIELD(val_bool, fixture_val_bool);
+  RETAIN_TEMPORAL_FIELD(val_constrained, fixture_val_constrained);
+  RETAIN_TEMPORAL_FIELD(val_date, fixture_val_date);
+  RETAIN_TEMPORAL_FIELD(val_datetime, fixture_val_datetime);
+  RETAIN_TEMPORAL_FIELD(val_datetime_tz, fixture_val_datetime_tz);
+  RETAIN_TEMPORAL_FIELD(val_decimal, fixture_val_decimal);
+  RETAIN_TEMPORAL_FIELD(val_double, fixture_val_double);
+  RETAIN_TEMPORAL_FIELD(val_duration, fixture_val_duration);
 #undef RETAIN_TEMPORAL_FIELD
   CHECK(fixture_score_open(package, 2, &score, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   args.field_score = score;
@@ -5738,14 +5738,14 @@ static int check_temporal_replacement_live(
   CHECK(fixture_person_create_close(&input) == TYPE_BRIDGE_STATUS_OK);
 #define RELEASE_TEMPORAL_FIELD(member, kind) CHECK(kind##_close(&member) == TYPE_BRIDGE_STATUS_OK)
   RELEASE_TEMPORAL_FIELD(identifier, fixture_identifier);
-  RELEASE_TEMPORAL_FIELD(valzubool, fixture_valzubool);
-  RELEASE_TEMPORAL_FIELD(valzuconstrained, fixture_valzuconstrained);
-  RELEASE_TEMPORAL_FIELD(valzudate, fixture_valzudate);
-  RELEASE_TEMPORAL_FIELD(valzudatetime, fixture_valzudatetime);
-  RELEASE_TEMPORAL_FIELD(valzudatetimezutzz, fixture_valzudatetimezutzz);
-  RELEASE_TEMPORAL_FIELD(valzudecimal, fixture_valzudecimal);
-  RELEASE_TEMPORAL_FIELD(valzudouble, fixture_valzudouble);
-  RELEASE_TEMPORAL_FIELD(valzuduration, fixture_valzuduration);
+  RELEASE_TEMPORAL_FIELD(val_bool, fixture_val_bool);
+  RELEASE_TEMPORAL_FIELD(val_constrained, fixture_val_constrained);
+  RELEASE_TEMPORAL_FIELD(val_date, fixture_val_date);
+  RELEASE_TEMPORAL_FIELD(val_datetime, fixture_val_datetime);
+  RELEASE_TEMPORAL_FIELD(val_datetime_tz, fixture_val_datetime_tz);
+  RELEASE_TEMPORAL_FIELD(val_decimal, fixture_val_decimal);
+  RELEASE_TEMPORAL_FIELD(val_double, fixture_val_double);
+  RELEASE_TEMPORAL_FIELD(val_duration, fixture_val_duration);
 #undef RELEASE_TEMPORAL_FIELD
   CHECK(fixture_score_close(&score) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_database_delete_by_iid(database, iid, NULL, NULL, diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -5761,7 +5761,7 @@ int main(void) {
   fixture_membership_insert_batch_result *fixture_membership_insert_result = NULL;
   fixture_membership_put_batch_result *fixture_membership_put_result = NULL;
   fixture_membership_update_batch_result *fixture_membership_update_result = NULL;
-  fixture_networkzhlink_insert_batch_result *fixture_networkzhlink_insert_result = NULL;
+  fixture_network_link_insert_batch_result *fixture_network_link_insert_result = NULL;
   fixture_person_insert_batch_result *fixture_person_insert_result = NULL;
   fixture_person_put_batch_result *fixture_person_put_result = NULL;
   fixture_person_update_batch_result *fixture_person_update_result = NULL;
@@ -5790,18 +5790,18 @@ int main(void) {
   fixture_employee_create *query_employee_create = NULL;
   fixture_manager_create *query_manager_create = NULL;
   fixture_membership_create *query_membership_create = NULL;
-  fixture_networkzhlink_create *query_network_link_create = NULL;
+  fixture_network_link_create *query_network_link_create = NULL;
   fixture_membership_create *ada_membership_create = NULL;
   fixture_membership_create *cara_membership_create = NULL;
   fixture_robot_create *robot_create = NULL;
   fixture_robot_create_args_v1_t robot_args = {0};
-  fixture_robotzuid *robot_id = NULL;
-  fixture_valzuconstrained *robot_constrained = NULL;
+  fixture_robot_id *robot_id = NULL;
+  fixture_val_constrained *robot_constrained = NULL;
   fixture_person *person = NULL;
   fixture_employee *query_employee = NULL;
   fixture_manager *query_manager = NULL;
   fixture_membership *membership = NULL;
-  fixture_networkzhlink *query_network_link = NULL;
+  fixture_network_link *query_network_link = NULL;
   uint8_t ada_iid_storage[256];
   uint8_t bob_iid_storage[256];
   uint8_t cara_iid_storage[256];
@@ -5885,20 +5885,20 @@ int main(void) {
   CHECK(check_temporal_replacement_live(package, database, &diagnostics) == 0);
 
 
-  CHECK(fixture_robotzuid_open(package, 7, &robot_id, &diagnostics) ==
+  CHECK(fixture_robot_id_open(package, 7, &robot_id, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuconstrained_open(package, 10, &robot_constrained,
+  CHECK(fixture_val_constrained_open(package, 10, &robot_constrained,
                                       &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   robot_args.struct_size = sizeof(robot_args);
   robot_args.version = FIXTURE_CREATE_ARGS_VERSION;
-  robot_args.field_robotzuid = robot_id;
-  robot_args.field_valzuconstrained = robot_constrained;
+  robot_args.field_robot_id = robot_id;
+  robot_args.field_val_constrained = robot_constrained;
   CHECK(fixture_robot_create_open(package, &robot_args, &robot_create,
                                   &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_robotzuid_close(&robot_id) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_valzuconstrained_close(&robot_constrained) ==
+  CHECK(fixture_robot_id_close(&robot_id) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_val_constrained_close(&robot_constrained) ==
         TYPE_BRIDGE_STATUS_OK);
   fixture_person_insert_result = (fixture_person_insert_batch_result *)(uintptr_t)1u;
   CHECK(fixture_person_database_insert(
@@ -6107,12 +6107,12 @@ int main(void) {
                                                              dana_iid_length},
                                    &query_network_link_create,
                                    &diagnostics) == 0);
-    CHECK(TEST_SINGLE_WRITE(fixture_networkzhlink, insert, fixture_networkzhlink_database_insert(
-              database, query_network_link_create, NULL,  NULL,&fixture_networkzhlink_insert_result,
+    CHECK(TEST_SINGLE_WRITE(fixture_network_link, insert, fixture_network_link_database_insert(
+              database, query_network_link_create, NULL,  NULL,&fixture_network_link_insert_result,
               &diagnostics), &query_network_link, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     {
       type_bridge_byte_view_t iid = {NULL, 0u};
-      CHECK(fixture_networkzhlink_iid(query_network_link, &iid,
+      CHECK(fixture_network_link_iid(query_network_link, &iid,
                                       &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK);
       CHECK(iid.data != NULL && iid.length != 0u &&
@@ -6120,9 +6120,9 @@ int main(void) {
       memcpy(query_network_link_iid_storage, iid.data, iid.length);
       query_network_link_iid_length = iid.length;
     }
-    CHECK(fixture_networkzhlink_close(&query_network_link) ==
+    CHECK(fixture_network_link_close(&query_network_link) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_networkzhlink_create_close(&query_network_link_create) ==
+    CHECK(fixture_network_link_create_close(&query_network_link_create) ==
           TYPE_BRIDGE_STATUS_OK);
     puts("C14/C16/C17 query fixture subtype and relation data: passed");
 
@@ -6135,7 +6135,7 @@ int main(void) {
                                         query_network_link_iid_length},
                                               &diagnostics) == 0);
 
-    CHECK(fixture_networkzhlink_database_delete_by_iid(
+    CHECK(fixture_network_link_database_delete_by_iid(
               database, checked_iid((type_bridge_byte_view_t){query_network_link_iid_storage,
                                         query_network_link_iid_length}, &iid_argument), NULL,
               NULL, &diagnostics) == TYPE_BRIDGE_STATUS_OK);

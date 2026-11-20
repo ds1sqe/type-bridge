@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 
-const type_bridge_projected_token_v1_t @MODEL_TOKEN@ = {
+const type_bridge_projected_token_v1_t acme_nominal_keyed_model = {
     sizeof(type_bridge_projected_token_v1_t),
     TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
     TYPE_BRIDGE_PROJECTED_TOKEN_MODEL,
@@ -12,7 +12,7 @@ const type_bridge_projected_token_v1_t @MODEL_TOKEN@ = {
     {0u, 0u, 0u, 0u},
 };
 
-const type_bridge_projected_token_v1_t acme_nominal_projected_field_token_0 = {
+const type_bridge_projected_token_v1_t acme_nominal_keyed_identifier_field = {
     sizeof(type_bridge_projected_token_v1_t),
     TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
     TYPE_BRIDGE_PROJECTED_TOKEN_FIELD,
@@ -210,7 +210,7 @@ type_bridge_status_t type_bridge_database_entity_insert(
   ++crud_calls;
   crud_generic_output_slot = out_result;
   STUB_CHECK(database == DATABASE);
-  STUB_CHECK(model == &@MODEL_TOKEN@);
+  STUB_CHECK(model == &acme_nominal_keyed_model);
   STUB_CHECK(create == GENERIC_CREATE);
   STUB_CHECK(limits != NULL);
   STUB_CHECK(cancellation == CANCELLATION);
@@ -235,7 +235,7 @@ type_bridge_status_t type_bridge_projected_batch_builder_open_v1(
   ++builder_open_calls;
   builder_open_generic_output_slot = out_builder;
   STUB_CHECK(package == PACKAGE);
-  STUB_CHECK(model == &@MODEL_TOKEN@);
+  STUB_CHECK(model == &acme_nominal_keyed_model);
   STUB_CHECK(operation == TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT);
   STUB_CHECK(construction_limits != NULL);
   STUB_CHECK(cancellation == CANCELLATION);
@@ -331,7 +331,7 @@ type_bridge_status_t type_bridge_projected_batch_result_count(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   ++result_count_calls;
   STUB_CHECK(result == RESULT);
-  STUB_CHECK(expected_model == &@MODEL_TOKEN@);
+  STUB_CHECK(expected_model == &acme_nominal_keyed_model);
   STUB_CHECK(expected_operation == TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT);
   STUB_CHECK(out_count != NULL && *out_count == 0u);
   STUB_CHECK(out_diagnostics != NULL && *out_diagnostics == NULL);
@@ -353,7 +353,7 @@ type_bridge_status_t type_bridge_projected_batch_result_thing_at(
   ++result_thing_calls;
   result_thing_generic_output_slot = out_thing;
   STUB_CHECK(result == RESULT);
-  STUB_CHECK(expected_model == &@MODEL_TOKEN@);
+  STUB_CHECK(expected_model == &acme_nominal_keyed_model);
   STUB_CHECK(expected_operation == TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT);
   STUB_CHECK(index == 2u);
   STUB_CHECK(out_thing != NULL && *out_thing == NULL);
@@ -403,7 +403,7 @@ type_bridge_status_t type_bridge_manager_result_at(
   query_result_thing_generic_output_slot = out_thing;
   STUB_CHECK(result == QUERY_RESULT);
   STUB_CHECK(row_index == 2u);
-  STUB_CHECK(expected_model == &@MODEL_TOKEN@);
+  STUB_CHECK(expected_model == &acme_nominal_keyed_model);
   STUB_CHECK(out_thing != NULL && *out_thing == NULL);
   STUB_CHECK(out_diagnostics != NULL && *out_diagnostics == NULL);
   *out_thing = THING;
@@ -503,7 +503,7 @@ int main(void) {
   CHECK(preflight_records[0].input_count == 5u);
   CHECK_INPUT(0, 0, TYPE_BRIDGE_GENERATED_INPUT_DATABASE, DATABASE, 1u);
   CHECK_INPUT(0, 1, TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN,
-              &@MODEL_TOKEN@, 1u);
+              &acme_nominal_keyed_model, 1u);
   CHECK_INPUT(0, 2, TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, CREATE, 1u);
   CHECK_INPUT(0, 3, TYPE_BRIDGE_GENERATED_INPUT_BYTES, &limits, sizeof(limits));
   CHECK_INPUT(0, 4, TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, CANCELLATION, 1u);
@@ -638,7 +638,7 @@ int main(void) {
   CHECK_INPUT(0, 0, TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT,
               RESULT, 1u);
   CHECK_INPUT(0, 1, TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN,
-              &@MODEL_TOKEN@, 1u);
+              &acme_nominal_keyed_model, 1u);
 
   reset_probe();
   thing = ALTERNATE(acme_nominal_keyed);
@@ -845,7 +845,7 @@ int main(void) {
   CHECK_INPUT(0, 0, TYPE_BRIDGE_GENERATED_INPUT_MANAGER_RESULT, QUERY_RESULT,
               1u);
   CHECK_INPUT(0, 1, TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN,
-              &@MODEL_TOKEN@, 1u);
+              &acme_nominal_keyed_model, 1u);
   CHECK_OUTPUT(0, 0, &thing, sizeof(thing));
   CHECK_OUTPUT(0, 1, &diagnostics, sizeof(diagnostics));
 

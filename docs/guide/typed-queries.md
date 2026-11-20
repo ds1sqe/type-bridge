@@ -496,17 +496,17 @@ continues to measure affected rows.
     tb_writes_account_set_t balance = {0};
     tb_writes_purchase_insert_t values = {0};
     tb_writes_purchase_plan_t order;
-    item_match.itemzhid = tb_string(view("I1"));
+    item_match.item_id = tb_string(view("I1"));
     CHECK(tb_writes_item_match_by(p, &item_match, &item));
     CHECK(tb_writes_item_where(p, item, tb_long_gt(tb_writes_item_plan_stock(p, item), tb_long(0))));
-    account_match.accountzhid = tb_string(view("A1"));
+    account_match.account_id = tb_string(view("A1"));
     CHECK(tb_writes_account_match_by(p, &account_match, &buyer));
     CHECK(tb_writes_account_where(p, buyer, tb_long_le(tb_writes_item_plan_price(p, item), tb_writes_account_plan_balance(p, buyer))));
     stock.stock = tb_long_sub(tb_writes_item_plan_stock(p, item), tb_long(1));
     CHECK(tb_writes_item_set(p, item, &stock));
     balance.balance = tb_long_sub(tb_writes_account_plan_balance(p, buyer), tb_writes_item_plan_price(p, item));
     CHECK(tb_writes_account_set(p, buyer, &balance));
-    values.orderzhid = "O1"; values.has_orderzhid = true;
+    values.order_id = "O1"; values.has_order_id = true;
     values.buyer = buyer; values.item = item;
     CHECK(tb_writes_purchase_insert(p, &values, &order));
     ```
@@ -514,7 +514,7 @@ continues to measure affected rows.
     `p` is opened by `tb_writes_plan_open`; `view` and `CHECK` are the
     byte-view/status helpers in the executable C example. Stage `order` with
     `tb_writes_purchase_stage`, commit, then read a
-    `tb_writes_purchase_plan_view_t` through its result owner. Its `orderzhid`
+    `tb_writes_purchase_plan_view_t` through its result owner. Its `order_id`
     member is the borrowed string for `order-id`.
 
 #### Purchase: plan
@@ -700,7 +700,7 @@ arguments; optional fields may be omitted.
 === "C"
 
     ```c
-    tb_writes_item_values_t rows[] = {{.itemzhid = "I2", .has_itemzhid = true,
+    tb_writes_item_values_t rows[] = {{.item_id = "I2", .has_item_id = true,
                                     .price = 3, .has_price = true}};
     tb_writes_item_plan_t inserted;
     CHECK(tb_writes_item_insert_many(p, rows, 1u, &inserted));

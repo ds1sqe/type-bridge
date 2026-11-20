@@ -1,3 +1,4 @@
+use crate::c::render::CProjection;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -538,7 +539,7 @@ pub(super) fn function_names(
 
 fn render_declarations(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<(), Diagnostic> {
@@ -1251,7 +1252,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_{family}_remote_claim_close
 // inventories remain mechanically comparable.
 pub(super) fn render_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<(), Diagnostic> {
@@ -1270,7 +1271,7 @@ pub(super) fn render_definitions(
 
 pub(super) fn render_inline(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<(), Diagnostic> {
@@ -1824,7 +1825,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_{family}_remote_claim_close
 
 fn render_model_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -1839,7 +1840,7 @@ fn render_model_definitions(
         root_ref,
         row_result_ref,
     ] = bridge_type_names(prefix)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
 
     for (mode, mode_constant) in QUERY_MODES {
         let binding = model_name(model, &format!("query_{mode}_binding"))?;
@@ -1952,7 +1953,7 @@ fn render_model_definitions(
 
     for field in model.query_tokens().fields().values() {
         let base = field_base(model, prefix, field)?;
-        let token = field_token_symbol(projection, prefix, model.id(), field.id())?;
+        let token = field_token_symbol(projection, model.id(), field.id())?;
         for (mode, _) in QUERY_MODES {
             let binding = model_name(model, &format!("query_{mode}_binding"))?;
             let function = generated_symbol(&base, &format!("from_{mode}"))?;
@@ -2030,7 +2031,7 @@ fn render_model_definitions(
     for role in model.query_tokens().roles().values() {
         let base = role_base(model, prefix, role)?;
         let player_witness = role_player_binding_name(&base)?;
-        let token = role_token_symbol(projection, prefix, model.id(), role.role())?;
+        let token = role_token_symbol(projection, model.id(), role.role())?;
         for (mode, _) in QUERY_MODES {
             let binding = model_name(model, &format!("query_{mode}_binding"))?;
             let function = generated_symbol(&base, &format!("from_{mode}"))?;
@@ -2063,7 +2064,7 @@ fn render_model_definitions(
                 .models()
                 .get(player)
                 .expect("projected query role player exists");
-            let player_token = model_token_symbol(projection, prefix, player)?;
+            let player_token = model_token_symbol(projection, player)?;
             for (mode, mode_constant) in QUERY_MODES {
                 let player_binding = model_name(player_model, &format!("query_{mode}_binding"))?;
                 let constructor =
@@ -2100,13 +2101,13 @@ fn render_model_definitions(
     }
 
     if model.id().kind() == TypeKind::Relation && has_reachable_endpoint(model) {
-        let relation_token = model_token_symbol(projection, prefix, model.id())?;
+        let relation_token = model_token_symbol(projection, model.id())?;
         let endpoint = reachable_endpoint_name(model)?;
         for role in model.query_tokens().roles().values() {
             if role.accepted_players().is_empty() {
                 continue;
             }
-            let role_token = role_token_symbol(projection, prefix, model.id(), role.role())?;
+            let role_token = role_token_symbol(projection, model.id(), role.role())?;
             let constructor = reachable_endpoint_constructor(model, prefix, role)?;
             let player = role_player_binding_name(&role_base(model, prefix, role)?)?;
             let _ = write!(
@@ -2154,7 +2155,7 @@ fn render_model_definitions(
 
 fn render_result_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
     _row_result_ref: &str,
@@ -2239,7 +2240,7 @@ fn render_result_definitions(
 
 fn render_subtype_union_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -2294,7 +2295,7 @@ fn render_subtype_union_definitions(
     for descendant in &descendants {
         let member = projected_member_suffix(prefix, descendant.target_name())?;
         let accessor = generated_symbol(&union, &format!("as_{member}"))?;
-        let token = model_token_symbol(projection, prefix, descendant.id())?;
+        let token = model_token_symbol(projection, descendant.id())?;
         let target = descendant.target_name().as_str();
         let _ = write!(
             output,

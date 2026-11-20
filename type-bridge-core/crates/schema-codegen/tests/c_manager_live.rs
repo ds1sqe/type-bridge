@@ -198,7 +198,7 @@ fn assert_manager_value_compile_negative(
     );
     assert!(
         stderr.contains("incompatible-pointer-types")
-            && stderr.contains("manager_person_manager_filter_foozuzubar_eq"),
+            && stderr.contains("manager_person_manager_filter_foo_zubar_eq"),
         "{compiler} rejected the {label} call for an unexpected reason:\n{stderr}",
     );
 }
@@ -296,8 +296,8 @@ fn c_manager_live_setup_dependency_graph_is_frozen() {
 fn c_manager_live_producer_is_bounded_and_expectation_independent() {
     assert!(CONSUMER.len() <= MAX_PRODUCER_BYTES);
     for required in [
-        "manager_person_manager_filter_foozuzubar_eq",
-        "manager_person_manager_filter_foozuzubar_ge",
+        "manager_person_manager_filter_foo_zubar_eq",
+        "manager_person_manager_filter_foo_zubar_ge",
         "manager_person_manager_read_transaction_all",
         "manager_first_requires_identity",
         "manager_read_transaction_query_execute_count",
@@ -309,7 +309,7 @@ fn c_manager_live_producer_is_bounded_and_expectation_independent() {
     assert!(CONSUMER.contains("wrong_scalar_domain"));
     assert!(CONSUMER.contains("not rebranded as observed manager"));
     assert!(
-        WRONG_OWNER_COMPILE_FAIL.contains("manager_person_foozuzubar_query_field_from_exact(robot")
+        WRONG_OWNER_COMPILE_FAIL.contains("manager_person_foo_zubar_query_field_from_exact(robot")
     );
     assert!(WRONG_SCALAR_COMPILE_FAIL.contains("const manager_identifier *value"));
     assert!(CONSUMER.contains("manager_person_manager_open(foreign_package"));

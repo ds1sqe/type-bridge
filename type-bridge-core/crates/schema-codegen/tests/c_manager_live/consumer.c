@@ -38,21 +38,21 @@ typedef struct person_inputs {
   manager_identifier *identifier;
   manager_nickname *nickname;
   manager_score *score;
-  manager_foozuzubar *foo_bar;
-  manager_scorezuzugte *score_gte;
-  manager_valzubool *boolean_value;
-  manager_valzuconstrained *constrained;
-  manager_valzudate *date;
-  manager_valzudatetime *datetime;
-  manager_valzudatetimezutzz *datetime_tz;
-  manager_valzudecimal *decimal;
-  manager_valzudouble *double_value;
-  manager_valzuduration *duration;
+  manager_foo_zubar *foo_bar;
+  manager_score_zugte *score_gte;
+  manager_val_bool *boolean_value;
+  manager_val_constrained *constrained;
+  manager_val_date *date;
+  manager_val_datetime *datetime;
+  manager_val_datetime_tz *datetime_tz;
+  manager_val_decimal *decimal;
+  manager_val_double *double_value;
+  manager_val_duration *duration;
 } person_inputs_t;
 
 typedef type_bridge_status_t(TYPE_BRIDGE_CALL *foo_filter_fn)(
     const manager_person_manager *, manager_person_manager_filter_ref_v1_t,
-    const manager_foozuzubar *, manager_person_manager_filter **,
+    const manager_foo_zubar *, manager_person_manager_filter **,
     type_bridge_execution_diagnostics_t **);
 
 static type_bridge_byte_view_t view_of(const char *text) {
@@ -105,24 +105,24 @@ static int copy_iid(type_bridge_byte_view_t iid, iid_copy_t *output) {
 
 
 static int close_person_inputs(person_inputs_t *values) {
-  return manager_valzuduration_close(&values->duration) ==
+  return manager_val_duration_close(&values->duration) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzudouble_close(&values->double_value) ==
+         manager_val_double_close(&values->double_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzudecimal_close(&values->decimal) ==
+         manager_val_decimal_close(&values->decimal) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzudatetimezutzz_close(&values->datetime_tz) ==
+         manager_val_datetime_tz_close(&values->datetime_tz) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzudatetime_close(&values->datetime) ==
+         manager_val_datetime_close(&values->datetime) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzudate_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
-         manager_valzuconstrained_close(&values->constrained) ==
+         manager_val_date_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
+         manager_val_constrained_close(&values->constrained) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_valzubool_close(&values->boolean_value) ==
+         manager_val_bool_close(&values->boolean_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_scorezuzugte_close(&values->score_gte) ==
+         manager_score_zugte_close(&values->score_gte) ==
              TYPE_BRIDGE_STATUS_OK &&
-         manager_foozuzubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
+         manager_foo_zubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
          manager_score_close(&values->score) == TYPE_BRIDGE_STATUS_OK &&
          manager_nickname_close(&values->nickname) == TYPE_BRIDGE_STATUS_OK &&
          manager_identifier_close(&values->identifier) == TYPE_BRIDGE_STATUS_OK;
@@ -143,26 +143,26 @@ static int open_person_create(
                              diagnostics) != TYPE_BRIDGE_STATUS_OK ||
       manager_score_open(package, score, &values.score, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      manager_foozuzubar_open(package, foo_bar, &values.foo_bar, diagnostics) !=
+      manager_foo_zubar_open(package, foo_bar, &values.foo_bar, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      manager_scorezuzugte_open(package, score_gte, &values.score_gte,
+      manager_score_zugte_open(package, score_gte, &values.score_gte,
                                diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzubool_open(package, boolean_value, &values.boolean_value,
+      manager_val_bool_open(package, boolean_value, &values.boolean_value,
                             diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzuconstrained_open(package, constrained, &values.constrained,
+      manager_val_constrained_open(package, constrained, &values.constrained,
                                    diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzudate_open(package, view_of(date), &values.date, diagnostics) !=
+      manager_val_date_open(package, view_of(date), &values.date, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      manager_valzudatetime_open(package, view_of(datetime), &values.datetime,
+      manager_val_datetime_open(package, view_of(datetime), &values.datetime,
                                 diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzudatetimezutzz_open(package, view_of(datetime_tz),
+      manager_val_datetime_tz_open(package, view_of(datetime_tz),
                                      &values.datetime_tz, diagnostics) !=
           TYPE_BRIDGE_STATUS_OK ||
-      manager_valzudecimal_open(package, view_of(decimal), &values.decimal,
+      manager_val_decimal_open(package, view_of(decimal), &values.decimal,
                                diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzudouble_open(package, double_bits, &values.double_value,
+      manager_val_double_open(package, double_bits, &values.double_value,
                               diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      manager_valzuduration_open(package, view_of(duration), &values.duration,
+      manager_val_duration_open(package, view_of(duration), &values.duration,
                                 diagnostics) != TYPE_BRIDGE_STATUS_OK) {
     goto close;
   }
@@ -176,16 +176,16 @@ static int open_person_create(
   args.field_identifier = values.identifier;
   args.field_nickname = values.nickname;
   args.field_score = values.score;
-  args.field_foozuzubar = values.foo_bar;
-  args.field_scorezuzugte = values.score_gte;
-  args.field_valzubool = values.boolean_value;
-  args.field_valzuconstrained = values.constrained;
-  args.field_valzudate = values.date;
-  args.field_valzudatetime = values.datetime;
-  args.field_valzudatetimezutzz = values.datetime_tz;
-  args.field_valzudecimal = values.decimal;
-  args.field_valzudouble = values.double_value;
-  args.field_valzuduration = values.duration;
+  args.field_foo_zubar = values.foo_bar;
+  args.field_score_zugte = values.score_gte;
+  args.field_val_bool = values.boolean_value;
+  args.field_val_constrained = values.constrained;
+  args.field_val_date = values.date;
+  args.field_val_datetime = values.datetime;
+  args.field_val_datetime_tz = values.datetime_tz;
+  args.field_val_decimal = values.decimal;
+  args.field_val_double = values.double_value;
+  args.field_val_duration = values.duration;
   ok = manager_person_create_open(package, &args, out_create, diagnostics) ==
            TYPE_BRIDGE_STATUS_OK &&
        *out_create != NULL && *diagnostics == NULL;
@@ -230,14 +230,14 @@ static int wrong_owner_hostile_cast_fails_closed(
     type_bridge_execution_diagnostics_t **diagnostics) {
   manager_query_session *session = NULL;
   manager_robot_query_exact_binding *robot = NULL;
-  manager_person_foozuzubar_query_field *field = NULL;
+  manager_person_foo_zubar_query_field *field = NULL;
   type_bridge_status_t status;
   int ok = manager_query_session_open(package, &session, diagnostics) ==
                TYPE_BRIDGE_STATUS_OK &&
            manager_robot_query_exact_binding_open(session, &robot, diagnostics) ==
                TYPE_BRIDGE_STATUS_OK;
   if (ok) {
-    status = manager_person_foozuzubar_query_field_from_exact(
+    status = manager_person_foo_zubar_query_field_from_exact(
         (const manager_person_query_exact_binding *)(const void *)robot, &field,
         diagnostics);
     if (status != TYPE_BRIDGE_STATUS_INVALID_ARGUMENT || field != NULL) {
@@ -253,7 +253,7 @@ static int wrong_owner_hostile_cast_fails_closed(
   if (*diagnostics != NULL) {
     (void)type_bridge_execution_diagnostics_close(diagnostics);
   }
-  status = manager_person_foozuzubar_query_field_close(&field);
+  status = manager_person_foo_zubar_query_field_close(&field);
   if (manager_robot_query_exact_binding_close(&robot) != TYPE_BRIDGE_STATUS_OK ||
       manager_query_session_close(&session) != TYPE_BRIDGE_STATUS_OK) {
     ok = 0;
@@ -507,58 +507,58 @@ static int check_manager_person_terminal_twins(
   return 0;
 }
 
-static int check_manager_networkzhlink_terminal_twins(
+static int check_manager_network_link_terminal_twins(
     const type_bridge_database_t *database,
     const type_bridge_proxy_connection_t *proxy,
-    const manager_networkzhlink_manager *manager, manager_networkzhlink_manager_filter_ref_v1_t filter,
+    const manager_network_link_manager *manager, manager_network_link_manager_filter_ref_v1_t filter,
     type_bridge_query_terminal_kind_t kind,
     type_bridge_execution_diagnostics_t **diagnostics) {
   manager_read_observation_t observations[2];
   size_t target;
   memset(observations, 0, sizeof(observations));
   for (target = 0u; target < 2u; ++target) {
-    manager_networkzhlink_manager_all_result *result = NULL;
-    manager_networkzhlink *first = NULL;
+    manager_network_link_manager_all_result *result = NULL;
+    manager_network_link *first = NULL;
     const long offset = target == 1u ? manager_trace_offset() : -1;
     if (kind == TYPE_BRIDGE_QUERY_TERMINAL_COUNT) {
       CHECK((target == 0u
-          ? manager_networkzhlink_manager_database_count(database, manager, filter, NULL, NULL, &observations[target].count, diagnostics)
-          : manager_networkzhlink_manager_proxy_connection_count(proxy, manager, filter, NULL, NULL, &observations[target].count, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+          ? manager_network_link_manager_database_count(database, manager, filter, NULL, NULL, &observations[target].count, diagnostics)
+          : manager_network_link_manager_proxy_connection_count(proxy, manager, filter, NULL, NULL, &observations[target].count, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
     } else if (kind == TYPE_BRIDGE_QUERY_TERMINAL_EXISTS) {
       CHECK((target == 0u
-          ? manager_networkzhlink_manager_database_exists(database, manager, filter, NULL, NULL, &observations[target].exists, diagnostics)
-          : manager_networkzhlink_manager_proxy_connection_exists(proxy, manager, filter, NULL, NULL, &observations[target].exists, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+          ? manager_network_link_manager_database_exists(database, manager, filter, NULL, NULL, &observations[target].exists, diagnostics)
+          : manager_network_link_manager_proxy_connection_exists(proxy, manager, filter, NULL, NULL, &observations[target].exists, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
     } else {
       size_t row;
       if (kind == TYPE_BRIDGE_QUERY_TERMINAL_FIRST) {
         CHECK((target == 0u
-            ? manager_networkzhlink_manager_database_first(database, manager, filter, NULL, NULL, &first, diagnostics)
-            : manager_networkzhlink_manager_proxy_connection_first(proxy, manager, filter, NULL, NULL, &first, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+            ? manager_network_link_manager_database_first(database, manager, filter, NULL, NULL, &first, diagnostics)
+            : manager_network_link_manager_proxy_connection_first(proxy, manager, filter, NULL, NULL, &first, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
         observations[target].row_count = first == NULL ? 0u : 1u;
       } else {
         CHECK((target == 0u
-            ? manager_networkzhlink_manager_database_all(database, manager, filter, NULL, NULL, &result, diagnostics)
-            : manager_networkzhlink_manager_proxy_connection_all(proxy, manager, filter, NULL, NULL, &result, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
-        CHECK(manager_networkzhlink_manager_all_result_count(result, &observations[target].row_count, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+            ? manager_network_link_manager_database_all(database, manager, filter, NULL, NULL, &result, diagnostics)
+            : manager_network_link_manager_proxy_connection_all(proxy, manager, filter, NULL, NULL, &result, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(manager_network_link_manager_all_result_count(result, &observations[target].row_count, diagnostics) == TYPE_BRIDGE_STATUS_OK);
       }
       CHECK(observations[target].row_count <= 32u);
       for (row = 0u; row < observations[target].row_count; ++row) {
-        manager_networkzhlink *thing = first;
+        manager_network_link *thing = first;
         type_bridge_byte_view_t iid;
         first = NULL;
         if (result != NULL) {
-          CHECK(manager_networkzhlink_manager_all_result_at(result, row, &thing, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+          CHECK(manager_network_link_manager_all_result_at(result, row, &thing, diagnostics) == TYPE_BRIDGE_STATUS_OK);
         }
         CHECK(type_bridge_projected_thing_iid((const type_bridge_projected_thing_t *)thing, &iid) == TYPE_BRIDGE_STATUS_OK);
         CHECK(iid.data != NULL && iid.length > 0u && iid.length < 256u);
         memcpy(observations[target].iids[row], iid.data, iid.length);
-        CHECK(manager_networkzhlink_close(&thing) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(manager_network_link_close(&thing) == TYPE_BRIDGE_STATUS_OK);
       }
       qsort(observations[target].iids, observations[target].row_count,
             sizeof(observations[target].iids[0]), compare_manager_iids);
     }
     CHECK(check_manager_trace(offset) == 0);
-    CHECK(manager_networkzhlink_manager_all_result_close(&result) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_all_result_close(&result) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(memcmp(&observations[0], &observations[1], sizeof(observations[0])) == 0);
   return 0;
@@ -622,80 +622,80 @@ static int check_manager_iid_filters(
 static int check_returning_link(
     const type_bridge_schema_package_t *package, const type_bridge_database_t *database,
     const type_bridge_proxy_connection_t *proxy, int batch_write, const type_bridge_iid_t *person_iid, type_bridge_execution_diagnostics_t **diagnostics) {
-  manager_networkzhlink_manager manager = {0};
-  manager_networkzhlink_create_args_v1_t args = {0};
-  manager_networkzhlink_create *create = NULL;
-  manager_networkzhlink_insert_batch_result *inserted = NULL;
-  manager_networkzhlink_delete_returning_batch_result *deleted = NULL;
-  manager_networkzhlink *link = NULL;
+  manager_network_link_manager manager = {0};
+  manager_network_link_create_args_v1_t args = {0};
+  manager_network_link_create *create = NULL;
+  manager_network_link_insert_batch_result *inserted = NULL;
+  manager_network_link_delete_returning_batch_result *deleted = NULL;
+  manager_network_link *link = NULL;
   manager_person_ref *person = NULL;
-  manager_networkzhlink_origin_player *origin = NULL;
-  manager_networkzhlink_destination_player *destination = NULL;
+  manager_network_link_origin_player *origin = NULL;
+  manager_network_link_destination_player *destination = NULL;
   manager_identifier *identifier = NULL;
   type_bridge_iid_t *iid = NULL;
   type_bridge_byte_view_t text = {0};
   size_t count = SIZE_MAX;
-  CHECK(manager_networkzhlink_manager_open(package, &manager, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_manager_open(package, &manager, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_iid_text(person_iid, &text) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_ref_from_iid(package, text, &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_origin_player_from_person(person, &origin, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_destination_player_from_person(person, &destination, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_origin_player_from_person(person, &origin, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_destination_player_from_person(person, &destination, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_identifier_open(package, view_of("returning-link"), &identifier, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   args.struct_size = sizeof(args);
   args.version = MANAGER_CREATE_ARGS_VERSION;
   args.field_identifier = identifier;
   args.role_origin = origin;
   args.role_destination = destination;
-  CHECK(manager_networkzhlink_create_open(package, &args, &create, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_create_open(package, &args, &create, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   if (batch_write) {
-    manager_networkzhlink_insert_batch_builder *builder = NULL;
-    manager_networkzhlink_insert_batch *batch = NULL;
+    manager_network_link_insert_batch_builder *builder = NULL;
+    manager_network_link_insert_batch *batch = NULL;
     CHECK(proxy != NULL);
-    CHECK(manager_networkzhlink_insert_batch_builder_open(package, NULL, NULL, &builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_insert_batch_builder_add(builder, create, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_insert_batch_builder_finish(&builder, &batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_proxy_connection_insert_batch_execute(proxy, batch, NULL, NULL, &inserted, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_insert_batch_close(&batch) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_insert_batch_builder_open(package, NULL, NULL, &builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_insert_batch_builder_add(builder, create, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_insert_batch_builder_finish(&builder, &batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_proxy_connection_insert_batch_execute(proxy, batch, NULL, NULL, &inserted, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_insert_batch_close(&batch) == TYPE_BRIDGE_STATUS_OK);
   } else {
-  CHECK((proxy == NULL ? manager_networkzhlink_manager_database_insert(database, &manager, create, NULL, NULL, &inserted, diagnostics) : manager_networkzhlink_manager_proxy_connection_insert(proxy, &manager, create, NULL, NULL, &inserted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+  CHECK((proxy == NULL ? manager_network_link_manager_database_insert(database, &manager, create, NULL, NULL, &inserted, diagnostics) : manager_network_link_manager_proxy_connection_insert(proxy, &manager, create, NULL, NULL, &inserted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
   }
-  CHECK(manager_networkzhlink_insert_batch_result_item(inserted, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK && link != NULL);
-  CHECK(manager_networkzhlink_iid(link, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_insert_batch_result_item(inserted, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK && link != NULL);
+  CHECK(manager_network_link_iid(link, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_iid_open(text, &iid) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_close(&link) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_insert_batch_result_close(&inserted) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_insert_batch_result_close(&inserted) == TYPE_BRIDGE_STATUS_OK);
   if (proxy != NULL) {
-    manager_networkzhlink_put_batch_result *put = NULL;
-    manager_networkzhlink_update_batch_result *updated = NULL;
-    manager_networkzhlink_manager_filter *filter = NULL;
-    CHECK(manager_networkzhlink_manager_proxy_connection_put(proxy, &manager, create, NULL, NULL, &put, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_put_batch_result_count(put, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
-    CHECK(manager_networkzhlink_put_batch_result_close(&put) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_filter_iid(&manager, manager_networkzhlink_manager_filter_root(&manager), iid, &filter, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_proxy_connection_update(proxy, &manager, manager_networkzhlink_manager_filter_ref(filter), create, NULL, NULL, &updated, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_update_batch_result_count(updated, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
-    CHECK(manager_networkzhlink_update_batch_result_close(&updated) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_filter_iids(&manager, manager_networkzhlink_manager_filter_root(&manager), NULL, 0u, &filter, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_proxy_connection_delete(proxy, &manager, manager_networkzhlink_manager_filter_ref(filter), NULL, NULL, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(manager_networkzhlink_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
+    manager_network_link_put_batch_result *put = NULL;
+    manager_network_link_update_batch_result *updated = NULL;
+    manager_network_link_manager_filter *filter = NULL;
+    CHECK(manager_network_link_manager_proxy_connection_put(proxy, &manager, create, NULL, NULL, &put, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_put_batch_result_count(put, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
+    CHECK(manager_network_link_put_batch_result_close(&put) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_filter_iid(&manager, manager_network_link_manager_filter_root(&manager), iid, &filter, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_proxy_connection_update(proxy, &manager, manager_network_link_manager_filter_ref(filter), create, NULL, NULL, &updated, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_update_batch_result_count(updated, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
+    CHECK(manager_network_link_update_batch_result_close(&updated) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_filter_iids(&manager, manager_network_link_manager_filter_root(&manager), NULL, 0u, &filter, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_proxy_connection_delete(proxy, &manager, manager_network_link_manager_filter_ref(filter), NULL, NULL, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(manager_network_link_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
   }
-  CHECK((proxy == NULL ? manager_networkzhlink_manager_database_delete_returning(database, &manager, iid, NULL, NULL, &deleted, diagnostics) : manager_networkzhlink_manager_proxy_connection_delete_returning(proxy, &manager, iid, NULL, NULL, &deleted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_delete_returning_batch_result_count(deleted, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
-  CHECK(manager_networkzhlink_delete_returning_batch_result_item(deleted, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK && link != NULL);
-  CHECK(manager_networkzhlink_delete_returning_batch_result_close(&deleted) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_iid(link, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_close(&link) == TYPE_BRIDGE_STATUS_OK);
-  CHECK((proxy == NULL ? manager_networkzhlink_manager_database_delete_many_returning(database, &manager, (const type_bridge_iid_t *const *)&iid, 1u, NULL, NULL, &deleted, diagnostics) : manager_networkzhlink_manager_proxy_connection_delete_many_returning(proxy, &manager, (const type_bridge_iid_t *const *)&iid, 1u, NULL, NULL, &deleted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_delete_returning_batch_result_count(deleted, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
-  CHECK(manager_networkzhlink_delete_returning_batch_result_close(&deleted) == TYPE_BRIDGE_STATUS_OK);
+  CHECK((proxy == NULL ? manager_network_link_manager_database_delete_returning(database, &manager, iid, NULL, NULL, &deleted, diagnostics) : manager_network_link_manager_proxy_connection_delete_returning(proxy, &manager, iid, NULL, NULL, &deleted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_delete_returning_batch_result_count(deleted, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 1u);
+  CHECK(manager_network_link_delete_returning_batch_result_item(deleted, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK && link != NULL);
+  CHECK(manager_network_link_delete_returning_batch_result_close(&deleted) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_iid(link, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
+  CHECK((proxy == NULL ? manager_network_link_manager_database_delete_many_returning(database, &manager, (const type_bridge_iid_t *const *)&iid, 1u, NULL, NULL, &deleted, diagnostics) : manager_network_link_manager_proxy_connection_delete_many_returning(proxy, &manager, (const type_bridge_iid_t *const *)&iid, 1u, NULL, NULL, &deleted, diagnostics)) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_delete_returning_batch_result_count(deleted, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
+  CHECK(manager_network_link_delete_returning_batch_result_close(&deleted) == TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_iid_close(&iid) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_create_close(&create) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_create_close(&create) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_destination_player_close(&destination) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_origin_player_close(&origin) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_destination_player_close(&destination) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_origin_player_close(&origin) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_manager_close(&manager) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_manager_close(&manager) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }
 
@@ -705,9 +705,9 @@ static int check_manager_read_twins(
     const type_bridge_proxy_connection_t *proxy,
     type_bridge_execution_diagnostics_t **diagnostics) {
   manager_person_manager people;
-  manager_networkzhlink_manager links;
+  manager_network_link_manager links;
   manager_person_manager_filter *absent_person = NULL;
-  manager_networkzhlink_manager_filter *absent_link = NULL;
+  manager_network_link_manager_filter *absent_link = NULL;
   manager_identifier *absent = NULL;
   const type_bridge_query_terminal_kind_t kinds[] = {
       TYPE_BRIDGE_QUERY_TERMINAL_ROWS, TYPE_BRIDGE_QUERY_TERMINAL_FIRST,
@@ -716,28 +716,28 @@ static int check_manager_read_twins(
   memset(&people, 0, sizeof(people));
   memset(&links, 0, sizeof(links));
   CHECK(manager_person_manager_open(package, &people, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_manager_open(package, &links, diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_manager_open(package, &links, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_identifier_open(package, view_of("manager-absent"), &absent,
                                 diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_manager_filter_identifier_eq(&people,
             manager_person_manager_filter_root(&people), absent, &absent_person,
             diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_manager_filter_identifier_eq(&links,
-            manager_networkzhlink_manager_filter_root(&links), absent, &absent_link,
+  CHECK(manager_network_link_manager_filter_identifier_eq(&links,
+            manager_network_link_manager_filter_root(&links), absent, &absent_link,
             diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index = 0u; index < sizeof(kinds) / sizeof(kinds[0]); ++index) {
     const int first = kinds[index] == TYPE_BRIDGE_QUERY_TERMINAL_FIRST;
     CHECK(check_manager_person_terminal_twins(database, proxy, &people,
               first ? manager_person_manager_filter_ref(absent_person) : manager_person_manager_filter_root(&people),
               kinds[index], diagnostics) == 0);
-    CHECK(check_manager_networkzhlink_terminal_twins(database, proxy, &links,
-              first ? manager_networkzhlink_manager_filter_ref(absent_link) : manager_networkzhlink_manager_filter_root(&links),
+    CHECK(check_manager_network_link_terminal_twins(database, proxy, &links,
+              first ? manager_network_link_manager_filter_ref(absent_link) : manager_network_link_manager_filter_root(&links),
               kinds[index], diagnostics) == 0);
   }
-  CHECK(manager_networkzhlink_manager_filter_close(&absent_link) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_manager_filter_close(&absent_link) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_manager_filter_close(&absent_person) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_identifier_close(&absent) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(manager_networkzhlink_manager_close(&links) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(manager_network_link_manager_close(&links) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_manager_close(&people) == TYPE_BRIDGE_STATUS_OK);
   puts("06.6 C manager entity/relation direct and HTTP read twins: passed");
   return 0;
@@ -858,11 +858,11 @@ int main(void) {
   iid_copy_t dana_iid = {NULL, {0}, 0u};
   manager_person_manager manager = {0};
   manager_person_manager foreign_manager = {0};
-  manager_foozuzubar *seven = NULL;
-  manager_foozuzubar *nine = NULL;
+  manager_foo_zubar *seven = NULL;
+  manager_foo_zubar *nine = NULL;
   manager_score *forty = NULL;
   manager_identifier *ada_identifier = NULL;
-  manager_valzubool *boolean_value = NULL;
+  manager_val_bool *boolean_value = NULL;
   manager_identifier *wrong_domain = NULL;
   manager_person_manager_filter *filter = NULL;
   manager_person_manager_filter *conjunction = NULL;
@@ -870,12 +870,12 @@ int main(void) {
   manager_person_manager_filter *sibling = NULL;
   manager_person_manager_all_result *root_result = NULL;
   foo_filter_fn operations[6] = {
-      manager_person_manager_filter_foozuzubar_eq,
-      manager_person_manager_filter_foozuzubar_ne,
-      manager_person_manager_filter_foozuzubar_gt,
-      manager_person_manager_filter_foozuzubar_ge,
-      manager_person_manager_filter_foozuzubar_lt,
-      manager_person_manager_filter_foozuzubar_le};
+      manager_person_manager_filter_foo_zubar_eq,
+      manager_person_manager_filter_foo_zubar_ne,
+      manager_person_manager_filter_foo_zubar_gt,
+      manager_person_manager_filter_foo_zubar_ge,
+      manager_person_manager_filter_foo_zubar_lt,
+      manager_person_manager_filter_foo_zubar_le};
   const unsigned expected_masks[6] = {1u, 2u, 2u, 3u, 0u, 1u};
   size_t index;
   uint64_t count = 0u;
@@ -962,30 +962,30 @@ int main(void) {
   }
   CHECK(manager_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
 
-  CHECK(manager_foozuzubar_open(package, 7, &seven, &diagnostics) ==
+  CHECK(manager_foo_zubar_open(package, 7, &seven, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        manager_foozuzubar_open(package, 9, &nine, &diagnostics) ==
+        manager_foo_zubar_open(package, 9, &nine, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         manager_score_open(package, 40, &forty, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         manager_identifier_open(package, view_of("data-ada"), &ada_identifier,
                                &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-        manager_valzubool_open(package, 1u, &boolean_value, &diagnostics) ==
+        manager_val_bool_open(package, 1u, &boolean_value, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         manager_identifier_open(package, view_of("wrong-domain"), &wrong_domain,
                                &diagnostics) == TYPE_BRIDGE_STATUS_OK);
 
   CHECK(check_manager_iid_filters(database, &manager, ada_iid.typed, dana_iid.typed, ada_create, &diagnostics) == 0);
   CHECK(wrong_owner_hostile_cast_fails_closed(package, &diagnostics));
-  CHECK(manager_person_manager_filter_foozuzubar_eq(
+  CHECK(manager_person_manager_filter_foo_zubar_eq(
             &manager, manager_person_manager_filter_root(&manager),
-            (const manager_foozuzubar *)(const void *)wrong_domain, &filter,
+            (const manager_foo_zubar *)(const void *)wrong_domain, &filter,
             &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
         filter == NULL &&
         exact_diagnostic(&diagnostics,
                          TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                          "wrong_scalar_domain"));
-  CHECK(manager_person_manager_filter_valzubool_gt(
+  CHECK(manager_person_manager_filter_val_bool_gt(
             &manager, manager_person_manager_filter_root(&manager),
             boolean_value, &filter, &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
         filter == NULL &&
@@ -997,7 +997,7 @@ int main(void) {
                                              &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         read != NULL && diagnostics == NULL);
-  CHECK(manager_person_manager_filter_foozuzubar_ge(
+  CHECK(manager_person_manager_filter_foo_zubar_ge(
             &manager, manager_person_manager_filter_root(&manager), seven,
             &filter, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_manager_read_transaction_first(
@@ -1025,7 +1025,7 @@ int main(void) {
     CHECK(manager_person_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
   }
 
-  CHECK(manager_person_manager_filter_foozuzubar_ge(
+  CHECK(manager_person_manager_filter_foo_zubar_ge(
             &manager, manager_person_manager_filter_root(&manager), seven,
             &filter, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(manager_person_manager_filter_score_gt(
@@ -1078,7 +1078,7 @@ int main(void) {
 
   plan_mark("manager_field_token_filter.sibling_query_count");
   CHECK(sibling_query_count(package, read, &limits, &diagnostics));
-  CHECK(manager_person_manager_filter_foozuzubar_eq(
+  CHECK(manager_person_manager_filter_foo_zubar_eq(
             &manager, manager_person_manager_filter_root(&manager), nine,
             &sibling, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   plan_mark("manager_field_token_filter.sibling_filter");
@@ -1131,11 +1131,11 @@ int main(void) {
         count == 0u);
 
   CHECK(manager_identifier_close(&wrong_domain) == TYPE_BRIDGE_STATUS_OK &&
-        manager_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK &&
+        manager_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK &&
         manager_identifier_close(&ada_identifier) == TYPE_BRIDGE_STATUS_OK &&
         manager_score_close(&forty) == TYPE_BRIDGE_STATUS_OK &&
-        manager_foozuzubar_close(&nine) == TYPE_BRIDGE_STATUS_OK &&
-        manager_foozuzubar_close(&seven) == TYPE_BRIDGE_STATUS_OK &&
+        manager_foo_zubar_close(&nine) == TYPE_BRIDGE_STATUS_OK &&
+        manager_foo_zubar_close(&seven) == TYPE_BRIDGE_STATUS_OK &&
         manager_person_manager_close(&manager) == TYPE_BRIDGE_STATUS_OK &&
         manager_person_create_close(&dana_create) == TYPE_BRIDGE_STATUS_OK &&
         manager_person_create_close(&ada_create) == TYPE_BRIDGE_STATUS_OK);

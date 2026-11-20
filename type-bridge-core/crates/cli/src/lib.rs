@@ -876,7 +876,12 @@ fn generate_binding_package(
             )
             .map_err(display_schema_diagnostics)?;
             escapes.extend(notices);
-            emitter.emit(&projection, authority)
+            emitter
+                .emit_with_token_escapes(&projection, authority)
+                .map(|(package, notices)| {
+                    escapes.extend(notices);
+                    package
+                })
         }
         _ => {
             return Err(format!(

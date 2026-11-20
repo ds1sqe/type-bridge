@@ -414,13 +414,16 @@ left to right. A field carrier borrows its builder until
 `type_bridge_plan_builder_free`, like a generated model plan. Reusing a carrier
 uses the same core field binding.
 
-Generated names share the existing C identifier namespace; real collisions
-refuse with `c_emitter_generated_symbol_collision`. Physical `-`, `_`, and `z`
-are escaped as `zh`, `zu`, and `zz`, keeping physical members distinct from
-helper names. Thus `plan-stock` becomes `planzhstock`, `plan_stock` becomes
-`planzustock`, and `has-stock` becomes `haszhstock`. New struct members that
-are C17 or C++17 keywords append `zk`: `class` becomes `classzk`, while physical
-`classz` remains `classzz`.
+Generated C identifiers use underscores for hyphens and preserve ordinary
+underscores and the letter `z`. The generator reserves helper names and
+reports collisions. For example, when `stock` is optional, its presence flag
+is `has_stock` and a physical field `has-stock` becomes `has_stock_2`. Bare
+struct members that are C17 or C++17 keywords append `zk`, so `class`
+becomes `classzk` and `classz` keeps its spelling.
+
+Use the address of a generated schema token such as `&shop_item_model` or
+`&shop_item_sku_field` wherever a runtime API accepts a projected token.
+These addresses can initialize static pointers in both C17 and C++17.
 
 Required insert and bulk values are raw host members. An optional scalar also
 has a `bool has_<field>` member. For a schema with optional `stock`, these rows
@@ -428,8 +431,8 @@ write zero stock and omit stock, respectively:
 
 ```c
 shop_item_values_t rows[] = {
-  {.itemzhid = "I1", .price = 3, .stock = 0, .has_stock = true},
-  {.itemzhid = "I2", .price = 3}
+  {.item_id = "I1", .price = 3, .stock = 0, .has_stock = true},
+  {.item_id = "I2", .price = 3}
 };
 ```
 
@@ -442,9 +445,7 @@ The explicit native cell-frame API remains available for raw callers.
 
 An optional string uses the same presence flag. `has_<field> = true` with a
 NULL string is an invalid-value build refusal; it does not omit the field.
-Generated presence companions share the struct's member namespace; real
-collisions refuse generation. Physical `has-stock` remains `haszhstock`,
-separate from the generated `has_stock` flag. Set structs
+Set structs
 continue to use typed `tb_*` handles: a zero handle leaves its field untouched.
 
 Ownership removal uses a boolean selection struct. Zero leaves every field

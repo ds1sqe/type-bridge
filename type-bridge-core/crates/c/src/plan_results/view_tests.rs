@@ -293,7 +293,7 @@ static int check_sample(const cv_sample_plan_exact_view_t *view) {{
   if (strcmp(view->iid, "0x01") || strcmp(view->id, "sample")) return 1;
   if (view->deleted || view->l != 7 || view->d != 1.25 || !view->b) return 2;
   if (strcmp(view->s, "hello") || strcmp(view->day, "2024-01-02")) return 3;
-  if (strcmp(view->clock, "2024-01-02T03:04:05") || strcmp(view->zzone, "2024-01-02T03:04:05Z")) return 4;
+  if (strcmp(view->clock, "2024-01-02T03:04:05") || strcmp(view->zone, "2024-01-02T03:04:05Z")) return 4;
   if (strcmp(view->dec, "1.25") || strcmp(view->dur, "P1D")) return 5;
   if (view->tags_count != 2u || strcmp(view->tags[0], "first") || strcmp(view->tags[1], "second")) return 6;
   if (view->has_note || view->note != NULL) return 7;

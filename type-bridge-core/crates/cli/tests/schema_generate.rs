@@ -687,6 +687,58 @@ fn abstract_attribute_ownership_refusal_is_scoped_to_configured_codegen() {
 }
 
 #[test]
+fn c_generation_reports_projection_and_token_collisions() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("schema")).unwrap();
+    fs::write(
+        root.join("schema/schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [model.yaml]\n",
+    )
+    .unwrap();
+    fs::write(root.join("typebridge.yaml"), "format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: shop\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: shop\nbindings:\n  c: {output: generated/c}\n").unwrap();
+    for declarations in [
+        "  order-line: {}\n  order_line: {}",
+        "  order_line: {}\n  order-line: {}",
+    ] {
+        fs::write(root.join("schema/model.yaml"), format!(
+            "format: typebridge.schema/v2\nattributes:\n  code: {{value: string}}\n  item-code: {{value: string}}\nentities:\n  item: {{}}\n  item-model: {{}}\n  item-match: {{}}\n  item-query-exact-binding: {{}}\n  item-plan-view-t: {{}}\n  item-where: {{}}\n  line: {{owns: [item-code]}}\n  line-item: {{owns: [code]}}\n{declarations}\n"
+        )).unwrap();
+        let output = run_cli(root, &["schema", "generate"]);
+        assert_success(&output, "C collision generation");
+        let messages = String::from_utf8(output.stderr).unwrap();
+        for name in [
+            "tb_shop_item_match_2",
+            "tb_shop_item_query_exact_binding_2",
+            "tb_shop_item_plan_view_t_2",
+            "tb_shop_item_where_2",
+            "tb_shop_order_line_2",
+            "tb_shop_code_2",
+            "tb_shop_item_model_2",
+        ] {
+            assert!(
+                messages.contains(&format!("projects to {name}")),
+                "{messages}"
+            );
+        }
+        let header = fs::read_to_string(root.join("generated/c/include/tb_shop/models.h")).unwrap();
+        for name in [
+            "tb_shop_item_model_2",
+            "tb_shop_line_item_code_field",
+            "tb_shop_line_item_code_2_field",
+        ] {
+            assert!(
+                header.contains(&format!(
+                    "extern const type_bridge_projected_token_v1_t {name};"
+                )),
+                "{name}"
+            );
+        }
+        assert!(!header.contains("projected_model_token_"));
+    }
+}
+
+#[test]
 fn reserved_member_names_check_and_generate_for_all_configured_targets() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

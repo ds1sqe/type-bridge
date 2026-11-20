@@ -141,19 +141,19 @@ static int close_diagnostics(type_bridge_execution_diagnostics_t **diagnostics) 
 typedef struct person_values {
   projected_aliases *analyst;
   projected_aliases *mathematician;
-  projected_foozuzubar *foo_bar;
+  projected_foo_zubar *foo_bar;
   projected_identifier *identifier;
   projected_nickname *nickname;
   projected_score *score;
-  projected_scorezuzugte *score_gte;
-  projected_valzubool *boolean_value;
-  projected_valzuconstrained *constrained;
-  projected_valzudate *date;
-  projected_valzudatetime *datetime;
-  projected_valzudatetimezutzz *datetime_tz;
-  projected_valzudecimal *decimal;
-  projected_valzudouble *double_value;
-  projected_valzuduration *duration;
+  projected_score_zugte *score_gte;
+  projected_val_bool *boolean_value;
+  projected_val_constrained *constrained;
+  projected_val_date *date;
+  projected_val_datetime *datetime;
+  projected_val_datetime_tz *datetime_tz;
+  projected_val_decimal *decimal;
+  projected_val_double *double_value;
+  projected_val_duration *duration;
 } person_values_t;
 
 static int open_person_values(const type_bridge_schema_package_t *package,
@@ -165,7 +165,7 @@ static int open_person_values(const type_bridge_schema_package_t *package,
   REQUIRE(projected_aliases_open(package, VIEW("mathematician"),
                               &values->mathematician, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_foozuzubar_open(package, 7, &values->foo_bar, diagnostics) ==
+  REQUIRE(projected_foo_zubar_open(package, 7, &values->foo_bar, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   REQUIRE(projected_identifier_open(package, VIEW("data-ada"),
                                  &values->identifier, diagnostics) ==
@@ -174,51 +174,51 @@ static int open_person_values(const type_bridge_schema_package_t *package,
                                diagnostics) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(projected_score_open(package, 38, &values->score, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_scorezuzugte_open(package, 40, &values->score_gte,
+  REQUIRE(projected_score_zugte_open(package, 40, &values->score_gte,
                                    diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzubool_open(package, 0u, &values->boolean_value,
+  REQUIRE(projected_val_bool_open(package, 0u, &values->boolean_value,
                                 diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzuconstrained_open(package, 38, &values->constrained,
+  REQUIRE(projected_val_constrained_open(package, 38, &values->constrained,
                                        diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzudate_open(package, VIEW("2026-08-12"), &values->date,
+  REQUIRE(projected_val_date_open(package, VIEW("2026-08-12"), &values->date,
                                 diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzudatetime_open(package, VIEW("2026-08-12T09:30:00"),
+  REQUIRE(projected_val_datetime_open(package, VIEW("2026-08-12T09:30:00"),
                                     &values->datetime, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzudatetimezutzz_open(
+  REQUIRE(projected_val_datetime_tz_open(
               package, VIEW("2026-08-12T09:30:00Z"), &values->datetime_tz,
               diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzudecimal_open(package, VIEW("38.5"), &values->decimal,
+  REQUIRE(projected_val_decimal_open(package, VIEW("38.5"), &values->decimal,
                                    diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzudouble_open(package, UINT64_C(0x4043000000000000),
+  REQUIRE(projected_val_double_open(package, UINT64_C(0x4043000000000000),
                                   &values->double_value, diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_valzuduration_open(package, VIEW("PT38S"), &values->duration,
+  REQUIRE(projected_val_duration_open(package, VIEW("PT38S"), &values->duration,
                                     diagnostics) == TYPE_BRIDGE_STATUS_OK);
   return *diagnostics == NULL;
 }
 
 static int close_person_values(person_values_t *values) {
-  return projected_valzuduration_close(&values->duration) ==
+  return projected_val_duration_close(&values->duration) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudouble_close(&values->double_value) ==
+         projected_val_double_close(&values->double_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudecimal_close(&values->decimal) == TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudatetimezutzz_close(&values->datetime_tz) ==
+         projected_val_decimal_close(&values->decimal) == TYPE_BRIDGE_STATUS_OK &&
+         projected_val_datetime_tz_close(&values->datetime_tz) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudatetime_close(&values->datetime) ==
+         projected_val_datetime_close(&values->datetime) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzudate_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
-         projected_valzuconstrained_close(&values->constrained) ==
+         projected_val_date_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
+         projected_val_constrained_close(&values->constrained) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_valzubool_close(&values->boolean_value) ==
+         projected_val_bool_close(&values->boolean_value) ==
              TYPE_BRIDGE_STATUS_OK &&
-         projected_scorezuzugte_close(&values->score_gte) ==
+         projected_score_zugte_close(&values->score_gte) ==
              TYPE_BRIDGE_STATUS_OK &&
          projected_score_close(&values->score) == TYPE_BRIDGE_STATUS_OK &&
          projected_nickname_close(&values->nickname) == TYPE_BRIDGE_STATUS_OK &&
          projected_identifier_close(&values->identifier) == TYPE_BRIDGE_STATUS_OK &&
-         projected_foozuzubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
+         projected_foo_zubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
          projected_aliases_close(&values->mathematician) == TYPE_BRIDGE_STATUS_OK &&
          projected_aliases_close(&values->analyst) == TYPE_BRIDGE_STATUS_OK;
 }
@@ -261,35 +261,35 @@ static void set_field(person_fields_t *inputs, size_t index,
 static void init_person_fields(person_fields_t *inputs,
                                const person_values_t *values) {
   memset(inputs, 0, sizeof(*inputs));
-  set_field(inputs, PERSON_ALIASES, &LOCAL_FIELD_PERSON_ALIASES,
+  set_field(inputs, PERSON_ALIASES, &projected_person_aliases_field,
             PROJECTED(values->analyst));
   inputs->slots[PERSON_ALIASES][1] = PROJECTED(values->mathematician);
   inputs->fields[PERSON_ALIASES].value_count = 2u;
-  set_field(inputs, PERSON_FOO_BAR, &LOCAL_FIELD_PERSON_FOO_BAR,
+  set_field(inputs, PERSON_FOO_BAR, &projected_person_foo_zubar_field,
             PROJECTED(values->foo_bar));
-  set_field(inputs, PERSON_IDENTIFIER, &LOCAL_FIELD_PERSON_IDENTIFIER,
+  set_field(inputs, PERSON_IDENTIFIER, &projected_person_identifier_field,
             PROJECTED(values->identifier));
-  set_field(inputs, PERSON_NICKNAME, &LOCAL_FIELD_PERSON_NICKNAME,
+  set_field(inputs, PERSON_NICKNAME, &projected_person_nickname_field,
             PROJECTED(values->nickname));
-  set_field(inputs, PERSON_SCORE, &LOCAL_FIELD_PERSON_SCORE,
+  set_field(inputs, PERSON_SCORE, &projected_person_score_field,
             PROJECTED(values->score));
-  set_field(inputs, PERSON_SCORE_GTE, &LOCAL_FIELD_PERSON_SCORE_GTE,
+  set_field(inputs, PERSON_SCORE_GTE, &projected_person_score_zugte_field,
             PROJECTED(values->score_gte));
-  set_field(inputs, PERSON_BOOLEAN, &LOCAL_FIELD_PERSON_VAL_BOOL,
+  set_field(inputs, PERSON_BOOLEAN, &projected_person_val_bool_field,
             PROJECTED(values->boolean_value));
-  set_field(inputs, PERSON_CONSTRAINED, &LOCAL_FIELD_PERSON_VAL_CONSTRAINED,
+  set_field(inputs, PERSON_CONSTRAINED, &projected_person_val_constrained_field,
             PROJECTED(values->constrained));
-  set_field(inputs, PERSON_DATE, &LOCAL_FIELD_PERSON_VAL_DATE,
+  set_field(inputs, PERSON_DATE, &projected_person_val_date_field,
             PROJECTED(values->date));
-  set_field(inputs, PERSON_DATETIME, &LOCAL_FIELD_PERSON_VAL_DATETIME,
+  set_field(inputs, PERSON_DATETIME, &projected_person_val_datetime_field,
             PROJECTED(values->datetime));
-  set_field(inputs, PERSON_DATETIME_TZ, &LOCAL_FIELD_PERSON_VAL_DATETIME_TZ,
+  set_field(inputs, PERSON_DATETIME_TZ, &projected_person_val_datetime_tz_field,
             PROJECTED(values->datetime_tz));
-  set_field(inputs, PERSON_DECIMAL, &LOCAL_FIELD_PERSON_VAL_DECIMAL,
+  set_field(inputs, PERSON_DECIMAL, &projected_person_val_decimal_field,
             PROJECTED(values->decimal));
-  set_field(inputs, PERSON_DOUBLE, &LOCAL_FIELD_PERSON_VAL_DOUBLE,
+  set_field(inputs, PERSON_DOUBLE, &projected_person_val_double_field,
             PROJECTED(values->double_value));
-  set_field(inputs, PERSON_DURATION, &LOCAL_FIELD_PERSON_VAL_DURATION,
+  set_field(inputs, PERSON_DURATION, &projected_person_val_duration_field,
             PROJECTED(values->duration));
 }
 
@@ -344,31 +344,31 @@ static int create_scalar_values_are_exact(const projected_person_create *create)
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   uint8_t boolean_value = 1u;
   uint64_t double_bits = 0u;
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_ALIASES, 0u,
+  REQUIRE(create_text_is(create, &projected_person_aliases_field, 0u,
                          VIEW("analyst")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_ALIASES, 1u,
+  REQUIRE(create_text_is(create, &projected_person_aliases_field, 1u,
                          VIEW("mathematician")));
-  REQUIRE(create_long_is(create, &LOCAL_FIELD_PERSON_FOO_BAR, 7));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_IDENTIFIER, 0u,
+  REQUIRE(create_long_is(create, &projected_person_foo_zubar_field, 7));
+  REQUIRE(create_text_is(create, &projected_person_identifier_field, 0u,
                          VIEW("data-ada")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_NICKNAME, 0u,
+  REQUIRE(create_text_is(create, &projected_person_nickname_field, 0u,
                          VIEW("Ada")));
-  REQUIRE(create_long_is(create, &LOCAL_FIELD_PERSON_SCORE, 38));
-  REQUIRE(create_long_is(create, &LOCAL_FIELD_PERSON_SCORE_GTE, 40));
-  REQUIRE(create_long_is(create, &LOCAL_FIELD_PERSON_VAL_CONSTRAINED, 38));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_VAL_DATE, 0u,
+  REQUIRE(create_long_is(create, &projected_person_score_field, 38));
+  REQUIRE(create_long_is(create, &projected_person_score_zugte_field, 40));
+  REQUIRE(create_long_is(create, &projected_person_val_constrained_field, 38));
+  REQUIRE(create_text_is(create, &projected_person_val_date_field, 0u,
                          VIEW("2026-08-12")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_VAL_DATETIME, 0u,
+  REQUIRE(create_text_is(create, &projected_person_val_datetime_field, 0u,
                          VIEW("2026-08-12T09:30:00")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_VAL_DATETIME_TZ, 0u,
+  REQUIRE(create_text_is(create, &projected_person_val_datetime_tz_field, 0u,
                          VIEW("2026-08-12T09:30:00Z")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_VAL_DECIMAL, 0u,
+  REQUIRE(create_text_is(create, &projected_person_val_decimal_field, 0u,
                          VIEW("38.5")));
-  REQUIRE(create_text_is(create, &LOCAL_FIELD_PERSON_VAL_DURATION, 0u,
+  REQUIRE(create_text_is(create, &projected_person_val_duration_field, 0u,
                          VIEW("PT38S")));
   REQUIRE(type_bridge_projected_create_field_value_at(
               (const type_bridge_projected_create_t *)create,
-              &LOCAL_FIELD_PERSON_VAL_BOOL, 0u, &value, &diagnostics) ==
+              &projected_person_val_bool_field, 0u, &value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           value != NULL && diagnostics == NULL &&
           type_bridge_projected_value_boolean(value, &boolean_value) ==
@@ -377,7 +377,7 @@ static int create_scalar_values_are_exact(const projected_person_create *create)
   REQUIRE(type_bridge_projected_value_close(&value) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(type_bridge_projected_create_field_value_at(
               (const type_bridge_projected_create_t *)create,
-              &LOCAL_FIELD_PERSON_VAL_DOUBLE, 0u, &value, &diagnostics) ==
+              &projected_person_val_double_field, 0u, &value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           value != NULL && diagnostics == NULL &&
           type_bridge_projected_value_double_bits(value, &double_bits) ==
@@ -390,19 +390,19 @@ static int create_scalar_values_are_exact(const projected_person_create *create)
 static int hydrated_scalar_values_are_exact(const projected_person *person) {
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   projected_aliases *alias = NULL;
-  projected_foozuzubar *foo_bar = NULL;
+  projected_foo_zubar *foo_bar = NULL;
   projected_identifier *identifier = NULL;
   projected_nickname *nickname = NULL;
   projected_score *score = NULL;
-  projected_scorezuzugte *score_gte = NULL;
-  projected_valzubool *boolean_value = NULL;
-  projected_valzuconstrained *constrained = NULL;
-  projected_valzudate *date = NULL;
-  projected_valzudatetime *datetime = NULL;
-  projected_valzudatetimezutzz *datetime_tz = NULL;
-  projected_valzudecimal *decimal = NULL;
-  projected_valzudouble *double_value = NULL;
-  projected_valzuduration *duration = NULL;
+  projected_score_zugte *score_gte = NULL;
+  projected_val_bool *boolean_value = NULL;
+  projected_val_constrained *constrained = NULL;
+  projected_val_date *date = NULL;
+  projected_val_datetime *datetime = NULL;
+  projected_val_datetime_tz *datetime_tz = NULL;
+  projected_val_decimal *decimal = NULL;
+  projected_val_double *double_value = NULL;
+  projected_val_duration *duration = NULL;
   type_bridge_byte_view_t text = {NULL, 0u};
   size_t count = 0u;
   int64_t integer = 0;
@@ -424,12 +424,12 @@ static int hydrated_scalar_values_are_exact(const projected_person *person) {
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("mathematician")) &&
           projected_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_foozuzubar(person, &foo_bar, &diagnostics) ==
+  REQUIRE(projected_person_foo_zubar(person, &foo_bar, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_foozuzubar_value(foo_bar, &integer, &diagnostics) ==
+          projected_foo_zubar_value(foo_bar, &integer, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           integer == 7 &&
-          projected_foozuzubar_close(&foo_bar) == TYPE_BRIDGE_STATUS_OK);
+          projected_foo_zubar_close(&foo_bar) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(projected_person_identifier(person, &identifier, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           projected_identifier_value(identifier, &text, &diagnostics) ==
@@ -448,63 +448,63 @@ static int hydrated_scalar_values_are_exact(const projected_person *person) {
               TYPE_BRIDGE_STATUS_OK &&
           integer == 38 &&
           projected_score_close(&score) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_scorezuzugte(person, &score_gte, &diagnostics) ==
+  REQUIRE(projected_person_score_zugte(person, &score_gte, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_scorezuzugte_value(score_gte, &integer, &diagnostics) ==
+          projected_score_zugte_value(score_gte, &integer, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           integer == 40 &&
-          projected_scorezuzugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzubool(person, &boolean_value, &diagnostics) ==
+          projected_score_zugte_close(&score_gte) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_bool(person, &boolean_value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzubool_value(boolean_value, &boolean, &diagnostics) ==
+          projected_val_bool_value(boolean_value, &boolean, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           boolean == 0u &&
-          projected_valzubool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzuconstrained(person, &constrained, &diagnostics) ==
+          projected_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_constrained(person, &constrained, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzuconstrained_value(constrained, &integer, &diagnostics) ==
+          projected_val_constrained_value(constrained, &integer, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           integer == 38 &&
-          projected_valzuconstrained_close(&constrained) ==
+          projected_val_constrained_close(&constrained) ==
               TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzudate(person, &date, &diagnostics) ==
+  REQUIRE(projected_person_val_date(person, &date, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzudate_value(date, &text, &diagnostics) ==
+          projected_val_date_value(date, &text, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("2026-08-12")) &&
-          projected_valzudate_close(&date) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzudatetime(person, &datetime, &diagnostics) ==
+          projected_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_datetime(person, &datetime, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzudatetime_value(datetime, &text, &diagnostics) ==
+          projected_val_datetime_value(datetime, &text, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("2026-08-12T09:30:00")) &&
-          projected_valzudatetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzudatetimezutzz(person, &datetime_tz,
+          projected_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_datetime_tz(person, &datetime_tz,
                                            &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzudatetimezutzz_value(datetime_tz, &text, &diagnostics) ==
+          projected_val_datetime_tz_value(datetime_tz, &text, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("2026-08-12T09:30:00Z")) &&
-          projected_valzudatetimezutzz_close(&datetime_tz) ==
+          projected_val_datetime_tz_close(&datetime_tz) ==
               TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzudecimal(person, &decimal, &diagnostics) ==
+  REQUIRE(projected_person_val_decimal(person, &decimal, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzudecimal_value(decimal, &text, &diagnostics) ==
+          projected_val_decimal_value(decimal, &text, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("38.5")) &&
-          projected_valzudecimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzudouble(person, &double_value, &diagnostics) ==
+          projected_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_double(person, &double_value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzudouble_value(double_value, &bits, &diagnostics) ==
+          projected_val_double_value(double_value, &bits, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           bits == UINT64_C(0x4043000000000000) &&
-          projected_valzudouble_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_person_valzuduration(person, &duration, &diagnostics) ==
+          projected_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(projected_person_val_duration(person, &duration, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_valzuduration_value(duration, &text, &diagnostics) ==
+          projected_val_duration_value(duration, &text, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           same_view(text, VIEW("PT38S")) &&
-          projected_valzuduration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
+          projected_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK);
   return diagnostics == NULL;
 }
 
@@ -515,7 +515,7 @@ static int run_constraint_rejections(
   type_bridge_projected_create_t *create = NULL;
   type_bridge_projected_value_t *wrong_domain = NULL;
   projected_nickname *nickname = NULL;
-  projected_valzuconstrained *too_large = NULL;
+  projected_val_constrained *too_large = NULL;
   projected_aliases *fourth_alias = NULL;
   type_bridge_projected_create_descriptor_v1_t descriptor = {0};
   type_bridge_projected_field_input_v1_t fields[PERSON_FIELD_COUNT + 1];
@@ -523,7 +523,7 @@ static int run_constraint_rejections(
 
   descriptor.struct_size = sizeof(descriptor);
   descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-  descriptor.model = &LOCAL_MODEL_ACTOR;
+  descriptor.model = &projected_actor_model;
   create = (type_bridge_projected_create_t *)(uintptr_t)1u;
   REQUIRE(type_bridge_projected_create_open_v1(package, &descriptor, &create,
                                                &diagnostics) ==
@@ -533,7 +533,7 @@ static int run_constraint_rejections(
                         TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                         "model_not_constructible") &&
           close_diagnostics(&diagnostics));
-  descriptor.model = &LOCAL_MODEL_COUNTER;
+  descriptor.model = &projected_counter_model;
   create = (type_bridge_projected_create_t *)(uintptr_t)1u;
   REQUIRE(type_bridge_projected_create_open_v1(package, &descriptor, &create,
                                                &diagnostics) ==
@@ -543,7 +543,7 @@ static int run_constraint_rejections(
                         TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                         "missing_required_field") &&
           close_diagnostics(&diagnostics));
-  descriptor.model = &LOCAL_MODEL_PLAIN_ACTIVITY;
+  descriptor.model = &projected_plain_activity_model;
   create = (type_bridge_projected_create_t *)(uintptr_t)1u;
   REQUIRE(type_bridge_projected_create_open_v1(package, &descriptor, &create,
                                                &diagnostics) ==
@@ -573,14 +573,14 @@ static int run_constraint_rejections(
                         TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                         "regex_constraint_violation") &&
           close_diagnostics(&diagnostics));
-  too_large = (projected_valzuconstrained *)(uintptr_t)1u;
-  REQUIRE(projected_valzuconstrained_open(package, 81, &too_large,
+  too_large = (projected_val_constrained *)(uintptr_t)1u;
+  REQUIRE(projected_val_constrained_open(package, 81, &too_large,
                                        &diagnostics) ==
               TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
           too_large == NULL && range_diagnostic_is_exact(diagnostics) &&
           close_diagnostics(&diagnostics));
   REQUIRE(type_bridge_projected_value_string_open(
-              package, &LOCAL_MODEL_SCORE, VIEW("38"), &wrong_domain,
+              package, &projected_score_model, VIEW("38"), &wrong_domain,
               &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
           wrong_domain == NULL &&
           diagnostic_is(diagnostics,
@@ -588,7 +588,7 @@ static int run_constraint_rejections(
                         "wrong_scalar_domain") &&
           close_diagnostics(&diagnostics));
 
-  descriptor.model = &LOCAL_MODEL_PERSON;
+  descriptor.model = &projected_person_model;
   descriptor.fields = fields;
   memcpy(fields, valid_fields->fields, PERSON_FIELD_COUNT * sizeof(fields[0]));
   memmove(&fields[PERSON_IDENTIFIER], &fields[PERSON_IDENTIFIER + 1],
@@ -679,7 +679,7 @@ static int run_constraint_rejections(
         PROJECTED(values->identifier)};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_FIELD_PARTY_PARTY_NAME;
+    field.field = &projected_party_party_name_field;
     field.values = field_values;
     field.value_count = 1u;
     descriptor.fields = &field;
@@ -816,22 +816,22 @@ static int interaction_hydration_is_exact(
 
   field.struct_size = sizeof(field);
   field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-  field.field = &LOCAL_FIELD_INTERACTION_IDENTIFIER;
+  field.field = &projected_interaction_identifier_field;
   field.values = identifier_values;
   field.value_count = 1u;
   roles[0].struct_size = sizeof(roles[0]);
   roles[0].version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-  roles[0].role = &LOCAL_ROLE_INTERACTION_TARGET;
+  roles[0].role = &projected_interaction_target_role;
   roles[0].references = target_references;
   roles[0].reference_count = 1u;
   roles[1].struct_size = sizeof(roles[1]);
   roles[1].version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-  roles[1].role = &LOCAL_ROLE_INTERACTION_ACTOR;
+  roles[1].role = &projected_interaction_actor_role;
   roles[1].references = actor_references;
   roles[1].reference_count = actor_reference == NULL ? 0u : 1u;
   descriptor.struct_size = sizeof(descriptor);
   descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-  descriptor.model = &LOCAL_MODEL_INTERACTION;
+  descriptor.model = &projected_interaction_model;
   descriptor.iid = iid;
   descriptor.fields = &field;
   descriptor.field_count = 1u;
@@ -859,17 +859,17 @@ static int interaction_hydration_is_exact(
     }
   } else if (expected_actor_kind == 2) {
     projected_robot_ref *robot = NULL;
-    projected_robotzuid *key = NULL;
+    projected_robot_id *key = NULL;
     int64_t value = 0;
     matched = actor != NULL &&
               projected_interaction_actor_player_as_robot(
                   actor, &robot, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-              projected_robot_ref_robotzuid_key(robot, &key, &diagnostics) ==
+              projected_robot_ref_robot_id_key(robot, &key, &diagnostics) ==
                   TYPE_BRIDGE_STATUS_OK &&
-              projected_robotzuid_value(key, &value, &diagnostics) ==
+              projected_robot_id_value(key, &value, &diagnostics) ==
                   TYPE_BRIDGE_STATUS_OK &&
               value == 7;
-    if (key != NULL && projected_robotzuid_close(&key) != TYPE_BRIDGE_STATUS_OK) {
+    if (key != NULL && projected_robot_id_close(&key) != TYPE_BRIDGE_STATUS_OK) {
       matched = 0;
     }
     if (robot != NULL &&
@@ -898,16 +898,16 @@ static int run_role_and_package_evidence(
   projected_person_ref *ada = NULL;
   projected_person_ref *dana = NULL;
   projected_identifier *dana_key = NULL;
-  projected_robotzuid *robot_key = NULL;
-  projected_robotzuid *negative_robot_key = NULL;
+  projected_robot_id *robot_key = NULL;
+  projected_robot_id *negative_robot_key = NULL;
   projected_robot_ref *robot = NULL;
   projected_robot_ref *negative_robot = NULL;
-  projected_plainzhactivity_participant_player *plain_player = NULL;
-  projected_plainzhactivity_create *plain_create = NULL;
+  projected_plain_activity_participant_player *plain_player = NULL;
+  projected_plain_activity_create *plain_create = NULL;
   type_bridge_projected_thing_t *plain_thing = NULL;
-  projected_networkzhlink_participant_player *ada_participant = NULL;
-  projected_networkzhlink_participant_player *dana_participant = NULL;
-  projected_networkzhlink_create *network_create = NULL;
+  projected_network_link_participant_player *ada_participant = NULL;
+  projected_network_link_participant_player *dana_participant = NULL;
+  projected_network_link_create *network_create = NULL;
   type_bridge_projected_thing_t *network_thing = NULL;
   projected_interaction_target_player *target = NULL;
   projected_interaction_actor_player *person_actor = NULL;
@@ -923,7 +923,7 @@ static int run_role_and_package_evidence(
   projected_identifier *network_identifier = NULL;
 
   REQUIRE(open_full_reference(
-              package, &LOCAL_MODEL_PERSON, &LOCAL_FIELD_PERSON_IDENTIFIER,
+              package, &projected_person_model, &projected_person_identifier_field,
               PROJECTED(person_values->identifier), VIEW("0x01"),
               (type_bridge_projected_reference_t **)&ada, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
@@ -931,7 +931,7 @@ static int run_role_and_package_evidence(
   REQUIRE(projected_identifier_open(package, VIEW("data-dana"), &dana_key,
                                  &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
           open_full_reference(
-              package, &LOCAL_MODEL_PERSON, &LOCAL_FIELD_PERSON_IDENTIFIER,
+              package, &projected_person_model, &projected_person_identifier_field,
               PROJECTED(dana_key), VIEW("0x02"),
               (type_bridge_projected_reference_t **)&dana, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK);
@@ -951,17 +951,17 @@ static int run_role_and_package_evidence(
             same_view(text, VIEW("data-dana")) &&
             projected_identifier_close(&key) == TYPE_BRIDGE_STATUS_OK);
   }
-  REQUIRE(projected_robotzuid_open(package, 7, &robot_key, &diagnostics) ==
+  REQUIRE(projected_robot_id_open(package, 7, &robot_key, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           open_full_reference(
-              package, &LOCAL_MODEL_ROBOT, &LOCAL_FIELD_ROBOT_ID,
+              package, &projected_robot_model, &projected_robot_robot_id_field,
               PROJECTED(robot_key), VIEW("0x07"),
               (type_bridge_projected_reference_t **)&robot, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(projected_robotzuid_open(package, -7, &negative_robot_key,
+  REQUIRE(projected_robot_id_open(package, -7, &negative_robot_key,
                                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
           open_full_reference(
-              package, &LOCAL_MODEL_ROBOT, &LOCAL_FIELD_ROBOT_ID,
+              package, &projected_robot_model, &projected_robot_robot_id_field,
               PROJECTED(negative_robot_key), VIEW("0x08"),
               (type_bridge_projected_reference_t **)&negative_robot,
               &diagnostics) ==
@@ -970,14 +970,14 @@ static int run_role_and_package_evidence(
     type_bridge_projected_value_t *key = NULL;
     int64_t actual = 0;
     REQUIRE(type_bridge_projected_reference_key(
-                REFERENCE(robot), &LOCAL_FIELD_ROBOT_ID, &key, &diagnostics) ==
+                REFERENCE(robot), &projected_robot_robot_id_field, &key, &diagnostics) ==
                 TYPE_BRIDGE_STATUS_OK &&
             type_bridge_projected_value_long(key, &actual) ==
                 TYPE_BRIDGE_STATUS_OK &&
             actual == 7 &&
             type_bridge_projected_value_close(&key) == TYPE_BRIDGE_STATUS_OK);
     REQUIRE(type_bridge_projected_reference_key(
-                REFERENCE(negative_robot), &LOCAL_FIELD_ROBOT_ID, &key,
+                REFERENCE(negative_robot), &projected_robot_robot_id_field, &key,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
             type_bridge_projected_value_long(key, &actual) ==
                 TYPE_BRIDGE_STATUS_OK &&
@@ -996,12 +996,12 @@ static int run_role_and_package_evidence(
         (type_bridge_projected_create_t *)(uintptr_t)1u;
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ROLE_PLAIN_PARTICIPANT;
+    role.role = &projected_plain_activity_participant_role;
     role.references = robot_reference;
     role.reference_count = 1u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_MODEL_PLAIN_ACTIVITY;
+    descriptor.model = &projected_plain_activity_model;
     descriptor.roles = &role;
     descriptor.role_count = 1u;
     REQUIRE(type_bridge_projected_create_open_v1(
@@ -1012,8 +1012,8 @@ static int run_role_and_package_evidence(
                           TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                           "role_player_not_accepted") &&
             close_diagnostics(&diagnostics));
-    role.role = &LOCAL_ROLE_EVENT_SUBJECT;
-    descriptor.model = &LOCAL_MODEL_EVENT;
+    role.role = &projected_event_subject_role;
+    descriptor.model = &projected_event_model;
     rejected = (type_bridge_projected_create_t *)(uintptr_t)1u;
     REQUIRE(type_bridge_projected_create_open_v1(
                 package, &descriptor, &rejected, &diagnostics) ==
@@ -1023,9 +1023,9 @@ static int run_role_and_package_evidence(
                           TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
                           "role_player_not_accepted") &&
             close_diagnostics(&diagnostics));
-    role.role = &LOCAL_ROLE_MEMBERSHIP_MEMBER;
+    role.role = &projected_membership_member_role;
     role.references = person_reference;
-    descriptor.model = &LOCAL_MODEL_EMPLOYMENT;
+    descriptor.model = &projected_employment_model;
     rejected = (type_bridge_projected_create_t *)(uintptr_t)1u;
     REQUIRE(type_bridge_projected_create_open_v1(
                 package, &descriptor, &rejected, &diagnostics) ==
@@ -1037,20 +1037,20 @@ static int run_role_and_package_evidence(
             close_diagnostics(&diagnostics));
   }
 
-  REQUIRE(projected_plainzhactivity_participant_player_from_person(
+  REQUIRE(projected_plain_activity_participant_player_from_person(
               ada, &plain_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   {
-    projected_plainzhactivity_create_args_v1_t args = {0};
+    projected_plain_activity_create_args_v1_t args = {0};
     args.struct_size = sizeof(args);
     args.version = PROJECTED_CREATE_ARGS_VERSION;
     args.role_participant = plain_player;
-    REQUIRE(projected_plainzhactivity_create_open(
+    REQUIRE(projected_plain_activity_create_open(
                 package, &args, &plain_create, &diagnostics) ==
                 TYPE_BRIDGE_STATUS_OK &&
             create_role_string_key_is(
                 (const type_bridge_projected_create_t *)plain_create,
-                &LOCAL_ROLE_PLAIN_PARTICIPANT, 0u,
-                &LOCAL_FIELD_PERSON_IDENTIFIER, VIEW("data-ada")));
+                &projected_plain_activity_participant_role, 0u,
+                &projected_person_identifier_field, VIEW("data-ada")));
   }
   {
     const type_bridge_projected_reference_t *references[] = {REFERENCE(ada)};
@@ -1058,12 +1058,12 @@ static int run_role_and_package_evidence(
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ROLE_PLAIN_PARTICIPANT;
+    role.role = &projected_plain_activity_participant_role;
     role.references = references;
     role.reference_count = 1u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_MODEL_PLAIN_ACTIVITY;
+    descriptor.model = &projected_plain_activity_model;
     descriptor.iid = VIEW("0x20");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -1072,36 +1072,36 @@ static int run_role_and_package_evidence(
                 TYPE_BRIDGE_STATUS_OK);
   }
   {
-    projected_plainzhactivity_participant_player *hydrated = NULL;
+    projected_plain_activity_participant_player *hydrated = NULL;
     projected_person_ref *person = NULL;
-    REQUIRE(projected_plainzhactivity_participant(
-                (const projected_plainzhactivity *)plain_thing, &hydrated,
+    REQUIRE(projected_plain_activity_participant(
+                (const projected_plain_activity *)plain_thing, &hydrated,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            projected_plainzhactivity_participant_player_as_person(
+            projected_plain_activity_participant_player_as_person(
                 hydrated, &person, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
             person_ref_key_is(person, VIEW("data-ada"), &diagnostics) &&
             projected_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK &&
-            projected_plainzhactivity_participant_player_close(&hydrated) ==
+            projected_plain_activity_participant_player_close(&hydrated) ==
                 TYPE_BRIDGE_STATUS_OK);
   }
 
-  REQUIRE(projected_networkzhlink_participant_player_from_person(
+  REQUIRE(projected_network_link_participant_player_from_person(
               ada, &ada_participant, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_networkzhlink_participant_player_from_person(
+          projected_network_link_participant_player_from_person(
               dana, &dana_participant, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(projected_identifier_open(package, VIEW("data-link-forward"),
                                  &network_identifier, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   {
-    const projected_networkzhlink_participant_player *players[] = {
+    const projected_network_link_participant_player *players[] = {
         ada_participant, dana_participant};
-    projected_networkzhlink_create_role_participant_chunks_v1_t chunk = {0};
-    projected_networkzhlink_create_args_v1_t args = {0};
-    projected_networkzhlink_origin_player *origin = NULL;
-    projected_networkzhlink_destination_player *destination = NULL;
-    REQUIRE(projected_networkzhlink_origin_player_from_person(
+    projected_network_link_create_role_participant_chunks_v1_t chunk = {0};
+    projected_network_link_create_args_v1_t args = {0};
+    projected_network_link_origin_player *origin = NULL;
+    projected_network_link_destination_player *destination = NULL;
+    REQUIRE(projected_network_link_origin_player_from_person(
                 ada, &origin, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_destination_player_from_person(
+            projected_network_link_destination_player_from_person(
                 dana, &destination, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     chunk.struct_size = sizeof(chunk);
     chunk.version = PROJECTED_CREATE_ARGS_VERSION;
@@ -1113,20 +1113,20 @@ static int run_role_and_package_evidence(
     args.role_origin = origin;
     args.role_destination = destination;
     args.role_participant_chunks = &chunk;
-    REQUIRE(projected_networkzhlink_create_open(
+    REQUIRE(projected_network_link_create_open(
                 package, &args, &network_create, &diagnostics) ==
                 TYPE_BRIDGE_STATUS_OK &&
             create_role_string_key_is(
                 (const type_bridge_projected_create_t *)network_create,
-                &LOCAL_ROLE_NETWORK_PARTICIPANT, 0u,
-                &LOCAL_FIELD_PERSON_IDENTIFIER, VIEW("data-ada")) &&
+                &projected_network_link_participant_role, 0u,
+                &projected_person_identifier_field, VIEW("data-ada")) &&
             create_role_string_key_is(
                 (const type_bridge_projected_create_t *)network_create,
-                &LOCAL_ROLE_NETWORK_PARTICIPANT, 1u,
-                &LOCAL_FIELD_PERSON_IDENTIFIER, VIEW("data-dana")) &&
-            projected_networkzhlink_destination_player_close(&destination) ==
+                &projected_network_link_participant_role, 1u,
+                &projected_person_identifier_field, VIEW("data-dana")) &&
+            projected_network_link_destination_player_close(&destination) ==
                 TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_origin_player_close(&origin) ==
+            projected_network_link_origin_player_close(&origin) ==
                 TYPE_BRIDGE_STATUS_OK);
   }
   {
@@ -1141,27 +1141,27 @@ static int run_role_and_package_evidence(
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_FIELD_NETWORK_IDENTIFIER;
+    field.field = &projected_network_link_identifier_field;
     field.values = identifier_values;
     field.value_count = 1u;
     roles[0].struct_size = sizeof(roles[0]);
     roles[0].version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    roles[0].role = &LOCAL_ROLE_NETWORK_ORIGIN;
+    roles[0].role = &projected_network_link_origin_role;
     roles[0].references = origin;
     roles[0].reference_count = 1u;
     roles[1].struct_size = sizeof(roles[1]);
     roles[1].version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    roles[1].role = &LOCAL_ROLE_NETWORK_DESTINATION;
+    roles[1].role = &projected_network_link_destination_role;
     roles[1].references = destination;
     roles[1].reference_count = 1u;
     roles[2].struct_size = sizeof(roles[2]);
     roles[2].version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    roles[2].role = &LOCAL_ROLE_NETWORK_PARTICIPANT;
+    roles[2].role = &projected_network_link_participant_role;
     roles[2].references = participants;
     roles[2].reference_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_MODEL_NETWORK_LINK;
+    descriptor.model = &projected_network_link_model;
     descriptor.iid = VIEW("0x30");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -1173,43 +1173,43 @@ static int run_role_and_package_evidence(
   }
   {
     size_t count = 0u;
-    projected_networkzhlink_participant_player *player = NULL;
+    projected_network_link_participant_player *player = NULL;
     projected_person_ref *person = NULL;
-    REQUIRE(projected_networkzhlink_participant_count(
-                (const projected_networkzhlink *)network_thing, &count,
+    REQUIRE(projected_network_link_participant_count(
+                (const projected_network_link *)network_thing, &count,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
             count == 2u);
-    REQUIRE(projected_networkzhlink_participant_at(
-                (const projected_networkzhlink *)network_thing, 0u, &player,
+    REQUIRE(projected_network_link_participant_at(
+                (const projected_network_link *)network_thing, 0u, &player,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_participant_player_as_person(
+            projected_network_link_participant_player_as_person(
                 player, &person, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
             person_ref_key_is(person, VIEW("data-ada"), &diagnostics) &&
             projected_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_participant_player_close(&player) ==
+            projected_network_link_participant_player_close(&player) ==
                 TYPE_BRIDGE_STATUS_OK);
-    REQUIRE(projected_networkzhlink_participant_at(
-                (const projected_networkzhlink *)network_thing, 1u, &player,
+    REQUIRE(projected_network_link_participant_at(
+                (const projected_network_link *)network_thing, 1u, &player,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_participant_player_as_person(
+            projected_network_link_participant_player_as_person(
                 player, &person, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
             person_ref_key_is(person, VIEW("data-dana"), &diagnostics) &&
             projected_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_participant_player_close(&player) ==
+            projected_network_link_participant_player_close(&player) ==
                 TYPE_BRIDGE_STATUS_OK);
   }
   {
-    const projected_networkzhlink_participant_player *duplicates[] = {
+    const projected_network_link_participant_player *duplicates[] = {
         ada_participant, ada_participant};
-    projected_networkzhlink_create_role_participant_chunks_v1_t chunk = {0};
-    projected_networkzhlink_create_args_v1_t args = {0};
-    projected_networkzhlink_create *duplicate =
-        (projected_networkzhlink_create *)(uintptr_t)1u;
-    projected_networkzhlink_origin_player *origin = NULL;
-    projected_networkzhlink_destination_player *destination = NULL;
-    REQUIRE(projected_networkzhlink_origin_player_from_person(
+    projected_network_link_create_role_participant_chunks_v1_t chunk = {0};
+    projected_network_link_create_args_v1_t args = {0};
+    projected_network_link_create *duplicate =
+        (projected_network_link_create *)(uintptr_t)1u;
+    projected_network_link_origin_player *origin = NULL;
+    projected_network_link_destination_player *destination = NULL;
+    REQUIRE(projected_network_link_origin_player_from_person(
                 ada, &origin, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_destination_player_from_person(
+            projected_network_link_destination_player_from_person(
                 dana, &destination, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     chunk.struct_size = sizeof(chunk);
     chunk.version = PROJECTED_CREATE_ARGS_VERSION;
@@ -1221,7 +1221,7 @@ static int run_role_and_package_evidence(
     args.role_origin = origin;
     args.role_destination = destination;
     args.role_participant_chunks = &chunk;
-    REQUIRE(projected_networkzhlink_create_open(
+    REQUIRE(projected_network_link_create_open(
                 package, &args, &duplicate, &diagnostics) ==
                 TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
             duplicate == NULL &&
@@ -1231,9 +1231,9 @@ static int run_role_and_package_evidence(
             diagnostic_count_detail(diagnostics, "first_index", 0u) &&
             diagnostic_count_detail(diagnostics, "duplicate_index", 1u) &&
             close_diagnostics(&diagnostics) &&
-            projected_networkzhlink_destination_player_close(&destination) ==
+            projected_network_link_destination_player_close(&destination) ==
                 TYPE_BRIDGE_STATUS_OK &&
-            projected_networkzhlink_origin_player_close(&origin) ==
+            projected_network_link_origin_player_close(&origin) ==
                 TYPE_BRIDGE_STATUS_OK);
   }
 
@@ -1265,8 +1265,8 @@ static int run_role_and_package_evidence(
                 TYPE_BRIDGE_STATUS_OK &&
             create_role_string_key_is(
                 (const type_bridge_projected_create_t *)interaction_create,
-                &LOCAL_ROLE_INTERACTION_ACTOR, 0u,
-                &LOCAL_FIELD_PERSON_IDENTIFIER, VIEW("data-ada")));
+                &projected_interaction_actor_role, 0u,
+                &projected_person_identifier_field, VIEW("data-ada")));
     REQUIRE(projected_interaction_create_close(&interaction_create) ==
             TYPE_BRIDGE_STATUS_OK);
     args.field_identifier = interaction_robot_identifier;
@@ -1280,10 +1280,10 @@ static int run_role_and_package_evidence(
       int64_t actual = 0;
       REQUIRE(type_bridge_projected_create_role_reference_at(
                   (const type_bridge_projected_create_t *)interaction_create,
-                  &LOCAL_ROLE_INTERACTION_ACTOR, 0u, &reference,
+                  &projected_interaction_actor_role, 0u, &reference,
                   &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
               type_bridge_projected_reference_key(
-                  reference, &LOCAL_FIELD_ROBOT_ID, &key, &diagnostics) ==
+                  reference, &projected_robot_robot_id_field, &key, &diagnostics) ==
                   TYPE_BRIDGE_STATUS_OK &&
               type_bridge_projected_value_long(key, &actual) ==
                   TYPE_BRIDGE_STATUS_OK &&
@@ -1304,7 +1304,7 @@ static int run_role_and_package_evidence(
       size_t count = 1u;
       REQUIRE(type_bridge_projected_create_role_count(
                   (const type_bridge_projected_create_t *)interaction_create,
-                  &LOCAL_ROLE_INTERACTION_ACTOR, &count, &diagnostics) ==
+                  &projected_interaction_actor_role, &count, &diagnostics) ==
                   TYPE_BRIDGE_STATUS_OK &&
               count == 0u);
     }
@@ -1339,7 +1339,7 @@ static int run_role_and_package_evidence(
                 TYPE_BRIDGE_STATUS_OK &&
             create_role_iid_is(
                 (const type_bridge_projected_create_t *)container_create,
-                &LOCAL_ROLE_CONTAINER_ITEM, 0u, VIEW("0x50")));
+                &projected_container_item_role, 0u, VIEW("0x50")));
     {
       projected_event_ref *overflow_events[2] = {NULL, NULL};
       projected_container_item_player *overflow_items[2] = {NULL, NULL};
@@ -1383,12 +1383,12 @@ static int run_role_and_package_evidence(
     projected_event_ref *hydrated_event = NULL;
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ROLE_CONTAINER_ITEM;
+    role.role = &projected_container_item_role;
     role.references = references;
     role.reference_count = 1u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_MODEL_CONTAINER;
+    descriptor.model = &projected_container_model;
     descriptor.iid = VIEW("0x51");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -1414,8 +1414,8 @@ static int run_role_and_package_evidence(
   {
     projected_foreign_identifier *foreign_key = NULL;
     projected_foreign_person_ref *foreign_person = NULL;
-    projected_plainzhactivity_participant_player *rejected =
-        (projected_plainzhactivity_participant_player *)(uintptr_t)1u;
+    projected_plain_activity_participant_player *rejected =
+        (projected_plain_activity_participant_player *)(uintptr_t)1u;
     size_t count = SIZE_MAX;
     REQUIRE(projected_foreign_identifier_open(
                 foreign_package, VIEW("foreign-person"), &foreign_key,
@@ -1423,7 +1423,7 @@ static int run_role_and_package_evidence(
             projected_foreign_person_ref_from_key(
                 foreign_package, foreign_key, &foreign_person,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    REQUIRE(projected_plainzhactivity_participant_player_from_person(
+    REQUIRE(projected_plain_activity_participant_player_from_person(
                 (const projected_person_ref *)foreign_person, &rejected,
                 &diagnostics) == TYPE_BRIDGE_STATUS_EXECUTION_FAILED &&
             rejected == NULL &&
@@ -1468,25 +1468,25 @@ static int run_role_and_package_evidence(
               TYPE_BRIDGE_STATUS_OK &&
           type_bridge_projected_thing_close(&network_thing) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_networkzhlink_create_close(&network_create) ==
+          projected_network_link_create_close(&network_create) ==
               TYPE_BRIDGE_STATUS_OK &&
           projected_identifier_close(&network_identifier) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_networkzhlink_participant_player_close(&dana_participant) ==
+          projected_network_link_participant_player_close(&dana_participant) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_networkzhlink_participant_player_close(&ada_participant) ==
+          projected_network_link_participant_player_close(&ada_participant) ==
               TYPE_BRIDGE_STATUS_OK &&
           type_bridge_projected_thing_close(&plain_thing) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_create_close(&plain_create) ==
+          projected_plain_activity_create_close(&plain_create) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_plainzhactivity_participant_player_close(&plain_player) ==
+          projected_plain_activity_participant_player_close(&plain_player) ==
               TYPE_BRIDGE_STATUS_OK &&
           projected_robot_ref_close(&negative_robot) == TYPE_BRIDGE_STATUS_OK &&
           projected_robot_ref_close(&robot) == TYPE_BRIDGE_STATUS_OK &&
-          projected_robotzuid_close(&negative_robot_key) ==
+          projected_robot_id_close(&negative_robot_key) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_robotzuid_close(&robot_key) == TYPE_BRIDGE_STATUS_OK &&
+          projected_robot_id_close(&robot_key) == TYPE_BRIDGE_STATUS_OK &&
           projected_person_ref_close(&dana) == TYPE_BRIDGE_STATUS_OK &&
           projected_identifier_close(&dana_key) == TYPE_BRIDGE_STATUS_OK &&
           projected_person_ref_close(&ada) == TYPE_BRIDGE_STATUS_OK &&
@@ -1527,19 +1527,19 @@ static int run_projection_evidence(void) {
     args.struct_size = sizeof(args);
     args.version = PROJECTED_CREATE_ARGS_VERSION;
     args.field_aliases_chunks = &aliases_chunk;
-    args.field_foozuzubar = values.foo_bar;
+    args.field_foo_zubar = values.foo_bar;
     args.field_identifier = values.identifier;
     args.field_nickname = values.nickname;
     args.field_score = values.score;
-    args.field_scorezuzugte = values.score_gte;
-    args.field_valzubool = values.boolean_value;
-    args.field_valzuconstrained = values.constrained;
-    args.field_valzudate = values.date;
-    args.field_valzudatetime = values.datetime;
-    args.field_valzudatetimezutzz = values.datetime_tz;
-    args.field_valzudecimal = values.decimal;
-    args.field_valzudouble = values.double_value;
-    args.field_valzuduration = values.duration;
+    args.field_score_zugte = values.score_gte;
+    args.field_val_bool = values.boolean_value;
+    args.field_val_constrained = values.constrained;
+    args.field_val_date = values.date;
+    args.field_val_datetime = values.datetime;
+    args.field_val_datetime_tz = values.datetime_tz;
+    args.field_val_decimal = values.decimal;
+    args.field_val_double = values.double_value;
+    args.field_val_duration = values.duration;
     REQUIRE(projected_person_create_open(package, &args, &person_create,
                                       &diagnostics) ==
                 TYPE_BRIDGE_STATUS_OK &&
@@ -1552,7 +1552,7 @@ static int run_projection_evidence(void) {
     type_bridge_status_t status;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_MODEL_PERSON;
+    descriptor.model = &projected_person_model;
     descriptor.iid = VIEW("0x01");
     descriptor.fields = person_fields.fields;
     descriptor.field_count = PERSON_FIELD_COUNT;

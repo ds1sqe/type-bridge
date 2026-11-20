@@ -132,14 +132,14 @@ tb_walkthrough_account_set_t balance = {
     .balance =
         tb_long_sub(tb_walkthrough_account_plan_balance(p, buyer), price)};
 OK(tb_walkthrough_account_set(p, buyer, &balance));
-tb_walkthrough_orderzhline_insert_t order = {.orderzhid = "O1",
-                                             .has_orderzhid = true,
+tb_walkthrough_order_line_insert_t order = {.order_id = "O1",
+                                             .has_order_id = true,
                                              .quantity = 1,
                                              .has_quantity = true,
                                              .buyer = buyer,
                                              .item = item};
-tb_walkthrough_orderzhline_plan_t selected;
-OK(tb_walkthrough_orderzhline_insert(p, &order, &selected));
+tb_walkthrough_order_line_plan_t selected;
+OK(tb_walkthrough_order_line_insert(p, &order, &selected));
 ```
 
 ### Plan
@@ -1268,7 +1268,7 @@ db.entities::<Item>().where_(ItemType::sku, ProjectedManagerComparison::Eq, &Sku
 
 <!-- walkthrough:filtered_fetch:call:c -->
 ```c
-type_bridge_manager_filter_compare(root, &tb_walkthrough_projected_field_token_5, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, (const type_bridge_projected_value_t *)sku, &filtered, &diagnostics);
+type_bridge_manager_filter_compare(root, &tb_walkthrough_item_sku_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, (const type_bridge_projected_value_t *)sku, &filtered, &diagnostics);
 type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagnostics);
 ```
 
@@ -1423,44 +1423,44 @@ db.relations::<OrderLine>().insert_many(lines).await?
 ```c
 tb_walkthrough_account_ref *account = NULL;
 tb_walkthrough_item_ref *item = NULL;
-tb_walkthrough_orderzhline_buyer_player *buyer = NULL;
-tb_walkthrough_orderzhline_item_player *product = NULL;
+tb_walkthrough_order_line_buyer_player *buyer = NULL;
+tb_walkthrough_order_line_item_player *product = NULL;
 OK(tb_walkthrough_account_ref_from_iid(package, view(purchase_buyer_iid),
                                        &account, &diagnostics));
 OK(tb_walkthrough_item_ref_from_iid(package, view(purchase_item_iid), &item,
                                     &diagnostics));
-OK(tb_walkthrough_orderzhline_buyer_player_from_account(account, &buyer,
+OK(tb_walkthrough_order_line_buyer_player_from_account(account, &buyer,
                                                         &diagnostics));
-OK(tb_walkthrough_orderzhline_item_player_from_item(item, &product,
+OK(tb_walkthrough_order_line_item_player_from_item(item, &product,
                                                     &diagnostics));
 type_bridge_projected_batch_builder_t *builder = NULL;
 type_bridge_projected_batch_t *batch = NULL;
 type_bridge_projected_batch_result_t *result = NULL;
 OK(type_bridge_projected_batch_builder_open_v1(
-    package, &tb_walkthrough_projected_model_token_5,
+    package, &tb_walkthrough_order_line_model,
     TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, NULL, NULL, &builder,
     &diagnostics));
 for (size_t i = 0; i < 2; ++i) {
-  tb_walkthrough_orderzhid *key = NULL;
+  tb_walkthrough_order_id *key = NULL;
   tb_walkthrough_quantity *quantity = NULL;
-  tb_walkthrough_orderzhline_create *created = NULL;
-  OK(tb_walkthrough_orderzhid_open(package, view(i ? "L2" : "L1"), &key,
+  tb_walkthrough_order_line_create *created = NULL;
+  OK(tb_walkthrough_order_id_open(package, view(i ? "L2" : "L1"), &key,
                                    &diagnostics));
   OK(tb_walkthrough_quantity_open(package, 1, &quantity, &diagnostics));
-  tb_walkthrough_orderzhline_create_args_v1_t args = {
+  tb_walkthrough_order_line_create_args_v1_t args = {
       .struct_size = sizeof(args),
       .version = 1,
-      .field_orderzhid = key,
+      .field_order_id = key,
       .field_quantity = quantity,
       .role_buyer = buyer,
       .role_item = product};
-  OK(tb_walkthrough_orderzhline_create_open(package, &args, &created,
+  OK(tb_walkthrough_order_line_create_open(package, &args, &created,
                                             &diagnostics));
   OK(type_bridge_projected_batch_builder_add_v1(
       builder, NULL, (const type_bridge_projected_create_t *)created,
       &diagnostics));
-  OK(tb_walkthrough_orderzhline_create_close(&created));
-  OK(tb_walkthrough_orderzhid_close(&key));
+  OK(tb_walkthrough_order_line_create_close(&created));
+  OK(tb_walkthrough_order_id_close(&key));
   OK(tb_walkthrough_quantity_close(&quantity));
 }
 OK(type_bridge_projected_batch_builder_finish(&builder, &batch,
@@ -1565,7 +1565,7 @@ db.entities::<Item>().delete_returning(iid).await?
 
 <!-- walkthrough:delete_returning:call:c -->
 ```c
-type_bridge_database_manager_delete_returning(database, &tb_walkthrough_projected_model_token_2, *iid, NULL, NULL, &deleted, &diagnostics);
+type_bridge_database_manager_delete_returning(database, &tb_walkthrough_item_model, *iid, NULL, NULL, &deleted, &diagnostics);
 ```
 
 ### Plan
@@ -1674,9 +1674,9 @@ tx.commit().await?;
 type_bridge_plan_builder_t *p[3] = {recording(), recording(), recording()};
 tb_walkthrough_account_plan_t account_plan;
 tb_walkthrough_item_plan_t item_plan;
-tb_walkthrough_orderzhline_plan_t order_plan;
+tb_walkthrough_order_line_plan_t order_plan;
 tb_walkthrough_account_insert_t account = {
-    .accountzhid = "A2", .balance = 20, .has_balance = true};
+    .account_id = "A2", .balance = 20, .has_balance = true};
 tb_walkthrough_item_insert_t item = {.sku = "I2",
                                      .price = 4,
                                      .has_price = true,
@@ -1688,13 +1688,13 @@ tb_walkthrough_account_handle_t buyer;
 tb_walkthrough_item_handle_t product;
 OK(tb_walkthrough_account_match(p[2], "A2", &buyer));
 OK(tb_walkthrough_item_match(p[2], "I2", &product));
-tb_walkthrough_orderzhline_insert_t order = {.orderzhid = "O2",
-                                             .has_orderzhid = true,
+tb_walkthrough_order_line_insert_t order = {.order_id = "O2",
+                                             .has_order_id = true,
                                              .quantity = 1,
                                              .has_quantity = true,
                                              .buyer = buyer,
                                              .item = product};
-OK(tb_walkthrough_orderzhline_insert(p[2], &order, &order_plan));
+OK(tb_walkthrough_order_line_insert(p[2], &order, &order_plan));
 uint32_t selection[3] = {account_plan.selection, item_plan.selection,
                          order_plan.selection};
 type_bridge_staged_transaction_t *tx = NULL;

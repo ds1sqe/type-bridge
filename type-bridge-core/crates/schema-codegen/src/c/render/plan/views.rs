@@ -1,5 +1,7 @@
 //! Compiler-checked C declarations from the shared native view-layout authority.
 use super::*;
+use crate::c::render::CProjection;
+use type_bridge_contract::projection::RuntimeProjection;
 use type_bridge_contract::projection::c_view::{
     CViewKey, CViewLayout, CViewLayouts, CViewMemberKind,
 };
@@ -302,14 +304,13 @@ pub(super) fn render_types(
 }
 pub(super) fn render_functions(
     output: &mut String,
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
 ) -> Result<(), Diagnostic> {
     for model in models(projection) {
         let function = name(model, "result_at")?;
         let result = name(model, "result_t")?;
         let view = name(model, "plan_view_t")?;
-        let token = model_token_symbol(projection, prefix, model.id())?;
+        let token = model_token_symbol(projection, model.id())?;
         let _ = writeln!(
             output,
             "static inline type_bridge_status_t {function}(const {result} *result, size_t index, {view} *out) {{ return type_bridge_plan_result_view((const type_bridge_plan_result_t *)result, index, &{token}, out, sizeof(*out)); }}"

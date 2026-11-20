@@ -1080,3 +1080,7 @@ When names collide in a projection namespace, the first identity in canonical
 allocation order keeps the readable spelling. Later identities receive the
 first available numeric suffix starting at `_2`. Generation reports the
 assigned names. Schema declaration order does not choose the winner.
+
+Use schema-named tokens such as `&tb_shop_item_model` and
+`&tb_shop_item_sku_field` in C runtime calls and static pointer initializers.
+Token kinds and numeric ordinals retain their layout in the runtime ABI.

@@ -73,10 +73,10 @@ def test_c_projected_live_observation_ledger_is_exact_and_runtime_checked() -> N
         "integer_key_polymorphic_optional_role",
         "relation_as_player",
     ]
-    for model in ("person", "robot", "interaction", "plainzhactivity", "event", "container"):
+    for model in ("person", "robot", "interaction", "plain_activity", "event", "container"):
         assert f"projected_{model}_database_count(" in consumer
     assert "interaction_actor_is(interaction, expected_kinds[index]" in consumer
-    assert "projected_plainzhactivity_database_get_by_iid(" in consumer
+    assert "projected_plain_activity_database_get_by_iid(" in consumer
     assert "plain != NULL && diagnostics == NULL" in consumer
     assert "plain == NULL" in consumer
     assert "projected_container_item_player_as_event(" in consumer

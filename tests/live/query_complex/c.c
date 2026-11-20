@@ -493,9 +493,9 @@ int main(void) {
   BIND(employment, exact, e);
   BIND(membership, exact, m);
   BIND(assignment, exact, a);
-  BIND(projectzhtask, exact, x);
+  BIND(project_task, exact, x);
   BIND(located, exact, l);
-  BIND(companyzhoffice, exact, z);
+  BIND(company_office, exact, z);
   tb_complex_person_query_subtypes_one_selection *ps = NULL;
   tb_complex_employment_query_exact_one_selection *es = NULL;
   OK(tb_complex_person_query_subtypes_one_selection_open(p, &ps, &diagnostics));
@@ -538,13 +538,13 @@ int main(void) {
     HIDDEN(assignment, exact, a);
   }
   if (width >= 12) {
-    HIDDEN(projectzhtask, exact, x);
+    HIDDEN(project_task, exact, x);
   }
   if (width >= 6) {
     HIDDEN(located, exact, l);
   }
   if (width >= 8) {
-    HIDDEN(companyzhoffice, exact, z);
+    HIDDEN(company_office, exact, z);
   }
   LINK(employment, worker, e, person, subtypes, p);
   if (width >= 4) {
@@ -563,10 +563,10 @@ int main(void) {
     LINK(assignment, project, a, project, exact, j);
   }
   if (width >= 12) {
-    LINK(projectzhtask, project, x, project, exact, j);
+    LINK(project_task, project, x, project, exact, j);
   }
   if (width >= 12) {
-    LINK(projectzhtask, task, x, task, exact, t);
+    LINK(project_task, task, x, task, exact, t);
   }
   if (width >= 6) {
     LINK(located, department, l, department, exact, d);
@@ -575,10 +575,10 @@ int main(void) {
     LINK(located, office, l, office, exact, o);
   }
   if (width >= 8) {
-    LINK(companyzhoffice, company, z, company, exact, c);
+    LINK(company_office, company, z, company, exact, c);
   }
   if (width >= 8) {
-    LINK(companyzhoffice, office, z, office, exact, o);
+    LINK(company_office, office, z, office, exact, o);
   }
   FILTER(person, tag, p, subtypes, tag, view("a"),
          TYPE_BRIDGE_QUERY_COMPARE_EQUAL);
@@ -892,9 +892,9 @@ int main(void) {
   CLOSE_BIND(employment, exact, e);
   CLOSE_BIND(membership, exact, m);
   CLOSE_BIND(assignment, exact, a);
-  CLOSE_BIND(projectzhtask, exact, x);
+  CLOSE_BIND(project_task, exact, x);
   CLOSE_BIND(located, exact, l);
-  CLOSE_BIND(companyzhoffice, exact, z);
+  CLOSE_BIND(company_office, exact, z);
   OK(tb_complex_query_session_close(&session));
   OK(type_bridge_database_close(&db, &diagnostics));
   OK(type_bridge_schema_package_close(&package));

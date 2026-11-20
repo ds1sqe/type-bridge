@@ -82,21 +82,16 @@ depend on the target: C-v1's reversible label encoding distinguishes punctuation
 and case. Use `type-names` for model-name conflicts; member conflicts require
 renaming the field.
 
-C retains its reversible C-v1 label encoding. A bare struct member that is a
-C/C++ keyword gets the literal suffix `zk`, as before: `class` becomes
-`classzk`. Prefixed getters and helpers remain unchanged when their complete
-identifier is valid and unique (`item_plan_class`). A field or role whose
-suffix collides with a generated identifier gets `zk` in its projection name:
-`type` becomes `typezk`, avoiding the model's `_type` token; `where` becomes
-`wherezk`, avoiding its `_where` helper. Tokens and getters use that escaped
-projection name in these collision cases. Inside a row view, payload members
-named `kind` or `deleted` get `zk` only there, to avoid the view's header;
-unique prefixed getters and authoring members retain their names.
+C projects hyphens to underscores and preserves literal `z` and ordinary
+underscores. Bare C and C++ keyword members take a `zk` suffix, so `class`
+becomes `classzk`. Model helpers reserve names such as `type` and `where`.
+Row views reserve `kind` and `deleted` for their headers.
 
-The marker is not a hash: C-v1 encodes every physical `z` as `zz`, `-` as `zh`,
-and `_` as `zu`, so physical `classzk` becomes `classzzk` and cannot collide
-with the bare keyword member `classzk`. Valid existing prefixed names keep
-their previous spelling.
+The generator reports collisions and assigns the first available numeric
+suffix, beginning at `_2`. For example, the schema labels `order-line` and
+`order_line` generate `tb_shop_order_line` and `tb_shop_order_line_2`
+in a package with prefix `tb_shop`. The public header declares schema-named
+tokens alongside the model and field wrappers.
 
 ## Generate
 

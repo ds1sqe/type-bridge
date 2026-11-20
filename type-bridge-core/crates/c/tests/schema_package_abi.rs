@@ -241,10 +241,6 @@ struct EmittedFixture {
 #[cfg(unix)]
 struct RelationEmittedFixture {
     package: GeneratedPackage,
-    membership_model_ordinal: u32,
-    membership_role_ordinal: u32,
-    container_model_ordinal: u32,
-    container_role_ordinal: u32,
 }
 
 #[derive(Debug)]
@@ -252,10 +248,6 @@ struct RelationEmittedFixture {
 struct OrderedProjectedEmittedFixture {
     package: GeneratedPackage,
     foreign_package: GeneratedPackage,
-    person_model_ordinal: u32,
-    person_aliases_field_ordinal: u32,
-    plain_activity_model_ordinal: u32,
-    plain_activity_participant_role_ordinal: u32,
 }
 
 impl EmittedDescriptorBytes {
@@ -466,43 +458,11 @@ fn emitted_relation_fixture() -> RelationEmittedFixture {
     )
     .expect("relation C ABI fixture projects");
 
-    let token_ordinals = |model_label: &str, role_label: &str| {
-        let model = projection
-            .models()
-            .values()
-            .find(|model| model.id().label().as_str() == model_label)
-            .unwrap_or_else(|| panic!("relation fixture omitted {model_label}"));
-        let role = model
-            .query_tokens()
-            .roles()
-            .values()
-            .find(|role| role.role().label().as_str() == role_label)
-            .unwrap_or_else(|| panic!("relation fixture omitted {model_label}:{role_label}"));
-        let model_ordinal = projection
-            .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.id().clone()))
-            .expect("relation model has a projected token ordinal");
-        let role_ordinal = projection
-            .projected_token_ordinal(&ProjectedTokenIdentity::Role {
-                owner: model.id().clone(),
-                role: role.role().clone(),
-            })
-            .expect("relation role has a projected token ordinal");
-        (model_ordinal, role_ordinal)
-    };
-    let (membership_model_ordinal, membership_role_ordinal) =
-        token_ordinals("membership", "member");
-    let (container_model_ordinal, container_role_ordinal) = token_ordinals("container", "item");
     let package = emitter
         .emit(&projection, &authority)
         .expect("relation C ABI fixture emits");
 
-    RelationEmittedFixture {
-        package,
-        membership_model_ordinal,
-        membership_role_ordinal,
-        container_model_ordinal,
-        container_role_ordinal,
-    }
+    RelationEmittedFixture { package }
 }
 
 #[cfg(unix)]
@@ -606,10 +566,6 @@ fn emitted_ordered_projected_fixture() -> OrderedProjectedEmittedFixture {
     OrderedProjectedEmittedFixture {
         package,
         foreign_package,
-        person_model_ordinal: ordinals.0,
-        person_aliases_field_ordinal: ordinals.1,
-        plain_activity_model_ordinal: ordinals.2,
-        plain_activity_participant_role_ordinal: ordinals.3,
     }
 }
 
@@ -3799,13 +3755,13 @@ int main(void) {
   {
     type_bridge_execution_diagnostics_t *execution_diagnostics = NULL;
     fixture_identifier *identifier = NULL;
-    fixture_secondaryzhidentifier *secondary_identifier = NULL;
-    fixture_measurezhlong *measure_long = NULL;
-    fixture_measurezhdouble *measure_double = NULL;
+    fixture_secondary_identifier *secondary_identifier = NULL;
+    fixture_measure_long *measure_long = NULL;
+    fixture_measure_double *measure_double = NULL;
     fixture_enabled *enabled = NULL;
-    fixture_bornzhon *born_on = NULL;
-    fixture_observedzhat *observed_at = NULL;
-    fixture_zzonedzhat *zoned_at = NULL;
+    fixture_born_on *born_on = NULL;
+    fixture_observed_at *observed_at = NULL;
+    fixture_zoned_at *zoned_at = NULL;
     fixture_balance *balance = NULL;
     fixture_elapsed *elapsed = NULL;
     type_bridge_projected_create_t *person_create = NULL;
@@ -3830,7 +3786,7 @@ int main(void) {
     CHECK(type_bridge_execution_diagnostics_close(&execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
 
-    foreign_token = fixture_projected_model_token_6;
+    foreign_token = fixture_enabled_model;
     foreign_token.projection_digest[0] ^= 1u;
     CHECK(type_bridge_projected_value_string_open(
               package, &foreign_token, VIEW("foreign"), &generic_value,
@@ -3842,25 +3798,25 @@ int main(void) {
     CHECK(fixture_identifier_open(package, VIEW("ada"), &identifier,
                                   &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_secondaryzhidentifier_open(
+    CHECK(fixture_secondary_identifier_open(
               package, VIEW("other"), &secondary_identifier,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhlong_open(package, INT64_MIN, &measure_long,
+    CHECK(fixture_measure_long_open(package, INT64_MIN, &measure_long,
                                      &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhdouble_open(
+    CHECK(fixture_measure_double_open(
               package, UINT64_C(0x8000000000000000), &measure_double,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_enabled_open(package, 1u, &enabled,
                                &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_bornzhon_open(package, VIEW("2026-08-11"), &born_on,
+    CHECK(fixture_born_on_open(package, VIEW("2026-08-11"), &born_on,
                                 &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_open(
+    CHECK(fixture_observed_at_open(
               package, VIEW("2026-08-11T07:30:00.5"), &observed_at,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_open(
+    CHECK(fixture_zoned_at_open(
               package, VIEW("2026-08-11T07:30:00Z"), &zoned_at,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_open(package, VIEW("12.5"), &balance,
@@ -3875,11 +3831,11 @@ int main(void) {
                                    &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(same_view(actual, VIEW("ada")));
-    CHECK(fixture_measurezhlong_value(measure_long, &long_value,
+    CHECK(fixture_measure_long_value(measure_long, &long_value,
                                      &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(long_value == INT64_MIN);
-    CHECK(fixture_measurezhdouble_value(measure_double, &double_bits,
+    CHECK(fixture_measure_double_value(measure_double, &double_bits,
                                        &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(double_bits == UINT64_C(0x8000000000000000));
@@ -3887,12 +3843,12 @@ int main(void) {
                                 &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(boolean_value == 1u);
-    CHECK(fixture_bornzhon_value(born_on, &actual,
+    CHECK(fixture_born_on_value(born_on, &actual,
                                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_value(observed_at, &actual,
+    CHECK(fixture_observed_at_value(observed_at, &actual,
                                     &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_value(zoned_at, &actual,
+    CHECK(fixture_zoned_at_value(zoned_at, &actual,
                                   &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_value(balance, &actual,
@@ -3929,7 +3885,7 @@ int main(void) {
     CHECK(fixture_identifier_value(
               identifier,
               (type_bridge_byte_view_t *)(
-                  (uint8_t *)&fixture_projected_model_token_7 + 1u),
+                  (uint8_t *)&fixture_identifier_model + 1u),
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
     CHECK(execution_diagnostics ==
           (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
@@ -3967,57 +3923,57 @@ int main(void) {
           (const type_bridge_projected_value_t *)elapsed};
       const type_bridge_projected_field_input_v1_t person_fields[] = {
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_5, identifier_values, 1u,
+           &fixture_person_identifier_field, identifier_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_7, long_values, 1u,
+           &fixture_person_measure_long_field, long_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_6, double_values, 1u,
+           &fixture_person_measure_double_field, double_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_4, enabled_values, 1u,
+           &fixture_person_enabled_field, enabled_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_2, date_values, 1u,
+           &fixture_person_born_on_field, date_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_8, datetime_values, 1u,
+           &fixture_person_observed_at_field, datetime_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_9, datetime_tz_values, 1u,
+           &fixture_person_zoned_at_field, datetime_tz_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_1, decimal_values, 1u,
+           &fixture_person_balance_field, decimal_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_3, duration_values, 1u,
+           &fixture_person_elapsed_field, duration_values, 1u,
            {0u, 0u, 0u, 0u}}};
       const type_bridge_projected_create_descriptor_v1_t person_descriptor = {
           sizeof(type_bridge_projected_create_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, person_fields,
+          &fixture_person_model, person_fields,
           sizeof(person_fields) / sizeof(person_fields[0]), NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_thing_descriptor_v1_t person_thing_descriptor = {
           sizeof(type_bridge_projected_thing_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, VIEW("0xaaa"), person_fields,
+          &fixture_person_model, VIEW("0xaaa"), person_fields,
           sizeof(person_fields) / sizeof(person_fields[0]), NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_field_input_v1_t key = {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
-          &fixture_projected_field_token_5, identifier_values, 1u,
+          &fixture_person_identifier_field, identifier_values, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_reference_descriptor_v1_t reference_descriptor = {
           sizeof(type_bridge_projected_reference_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, VIEW("0xabc"), &key, 1u,
+          &fixture_person_model, VIEW("0xabc"), &key, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_field_input_v1_t invalid_key = {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
-          &fixture_projected_field_token_5, NULL, 0u,
+          &fixture_person_identifier_field, NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_reference_descriptor_v1_t invalid_reference = {
           sizeof(type_bridge_projected_reference_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, {NULL, 0u}, &invalid_key, 1u,
+          &fixture_person_model, {NULL, 0u}, &invalid_key, 1u,
           {0u, 0u, 0u, 0u}};
 
       CHECK(type_bridge_projected_create_open_v1(
@@ -4105,14 +4061,14 @@ int main(void) {
     }
 
     CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_secondaryzhidentifier_close(&secondary_identifier) ==
+    CHECK(fixture_secondary_identifier_close(&secondary_identifier) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhlong_close(&measure_long) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhdouble_close(&measure_double) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_measure_long_close(&measure_long) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_measure_double_close(&measure_double) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_enabled_close(&enabled) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_bornzhon_close(&born_on) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_close(&observed_at) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_close(&zoned_at) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_born_on_close(&born_on) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_observed_at_close(&observed_at) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_zoned_at_close(&zoned_at) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_close(&balance) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_elapsed_close(&elapsed) == TYPE_BRIDGE_STATUS_OK);
 
@@ -4121,15 +4077,15 @@ int main(void) {
           person_reference};
       const type_bridge_projected_role_input_v1_t role = {
           sizeof(type_bridge_projected_role_input_v1_t), 1u,
-          &fixture_projected_role_token_0, role_references, 1u,
+          &fixture_membership_member_role, role_references, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_create_descriptor_v1_t membership_descriptor = {
           sizeof(type_bridge_projected_create_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_1, NULL, 0u, &role, 1u,
+          &fixture_membership_model, NULL, 0u, &role, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_thing_descriptor_v1_t thing_descriptor = {
           sizeof(type_bridge_projected_thing_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_1, VIEW("0xdef"), NULL, 0u,
+          &fixture_membership_model, VIEW("0xdef"), NULL, 0u,
           &role, 1u, {0u, 0u, 0u, 0u}};
       CHECK(type_bridge_projected_create_open_v1(
                 package, &membership_descriptor, &membership_create,
@@ -4227,7 +4183,7 @@ int main(void) {
       CHECK(fixture_person_iid(
                 (const fixture_person *)person_thing,
                 (type_bridge_byte_view_t *)(
-                    (uint8_t *)&fixture_projected_model_token_0 + 1u),
+                    (uint8_t *)&fixture_person_model + 1u),
                 &execution_diagnostics) ==
             TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
       CHECK(execution_diagnostics ==
@@ -4262,7 +4218,7 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
     CHECK(same_view(actual, VIEW("0xaaa")));
     CHECK(type_bridge_projected_reference_key(
-              extracted_reference, &fixture_projected_field_token_5,
+              extracted_reference, &fixture_person_identifier_field,
               &generic_value, &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_projected_value_text(generic_value, &actual) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4273,15 +4229,15 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
 
     CHECK(type_bridge_projected_create_field_count(
-              person_create, &fixture_projected_field_token_5, &count,
+              person_create, &fixture_person_identifier_field, &count,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 1u);
     CHECK(type_bridge_projected_create_role_count(
-              membership_create, &fixture_projected_role_token_0, &count,
+              membership_create, &fixture_membership_member_role, &count,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 1u);
     CHECK(type_bridge_projected_thing_role_reference_at(
-              membership_thing, &fixture_projected_role_token_0, 0u,
+              membership_thing, &fixture_membership_member_role, 0u,
               &extracted_reference, &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_projected_reference_iid(extracted_reference, &actual) ==
@@ -4359,6 +4315,8 @@ int main(void) {
         );
 
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -4521,11 +4479,11 @@ int main(void) {
     const type_bridge_projected_role_input_v1_t role = {
         sizeof(type_bridge_projected_role_input_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &MEMBERSHIP_ROLE_TOKEN, references, 1u, {0u, 0u, 0u, 0u}};
+        &relation_membership_member_role, references, 1u, {0u, 0u, 0u, 0u}};
     const type_bridge_projected_thing_descriptor_v1_t descriptor = {
         sizeof(type_bridge_projected_thing_descriptor_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &MEMBERSHIP_MODEL_TOKEN, VIEW("0xf00"), NULL, 0u, &role, 1u,
+        &relation_membership_model, VIEW("0xf00"), NULL, 0u, &role, 1u,
         {0u, 0u, 0u, 0u}};
     CHECK(type_bridge_projected_thing_open_v1(
               package, &descriptor, &membership_thing, &diagnostics) ==
@@ -4645,7 +4603,7 @@ int main(void) {
     CHECK(container_create != NULL && diagnostics == NULL);
     CHECK(type_bridge_projected_create_role_count(
               (const type_bridge_projected_create_t *)container_create,
-              &CONTAINER_ROLE_TOKEN, &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+              &relation_container_item_role, &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 1u && diagnostics == NULL);
     CHECK(relation_container_create_close(&container_create) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4672,11 +4630,11 @@ int main(void) {
     const type_bridge_projected_role_input_v1_t role = {
         sizeof(type_bridge_projected_role_input_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &CONTAINER_ROLE_TOKEN, references, 2u, {0u, 0u, 0u, 0u}};
+        &relation_container_item_role, references, 2u, {0u, 0u, 0u, 0u}};
     const type_bridge_projected_thing_descriptor_v1_t descriptor = {
         sizeof(type_bridge_projected_thing_descriptor_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &CONTAINER_MODEL_TOKEN, VIEW("0xf01"), NULL, 0u, &role, 1u,
+        &relation_container_model, VIEW("0xf01"), NULL, 0u, &role, 1u,
         {0u, 0u, 0u, 0u}};
     CHECK(type_bridge_projected_thing_open_v1(
               package, &descriptor, &container_thing, &diagnostics) ==
@@ -4717,35 +4675,7 @@ int main(void) {
   CHECK(package == NULL && foreign_package == NULL && diagnostics == NULL);
   return 0;
 }
-"#
-    .replace(
-        "MEMBERSHIP_MODEL_TOKEN",
-        &format!(
-            "relation_projected_model_token_{}",
-            relation.membership_model_ordinal
-        ),
-    )
-    .replace(
-        "MEMBERSHIP_ROLE_TOKEN",
-        &format!(
-            "relation_projected_role_token_{}",
-            relation.membership_role_ordinal
-        ),
-    )
-    .replace(
-        "CONTAINER_MODEL_TOKEN",
-        &format!(
-            "relation_projected_model_token_{}",
-            relation.container_model_ordinal
-        ),
-    )
-    .replace(
-        "CONTAINER_ROLE_TOKEN",
-        &format!(
-            "relation_projected_role_token_{}",
-            relation.container_role_ordinal
-        ),
-    );
+"#;
     fs::write(&consumer, source).expect("generated relation C consumer is written");
 
     let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
@@ -4791,6 +4721,8 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -4886,13 +4818,13 @@ int main(void) {
   orderedphase_person_ref *first_person = NULL;
   orderedphase_person_ref *second_person = NULL;
   orderedphase_person_ref *hydrated_person = NULL;
-  orderedphase_plainzhactivity_participant_player *first_player = NULL;
-  orderedphase_plainzhactivity_participant_player *second_player = NULL;
-  orderedphase_plainzhactivity_participant_player *hydrated_player = NULL;
+  orderedphase_plain_activity_participant_player *first_player = NULL;
+  orderedphase_plain_activity_participant_player *second_player = NULL;
+  orderedphase_plain_activity_participant_player *hydrated_player = NULL;
   orderedphase_person_create *person_create = NULL;
   orderedphase_person_create *duplicate_person_create = NULL;
-  orderedphase_plainzhactivity_create *activity_create = NULL;
-  orderedphase_plainzhactivity_create *duplicate_activity_create = NULL;
+  orderedphase_plain_activity_create *activity_create = NULL;
+  orderedphase_plain_activity_create *duplicate_activity_create = NULL;
   type_bridge_projected_thing_t *person_thing = NULL;
   type_bridge_projected_thing_t *activity_thing = NULL;
   type_bridge_projected_thing_t *duplicate_thing = NULL;
@@ -4921,10 +4853,10 @@ int main(void) {
   CHECK(orderedphase_person_ref_from_iid(
             package, VIEW("0x02"), &second_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_from_person(
+  CHECK(orderedphase_plain_activity_participant_player_from_person(
             first_person, &first_player, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_from_person(
+  CHECK(orderedphase_plain_activity_participant_player_from_person(
             second_person, &second_player, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(diagnostics == NULL);
@@ -4954,19 +4886,19 @@ int main(void) {
   CHECK(person_create != NULL && diagnostics == NULL);
   CHECK(type_bridge_projected_create_field_count(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, &count, &diagnostics) ==
+            &orderedphase_person_aliases_field, &count, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
   CHECK(type_bridge_projected_create_field_value_at(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, 0u, &generic_value, &diagnostics) ==
+            &orderedphase_person_aliases_field, 0u, &generic_value, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_value_is(generic_value, VIEW("second")));
   CHECK(type_bridge_projected_value_close(&generic_value) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_create_field_value_at(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, 1u, &generic_value, &diagnostics) ==
+            &orderedphase_person_aliases_field, 1u, &generic_value, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_value_is(generic_value, VIEW("first")));
   CHECK(type_bridge_projected_value_close(&generic_value) ==
@@ -5003,15 +4935,15 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
 
   {
-    const orderedphase_plainzhactivity_participant_player *head_values[] = {
+    const orderedphase_plain_activity_participant_player *head_values[] = {
         second_player};
-    const orderedphase_plainzhactivity_participant_player *tail_values[] = {
+    const orderedphase_plain_activity_participant_player *tail_values[] = {
         first_player};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t tail =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t tail =
         {0};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t head =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t head =
         {0};
-    orderedphase_plainzhactivity_create_args_v1_t args = {0};
+    orderedphase_plain_activity_create_args_v1_t args = {0};
     tail.struct_size = sizeof(tail);
     tail.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     tail.values = tail_values;
@@ -5024,39 +4956,39 @@ int main(void) {
     args.struct_size = sizeof(args);
     args.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     args.role_participant_chunks = &head;
-    CHECK(orderedphase_plainzhactivity_create_open(
+    CHECK(orderedphase_plain_activity_create_open(
               package, &args, &activity_create, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(activity_create != NULL && diagnostics == NULL);
   CHECK(type_bridge_projected_create_role_count(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, &count, &diagnostics) ==
+            &orderedphase_plain_activity_participant_role, &count, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
   CHECK(type_bridge_projected_create_role_reference_at(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, 0u, &generic_reference,
+            &orderedphase_plain_activity_participant_role, 0u, &generic_reference,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(generic_reference, VIEW("0x02")));
   CHECK(type_bridge_projected_reference_close(&generic_reference) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_create_role_reference_at(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, 1u, &generic_reference,
+            &orderedphase_plain_activity_participant_role, 1u, &generic_reference,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(generic_reference, VIEW("0x01")));
   CHECK(type_bridge_projected_reference_close(&generic_reference) ==
         TYPE_BRIDGE_STATUS_OK);
 
   {
-    const orderedphase_plainzhactivity_participant_player *duplicate_values[] = {
+    const orderedphase_plain_activity_participant_player *duplicate_values[] = {
         first_player};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t tail =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t tail =
         {0};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t head =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t head =
         {0};
-    orderedphase_plainzhactivity_create_args_v1_t args = {0};
+    orderedphase_plain_activity_create_args_v1_t args = {0};
     tail.struct_size = sizeof(tail);
     tail.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     tail.values = duplicate_values;
@@ -5070,8 +5002,8 @@ int main(void) {
     args.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     args.role_participant_chunks = &head;
     duplicate_activity_create =
-        (orderedphase_plainzhactivity_create *)(uintptr_t)1u;
-    CHECK(orderedphase_plainzhactivity_create_open(
+        (orderedphase_plain_activity_create *)(uintptr_t)1u;
+    CHECK(orderedphase_plain_activity_create_open(
               package, &args, &duplicate_activity_create, &diagnostics) ==
           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   }
@@ -5090,12 +5022,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_PERSON_FIELD_TOKEN;
+    field.field = &orderedphase_person_aliases_field;
     field.values = values;
     field.value_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedphase_person_model;
     descriptor.iid = VIEW("0x10");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -5129,12 +5061,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_PERSON_FIELD_TOKEN;
+    field.field = &orderedphase_person_aliases_field;
     field.values = values;
     field.value_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedphase_person_model;
     descriptor.iid = VIEW("0x11");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -5158,12 +5090,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ACTIVITY_ROLE_TOKEN;
+    role.role = &orderedphase_plain_activity_participant_role;
     role.references = references;
     role.reference_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_ACTIVITY_MODEL_TOKEN;
+    descriptor.model = &orderedphase_plain_activity_model;
     descriptor.iid = VIEW("0x20");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -5172,14 +5104,14 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(activity_thing != NULL && diagnostics == NULL);
-  CHECK(orderedphase_plainzhactivity_participant_count(
-            (const orderedphase_plainzhactivity *)activity_thing, &count,
+  CHECK(orderedphase_plain_activity_participant_count(
+            (const orderedphase_plain_activity *)activity_thing, &count,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
-  CHECK(orderedphase_plainzhactivity_participant_at(
-            (const orderedphase_plainzhactivity *)activity_thing, 0u,
+  CHECK(orderedphase_plain_activity_participant_at(
+            (const orderedphase_plain_activity *)activity_thing, 0u,
             &hydrated_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_as_person(
+  CHECK(orderedphase_plain_activity_participant_player_as_person(
             hydrated_player, &hydrated_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(
@@ -5187,12 +5119,12 @@ int main(void) {
       VIEW("0x02")));
   CHECK(orderedphase_person_ref_close(&hydrated_person) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &hydrated_player) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_at(
-            (const orderedphase_plainzhactivity *)activity_thing, 1u,
+  CHECK(orderedphase_plain_activity_participant_at(
+            (const orderedphase_plain_activity *)activity_thing, 1u,
             &hydrated_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_as_person(
+  CHECK(orderedphase_plain_activity_participant_player_as_person(
             hydrated_player, &hydrated_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(
@@ -5200,7 +5132,7 @@ int main(void) {
       VIEW("0x01")));
   CHECK(orderedphase_person_ref_close(&hydrated_person) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &hydrated_player) == TYPE_BRIDGE_STATUS_OK);
 
   {
@@ -5211,12 +5143,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ACTIVITY_ROLE_TOKEN;
+    role.role = &orderedphase_plain_activity_participant_role;
     role.references = references;
     role.reference_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_ACTIVITY_MODEL_TOKEN;
+    descriptor.model = &orderedphase_plain_activity_model;
     descriptor.iid = VIEW("0x21");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -5242,12 +5174,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &FOREIGN_PERSON_FIELD_TOKEN;
+    field.field = &orderedforeign_person_aliases_field;
     field.values = values;
     field.value_count = 1u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &FOREIGN_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedforeign_person_model;
     descriptor.iid = VIEW("0x30");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -5273,13 +5205,13 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_thing_close(&person_thing) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_create_close(&activity_create) ==
+  CHECK(orderedphase_plain_activity_create_close(&activity_create) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(orderedphase_person_create_close(&person_create) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &second_player) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &first_player) == TYPE_BRIDGE_STATUS_OK);
   CHECK(orderedphase_person_ref_close(&second_person) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -5295,49 +5227,7 @@ int main(void) {
   CHECK(package == NULL && foreign_package == NULL && diagnostics == NULL);
   return 0;
 }
-"#
-    .replace(
-        "LOCAL_PERSON_MODEL_TOKEN",
-        &format!(
-            "orderedphase_projected_model_token_{}",
-            fixture.person_model_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_PERSON_FIELD_TOKEN",
-        &format!(
-            "orderedphase_projected_field_token_{}",
-            fixture.person_aliases_field_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_ACTIVITY_MODEL_TOKEN",
-        &format!(
-            "orderedphase_projected_model_token_{}",
-            fixture.plain_activity_model_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_ACTIVITY_ROLE_TOKEN",
-        &format!(
-            "orderedphase_projected_role_token_{}",
-            fixture.plain_activity_participant_role_ordinal
-        ),
-    )
-    .replace(
-        "FOREIGN_PERSON_MODEL_TOKEN",
-        &format!(
-            "orderedforeign_projected_model_token_{}",
-            fixture.person_model_ordinal
-        ),
-    )
-    .replace(
-        "FOREIGN_PERSON_FIELD_TOKEN",
-        &format!(
-            "orderedforeign_projected_field_token_{}",
-            fixture.person_aliases_field_ordinal
-        ),
-    );
+"#;
     fs::write(&consumer, source).expect("ordered Projected C17 consumer is written");
 
     let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
@@ -5383,6 +5273,8 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -5511,6 +5403,8 @@ int main(void) {
         String::from_utf8_lossy(&output.stderr),
     );
     let output = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env(
             "ASAN_OPTIONS",
             "detect_leaks=1:halt_on_error=1:abort_on_error=1",
@@ -6817,7 +6711,7 @@ int main(void) {
               &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(write_transaction == original && diagnostics == NULL);
     CHECK(type_bridge_write_transaction_entity_count(
-              write_transaction, &fixture_projected_model_token_0, NULL,  NULL,
+              write_transaction, &fixture_actor_model, NULL,  NULL,
               &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 0u && diagnostics == NULL);
     CHECK(type_bridge_write_transaction_commit(

@@ -136,19 +136,19 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *plan, const ide
   tb_writes_purchase_insert_t order = {0};
   tb_writes_purchase_plan_t held;
   (void)id;
-  item_match.itemzhid = tb_string(view("I1"));
+  item_match.item_id = tb_string(view("I1"));
   CHECK(tb_writes_item_match_by(plan, &item_match, &item));
   CHECK(tb_writes_item_where(plan, item, tb_long_gt(tb_writes_item_plan_stock(plan, item), tb_long(0))));
-  account_match.accountzhid = tb_string(view("A1"));
+  account_match.account_id = tb_string(view("A1"));
   CHECK(tb_writes_account_match_by(plan, &account_match, &buyer));
   CHECK(tb_writes_account_where(plan, buyer, tb_long_le(tb_writes_item_plan_price(plan, item), tb_writes_account_plan_balance(plan, buyer))));
   stock.stock = tb_long_sub(tb_writes_item_plan_stock(plan, item), tb_long(1));
   CHECK(tb_writes_item_set(plan, item, &stock));
   balance.balance = tb_long_sub(tb_writes_account_plan_balance(plan, buyer), tb_writes_item_plan_price(plan, item));
   CHECK(tb_writes_account_set(plan, buyer, &balance));
-  order.orderzhid = "O1";
+  order.order_id = "O1";
 #ifndef TYPE_BRIDGE_WRITES_CONSTRAINTS
-  order.has_orderzhid = true;
+  order.has_order_id = true;
 #endif
   order.buyer = buyer;
   order.item = item;
@@ -166,7 +166,7 @@ static type_bridge_status_t touch(type_bridge_plan_builder_t *plan, const identi
   tb_writes_doctor_set_t updated = {0};
   (void)id;
   CHECK(tb_writes_doctor_match_by(plan, &match, &doctor));
-  updated.onzhcall = tb_writes_doctor_plan_onzhcall(plan, doctor);
+  updated.on_call = tb_writes_doctor_plan_on_call(plan, doctor);
   CHECK(tb_writes_doctor_set(plan, doctor, &updated));
 done:
   return status;
@@ -423,8 +423,8 @@ static type_bridge_status_t seed_doctor(type_bridge_plan_builder_t *plan, const 
 #ifndef TYPE_BRIDGE_WRITES_CONSTRAINTS
   value.has_name = true;
 #endif
-  value.onzhcall = true;
-  value.has_onzhcall = true;
+  value.on_call = true;
+  value.has_on_call = true;
   return tb_writes_doctor_insert(plan, &value, &held);
 }
 
@@ -436,8 +436,8 @@ static type_bridge_status_t duplicate_doctor(type_bridge_plan_builder_t *plan, c
 #ifndef TYPE_BRIDGE_WRITES_CONSTRAINTS
   value.has_name = true;
 #endif
-  value.onzhcall = false;
-  value.has_onzhcall = true;
+  value.on_call = false;
+  value.has_on_call = true;
   return tb_writes_doctor_insert(plan, &value, &held);
 }
 
