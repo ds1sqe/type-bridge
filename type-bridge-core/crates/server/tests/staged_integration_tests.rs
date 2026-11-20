@@ -1992,6 +1992,30 @@ async fn generated_manager_filter_targets_share_answers_and_one_staged_exchange(
         ));
         requests
     }
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&statements);
+    let _unlistened = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let server_dispatch = tracing::Dispatch::new(
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new("type_bridge=trace"))
+            .with(type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
+                if event.name == "type_bridge.io.provider.statement"
+                    && let Some(statement) = event
+                        .fields
+                        .get("statement")
+                        .and_then(serde_json::Value::as_str)
+                {
+                    observed.lock().unwrap().push(statement.to_owned());
+                }
+            }))),
+    );
+    proxy.router = proxy.router.clone().layer(axum::middleware::from_fn(
+        move |request: Request<Body>, next: axum::middleware::Next| {
+            next.run(request).with_subscriber(server_dispatch.clone())
+        },
+    ));
     let requests = record_staged(&mut proxy);
     let port = serve(&proxy).await;
     let authority = Arc::new(
@@ -2068,6 +2092,28 @@ async fn generated_manager_filter_targets_share_answers_and_one_staged_exchange(
         .await
         .unwrap()
         .unwrap();
+    let explained = executor
+        .explain_on_target(
+            QueryTarget::Proxy(&connection),
+            &by_key("alice"),
+            type_bridge_orm::ProjectedManagerReadTerminal::First,
+            control(),
+        )
+        .unwrap();
+    let json = String::from_utf8(explained.canonical_bytes().unwrap()).unwrap();
+    assert!(!json.contains("alice"));
+    let observed = statements.lock().unwrap().clone();
+    assert!(
+        observed
+            .iter()
+            .any(|statement| statement.contains("given") && statement.contains("filter-key")),
+        "{observed:?}"
+    );
+    assert!(
+        observed
+            .iter()
+            .all(|statement| !statement.contains("alice") && !statement.contains("bob"))
+    );
     assert_eq!(remote.iid(), direct.iid());
     assert_eq!(remote.fields(), direct.fields());
     assert_eq!(

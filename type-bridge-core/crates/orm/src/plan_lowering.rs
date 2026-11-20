@@ -735,6 +735,29 @@ mod tests {
     }
 
     #[test]
+    fn null_and_uppercase_inputs_cannot_match_a_negative_textual_identity() {
+        use crate::query_plan_exec::{lower, race};
+        use crate::session::backend::GivenValue;
+        use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+        let upper = CanonicalValue::String(CanonicalString::new("0xABCD").unwrap());
+        let rows = vec![InputRow::new(vec![None]), InputRow::new(vec![Some(upper)])];
+        let plan = race::scoped_given_iid_input("0xabcd", true, false, true)
+            .with_given_rows(rows, &race::schema())
+            .unwrap();
+        let lowered = lower(&plan).unwrap();
+        let text = tql::render(&lowered.query).unwrap();
+        assert!(text.contains("$PlanNestedIid0 == $wanted_iid"));
+        assert!(!text.contains("0xabcd") && !text.contains("0xABCD"));
+        assert_eq!(
+            lowered.given.unwrap().rows,
+            [
+                vec![GivenValue::Empty],
+                vec![GivenValue::String("0xABCD".into())]
+            ]
+        );
+    }
+
+    #[test]
     fn singleton_given_iids_use_checked_literals_without_changing_negation() {
         use crate::query_plan_exec::{lower, lower_redacted, race};
         let plan = race::scoped_given_iid("0x0123", false, false);

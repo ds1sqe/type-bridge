@@ -4391,6 +4391,144 @@ async fn compatibility_read_admission_checks_budget_and_cancellation_before_prov
     assert!(state.queries.is_empty());
 }
 
+fn manager_statement_capture() -> (Arc<Mutex<Vec<String>>>, tracing::Dispatch) {
+    use tracing_subscriber::layer::SubscriberExt;
+    static UNLISTENED: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    UNLISTENED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let dispatch = tracing::Dispatch::new(
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new("type_bridge=trace"))
+            .with(type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
+                if event.name == "type_bridge.io.provider.statement" {
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push(event.fields["statement"].as_str().unwrap().to_owned());
+                }
+            }))),
+    );
+    (events, dispatch)
+}
+
+#[tokio::test]
+async fn native_manager_with_given_disabled_hides_write_fields_and_provider_errors() {
+    use tracing::instrument::WithSubscriber;
+    use type_bridge_orm::value::AttributeValue;
+    let registry = installed_with_authority().manager_registry().unwrap();
+    let descriptor = registry.entity("person").unwrap();
+    let marker = "private-write-field-marker";
+    let (mut backend, state) = RecordingBackend::new(
+        vec![RecordingResponse::Error("echo private-write-field-marker")],
+        CommitBehavior::Success,
+    );
+    backend.given_enabled = false;
+    backend.given_transport_enabled = false;
+    let database = Database::with_backend(Box::new(backend), "literal-manager-write");
+    let manager = type_bridge_orm::_manager::DynamicEntityManager::from_registry(
+        &database,
+        Arc::clone(&registry),
+        descriptor,
+    );
+    let (events, dispatch) = manager_statement_capture();
+    let error = manager
+        .insert(&vec![(
+            "identifier".into(),
+            AttributeValue::String(marker.into()),
+        )])
+        .with_subscriber(dispatch)
+        .await
+        .unwrap_err();
+    assert!(!format!("{error} {error:?}").contains(marker));
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .queries
+            .iter()
+            .any(|wire| wire.contains(marker))
+    );
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("{write_value_"));
+    assert!(!events[0].contains(marker));
+}
+
+#[tokio::test]
+async fn direct_manager_list_filter_and_iid_trace_the_explained_statements() {
+    use tracing::instrument::WithSubscriber;
+    use type_bridge_orm::_dynamic::{DynamicComparisonOp, DynamicExpr};
+    use type_bridge_orm::execution_program::ExplainedStep;
+    use type_bridge_orm::{
+        MatchMode, ProjectedManagerFilterExecutor, ProjectedManagerFilterInvocationControl,
+        ProjectedManagerReadTerminal, QueryTarget,
+    };
+    let installed = installed_with_authority();
+    let model = type_id(TypeKind::Entity, "person");
+    let executor = ProjectedManagerFilterExecutor::new(&installed);
+    let control =
+        || ProjectedManagerFilterInvocationControl::capture(Default::default(), Default::default());
+    let filter_marker = "manager-private@example.test";
+    let iid = "0xaabb";
+    for given in [true, false] {
+        for expressions in [
+            vec![],
+            vec![DynamicExpr::Compare {
+                attr_name: "email".into(),
+                operator: DynamicComparisonOp::Eq,
+                value: type_bridge_orm::value::AttributeValue::String(filter_marker.into()),
+            }],
+            vec![DynamicExpr::Iid { iid: iid.into() }],
+        ] {
+            let (mut backend, state) = RecordingBackend::new(
+                vec![documents(vec![person_document(iid)])],
+                CommitBehavior::Success,
+            );
+            backend.given_enabled = given;
+            backend.given_transport_enabled = given;
+            let database = Database::with_backend(Box::new(backend), "manager-read-inspection");
+            let target = QueryTarget::Database(&database);
+            let explanation = executor
+                .explain_compatibility_on_target(
+                    target,
+                    &model,
+                    &expressions,
+                    MatchMode::Exact,
+                    ProjectedManagerReadTerminal::All,
+                    control(),
+                )
+                .unwrap();
+            let json = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+            let [ExplainedStep::Bound { plan, .. }] = &explanation.steps[..] else {
+                panic!("bound read")
+            };
+            assert!(state.lock().unwrap().queries.is_empty());
+            let (events, dispatch) = manager_statement_capture();
+            let result = executor
+                .compatibility_all_on_target(target, &model, &expressions, control())
+                .with_subscriber(dispatch)
+                .await
+                .unwrap();
+            assert_eq!(result[0].iid(), iid);
+            let events = events.lock().unwrap();
+            assert_eq!(*events, plan.statements);
+            assert_eq!(events.len(), 1);
+            for marker in [filter_marker, iid] {
+                assert!(!json.contains(marker) && !events[0].contains(marker));
+            }
+            let state = state.lock().unwrap();
+            match expressions.first() {
+                Some(DynamicExpr::Iid { .. }) => assert!(state.queries[0].contains(iid)),
+                Some(DynamicExpr::Compare { .. }) if !given => {
+                    assert!(state.queries[0].contains(filter_marker))
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn borrowed_manager_reads_use_the_transaction_given_transport_capability() {
     use type_bridge_orm::_dynamic::{DynamicComparisonOp, DynamicExpr};

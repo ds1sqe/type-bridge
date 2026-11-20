@@ -3299,6 +3299,31 @@ mod tests {
                     } else {
                         executor
                     };
+                    let target = crate::QueryTarget::Proxy(&proxy);
+                    let inspection = executor
+                        .explain_on_target(
+                            target,
+                            &batch,
+                            ProjectedBatchInvocationControl::capture(
+                                Default::default(),
+                                Default::default(),
+                            ),
+                        )
+                        .unwrap();
+                    let json = String::from_utf8(inspection.canonical_bytes().unwrap()).unwrap();
+                    let text = explained_bound_text(&inspection.steps);
+                    assert!(text.iter().any(|statement| statement.contains("delete")));
+                    assert_eq!(
+                        text.iter().any(|statement| statement.contains("fetch")),
+                        returning
+                    );
+                    for marker in ["0x20", "0x21", "0x22"] {
+                        assert!(
+                            !json.contains(marker)
+                                && text.iter().all(|statement| !statement.contains(marker))
+                        );
+                    }
+                    assert!(transport.seen.lock().unwrap().is_empty());
                     let direct = crate::projected_batch_executor::inline_batch_plan_bytes_for_test(
                         &installed,
                         &batch,

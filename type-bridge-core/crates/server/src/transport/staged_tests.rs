@@ -2139,6 +2139,28 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
     }
     assert_eq!(shapes[0], shapes[1]);
     assert_ne!(exact[0], exact[1]);
+    fixture.metrics.fail_query.store(false, Ordering::SeqCst);
+    let (mut transaction, _) = sdk_transaction(&fixture, false);
+    let write = insert_named(&fixture.declared, WriteReturns::Matched, vec![], "staged-write-private");
+    let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+    let root = builder.exact(person());
+    let field = builder.field(root, AttributeId::new("transport-name").unwrap());
+    builder.compare(QueryOperand::Binding { binding: field }, type_bridge_contract::migration_assertion::ValueComparator::Equal,
+        QueryOperand::Literal { value: CanonicalValue::String(CanonicalString::new("staged-filter-private").unwrap()) });
+    let filter = builder.build_matched(&fixture.declared, write.managed_semantics().clone()).unwrap();
+    transaction.stage_plan(&write).unwrap();
+    transaction.stage_plan(&filter).unwrap();
+    let before = capture.0.lock().unwrap().len();
+    transaction.commit().with_subscriber(dispatch.clone()).await.unwrap();
+    let public_trace = String::from_utf8(capture.0.lock().unwrap()[before..].to_vec()).unwrap();
+    let statements: Vec<_> = public_trace.lines().filter(|line| line.contains("type_bridge.io.provider.statement")).collect();
+    assert_eq!(statements.len(), 2, "{public_trace}");
+    assert!(statements[0].contains("insert") && statements[0].contains("{value_"));
+    assert!(statements[1].contains("match") && statements[1].contains("{value_"));
+    for marker in ["staged-write-private", "staged-filter-private"] {
+        assert!(!public_trace.contains(marker));
+        assert!(fixture.metrics.queries.lock().unwrap().iter().any(|q| q.contains(marker)));
+    }
     let events = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert!(
         events.contains("type_bridge.io.provider.statement"),

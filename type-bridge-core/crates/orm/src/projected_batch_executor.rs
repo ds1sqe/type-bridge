@@ -3352,6 +3352,7 @@ mod tests {
 
     #[derive(Default)]
     struct AllocationState {
+        echo_failure: bool,
         opens: usize,
         answers: VecDeque<Vec<Value>>,
         statements: Vec<String>,
@@ -3462,6 +3463,10 @@ mod tests {
                 let mut state = self.state.lock().unwrap();
                 state.calls += 1;
                 state.statements.push(typeql.to_owned());
+                if state.echo_failure {
+                    let message = format!("private-provider-marker {typeql} 0x20 0x10");
+                    return Box::pin(async move { Err(OrmError::QueryExecution(message)) });
+                }
                 state.answers.pop_front().expect("unexpected provider call")
             };
             let items = answer
@@ -3878,9 +3883,8 @@ plays:
                     .map(|query| {
                         query
                             .redacted_typeql
-                            .as_ref()
-                            .unwrap_or(&query.typeql)
                             .clone()
+                            .expect("prepared statement display")
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(expected, redacted);
@@ -3890,6 +3894,30 @@ plays:
                     .with_subscriber(dispatch)
                     .await
                     .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
+                let failed = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::new(Mutex::new(AllocationState {
+                            echo_failure: true,
+                            ..Default::default()
+                        })),
+                    }),
+                    "crud-error-inspection",
+                );
+                let (failed_events, failure_dispatch) = crate::debug::capture_events();
+                let error = executor
+                    .execute(&failed, &batch, control())
+                    .with_subscriber(failure_dispatch)
+                    .await
+                    .unwrap_err();
+                let events_text = format!("{:?}", failed_events.lock().unwrap());
+                assert!(events_text.contains("type_bridge.io.provider.statement"));
+                let failure = format!("{error:?} {error}");
+                for marker in ["0x20", "0x10", "private-provider-marker"] {
+                    assert!(
+                        !failure.contains(marker) && !events_text.contains(marker),
+                        "{kind:?}/{operation:?} leaked {marker}"
+                    );
+                }
                 let state = state.lock().unwrap();
                 assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
                 let events = events.lock().unwrap();
@@ -3985,7 +4013,7 @@ plays:
                     crate::query_plan_exec::prepare_statement(single.plan.local(), true, false)
                         .unwrap();
                 let wire = vec![query.typeql.clone()];
-                let redacted = vec![query.redacted_typeql.unwrap_or(query.typeql)];
+                let redacted = vec![query.redacted_typeql.expect("prepared statement display")];
                 assert_eq!(expected, redacted);
                 let (traced, dispatch) = crate::debug::capture_statements();
                 use tracing::instrument::WithSubscriber;

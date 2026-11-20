@@ -526,8 +526,10 @@ fn scalar_placeholders_accept_the_exact_wire_spelling_for_each_value_type() {
         "5.25dec",
         "2024-01-01",
         "2024-01-01T12:30:00",
+        "2024-01-01T12:30:00+01:00",
         "P2D",
         "\"private-value\"",
+        "\"{private-value}\"",
     ] {
         let input = format!("match $p isa person; let $v = {value}; select $p;");
         let wire = tql::render(&tql::parse(&input).unwrap()).unwrap();

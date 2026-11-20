@@ -2853,6 +2853,27 @@ async fn negated_given_role_iid_preserves_the_provider_connection() {
             matches!(&*pending.get().unwrap(), PlanAnswer::Rows(rows) if rows.len() == expected)
         );
     }
+    if type_bridge_contract::query_plan::supports_negated_given_iid(
+        db.server_version()
+            .as_ref()
+            .and_then(type_bridge_core_lib::version::semantic_profile_id),
+    ) {
+        use type_bridge_contract::query_plan::InputRow;
+        use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+        let upper = format!("0x{}", iid.strip_prefix("0x").unwrap().to_ascii_uppercase());
+        assert_ne!(upper, iid);
+        for value in [
+            None,
+            Some(CanonicalValue::String(CanonicalString::new(upper).unwrap())),
+        ] {
+            let plan = race::scoped_given_iid_input(iid, true, false, true)
+                .with_given_rows(vec![InputRow::new(vec![value])], &race::schema())
+                .unwrap();
+            let pending = tx.stage_plan(&plan).unwrap();
+            tx.commit().await.unwrap();
+            assert!(matches!(&*pending.get().unwrap(), PlanAnswer::Rows(rows) if rows.len() == 1));
+        }
+    }
     assert_eq!(
         rows(
             &db.execute_raw("match $p isa purchase; select $p;", TxType::Read)

@@ -1036,6 +1036,15 @@ pub fn doctor_iid_or_name(iid: &str, name: &str) -> QueryPlan {
 
 /// A given IID scoped by a role-player disjunction, with optional negation.
 pub fn scoped_given_iid(iid: &str, negative: bool, optional: bool) -> QueryPlan {
+    scoped_given_iid_input(iid, negative, optional, false)
+}
+
+pub fn scoped_given_iid_input(
+    iid: &str,
+    negative: bool,
+    optional: bool,
+    nullable: bool,
+) -> QueryPlan {
     use type_bridge_contract::migration_assertion::AssertionRolePlayer;
     let branch = vec![
         QueryPattern::Isa {
@@ -1088,7 +1097,7 @@ pub fn scoped_given_iid(iid: &str, negative: bool, optional: bool) -> QueryPlan 
         InputColumnId::new(0),
         QueryVariable::new("wanted_iid").unwrap(),
         ValueTypeTag::String,
-        false,
+        nullable,
     )];
     plan.given_rows = Some(vec![InputRow::new(vec![Some(text(iid))])]);
     QueryPlan::new(plan, &schema()).unwrap()

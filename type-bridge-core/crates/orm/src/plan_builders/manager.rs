@@ -2471,11 +2471,13 @@ mod tests {
         let mut historical_rows = ids.clone();
         historical_rows[1] = ids[0].clone();
         let historical = request(&historical_rows);
-        assert_eq!(current.2, 0);
-        assert!(historical.2 > 0);
-        eprintln!(
-            "64 roots: capture, mutation, rows per statement: Given={historical:?}, membership={current:?}"
+        assert_eq!(historical, (219, 110, 2590));
+        assert_eq!(current, (2963, 2854, 0));
+        assert_eq!(
+            (historical.0 + historical.1) as u64 + 2 * historical.2,
+            5509
         );
+        assert_eq!(current.0 + current.1, 5817);
     }
 
     #[test]
@@ -2563,6 +2565,71 @@ mod tests {
             assert!(query.rows.is_none());
             assert!(query.typeql.contains("iid 0xdeadbeef"));
             assert!(query.redacted_typeql.unwrap().contains("iid {root_iid_0}"));
+        }
+    }
+
+    #[test]
+    fn manager_filter_placeholders_restore_the_wire_literal_in_every_domain() {
+        use crate::_dynamic::DynamicComparisonOp;
+        use crate::value::AttributeValue as V;
+        for (domain, value, literal) in [
+            (
+                "string",
+                V::String("private-domain".into()),
+                "\"private-domain\"",
+            ),
+            ("integer", V::Long(4183), "4183"),
+            ("double", V::Double(83.25), "83.25"),
+            ("boolean", V::Boolean(true), "true"),
+            ("decimal", V::Decimal("81.23".into()), "81.23dec"),
+            ("date", V::Date("2024-02-03".into()), "2024-02-03"),
+            (
+                "datetime",
+                V::DateTime("2024-02-03T01:02:03".into()),
+                "2024-02-03T01:02:03",
+            ),
+            (
+                "datetime-tz",
+                V::DateTimeTZ("2024-02-03T01:02:03+01:00".into()),
+                "2024-02-03T01:02:03+01:00",
+            ),
+            ("duration", V::Duration("P2D".into()), "P2D"),
+        ] {
+            let mut manager = manager_fixture(&format!(
+                "format: typebridge.schema/v2\nattributes:\n  metric: {{ value: {domain} }}\nentities:\n  sample:\n    owns:\n      metric: {{}}\n"
+            ));
+            manager.transport = ValueTransport::Literal;
+            let read = manager
+                .read(
+                    "sample",
+                    true,
+                    &[DynamicExpr::Compare {
+                        attr_name: "metric".into(),
+                        operator: DynamicComparisonOp::Eq,
+                        value,
+                    }],
+                    &[],
+                    None,
+                    None,
+                    &[],
+                    ReadTerminal::Fetch,
+                )
+                .unwrap();
+            let plan = &read.plans()[0];
+            let query = crate::query_plan_exec::staged_query(plan, false).unwrap();
+            let explanation = crate::plan_explain::explain(plan).unwrap();
+            let statement = &explanation.statements[0];
+            assert!(
+                statement.contains("{filter_value_0}"),
+                "{domain}: {statement}"
+            );
+            let tql = type_bridge_core_lib::__internal::literal_source(literal).unwrap();
+            let literal = type_bridge_core_lib::__internal::render_expression(&tql);
+            assert_eq!(
+                statement.replace("{filter_value_0}", &literal),
+                query.typeql,
+                "{domain}"
+            );
         }
     }
 

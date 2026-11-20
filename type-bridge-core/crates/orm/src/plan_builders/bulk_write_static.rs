@@ -1209,6 +1209,18 @@ plays:
                 assert_eq!(probe.plan().bindings().len(), if by_iid { 6 } else { 7 });
                 let plan = probe.bound_plan(authority.declared()).unwrap();
                 let query = crate::query_plan_exec::staged_query(&plan, true).unwrap();
+                let inspected = crate::plan_explain::explain(&plan).unwrap();
+                let text = inspected.statements.join("\n");
+                let json = String::from_utf8(inspected.canonical_bytes().unwrap()).unwrap();
+                for marker in ["0x10", "shared", "tag-299"] {
+                    assert!(!text.contains(marker) && !json.contains(marker));
+                }
+                let expected = if by_iid {
+                    "{player_iid_0}"
+                } else {
+                    "{reference_key_0}"
+                };
+                assert!(text.contains(expected), "{text}");
                 assert!(!query.writes);
                 assert!(query.typeql.contains("links (member:"));
                 assert!(

@@ -2769,6 +2769,18 @@ mod tests {
                 panic!("lost query failure class")
             };
             assert_eq!(safe, format!("[{code}] Provider query failed"));
+            let raw = format!("[{code}] echoed private-value");
+            let OrmError::Connection(safe) =
+                query.provider_error(OrmError::Connection(raw.clone()))
+            else {
+                panic!("lost connection class")
+            };
+            assert_eq!(safe, format!("[{code}] Provider connection failed"));
+            let OrmError::Transaction(safe) = query.provider_error(OrmError::Transaction(raw))
+            else {
+                panic!("lost transaction class")
+            };
+            assert_eq!(safe, format!("[{code}] Provider transaction failed"));
         }
     }
 
