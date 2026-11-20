@@ -1385,6 +1385,23 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   require the attribute wrapper of the declared value type. Raw TypeQL is
   not guarded.
 
+- C: generated identifiers are readable and tokens are named. A schema
+  label `order-line` generates `tb_shop_order_line` instead of
+  `tb_shop_orderzhline`. Names that collide after this mapping, with each
+  other or with a generated helper, get a deterministic numeric suffix
+  starting at `_2`, and generation reports each one; adding a type can
+  therefore rename an existing symbol. An explicit name override is used
+  as written and takes precedence. Members that are C or C++ keywords or
+  standard-header macros are escaped. Packages expose schema-named token
+  objects (`tb_shop_item_model`, `tb_shop_item_sku_field`) in place of
+  ordinal tokens (`tb_shop_projected_model_token_N`) and casts. The
+  package prefix writes `-` and `_` in an app label as `_1` and `_2`
+  (`my-shop` gives `tb_my_1shop`, was `tb_my_hshop`), so packages of
+  different apps never share a symbol. This is C naming policy
+  `typebridge.c/v2`: regenerate C packages; opening a v1 package reports
+  `c_naming_policy_requires_regeneration`. The runtime header, the ABI 2.0
+  exports and the token values are unchanged.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
@@ -1840,7 +1857,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `scripts/ci/public_any_allowlist.json`, each with the 3.0 change that
   removes it. `scripts/check.sh` also offers `stable-docs`, `msrv-docs`,
   `rust-tests` and `remaining-source` groups so the full check can run in
-  parallel.
+  parallel. `scripts/check.sh` and CI also check Rust formatting on
+  the pinned toolchain.
 
 - A benchmark harness under `perf/` compares TypeBridge 2.3.3 with 3.0 on
   identical workloads, including a large complex-query sweep and an
