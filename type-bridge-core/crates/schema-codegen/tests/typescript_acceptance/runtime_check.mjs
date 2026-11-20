@@ -263,15 +263,23 @@ assert.throws(
   TypeError,
 );
 
+assert.equal(OrderedScore.valueType, "integer");
 const orderedPerson = OrderedPerson.create({
-  identifier: OrderedIdentifier.create("ordered-person"),
-  score: OrderedScore.create(3n),
-  tag: [OrderedTag.create("first"), OrderedTag.create("second")],
+  identifier: "ordered-person",
+  score: 3n,
+  tag: ["first", OrderedTag.create("second")],
 });
 assert.deepEqual(
   orderedPerson.tag.map((tag) => tag.value),
   ["first", "second"],
 );
+assert.deepEqual(OrderedPerson.encodeCreate(orderedPerson), OrderedPerson.encodeCreate(
+  OrderedPerson.create({
+    identifier: OrderedIdentifier.create("ordered-person"),
+    score: OrderedScore.create(3n),
+    tag: [OrderedTag.create("first"), OrderedTag.create("second")],
+  }),
+));
 const duplicateField = captureNativeDiagnostic(() =>
   OrderedPerson.create({
     identifier: OrderedIdentifier.create("ordered-duplicate"),

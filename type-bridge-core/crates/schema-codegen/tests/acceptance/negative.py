@@ -239,3 +239,18 @@ ProjectedManagerComparison.GTE  # E: retired_manager_comparison:reportUnknownMem
 ProjectedManagerComparison.LTE  # E: retired_manager_le_comparison:reportUnknownMemberType,reportAttributeAccessIssue
 
 Person.val_bool.__lt__  # E: boolean_dunder_lt:reportUnknownMemberType,reportAttributeAccessIssue
+
+
+Person(
+    identifier=3,  # E: raw_identifier:reportArgumentType
+    score="3",  # E: raw_score:reportArgumentType
+    foo__bar=FooBar(7),
+    val_bool="true",  # E: raw_val_bool:reportArgumentType
+    val_constrained=ValConstrained(20),
+    val_date=3,  # E: raw_val_date:reportArgumentType
+    val_datetime=3,  # E: raw_val_datetime:reportArgumentType
+    val_datetime_tz=3,  # E: raw_val_datetime_tz:reportArgumentType
+    val_decimal=3,  # E: raw_val_decimal:reportArgumentType
+    val_double="3.5",  # E: raw_val_double:reportArgumentType
+    val_duration=3,  # E: raw_val_duration:reportArgumentType
+)

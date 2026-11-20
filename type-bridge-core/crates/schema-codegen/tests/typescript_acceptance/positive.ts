@@ -66,7 +66,7 @@ type _decodedIdentifier = Assert<Equal<typeof decodedIdentifier, Identifier>>;
 const score = Score.create(3n);
 const person = Person.create({
   identifier,
-  aliases: [Aliases.create("first"), Aliases.create("second")],
+  aliases: ["first", Aliases.create("second")],
   score,
   valBool: ValBool.create(true),
   valConstrained: ValConstrained.create(20n),
@@ -77,6 +77,20 @@ const person = Person.create({
   valDouble: ValDouble.create(3.5),
   valDuration: ValDuration.create("PT3S"),
 });
+const rawPerson = Person.create({
+  identifier: "person-1",
+  aliases: ["first", Aliases.create("second")],
+  score: 3n,
+  valBool: true,
+  valConstrained: 20n,
+  valDate: new Date("2026-07-29T00:00:00Z"),
+  valDatetime: new Date("2026-07-29T12:34:56Z"),
+  valDatetimeTz: new Date("2026-07-29T12:34:56Z"),
+  valDecimal: "3.5",
+  valDouble: 3.5,
+  valDuration: "PT3S",
+});
+type _rawPerson = Assert<Equal<typeof rawPerson, Person>>;
 type _person = Assert<Equal<typeof person, Person>>;
 const event = Event.create({ subject: person });
 type _event = Assert<Equal<typeof event, Event>>;

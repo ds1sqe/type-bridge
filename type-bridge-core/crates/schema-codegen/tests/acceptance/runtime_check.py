@@ -104,6 +104,35 @@ def make_person(identifier: str, **values: object) -> Person:
     return Person(**fields)
 
 
+raw_inputs = {
+    "score": 3,
+    "foo__bar": 7,
+    "val_bool": True,
+    "val_constrained": 20,
+    "val_date": date(2026, 7, 29),
+    "val_datetime": datetime(2026, 7, 29),
+    "val_datetime_tz": datetime(2026, 7, 29, tzinfo=UTC),
+    "val_decimal": Decimal("3.5"),
+    "val_double": 3.5,
+    "val_duration": timedelta(seconds=3),
+}
+assert (
+    make_person("raw-host-types", **raw_inputs).encode_create()
+    == make_person("raw-host-types").encode_create()
+)
+for field_name, wrong_input in (
+    ("score", True),
+    ("val_datetime", datetime(2026, 7, 29, tzinfo=UTC)),
+    ("val_datetime_tz", datetime(2026, 7, 29)),
+):
+    try:
+        make_person("invalid-host-type", **{field_name: wrong_input})
+    except TypeError:
+        pass
+    else:
+        raise AssertionError(f"{field_name} accepted an incompatible host type")
+
+
 descriptor = Employment.__dict__["employee"]
 assert descriptor.name == "employee"
 assert isinstance(Employment.employee, RoleToken)
@@ -435,8 +464,12 @@ for invalid_identity in ["0xa1", "not-an-iid"]:
 assert person.identifier.value == "person-1"
 assert weakref.ref(person)() is person
 
-ordered_person = OrderedPerson(tag=[OrderedTag("first"), OrderedTag("second")])
+ordered_person = OrderedPerson(tag=["first", OrderedTag("second")])
 assert [tag.value for tag in ordered_person.tag] == ["first", "second"]
+assert (
+    ordered_person.encode_create()
+    == OrderedPerson(tag=[OrderedTag("first"), OrderedTag("second")]).encode_create()
+)
 ordered_person_weak = weakref.ref(ordered_person)
 assert ordered_person_weak() is ordered_person
 ordered_person_ref = OrderedPersonRef(Iid("0xa1"))

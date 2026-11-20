@@ -691,25 +691,20 @@ fn render_attribute_constructor(
         .declaration()
         .value_type()
         .ok_or_else(|| facet_error("attribute projection has no scalar value type"))?;
-    let temporal = matches!(
-        value_type,
-        ValueTypeTag::Date
-            | ValueTypeTag::DateTime
-            | ValueTypeTag::DateTimeTz
-            | ValueTypeTag::Duration
-    );
     let scalar = scalar_type(value_type);
-    let input = if temporal {
-        format!("{scalar} | str")
-    } else {
-        scalar.to_owned()
-    };
+    let input = scalar_input_type(value_type);
     if stub {
         let _ = writeln!(
             output,
             "    @property\n    def value(self) -> {scalar}: ..."
         );
-        if temporal {
+        if matches!(
+            value_type,
+            ValueTypeTag::Date
+                | ValueTypeTag::DateTime
+                | ValueTypeTag::DateTimeTz
+                | ValueTypeTag::Duration
+        ) {
             output.push_str("    @property\n    def canonical(self) -> str: ...\n");
         }
         let _ = writeln!(
@@ -724,6 +719,30 @@ fn render_attribute_constructor(
         );
     }
     Ok(())
+}
+
+fn scalar_input_type(tag: ValueTypeTag) -> String {
+    let scalar = scalar_type(tag);
+    match tag {
+        ValueTypeTag::Date
+        | ValueTypeTag::DateTime
+        | ValueTypeTag::DateTimeTz
+        | ValueTypeTag::Duration => format!("{scalar} | str"),
+        _ => scalar.to_owned(),
+    }
+}
+
+fn field_input_type(
+    projection: &RuntimeProjection,
+    value: &ProjectedTypeRef,
+) -> Result<String, Diagnostic> {
+    let base = projected_type(projection, value)?;
+    if let ProjectedTypeRef::Model(model) = value
+        && let Some(tag) = projection.models()[model.id()].declaration().value_type()
+    {
+        return Ok(format!("{base} | {}", scalar_input_type(tag)));
+    }
+    Ok(base)
 }
 
 fn scalar_tag(tag: ValueTypeTag) -> &'static str {
@@ -769,7 +788,7 @@ fn render_descriptors(
             .iter()
             .find(|field| field.token() == id)
             .map(|field| {
-                projected_type(projection, field.value())
+                field_input_type(projection, field.value())
                     .map(|base| apply_multiplicity(base, field.multiplicity(), Position::Create))
             })
             .transpose()?
@@ -854,7 +873,7 @@ fn render_constructor(
             .target_name()
             .as_str();
         let annotation = apply_multiplicity(
-            projected_type(projection, field.value())?,
+            field_input_type(projection, field.value())?,
             field.multiplicity(),
             Position::Create,
         );

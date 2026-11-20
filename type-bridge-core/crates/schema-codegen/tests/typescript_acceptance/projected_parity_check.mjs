@@ -1342,7 +1342,8 @@ function constraintObservation(package_, constructed) {
     package_.Score,
     package_.Nickname,
   ]
-    .map((model) => model.valueType)
+    // The shared observation names scalar domains using their wire tags.
+    .map((model) => model.valueType === "integer" ? "long" : model.valueType)
     .sort();
   requireCondition(
     new Set(scalarDomains).size === scalarDomains.length,

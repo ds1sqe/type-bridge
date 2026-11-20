@@ -1063,6 +1063,27 @@ class _ProjectedField:
             self.name,
             count,
         )
+        if not self.role and normalized is not None:
+            spec = _mapping(self.create["value"])
+            if spec["kind"] == "model":
+                identity = _mapping(_mapping(spec["value"])["id"])
+                if identity["kind"] == "attribute":
+                    attribute = attribute_model_for_query_label(_string(identity["label"]))
+                    scalar = _string(
+                        _mapping(attribute.__projection__["declaration"])["value_type"]
+                    )
+
+                    def wrap(item: object) -> object:
+                        if _matches_scalar(item, scalar):
+                            wrapped = object.__new__(attribute)
+                            wrapped.initialize_runtime_attribute(item, scalar)
+                            return wrapped
+                        return item
+
+                    if _is_object_tuple(normalized):
+                        normalized = tuple(wrap(item) for item in normalized)
+                    else:
+                        normalized = wrap(normalized)
         _validate_projected(normalized, self.create, role=self.role)
         if not self.role and normalized is not None:
             values = normalized if _is_object_tuple(normalized) else (normalized,)

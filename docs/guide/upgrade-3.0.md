@@ -35,6 +35,49 @@ For raw TypeQL behavior, see [the escape hatch](queries.md#raw-typeql-execution)
 The following sections give common source migrations. The complete checklist
 at the end includes every 3.0 Breaking entry and its replacement.
 
+## Raw attribute inputs on generated writes
+
+Python callers can replace `Item(sku=Sku("M1"), stock=Stock(5))` with
+`Item(sku="M1", stock=5)`. Each write constructs the schema's attribute
+wrapper and applies its validation. Reading `item.sku.value` still returns
+the string. Elements of repeated fields accept the same inputs individually.
+
+| Schema type | Python write input |
+| --- | --- |
+| string | `str` |
+| integer | Signed 64-bit `int` |
+| double | Finite `float` |
+| decimal | `decimal.Decimal` |
+| boolean | `bool` |
+| date | `datetime.date` or canonical date text |
+| datetime | Naive `datetime.datetime` or canonical datetime text |
+| datetime-tz | Aware `datetime.datetime` or canonical timezone-aware text |
+| duration | `datetime.timedelta` or canonical duration text |
+
+Python's type system admits a boolean where an integer is expected and
+cannot distinguish aware from naive datetime objects. Generated writes
+check these cases at runtime. Use canonical duration text to supply months,
+which a Python timedelta cannot represent.
+
+TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) })`
+with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
+attribute wrappers. The low-level Node interface also accepts tagged values;
+its `long(5n)` factory constructs an integer `AttributeValue`. C recording
+uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates keep their existing signatures in
+11.5. Raw predicate operands are covered by 11.6.
+
+| Schema type | TypeScript write input |
+| --- | --- |
+| string | `string` |
+| integer | Signed 64-bit `bigint` |
+| double | Finite `number` |
+| decimal | Canonical decimal `string` |
+| boolean | `boolean` |
+| date | `Date` or canonical date text |
+| datetime | `Date` or canonical datetime text |
+| datetime-tz | `Date` or canonical timezone-aware text |
+| duration | Canonical duration `string` |
+
 ## Migrations in 3.0
 
 Use the canonical workspace migration commands and generated SDK catalogs.

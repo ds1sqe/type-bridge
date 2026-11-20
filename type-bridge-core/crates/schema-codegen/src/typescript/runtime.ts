@@ -447,7 +447,7 @@ export type ModelToken<
   Roles & {
     readonly name: string;
     readonly roles: Roles;
-    readonly valueType: ScalarValueType | null;
+    readonly valueType: Exclude<ScalarValueType, "long"> | "integer" | null;
     readonly create: CreateFactory;
     readonly reference: ReferenceFactory;
     readonly encodeAttribute: (value: Complete, options?: CanonicalCodecOptions) => Uint8Array;
@@ -541,7 +541,7 @@ interface ModelDefinition<
 interface RuntimeModelToken {
   readonly typeKey: string;
   readonly name: string;
-  readonly valueType: ScalarValueType | null;
+  readonly valueType: Exclude<ScalarValueType, "long"> | "integer" | null;
   readonly create: unknown;
   readonly reference: unknown;
   readonly [COMPLETE_BRAND]?: string;
@@ -653,34 +653,34 @@ function validateAccepted(
   }
 }
 
-function validateScalar(
-  name: string,
+function matchesScalar(
   value: unknown,
   valueType: ScalarValueType,
-): void {
-  const valid = (() => {
-    switch (valueType) {
-      case "string":
-      case "decimal":
-      case "duration":
-        return typeof value === "string";
-      case "long":
-        return (
-          typeof value === "bigint" &&
-          value >= -(1n << 63n) &&
-          value <= (1n << 63n) - 1n
-        );
-      case "double":
-        return typeof value === "number" && Number.isFinite(value);
-      case "boolean":
-        return typeof value === "boolean";
-      case "date":
-      case "datetime":
-      case "datetime_tz":
-        return typeof value === "string" || (value instanceof Date && Number.isFinite(value.getTime()));
-    }
-  })();
-  if (!valid) {
+): boolean {
+  switch (valueType) {
+    case "string":
+    case "decimal":
+    case "duration":
+      return typeof value === "string";
+    case "long":
+      return (
+        typeof value === "bigint" &&
+        value >= -(1n << 63n) &&
+        value <= (1n << 63n) - 1n
+      );
+    case "double":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "date":
+    case "datetime":
+    case "datetime_tz":
+      return typeof value === "string" || (value instanceof Date && Number.isFinite(value.getTime()));
+  }
+}
+
+function validateScalar(name: string, value: unknown, valueType: ScalarValueType): void {
+  if (!matchesScalar(value, valueType)) {
     throw new TypeError(`${name} must be a canonical ${valueType} scalar`);
   }
 }
@@ -768,10 +768,22 @@ export function defineModel<
         }
       }
       for (const member of members) {
-        const value = input[member.name];
+        let value = input[member.name];
         validateMultiplicity(member.name, value, member.multiplicity);
         if (createInput) {
           validateCreateMemberCount(definition.typeKey, member.name, value);
+        }
+        if (createInput && Object.hasOwn(definition.fields, member.name) && value != null) {
+          const entry = runtimeModels.get(fieldAttributeTypeKey(definition.fields, member.name));
+          const create = entry?.token.create;
+          const scalar = entry?.definition.valueType;
+          if (typeof create === "function" && scalar != null) {
+            const wrap = (item: unknown): unknown =>
+              matchesScalar(item, scalar)
+                ? create(item)
+                : item;
+            value = Array.isArray(value) ? value.map(wrap) : wrap(value);
+          }
         }
         if (member.accepted !== undefined) {
           validateAccepted(member.name, value, member.accepted);
@@ -844,7 +856,7 @@ export function defineModel<
       typeKey: definition.typeKey,
       id: definition.id,
       name: definition.name,
-      valueType: definition.valueType,
+      valueType: definition.valueType === "long" ? "integer" as const : definition.valueType,
       roles: Object.freeze(definition.roles),
       create,
       reference,
@@ -1168,15 +1180,8 @@ function validateOwnedMember(
   }
 }
 
-function validateProjectedBatchField(
-  definition: RuntimeModelDefinition,
-  name: string,
-  value: unknown,
-): void {
-  if (value === null) {
-    return;
-  }
-  const token = (definition.fields as Readonly<Record<string, unknown>>)[name];
+function fieldAttributeTypeKey(fields: object, name: string): string {
+  const token = (fields as Readonly<Record<string, unknown>>)[name];
   if (token === null || typeof token !== "object") {
     throw new TypeError(`native projected wire has no field definition for ${name}`);
   }
@@ -1188,6 +1193,18 @@ function validateProjectedBatchField(
   if (attributeTypeKey === undefined) {
     throw new TypeError(`native projected wire has no attribute model for ${name}`);
   }
+  return attributeTypeKey;
+}
+
+function validateProjectedBatchField(
+  definition: RuntimeModelDefinition,
+  name: string,
+  value: unknown,
+): void {
+  if (value === null) {
+    return;
+  }
+  const attributeTypeKey = fieldAttributeTypeKey(definition.fields, name);
   const values: readonly unknown[] = Array.isArray(value) ? value : [value];
   for (const candidate of values) {
     assertRecord(candidate, name);

@@ -234,6 +234,12 @@ fn render_model_shell(
                 .get(field.token())
                 .ok_or_else(|| facet_error("create field has no query token"))?;
             let value = projected_type(projection, field.value(), "", "Structs.")?;
+            let value = if matches!(field.value(), ProjectedTypeRef::Model(model) if projection.models()[model.id()].declaration().value_type().is_some())
+            {
+                format!("{value} | {value}Create")
+            } else {
+                value
+            };
             let value = apply_multiplicity(value, field.multiplicity(), Position::Create);
             let optional = if field.multiplicity().required() {
                 ""

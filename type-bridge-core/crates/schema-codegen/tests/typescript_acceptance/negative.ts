@@ -170,3 +170,25 @@ declare const unvalued: import("./generated_package/src/runtime.js").BoundField<
 unvalued.lt(unvalued);
 // @ts-expect-error TS2684 An unvalued field has no text domain.
 unvalued.contains(neverValue);
+
+Person.create({
+  valConstrained: 20n,
+  // @ts-expect-error TS2322 wrong raw identifier scalar
+  identifier: 3,
+  // @ts-expect-error TS2322 wrong raw score scalar
+  score: 3,
+  // @ts-expect-error TS2322 wrong raw valBool scalar
+  valBool: "true",
+  // @ts-expect-error TS2322 wrong raw valDate scalar
+  valDate: 3,
+  // @ts-expect-error TS2322 wrong raw valDatetime scalar
+  valDatetime: 3,
+  // @ts-expect-error TS2322 wrong raw valDatetimeTz scalar
+  valDatetimeTz: 3,
+  // @ts-expect-error TS2322 wrong raw valDecimal scalar
+  valDecimal: 3,
+  // @ts-expect-error TS2322 wrong raw valDouble scalar
+  valDouble: "3.5",
+  // @ts-expect-error TS2322 wrong raw valDuration scalar
+  valDuration: 3,
+});

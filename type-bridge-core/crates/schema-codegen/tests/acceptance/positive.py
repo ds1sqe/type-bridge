@@ -128,6 +128,22 @@ person = Person(
     val_double=ValDouble(3.5),
     val_duration=ValDuration(timedelta(seconds=3)),
 )
+raw_person = Person(
+    identifier="person-1",
+    nickname=Nickname("alice"),
+    aliases=[Aliases("a"), Aliases("b")],
+    score=3,
+    foo__bar=FooBar(7),
+    val_bool=True,
+    val_constrained=ValConstrained(20),
+    val_date=date(2026, 7, 29),
+    val_datetime=datetime(2026, 7, 29),
+    val_datetime_tz=datetime(2026, 7, 29, tzinfo=UTC),
+    val_decimal=Decimal("3.5"),
+    val_double=3.5,
+    val_duration=timedelta(seconds=3),
+)
+assert_type(raw_person.identifier, Identifier)
 counter = Counter(counter_value=CounterValue(1))
 assert_type(counter.counter_value, CounterValue)
 assert_type(person.identifier, Identifier)
