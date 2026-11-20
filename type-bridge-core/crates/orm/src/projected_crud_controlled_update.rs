@@ -1962,8 +1962,85 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn native_and_proxy_write_explanations_hide_root_player_and_field_values() {
+        let model = TypeId::new(TypeKind::Relation, "wide-edge").unwrap();
+        let (installed, proxy, _) = single_proxy_fixture(model.clone(), 1, 300);
+        let native = super::super::tests::inspection_database();
+        let make_control =
+            || ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
+        for target in [
+            crate::QueryTarget::Database(&native),
+            crate::QueryTarget::Proxy(&proxy),
+        ] {
+            for op in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+                ProjectedBatchOperation::Update,
+                ProjectedBatchOperation::Delete,
+            ] {
+                for single in [true, false] {
+                    let value = proxy_batch_input(&installed, &model, 300, "private-key-marker");
+                    let row = match op {
+                        ProjectedBatchOperation::Update => ProjectedBatchRow::Update {
+                            iid: "0xaabb".into(),
+                            replacement: value,
+                        },
+                        ProjectedBatchOperation::Delete => ProjectedBatchRow::Delete {
+                            iid: "0xaabb".into(),
+                        },
+                        _ => ProjectedBatchRow::Create(value),
+                    };
+                    let control = make_control();
+                    let batch = if single && op == ProjectedBatchOperation::Delete {
+                        ProjectedBatch::try_single_delete(
+                            &installed,
+                            model.clone(),
+                            "0xaabb".into(),
+                            &control,
+                        )
+                    } else if single {
+                        ProjectedBatch::try_single_write(
+                            &installed,
+                            model.clone(),
+                            op,
+                            row,
+                            &control,
+                        )
+                    } else {
+                        ProjectedBatch::try_new_for_invocation(
+                            &installed,
+                            model.clone(),
+                            op,
+                            vec![row],
+                            &control,
+                        )
+                    }
+                    .unwrap();
+                    let explanation = if single && op != ProjectedBatchOperation::Delete {
+                        ProjectedCrudExecutor::new(&installed)
+                            .explain_single_write_on_target(target, &batch, control)
+                            .unwrap()
+                    } else {
+                        ProjectedBatchExecutor::new(&installed)
+                            .explain_on_target(target, &batch, control)
+                            .unwrap()
+                    };
+                    let json = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+                    for marker in ["private-key-marker", "0xaabb", "0x10", "tag-299"] {
+                        assert!(
+                            !json.contains(marker),
+                            "{op:?} single={single} exposed {marker}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn proxy_wide_updates_freeze_self_key_references_in_one_exchange() {
+        use tracing::instrument::WithSubscriber;
         for missing in [false, true] {
             let model = TypeId::new(TypeKind::Relation, "wide-edge").unwrap();
             let role = RoleId::new("wide-edge", "member").unwrap();
@@ -2014,6 +2091,19 @@ mod tests {
                 &control,
             )
             .unwrap();
+            let explained = ProjectedBatchExecutor::new(&installed)
+                .explain_on_target(
+                    crate::QueryTarget::Proxy(&proxy),
+                    &batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .unwrap();
+            let text = String::from_utf8(explained.canonical_bytes().unwrap()).unwrap();
+            assert!(!text.contains("0x20"));
+            let (events, dispatch) = crate::debug::capture_events();
             let result = ProjectedBatchExecutor::new(&installed)
                 .execute_on_target_mapped(
                     crate::QueryTarget::Proxy(&proxy),
@@ -2022,7 +2112,9 @@ mod tests {
                     None,
                     |result| Ok(Some(result)),
                 )
+                .with_subscriber(dispatch)
                 .await;
+            assert!(!format!("{:?}", events.lock().unwrap()).contains("0x20"));
             if missing {
                 let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
                     panic!("signed refusal");

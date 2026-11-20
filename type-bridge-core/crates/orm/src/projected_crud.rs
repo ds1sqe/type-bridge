@@ -7333,6 +7333,9 @@ plays:
         ])]
     }
 
+    pub(super) fn inspection_database() -> Database {
+        controlled_database(Vec::new()).0
+    }
     fn controlled_database(
         responses: Vec<ControlledProviderResponse>,
     ) -> (Database, Arc<Mutex<ControlledProviderState>>) {

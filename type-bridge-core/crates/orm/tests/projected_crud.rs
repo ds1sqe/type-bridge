@@ -1663,13 +1663,43 @@ async fn public_returning_delete_charges_rendered_requests_and_structural_splits
         let db = Database::with_backend_answer_limits(Box::new(backend), "test", policy)
             .with_query_limits(limits)
             .unwrap();
+        use std::io::Write;
+        use tracing::instrument::WithSubscriber;
+        #[derive(Clone)]
+        struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Sink(Arc::clone(&output));
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || sink.clone())
+            .finish();
         let result = type_bridge_orm::_manager::DynamicEntityManager::from_registry(
             &db,
             installed.manager_registry().unwrap(),
             descriptor,
         )
         .delete_many_by_iid_exact_returning(ids)
+        .with_subscriber(subscriber)
         .await;
+        let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        for iid in ids {
+            assert!(!trace.contains(iid));
+        }
+        if let Err(error) = &result {
+            let message = format!("{error} {error:?}");
+            for iid in ids {
+                assert!(!message.contains(iid));
+            }
+        }
         let queries = state.lock().unwrap().queries.clone();
         (result, queries)
     }

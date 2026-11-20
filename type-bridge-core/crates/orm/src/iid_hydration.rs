@@ -368,6 +368,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hydration_splits_by_total_statement_nodes_and_depth() {
+        use crate::query_plan_exec::race;
+        let base = race::purchase_fetch();
+        let ids = (0..200)
+            .map(|i| type_bridge_contract::id::Iid::new(format!("0x{i:02x}")).unwrap())
+            .collect::<Vec<_>>();
+        for (nodes, depth) in [(100, 16), (100, 1)] {
+            let mut limits = base.limits();
+            limits.structural.predicate_nodes = nodes;
+            limits.structural.predicate_depth = depth;
+            let plan = type_bridge_contract::query_plan::decode_query_plan_with_limits(
+                &base.canonical_bytes().unwrap(),
+                &race::schema(),
+                limits,
+            )
+            .unwrap();
+            let mut remaining = ids.as_slice();
+            while !remaining.is_empty() {
+                let (take, query) = render_chunk(&plan, remaining, u64::MAX).unwrap();
+                assert!(take > 0 && take <= nodes);
+                if depth == 1 {
+                    assert_eq!(take, 1);
+                }
+                let physical = tql::parse(&query.typeql).unwrap();
+                assert!(physical.pattern_nodes() <= nodes);
+                remaining = &remaining[take..];
+            }
+        }
+    }
+
+    #[test]
     fn byte_budget_halves_the_chunk_until_the_rendered_query_fits() {
         let plan = crate::query_plan_exec::race::purchase_fetch();
         let ids: Vec<_> = (0..8)
