@@ -278,7 +278,7 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     let python_runtime = std::str::from_utf8(python_package.get("_runtime.py").unwrap()).unwrap();
     assert!(python_models.contains("\\\"collection_mode\\\":\\\"ordered_list\\\""));
     assert!(python_models.contains("\\\"kind\\\":\\\"distinct\\\""));
-    assert!(python_stub.contains("Sequence[Tag | str]"));
+    assert!(python_stub.contains("list[Tag | str] | tuple[Tag | str, ...]"));
     assert!(python_stub.contains("tuple[Tag, ...]"));
     assert!(python_runtime.contains("class _ProjectedField:"));
     assert_eq!(

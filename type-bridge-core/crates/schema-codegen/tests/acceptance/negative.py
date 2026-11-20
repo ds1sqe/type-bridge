@@ -242,6 +242,7 @@ Person.val_bool.__lt__  # E: boolean_dunder_lt:reportUnknownMemberType,reportAtt
 
 
 Person(
+    aliases="ab",  # E: bare_text_sequence:reportArgumentType
     identifier=3,  # E: raw_identifier:reportArgumentType
     score="3",  # E: raw_score:reportArgumentType
     foo__bar=FooBar(7),

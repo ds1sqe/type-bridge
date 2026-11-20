@@ -1431,6 +1431,11 @@ fn apply_multiplicity(
     match (multiplicity.container(), position, multiplicity.required()) {
         (ProjectedContainer::Scalar, _, true) => base,
         (ProjectedContainer::Scalar, _, false) => format!("{base} | None"),
+        (ProjectedContainer::Sequence, Position::Create, _)
+            if base.split(" | ").any(|ty| ty == "str") =>
+        {
+            format!("list[{base}] | tuple[{base}, ...]")
+        }
         (ProjectedContainer::Sequence, Position::Create, _) => format!("Sequence[{base}]"),
         (ProjectedContainer::Sequence, Position::Read, _) => format!("tuple[{base}, ...]"),
     }

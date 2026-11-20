@@ -25,6 +25,7 @@ from weakref import ReferenceType, ref
 
 from type_bridge_core import (
     Iid,
+    MatchRequestError,
     QueryCancellation,
     QueryExecutionResourceLimits,
     QueryLimits,
@@ -999,7 +1000,7 @@ class _Descriptor(Protocol):
 
 
 class _ProjectedField:
-    __slots__ = ("fact", "create", "read", "name", "role")
+    __slots__ = ("fact", "create", "read", "name", "role", "_attribute", "_scalar")
 
     def __init__(
         self,
@@ -1014,6 +1015,8 @@ class _ProjectedField:
         self.read = read
         self.name = ""
         self.role = role
+        self._attribute: type[AttributeBase] | None = None
+        self._scalar = ""
 
     def __set_name__(self, owner: type[object], name: str) -> None:
         self.name = name
@@ -1051,7 +1054,13 @@ class _ProjectedField:
         if self.create is None:
             raise AttributeError(f"{self.name} is read-only")
         multiplicity = _mapping(self.create["multiplicity"])
-        normalized = _normalize(value, multiplicity)
+        try:
+            normalized = _normalize(value, multiplicity)
+        except TypeError as error:
+            raise TypeError(
+                f"{type(instance).__name__}.{self.name} received {type(value).__name__}; "
+                "expected a list or tuple of projected member values"
+            ) from error
         if _string(multiplicity["container"]) == "sequence":
             count = len(cast(tuple[object, ...], normalized))
         else:
@@ -1063,29 +1072,13 @@ class _ProjectedField:
             self.name,
             count,
         )
-        if not self.role and normalized is not None:
-            spec = _mapping(self.create["value"])
-            if spec["kind"] == "model":
-                identity = _mapping(_mapping(spec["value"])["id"])
-                if identity["kind"] == "attribute":
-                    attribute = attribute_model_for_query_label(_string(identity["label"]))
-                    scalar = _string(
-                        _mapping(attribute.__projection__["declaration"])["value_type"]
-                    )
-
-                    def wrap(item: object) -> object:
-                        if _matches_scalar(item, scalar):
-                            wrapped = object.__new__(attribute)
-                            wrapped.initialize_runtime_attribute(item, scalar)
-                            return wrapped
-                        return item
-
-                    if _is_object_tuple(normalized):
-                        normalized = tuple(wrap(item) for item in normalized)
-                    else:
-                        normalized = wrap(normalized)
+        if self._attribute is not None and normalized is not None:
+            if _is_object_tuple(normalized):
+                normalized = tuple(self._wrap(instance, item) for item in normalized)
+            else:
+                normalized = self._wrap(instance, normalized)
         _validate_projected(normalized, self.create, role=self.role)
-        if not self.role and normalized is not None:
+        if self._attribute is None and not self.role and normalized is not None:
             values = normalized if _is_object_tuple(normalized) else (normalized,)
             for item in values:
                 type(instance).__runtime_projection__.validate_field_value(
@@ -1094,6 +1087,67 @@ class _ProjectedField:
                     item,
                 )
         instance.runtime_values()[self.name] = normalized
+
+    def bind_attribute(self, attributes: Mapping[str, type[AttributeBase]]) -> None:
+        if self.role or self.create is None:
+            return
+        spec = _mapping(self.create["value"])
+        if spec["kind"] == "model":
+            identity = _mapping(_mapping(spec["value"])["id"])
+            if identity["kind"] == "attribute":
+                self._attribute = attributes[_string(identity["label"])]
+                self._scalar = _string(
+                    _mapping(self._attribute.__projection__["declaration"])["value_type"]
+                )
+
+    def _wrap(self, instance: ModelBase, item: object) -> object:
+        attribute = self._attribute
+        assert attribute is not None
+        scalar = self._scalar
+        received = type(item).__name__
+        try:
+            if isinstance(item, attribute):
+                wrapped = item
+            else:
+                if scalar == "double" and type(item) is int:
+                    try:
+                        converted = float(item)
+                    except OverflowError as cause:
+                        raise TypeError("integer exceeds double range") from cause
+                    if converted != item:
+                        raise TypeError("integer cannot be represented exactly as a double")
+                    item = converted
+                if not _matches_scalar(item, scalar):
+                    raise TypeError("incompatible runtime type")
+                wrapped = object.__new__(attribute)
+                wrapped.initialize_runtime_attribute(item, scalar)
+            type(instance).__runtime_projection__.validate_field_value(
+                type(instance), self.name, wrapped
+            )
+            return wrapped
+        except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+            accepted = _RAW_FIELD_TYPES[scalar]
+            message = (
+                f"{type(instance).__name__}.{self.name} received {received}; "
+                f"expected {attribute.__name__} or {accepted}: {error}"
+            )
+            error.args = (message,)
+            if isinstance(error, MatchRequestError):
+                error.message = message
+            raise
+
+
+_RAW_FIELD_TYPES = {
+    "string": "str",
+    "long": "signed 64-bit int",
+    "double": "finite float or exactly representable int",
+    "boolean": "bool",
+    "decimal": "Decimal",
+    "date": "date or canonical str",
+    "datetime": "naive datetime or canonical str",
+    "datetime_tz": "aware datetime or canonical str",
+    "duration": "timedelta or canonical str",
+}
 
 
 class _ReferenceField:
@@ -1400,6 +1454,13 @@ def install_runtime_projection(
     for structure in structs:
         structure.__runtime_projection__ = installed
     _package_models = tuple(model for model, _reference in models)
+    attributes = {
+        _attribute_label(model): model for model in _package_models if _is_attribute_class(model)
+    }
+    for model in _package_models:
+        for descriptor in vars(model).values():
+            if isinstance(descriptor, _ProjectedField):
+                descriptor.bind_attribute(attributes)
     _package_runtime_projection = installed
     from ._query import install_projection
 

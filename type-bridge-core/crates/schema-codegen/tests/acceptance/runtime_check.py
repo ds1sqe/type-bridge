@@ -120,15 +120,25 @@ assert (
     make_person("raw-host-types", **raw_inputs).encode_create()
     == make_person("raw-host-types").encode_create()
 )
+assert (
+    make_person("exact", val_double=3).encode_create()
+    == make_person("exact", val_double=3.0).encode_create()
+)
+assert make_person("exact-large", val_double=2**100).val_double.value == float(2**100)
 for field_name, wrong_input in (
+    ("val_date", datetime(2026, 7, 29)),
+    ("val_double", True),
+    ("val_double", 2**53 + 1),
+    ("val_double", 2**1024),
     ("score", True),
     ("val_datetime", datetime(2026, 7, 29, tzinfo=UTC)),
     ("val_datetime_tz", datetime(2026, 7, 29)),
 ):
     try:
         make_person("invalid-host-type", **{field_name: wrong_input})
-    except TypeError:
-        pass
+    except TypeError as error:
+        assert f"Person.{field_name}" in str(error)
+        assert type(wrong_input).__name__ in str(error) and "expected" in str(error)
     else:
         raise AssertionError(f"{field_name} accepted an incompatible host type")
 
