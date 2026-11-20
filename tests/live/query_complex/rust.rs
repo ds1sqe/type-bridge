@@ -76,10 +76,10 @@ async fn main() -> Result<()> {
     if std::env::var("TYPE_BRIDGE_COMPLEX_WIDTH").is_err() {
         // Rust exact<Abstract> remains a compile-time refusal; families cover all reads.
         macro_rules! abstract_case {
-            ($model:ty, $token:ident, $manager:ident, $prefix:literal, $edge:ty, $edge_token:ident, $role:ident, $nested_id:ident) => {{
+            ($model:ident, $manager:ident, $prefix:literal, $edge:ident, $role:ident, $nested_id:ident) => {{
                 let root = s.subtypes::<$model>()?;
                 let edge = s.exact::<$edge>()?;
-                let field = root.field($token::identifier);
+                let field = root.field($model::IDENTIFIER);
                 let mut expected = if $prefix == "P" { party_ids.clone() } else { (1..=model_count).map(|i| format!("{}{i:04}", $prefix)).collect::<Vec<_>>() };
                 expected.sort();
                 let q = s.query(root)?;
@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
                 let page = q.page_by(root, PageOptions::new(model_count + 1).sort(field.asc()).include_total(true)).await?;
                 assert_eq!(page.items().len() as u64, model_count); assert_eq!(page.total(), Some(model_count));
                 assert_eq!(q.group_by_field(field)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
-                let link = edge.role($edge_token::$role).links(root);
+                let link = edge.role($edge::$role).links(root);
                 assert_eq!(s.query(edge)?.matching(root)?.where_all([link.clone()])?.group_by(root)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
                 assert_eq!(s.query(root)?.matching(edge)?.where_all([link.clone()])?.count_by(root).await?, model_count);
                 let nested = s.query(edge)?.matching(root)?.where_all([link.clone()])?.rows(RowsOptions::new(model_count + 1)).await?;
@@ -110,8 +110,8 @@ async fn main() -> Result<()> {
         }
         for case in ["abstract entity and role player", "abstract relation and role player"] {
             match case {
-                "abstract entity and role player" => abstract_case!(Party, PartyType, entities, "P", Friendship, FriendshipType, participant, friendship_player_identifier),
-                "abstract relation and role player" => abstract_case!(Association, AssociationType, relations, "F", Relay, RelayType, edge, relay_player_identifier),
+                "abstract entity and role player" => abstract_case!(Party, entities, "P", Friendship, PARTICIPANT, friendship_player_identifier),
+                "abstract relation and role player" => abstract_case!(Association, relations, "F", Relay, EDGE, relay_player_identifier),
                 _ => unreachable!(),
             }
         }
