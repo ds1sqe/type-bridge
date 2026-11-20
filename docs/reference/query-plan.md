@@ -478,7 +478,7 @@ owns the complete advertised read vocabulary, including `query.pattern.iid`,
 and every `query.expr.*` name. The staged advertisement at
 `GET /v3/capabilities` is the executor's base capabilities, that
 vocabulary, `query.remote.envelope-v3`, `query.remote.write`,
-`query.stage.result_ref` and `query.remote.answer-dimensions`.
+`query.stage.result_ref`, `query.stage.hydration-v1` and `query.remote.answer-dimensions`.
 `query.write.attach` and `query.fetch.thing` are included in that vocabulary.
 
 ## Plan builder
@@ -930,12 +930,26 @@ Execution and signed-reply verification charge these dimensions across the
 entire stack. Local execution uses the same semantic counters.
 
 
-Read and write provider statements are separate dimensions; the default
-model-request statement ceiling of three is unchanged. Request validation checks the minimum of
-one statement per plan against the corresponding budget. Execution must charge
-all actual statements, including any necessary split queries, before they fire
-and refuse exceeding a budget inside the same transaction. The codec does not
-execute or estimate an arbitrary provider's split strategy.
+A staged read entry can carry `hydration: {source_plan, source_column, provider_bytes}`
+when the executor advertises `query.stage.hydration-v1`. The zero-based indices
+identify a thing column in an earlier row selection in the same request. The
+entry fetches documents for those identities in bounded chunks. Older peers
+receive the static fetch stack.
+
+| Byte budget | Scope |
+| --- | --- |
+| `hydration.provider_bytes` | Optional u64, including zero. Provider request and reply bytes accumulate across chunks and partitions of one source selection. The server caps this at `[staged].provider_bytes` (default 64 MiB). |
+| `limits.max_bytes` | Signed successful reply and bounded answers |
+| `remote_request_bytes` | Incoming encoded request envelope |
+
+Read and write statement budgets are separate. A static typed read with an
+unset statement budget admits at least three statements or its complete
+static stack. A deferred read uses the supported ceiling of 4,096, subject
+to any tighter connection or transaction limit. An explicit ceiling counts
+statements actually dispatched. With a ceiling of one, an empty selection
+succeeds and a nonempty selection that needs hydration fails with
+`statement_count_limit` before its first fetch. The read returns no partial
+result.
 
 The request and signed reply retain the 32 MiB envelope ceiling. Embedded plans
 retain their independent canonical plan ceilings, and each row batch retains

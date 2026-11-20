@@ -671,6 +671,12 @@ legacy limit fields to the current resource names, including `deadline_ms` to
 TypeScript.
 
 
+For model reads with deferred hydration, an explicit statement budget counts
+actual provider statements. With a budget of one, an empty selection returns
+an empty result. If the selected models require another statement, the read
+fails with `statement_count_limit` after selection and before hydration.
+An unset budget admits at most 4,096 statements, subject to enclosing limits.
+
 The native Python package no longer exports the legacy `ValidationEngine`,
 `ValueCoercer`, `coerce_value`, or `format_value` helpers. Its explicit
 `__all__` excludes private binding seams. Generated values and plan builders

@@ -606,12 +606,20 @@ refusals name the configured `canonical_string_bytes` limit.
 | `diagnostic_bytes` | 65,536 | none | One serialized diagnostic |
 | `remote_request_bytes` | 32 MiB | 32 MiB | One remote request envelope |
 
-Every limit must be at least one. The supported maxima are properties of
+Every structural limit in the table must be at least one. The supported maxima are properties of
 the implementation, not policy: the JSON parser decodes at most 127 nesting
 levels and a request frames the plan in one, binding identities are 16 bits
 wide, and generated tuple typing in every binding is sealed at sixteen
 positions. The remote codec accepts envelopes of at most 32 MiB.
 `selected_slots` can therefore be lowered but not raised.
+
+The staged transport applies these byte ceilings at different points.
+
+| Ceiling | What it measures |
+| --- | --- |
+| `remote_request_bytes` | One incoming encoded request envelope (32 MiB maximum). |
+| `limits.max_bytes` | The successful signed reply and bounded answers. |
+| `hydration.provider_bytes` | Combined provider request and reply bytes across the chunks and partitions of one source selection. Accepts zero through u64::MAX. The server also applies `[staged].provider_bytes` (default 64 MiB). |
 
 Rules that hold in every binding:
 
@@ -949,7 +957,9 @@ existing contracts.
 
 An unset statement budget remains `None` in Rust and Python, and `undefined`
 in Node. At execution, a typed adapter resolves it to the larger of three
-and its complete static stack size; user-authored plan execution resolves it
+and its complete static stack size. A deferred read instead admits up to 4,096
+statements before policy narrowing. Each actual hydration chunk consumes one
+statement. Empty selections consume no hydration statements. User-authored plan execution resolves it
 to three. An explicit value, including three, remains a strict ceiling.
 Intersecting an unset policy with an explicit connection ceiling retains the
 explicit ceiling. The existing C numeric limits struct stays unchanged:
