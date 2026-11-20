@@ -1349,7 +1349,7 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 ```json
 {
   "fingerprints": [
-    "359e84f5e59269081db0173b5bad54517481f18a42d30db3561f6c243e36940d"
+    "e705c2c779e4340c0748c29f9552c5fd35d54c2d4868549ed568daadba4098f7"
   ],
   "source": "TRACE"
 }
@@ -1359,7 +1359,7 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 
 <!-- walkthrough:update:typeql -->
 ```typeql
-given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 isa! sku; $key_guard1 == $in0; $thing0 iid 0x1e00020000000000002711; match try { $thing0 has price $PlanHas1x0; 
+given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 isa! sku; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
  $PlanHas1x0 isa! price; 
 }; delete try { has $PlanHas1x0 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; match try { $thing0 has stock $PlanHas1x1; 
  $PlanHas1x1 isa! stock; 
@@ -1483,7 +1483,7 @@ OK(type_bridge_database_projected_batch_execute_v1(
 
 <!-- walkthrough:insert_many:typeql -->
 ```typeql
-given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; iid($player2) == $player_0_0; }; { $player3 isa! item; iid($player3) == $player_1_0; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert try { $root0 has order-id == $field_0_0; 
+given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; { $player_0_0 == "{player_0_0_iid_0}"; $player2 iid {player_0_0_iid_0}; }; }; { $player3 isa! item; { $player_1_0 == "{player_1_0_iid_0}"; $player3 iid {player_1_0_iid_0}; }; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert try { $root0 has order-id == $field_0_0; 
 }; try { $root0 has quantity == $field_1_0; 
 }; $root0 links (buyer: $player2); $root0 links (item: $player3); select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1, "_role_0_players": [ match $root0 links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $root0 links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
 ```
@@ -1582,9 +1582,9 @@ type_bridge_database_manager_delete_returning(database, &tb_walkthrough_item_mod
 
 <!-- walkthrough:delete_returning:typeql -->
 ```typeql
-given $in0: string; match $root0 isa! item; $identity1 == $in0; let $identity1 = iid($root0); match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
+match $root0 isa! item; $root0 iid {root_iids}; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
 
-given $in0: string; match $root0 isa! item; $identity1 == $in0; let $identity1 = iid($root0); delete $root0;
+match $root0 isa! item; $root0 iid {root_iids}; delete $root0;
 ```
 
 ### Raw answer
