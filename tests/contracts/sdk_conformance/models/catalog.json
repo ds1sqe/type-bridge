@@ -75,7 +75,7 @@
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
         "semantic_profile": "typedb-3.12.1/v1",
-        "digest": "6695751ffb02574cf84cc06f6c712fc53e73b7314b5d018a2dea059f4661bea9"
+        "digest": "f7137759828e145c620133e23820296c6f78b2d26096e325eb253970da3b50cd"
       }
     }
   },
