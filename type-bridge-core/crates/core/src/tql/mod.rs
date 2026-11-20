@@ -52,16 +52,23 @@ impl std::error::Error for TqlError {}
 #[derive(Debug)]
 pub struct Query {
     inner: typeql::Query,
+    pattern_nodes: usize,
     render_problem: Option<UnsupportedConstruct>,
     function_bodies: Vec<(usize, String)>,
 }
 
 impl Query {
+    /// Number of physical pattern nodes, including nested fetches and functions.
+    pub fn pattern_nodes(&self) -> usize {
+        self.pattern_nodes
+    }
+
     fn from_ast(mut inner: typeql::Query) -> Self {
-        let render_problem = render_guard::prepare(&mut inner);
+        let (render_problem, pattern_nodes) = render_guard::prepare(&mut inner);
         Self {
             inner,
             render_problem,
+            pattern_nodes,
             function_bodies: vec![],
         }
     }

@@ -102,11 +102,15 @@ pub(crate) fn render(
             "an empty selection has no hydration statement",
         )
     })?;
-    let anchor = ast(tql::render(&tql::pipeline_with_functions(
-        Vec::new(),
-        vec![tql::match_stage(vec![predicate])],
-    )))?;
-    let base = ast(tql::render(&lower(plan)?.query))?;
+    let anchor_query =
+        tql::pipeline_with_functions(Vec::new(), vec![tql::match_stage(vec![predicate])]);
+    let base_query = lower(plan)?.query;
+    check_statement_nodes(
+        plan,
+        anchor_query.pattern_nodes() + base_query.pattern_nodes(),
+    )?;
+    let anchor = ast(tql::render(&anchor_query))?;
+    let base = ast(tql::render(&base_query))?;
     let mut query = StagedQuery::new(format!("{anchor}\n{base}"), false)
         .canonical()
         .with_failure_context(failure_context(plan));
@@ -126,11 +130,16 @@ fn render_chunk(
         .min(plan.limits().structural.boolean_terms)
         .min(plan.limits().structural.input_rows);
     let ceiling = (plan.limits().codec.max_bytes as u64).min(remaining_bytes);
-    let (take, query, _) = fit_rendered_chunk(take, ceiling, |take| -> Result<_, Diagnostic> {
-        let query = render(plan, &remaining[..take])?;
-        let bytes = query.typeql.len();
-        Ok((query, bytes))
-    })?;
+    let (take, query, _) = fit_rendered_chunk(
+        take,
+        ceiling,
+        |e: &Diagnostic| structural_split(e.code().as_str()),
+        |take| -> Result<_, Diagnostic> {
+            let query = render(plan, &remaining[..take])?;
+            let bytes = query.typeql.len();
+            Ok((query, bytes))
+        },
+    )?;
     Ok((take, query))
 }
 
@@ -140,11 +149,18 @@ fn render_chunk(
 pub(crate) fn fit_rendered_chunk<T, E>(
     mut take: usize,
     ceiling: u64,
+    retry: impl Fn(&E) -> bool,
     mut render: impl FnMut(usize) -> Result<(T, usize), E>,
 ) -> Result<(usize, T, usize), E> {
     debug_assert!(take > 0);
     loop {
-        let (item, bytes) = render(take)?;
+        let (item, bytes) = match render(take) {
+            Err(error) if take > 1 && retry(&error) => {
+                take /= 2;
+                continue;
+            }
+            result => result?,
+        };
         if take == 1 || bytes as u64 <= ceiling {
             return Ok((take, item, bytes));
         }
@@ -152,10 +168,32 @@ pub(crate) fn fit_rendered_chunk<T, E>(
     }
 }
 
+pub(crate) fn structural_split(code: &str) -> bool {
+    matches!(
+        code,
+        "query_plan_pattern_depth_limit" | "query_plan_pattern_node_limit"
+    )
+}
+
+fn check_statement_nodes(plan: &QueryPlan, nodes: usize) -> Result<(), Diagnostic> {
+    if nodes > plan.limits().structural.predicate_nodes {
+        return Err(failure(
+            DiagnosticCategory::ResourceLimit,
+            "query_plan_pattern_node_limit",
+            "the rendered statement exceeds its predicate node ceiling",
+        ));
+    }
+    Ok(())
+}
+
 /// Returning deletion emits separate capture and mutation statements. Each
 /// physical statement must independently fit the provider ceiling.
 pub(crate) fn mutation_bytes(plan: &QueryPlan) -> Result<usize, Diagnostic> {
     let lowered = lower(plan)?;
+    check_statement_nodes(plan, lowered.query.pattern_nodes())?;
+    if let Some(snapshot) = &lowered.snapshot {
+        check_statement_nodes(plan, snapshot.pattern_nodes())?;
+    }
     let mutation = ast(tql::render(&lowered.query))?.len();
     let capture = lowered
         .snapshot

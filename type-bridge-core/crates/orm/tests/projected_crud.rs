@@ -1621,6 +1621,114 @@ async fn dynamic_returning_delete_captures_all_roots_before_mutation() {
 }
 
 #[tokio::test]
+async fn public_returning_delete_charges_rendered_requests_and_structural_splits() {
+    use type_bridge_contract::limits::QueryLimits;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+
+    async fn run(
+        ids: &[String],
+        nodes: usize,
+        depth: usize,
+        statements: u32,
+        bytes: u64,
+    ) -> (Result<Vec<serde_json::Value>, OrmError>, Vec<String>) {
+        let installed = installed();
+        let descriptor = Arc::new(
+            installed
+                .entity_descriptor(&type_id(TypeKind::Entity, "person"))
+                .unwrap()
+                .clone(),
+        );
+        let chunks = if depth == 1 {
+            ids.len()
+        } else if nodes == 64 {
+            2
+        } else {
+            1
+        };
+        let responses = (0..chunks)
+            .map(|_| documents(vec![]))
+            .chain((0..chunks).map(|_| RecordingResponse::Result(QueryResult::Ok)))
+            .collect();
+        let (mut backend, state) = RecordingBackend::new(responses, CommitBehavior::Success);
+        backend.given_enabled = true;
+        let policy = QueryExecutionResourceLimits {
+            statements: Some(statements),
+            bytes,
+            ..Default::default()
+        };
+        let mut limits = QueryLimits::PLAN;
+        limits.structural.predicate_nodes = nodes;
+        limits.structural.predicate_depth = depth;
+        let db = Database::with_backend_answer_limits(Box::new(backend), "test", policy)
+            .with_query_limits(limits)
+            .unwrap();
+        let result = type_bridge_orm::_manager::DynamicEntityManager::from_registry(
+            &db,
+            installed.manager_registry().unwrap(),
+            descriptor,
+        )
+        .delete_many_by_iid_exact_returning(ids)
+        .await;
+        let queries = state.lock().unwrap().queries.clone();
+        (result, queries)
+    }
+    let ids = (0..64).map(|i| format!("0x1e{i:020x}")).collect::<Vec<_>>();
+    let limits = QueryLimits::PLAN.structural;
+    let (result, queries) = run(
+        &ids,
+        limits.predicate_nodes,
+        limits.predicate_depth,
+        2,
+        1_000_000,
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(queries.len(), 2);
+    let charge = queries.iter().map(|q| q.len() as u64).sum::<u64>();
+    let (err, sent) = run(
+        &ids,
+        limits.predicate_nodes,
+        limits.predicate_depth,
+        2,
+        charge - 1,
+    )
+    .await;
+    let Err(OrmError::Match(err)) = err else {
+        panic!("expected request byte refusal")
+    };
+    assert_eq!(err.code().as_str(), "request_byte_limit");
+    assert!(sent.is_empty());
+    let (at, sent) = run(
+        &ids,
+        limits.predicate_nodes,
+        limits.predicate_depth,
+        2,
+        charge,
+    )
+    .await;
+    assert!(!matches!(at, Err(OrmError::Match(ref e)) if e.code().as_str()=="request_byte_limit"));
+    assert!(!sent.is_empty());
+    for (nodes, depth) in [(64, limits.predicate_depth), (limits.predicate_nodes, 1)] {
+        let (err, sent) = run(&ids, nodes, depth, 2, 1_000_000).await;
+        let Err(OrmError::Match(err)) = err else {
+            panic!("expected statement count refusal")
+        };
+        assert_eq!(err.code().as_str(), "statement_count_limit");
+        assert!(sent.is_empty());
+        let expected_count = if depth == 1 { 128 } else { 4 };
+        let (ok, sent) = run(&ids, nodes, depth, expected_count, 1_000_000).await;
+        ok.unwrap();
+        assert_eq!(sent.len(), expected_count as usize);
+    }
+    eprintln!(
+        "64-IID returning deletion: capture={}, mutation={}, total={charge}",
+        queries[0].len(),
+        queries[1].len()
+    );
+}
+
+#[tokio::test]
 async fn dynamic_returning_delete_normalizes_iid_case_in_given_rows() {
     let installed = installed();
     let descriptor = Arc::new(

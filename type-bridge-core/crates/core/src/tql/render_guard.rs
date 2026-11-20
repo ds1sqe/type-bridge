@@ -28,8 +28,9 @@ fn render_datetime_tz_iana_literal(value: &mut DateTimeTZLiteral) {
     }
 }
 
-pub(super) fn prepare(query: &mut typeql::Query) -> Option<UnsupportedConstruct> {
+pub(super) fn prepare(query: &mut typeql::Query) -> (Option<UnsupportedConstruct>, usize) {
     let mut visitor = Prepare {
+        pattern_nodes: 0,
         inspection_position: None,
         unsupported: query
             .has_explicit_end
@@ -54,7 +55,7 @@ pub(super) fn prepare(query: &mut typeql::Query) -> Option<UnsupportedConstruct>
                     }
                     &mut query.definables
                 }
-                SchemaQuery::Undefine(_) => return visitor.unsupported,
+                SchemaQuery::Undefine(_) => return (visitor.unsupported, visitor.pattern_nodes),
             };
             for definable in definables {
                 match definable {
@@ -83,10 +84,11 @@ pub(super) fn prepare(query: &mut typeql::Query) -> Option<UnsupportedConstruct>
             }
         }
     }
-    visitor.unsupported
+    (visitor.unsupported, visitor.pattern_nodes)
 }
 
 struct Prepare {
+    pattern_nodes: usize,
     inspection_position: Option<usize>,
     unsupported: Option<UnsupportedConstruct>,
 }
@@ -112,6 +114,7 @@ impl Prepare {
     }
 
     fn patterns(&mut self, items: &mut [Pattern]) {
+        self.pattern_nodes += items.len();
         for pattern in items {
             match pattern {
                 Pattern::Conjunction(value) => self.patterns(&mut value.patterns),
@@ -265,6 +268,7 @@ impl Prepare {
 
 pub(super) fn prepare_pattern(pattern: &mut Pattern) -> Option<UnsupportedConstruct> {
     let mut visitor = Prepare {
+        pattern_nodes: 0,
         unsupported: None,
         inspection_position: None,
     };
@@ -274,6 +278,7 @@ pub(super) fn prepare_pattern(pattern: &mut Pattern) -> Option<UnsupportedConstr
 
 pub(super) fn prepare_expression(value: &mut Expression) {
     Prepare {
+        pattern_nodes: 0,
         unsupported: None,
         inspection_position: None,
     }
@@ -286,6 +291,7 @@ pub(super) fn inspection(query: &mut typeql::Query) -> Option<String> {
         return None;
     };
     let mut visitor = Prepare {
+        pattern_nodes: 0,
         unsupported: None,
         inspection_position: Some(0),
     };

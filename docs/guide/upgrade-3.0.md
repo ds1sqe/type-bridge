@@ -1218,3 +1218,9 @@ that previously fit both tight ceilings with Given rows may now receive
 `statement_count_limit`. Raise the statement budget to admit the extra
 chunks. A single identity whose statement exceeds the byte ceiling gives
 `statement_size_limit`. Raise the statement-byte ceiling for that case.
+
+Literal-transport bulk deletes can now split a batch that previously failed
+with `query_plan_lowered_typeql_byte_limit`. An indivisible oversize statement
+reports `statement_size_limit`. Returning deletion charges request bytes for
+the physical capture and mutation statements. Replacing a Given join changes
+that charge and the remaining shared answer budget.
