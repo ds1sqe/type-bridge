@@ -688,12 +688,15 @@ pub trait TransactionOps: Send {
         rows: Option<GivenRowsSpec>,
         limits: AnswerLimits,
         canonical: bool,
-        _statement_display: Option<&'a str>,
+        statement_display: Option<&'a str>,
     ) -> BoxFuture<'a, Result<QueryResult, OrmError>> {
         Box::pin(async move {
             let mut reader = BoundedAnswerReader::new(limits.answer);
             reader.check_before_read()?;
             crate::execution_phases::dispatched();
+            if let Some(statement) = statement_display {
+                tracing::trace!(target: "type_bridge.io", statement, "type_bridge.io.provider.statement");
+            }
             let result = match rows {
                 Some(rows) => self.query_with_rows(typeql, rows).await?,
                 None if canonical => self.query_canonical(typeql).await?,

@@ -1200,3 +1200,11 @@ Replace the ordinal token for `item` (formerly
 `tb_shop_item_model`. Use schema-named tokens such as `&tb_shop_item_model` and
 `&tb_shop_item_sku_field` in C runtime calls and static pointer initializers.
 Token kinds and numeric ordinals retain their layout in the runtime ABI.
+
+### Staged server statement logging
+
+Upgraded servers display positional placeholders for literal values and
+IIDs in provider statement traces, including requests sent by older
+clients. The staged wire format and exact request digests are unchanged.
+Older servers can log literal values even when a newer client's local
+explanation displays placeholders.

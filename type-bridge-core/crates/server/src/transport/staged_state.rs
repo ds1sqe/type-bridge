@@ -1065,9 +1065,10 @@ mod tests {
                 rows.push(serde_json::json!({"person": {"kind": "thing", "type_id": {"kind": "entity", "label": "transport-person"}, "iid": "0x1e"}}));
             }
             let documents = self.metrics.documents.load(Ordering::SeqCst);
+            let error_text = fail.then(|| typeql.to_owned());
             Box::pin(async move {
-                if fail {
-                    Err(OrmError::QueryExecution("masked query fixture".into()))
+                if let Some(text) = error_text {
+                    Err(OrmError::QueryExecution(text))
                 } else {
                     Ok(if documents {
                         QueryResult::Documents(rows)

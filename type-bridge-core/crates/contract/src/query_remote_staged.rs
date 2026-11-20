@@ -300,7 +300,7 @@ impl RawPlanWire {
 }
 
 /// One canonical plan and positional invocation rows in an ordered stack.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct StagedPlan {
     wire: PlanWire,
     plan: QueryPlan,
@@ -317,6 +317,15 @@ fn is_hydration_partition(plan: &QueryPlan) -> bool {
             .all(|branch| matches!(branch.as_slice(), [pattern] if exact_root(pattern))),
         [Pattern::Read(pattern)] => exact_root(pattern),
         _ => false,
+    }
+}
+
+impl std::fmt::Debug for StagedPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedPlan")
+            .field("plan", &self.plan)
+            .field("row_count", &self.wire.rows.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -498,11 +507,20 @@ struct RequestWire<P = PlanWire> {
     prepared_at_unix_ms: u64,
 }
 /// Validated canonical staged request; no execution opens at construction.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct StagedRequest {
     wire: RequestWire,
     plans: Vec<StagedPlan>,
 }
+impl std::fmt::Debug for StagedRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedRequest")
+            .field("plan_count", &self.plans.len())
+            .field("kind", &self.kind())
+            .finish_non_exhaustive()
+    }
+}
+
 impl StagedRequest {
     /// Construct a request bound to one exact executor advertisement.
     pub fn new(
@@ -791,6 +809,14 @@ impl StagedRequest {
     pub fn limits(&self) -> StagedLimits {
         self.wire.limits
     }
+    /// Make provider inspection value-free for requests received from any client.
+    /// The signed request bytes and the plans used for execution remain exact.
+    pub fn enable_remote_inspection(&mut self) {
+        for entry in &mut self.plans {
+            entry.plan.enable_remote_inspection();
+        }
+    }
+
     /// Ordered validated plans and invocation rows.
     pub fn plans(&self) -> &[StagedPlan] {
         &self.plans

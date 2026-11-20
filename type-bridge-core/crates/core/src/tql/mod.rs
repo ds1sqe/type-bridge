@@ -100,6 +100,15 @@ pub fn render(query: &Query) -> Result<String, TqlError> {
     schema_builders::restore_function_bodies(source, &query.function_bodies)
 }
 
+/// Inspection-only display of a staged data pipeline with positional parameters
+/// for every literal and IID, including values from an unmarked remote client.
+pub fn render_remote_inspection(mut query: Query) -> Result<String, TqlError> {
+    if let Some(construct) = query.render_problem {
+        return Err(TqlError::Unsupported { construct });
+    }
+    render_guard::inspection(&mut query.inner).ok_or(TqlError::InvalidSchemaShape)
+}
+
 pub use crate::parser::parse_schema;
 
 pub(crate) fn project_schema(

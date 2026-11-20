@@ -639,6 +639,8 @@ pub struct QueryPlan {
     single_row_put: bool,
     #[serde(skip)]
     root_iid_parameters: Vec<RootIidParameter>,
+    #[serde(skip)]
+    remote_inspection: bool,
 }
 
 impl std::fmt::Debug for QueryPlan {
@@ -654,6 +656,16 @@ impl std::fmt::Debug for QueryPlan {
 }
 
 impl QueryPlan {
+    pub(crate) fn enable_remote_inspection(&mut self) {
+        self.remote_inspection = true;
+    }
+
+    /// Whether the receiving server must conceal every bindable literal.
+    #[doc(hidden)]
+    pub const fn remote_inspection(&self) -> bool {
+        self.remote_inspection
+    }
+
     /// Mark a validated manager root IID for local inspection.
     #[doc(hidden)]
     pub fn mark_root_iid_parameter(
@@ -1008,6 +1020,7 @@ impl QueryPlan {
             standalone_scalar_entity,
             single_row_put,
             root_iid_parameters: Vec::new(),
+            remote_inspection: false,
         };
         plan.canonical_bytes()?;
         Ok(plan)
@@ -1140,6 +1153,7 @@ impl QueryPlan {
         schema: &DeclaredSchema,
     ) -> Result<Self, Diagnostic> {
         let mut rebuilt = Self::new_with_limits(spec, schema, self.limits)?;
+        rebuilt.remote_inspection = self.remote_inspection;
         rebuilt
             .root_iid_parameters
             .clone_from(&self.root_iid_parameters);
@@ -1202,12 +1216,41 @@ impl QueryPlan {
                 iid.clear();
             }
         }
+        let bytes = if self.remote_inspection {
+            let mut structure = crate::codec::json_value(&shape)?;
+            conceal_literal_values(&mut structure);
+            to_canonical_json_with_limits(&structure, self.limits.codec)?
+        } else {
+            shape.canonical_bytes()?
+        };
         Ok(Fingerprint::compute(
             FingerprintDomain::new(QUERY_PLAN_SHAPE_FINGERPRINT_DOMAIN)?,
             CanonicalizationVersion::new(QUERY_PLAN_CANONICALIZATION)?,
             None,
-            &shape.canonical_bytes()?,
+            &bytes,
         ))
+    }
+}
+
+// The shape is built from the validated canonical vocabulary, which uses
+// the same operand encoding in function bodies, nested predicates and writes.
+fn conceal_literal_values(node: &mut serde_json::Value) {
+    match node {
+        serde_json::Value::Object(fields) => {
+            if fields.get("kind").and_then(serde_json::Value::as_str) == Some("literal")
+                && let Some(value) = fields.get_mut("value")
+                && let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str)
+            {
+                *value = serde_json::Value::String(kind.to_owned());
+                return;
+            }
+            if let Some(serde_json::Value::String(iid)) = fields.get_mut("iid") {
+                iid.clear();
+            }
+            fields.values_mut().for_each(conceal_literal_values);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(conceal_literal_values),
+        _ => {}
     }
 }
 

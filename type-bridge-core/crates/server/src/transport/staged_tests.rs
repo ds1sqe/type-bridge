@@ -185,6 +185,15 @@ fn insert_returning(
     returns: WriteReturns,
     columns: Vec<BindingId>,
 ) -> QueryPlan {
+    insert_named(declared, returns, columns, "ada")
+}
+
+fn insert_named(
+    declared: &DeclaredSchema,
+    returns: WriteReturns,
+    columns: Vec<BindingId>,
+    value: &str,
+) -> QueryPlan {
     let name = AttributeId::new("transport-name").expect("attribute");
     let thing = InsertThing {
         binding: BindingId::new(0).expect("binding"),
@@ -192,7 +201,7 @@ fn insert_returning(
         fields: vec![(
             OwnsFactId::new(person(), name).expect("owns"),
             QueryOperand::Literal {
-                value: CanonicalValue::String(CanonicalString::new("ada").expect("text")),
+                value: CanonicalValue::String(CanonicalString::new(value).expect("text")),
             },
         )],
         players: vec![],
@@ -2061,4 +2070,72 @@ fn advertised_answer_dimensions_reach_execution_ceilings() {
         assert_eq!(query.ceilings.max_attribute_values, value + 1);
         assert_eq!(query.ceilings.max_role_players, value + 2);
     }
+}
+
+#[tokio::test]
+async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_errors() {
+    use std::io::Write;
+    use tracing::instrument::WithSubscriber;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let dispatch = tracing::Dispatch::new(subscriber);
+    let fixture = staged_fixture(vouching_pipeline(), false);
+    fixture.metrics.fail_query.store(true, Ordering::SeqCst);
+    let mut shapes = Vec::new();
+    let mut exact = Vec::new();
+    for (marker, nonce) in [
+        ("first-private-value", "remote-inspection-000001"),
+        ("second-private-value", "remote-inspection-000002"),
+    ] {
+        let plan = insert_named(&fixture.declared, WriteReturns::Matched, vec![], marker);
+        let mut request = staged(&fixture, &[plan], nonce);
+        let original = request.encode().unwrap();
+        let outcome = direct(&fixture, &request)
+            .with_subscriber(dispatch.clone())
+            .await;
+        let reply = verify(&fixture, &request, &outcome.reply);
+        assert!(reply.diagnostic().is_some());
+        assert!(!String::from_utf8_lossy(&outcome.reply).contains(marker));
+        assert!(
+            fixture
+                .metrics
+                .queries
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .contains(marker)
+        );
+        request.enable_remote_inspection();
+        assert_eq!(original, request.encode().unwrap());
+        let bound = request.plans()[0].bound_plan(&fixture.declared).unwrap();
+        shapes.push(bound.shape_fingerprint().unwrap());
+        exact.push(bound.fingerprint().unwrap());
+        assert!(!format!("{request:#?}").contains(marker));
+    }
+    assert_eq!(shapes[0], shapes[1]);
+    assert_ne!(exact[0], exact[1]);
+    let events = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        events.contains("type_bridge.io.provider.statement"),
+        "{events}"
+    );
+    assert!(events.contains("{value_0}"), "{events}");
+    assert!(!events.contains("first-private-value") && !events.contains("second-private-value"));
 }

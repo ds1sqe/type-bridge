@@ -91,13 +91,7 @@ pub fn to_canonical_json_with_limits<T: Serialize>(
     value: &T,
     limits: CodecLimits,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let mut value = serde_json::to_value(value).map_err(|_| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "canonical_json_encode_failed",
-            "value cannot be represented as canonical JSON",
-        )
-    })?;
+    let mut value = json_value(value)?;
     normalize_numbers(&mut value).map_err(|()| {
         Diagnostic::stable(
             DiagnosticCategory::InvalidContract,
@@ -116,6 +110,16 @@ pub fn to_canonical_json_with_limits<T: Serialize>(
     })?;
     ensure_bytes(bytes.len(), limits)?;
     Ok(bytes)
+}
+
+pub(crate) fn json_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Diagnostic> {
+    serde_json::to_value(value).map_err(|_| {
+        Diagnostic::stable(
+            DiagnosticCategory::InvalidContract,
+            "canonical_json_encode_failed",
+            "value cannot be represented as canonical JSON",
+        )
+    })
 }
 
 /// Decode only exact canonical bytes, checking limits before constructing `T`.

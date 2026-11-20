@@ -75,7 +75,12 @@ pub(crate) fn render(
     let mut query = StagedQuery::new(template.replacen("{hydration_iids}", &anchor, 1), false)
         .canonical()
         .with_failure_context(failure_context(plan));
-    query.redacted_typeql = Some(template);
+    query.redacted_typeql = Some(if plan.remote_inspection() {
+        let base = ast(tql::render_remote_inspection(lower(plan)?.query))?;
+        format!("{{{INPUT_NAME}}}\n{base}")
+    } else {
+        template
+    });
     query.value_bearing_inputs.insert(INPUT_NAME.to_owned());
     query.fingerprint = Some(plan.shape_fingerprint()?.digest().to_hex());
     Ok(query)

@@ -456,7 +456,7 @@ async fn execute_inner(
             advertisement.query_limits(),
         )
     });
-    let staged = match await_before_deadline(admission, decode).await {
+    let mut staged = match await_before_deadline(admission, decode).await {
         Some(Ok(Ok(staged))) => staged,
         Some(Ok(Err(diagnostic))) => {
             tracing::debug!(target: "type_bridge.io", decode = "refused", code = diagnostic.code().as_str(), "type_bridge.io.request");
@@ -465,6 +465,7 @@ async fn execute_inner(
         Some(Err(_)) => return refuse(state, deadline, &ctx, None, unavailable()).await,
         None => return refuse(state, deadline, &ctx, None, deadline_exceeded()).await,
     };
+    staged.enable_remote_inspection();
     if staged.limits().collect_phase_timestamps {
         type_bridge_orm::execution_phases::enable_collection();
     }

@@ -1414,8 +1414,15 @@ pub(crate) fn staged_query_inner(
         .canonical()
         .with_failure_context(failure_context(plan));
     staged.fingerprint = fingerprint;
+    if plan.remote_inspection() {
+        staged.redacted_typeql = Some(ast(tql::render_remote_inspection(query))?);
+    }
     if let Some(snapshot) = snapshot {
-        let snapshot = ast(tql::render(&snapshot))?;
+        let snapshot_text = ast(tql::render(&snapshot))?;
+        if plan.remote_inspection() {
+            staged.redacted_snapshot = Some(ast(tql::render_remote_inspection(snapshot))?);
+        }
+        let snapshot = snapshot_text;
         if snapshot.len() > plan.limits().codec.max_bytes {
             return Err(plan.limits().annotate(failure(
                 DiagnosticCategory::ResourceLimit,
@@ -1431,7 +1438,7 @@ pub(crate) fn staged_query_inner(
             snapshot_value_bearing_inputs,
         )));
     }
-    if !value_bearing_inputs.is_empty() {
+    if !plan.remote_inspection() && !value_bearing_inputs.is_empty() {
         let redacted = if inline_inputs {
             lower_inner(plan, true, true)?
         } else {

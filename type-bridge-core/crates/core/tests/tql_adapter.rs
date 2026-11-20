@@ -498,3 +498,21 @@ fn nullable_given_header_keeps_required_columns_required() {
         "given $ordinal: integer, $text: string?, $flag: boolean;"
     );
 }
+
+#[test]
+fn remote_inspection_masks_nested_values_and_identity_constraints() {
+    let display = |iid, key| {
+        let query = tql::parse(&format!(
+            "match $root isa person; not {{ $peer isa person, iid {iid}; $peer has name \"{key}\"; }}; let $n = len(\"{key}\"); select $root;"
+        )).unwrap();
+        tql::render_remote_inspection(query).unwrap()
+    };
+    let first = display("0x1234", "first-private-key");
+    assert_eq!(first, display("0x5678", "second-private-key"));
+    assert!(first.contains("iid {iid_0}"), "{first}");
+    assert!(
+        first.contains("{value_1}") && first.contains("{value_2}"),
+        "{first}"
+    );
+    assert!(!first.contains("private-key") && !first.contains("0x1234"));
+}

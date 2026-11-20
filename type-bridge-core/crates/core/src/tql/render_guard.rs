@@ -30,6 +30,7 @@ fn render_datetime_tz_iana_literal(value: &mut DateTimeTZLiteral) {
 
 pub(super) fn prepare(query: &mut typeql::Query) -> Option<UnsupportedConstruct> {
     let mut visitor = Prepare {
+        inspection_position: None,
         unsupported: query
             .has_explicit_end
             .then_some(UnsupportedConstruct::ExplicitEnd),
@@ -86,9 +87,17 @@ pub(super) fn prepare(query: &mut typeql::Query) -> Option<UnsupportedConstruct>
 }
 
 struct Prepare {
+    inspection_position: Option<usize>,
     unsupported: Option<UnsupportedConstruct>,
 }
 impl Prepare {
+    fn placeholder(&mut self, role: &str) -> Option<String> {
+        let index = self.inspection_position.as_mut()?;
+        let name = format!("{{{role}_{index}}}");
+        *index += 1;
+        Some(name)
+    }
+
     fn stages(&mut self, items: &mut [Stage]) {
         for stage in items {
             match stage {
@@ -154,7 +163,12 @@ impl Prepare {
                             HasValue::Comparison(value) => self.expression(&mut value.rhs),
                             HasValue::Variable(_) => {}
                         },
-                        Constraint::Links(_) | Constraint::Iid(_) => {}
+                        Constraint::Iid(value) => {
+                            if let Some(name) = self.placeholder("iid") {
+                                value.iid = name;
+                            }
+                        }
+                        Constraint::Links(_) => {}
                     }
                 }
             }
@@ -195,7 +209,9 @@ impl Prepare {
     }
 
     fn literal(&mut self, literal: &mut Literal) {
-        if let ValueLiteral::DateTimeTz(value) = &mut literal.inner {
+        if let Some(value) = self.placeholder("value") {
+            literal.inner = ValueLiteral::String(typeql::value::StringLiteral { value });
+        } else if let ValueLiteral::DateTimeTz(value) = &mut literal.inner {
             render_datetime_tz_iana_literal(value);
         }
     }
@@ -248,11 +264,35 @@ impl Prepare {
 }
 
 pub(super) fn prepare_pattern(pattern: &mut Pattern) -> Option<UnsupportedConstruct> {
-    let mut visitor = Prepare { unsupported: None };
+    let mut visitor = Prepare {
+        unsupported: None,
+        inspection_position: None,
+    };
     visitor.patterns(std::slice::from_mut(pattern));
     visitor.unsupported
 }
 
 pub(super) fn prepare_expression(value: &mut Expression) {
-    Prepare { unsupported: None }.expression(value);
+    Prepare {
+        unsupported: None,
+        inspection_position: None,
+    }
+    .expression(value);
+}
+
+/// Render only the typed data pipeline admitted by the staged plan validator.
+pub(super) fn inspection(query: &mut typeql::Query) -> Option<String> {
+    let QueryStructure::Pipeline(pipeline) = &mut query.structure else {
+        return None;
+    };
+    let mut visitor = Prepare {
+        unsupported: None,
+        inspection_position: Some(0),
+    };
+    for preamble in &mut pipeline.preambles {
+        visitor.annotations(&mut preamble.function.annotations);
+        visitor.stages(&mut preamble.function.block.stages);
+    }
+    visitor.stages(&mut pipeline.stages);
+    visitor.unsupported.is_none().then(|| query.to_string())
 }

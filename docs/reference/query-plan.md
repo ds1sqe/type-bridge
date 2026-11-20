@@ -1155,6 +1155,11 @@ A query that observes an ordinal or another input column keeps its row
 correlation. Bound role-player IID predicates inside negation stay inside
 their original branch when lowered.
 
+A staged server receives the exact executable plan. In its own traces it
+numbers bindable literals and IIDs in statement traversal order, using
+`{value_N}` and `{iid_N}`, even when a client sends unmarked values.
+The server's inspection fingerprint excludes these values.
+
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
 `steps`, and `read_statements` / `write_statements` ranges. A range is
