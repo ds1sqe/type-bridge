@@ -107,7 +107,8 @@ pub(crate) fn render(
     let base_query = lower(plan)?.query;
     check_statement_nodes(
         plan,
-        anchor_query.pattern_nodes() + base_query.pattern_nodes(),
+        plan.predicate_nodes()
+            .saturating_add(anchor_query.pattern_nodes().saturating_sub(1)),
     )?;
     let anchor = ast(tql::render(&anchor_query))?;
     let base = ast(tql::render(&base_query))?;
@@ -395,6 +396,29 @@ mod tests {
                 assert!(physical.pattern_nodes() <= nodes);
                 remaining = &remaining[take..];
             }
+        }
+    }
+
+    #[test]
+    fn exact_contract_budget_retains_each_singleton_hydration() {
+        use crate::query_plan_exec::race;
+        let original = race::purchase_fetch();
+        let mut limits = original.limits();
+        limits.structural.predicate_nodes = original.predicate_nodes();
+        let plan = type_bridge_contract::query_plan::decode_query_plan_with_limits(
+            &original.canonical_bytes().unwrap(),
+            &race::schema(),
+            limits,
+        )
+        .unwrap();
+        let ids = ["0x10", "0x11"].map(|s| type_bridge_contract::id::Iid::new(s).unwrap());
+        for start in 0..ids.len() {
+            let (take, query) = render_chunk(&plan, &ids[start..], u64::MAX).unwrap();
+            assert_eq!(take, 1);
+            assert_eq!(
+                query.typeql,
+                render(&original, &ids[start..start + 1]).unwrap().typeql
+            );
         }
     }
 

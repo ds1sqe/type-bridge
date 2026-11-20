@@ -614,6 +614,8 @@ pub struct QueryPlan {
     operation: Operation,
     #[serde(skip)]
     limits: QueryLimits,
+    #[serde(skip)]
+    predicate_nodes: usize,
     managed_semantics: ManagedSemanticSchemaFingerprint,
     output: QueryOutput,
     pipeline: Vec<Stage>,
@@ -672,6 +674,12 @@ impl std::fmt::Debug for QueryPlan {
 }
 
 impl QueryPlan {
+    /// Predicate nodes charged during contract admission of this plan.
+    #[doc(hidden)]
+    pub const fn predicate_nodes(&self) -> usize {
+        self.predicate_nodes
+    }
+
     /// Schema-derived possible types observed for a binding across the pipeline.
     pub fn binding_types(&self, binding: BindingId) -> Option<&BTreeSet<TypeId>> {
         self.binding_types.get(&binding)
@@ -949,6 +957,7 @@ impl QueryPlan {
             given_rows: spec.given_rows,
             operation: spec.operation,
             limits,
+            predicate_nodes: nodes,
             managed_semantics: spec.managed_semantics,
             output: spec.output,
             pipeline: spec.pipeline,

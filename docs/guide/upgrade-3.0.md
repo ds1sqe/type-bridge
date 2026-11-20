@@ -781,6 +781,8 @@ For model reads with deferred hydration, an explicit statement budget counts
 actual provider statements. With a budget of one, an empty selection returns
 an empty result. If the selected models require another statement, the read
 fails with `statement_count_limit` after selection and before hydration.
+When IID membership would exceed `predicate_nodes` or `predicate_depth`,
+the executor splits the batch and charges each resulting statement.
 An unset budget admits at most 4,096 statements, subject to enclosing limits.
 
 The native Python package no longer exports the legacy `ValidationEngine`,

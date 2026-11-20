@@ -1187,6 +1187,50 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
     let pending = tx.stage_plan(&plan).unwrap();
     tx.commit().await.unwrap();
     let expected = pending.get().unwrap().to_staged(&plan).unwrap();
+    let mut limits = plan.limits();
+    limits.structural.predicate_nodes = plan.predicate_nodes();
+    let tight = type_bridge_contract::query_plan::decode_query_plan_with_limits(
+        &plan.canonical_bytes().unwrap(),
+        &proxy.declared,
+        limits,
+    )
+    .unwrap();
+    let mut selector = type_bridge_contract::query_plan::PlanBuilder::new();
+    let purchase = selector.exact(
+        type_bridge_contract::id::TypeId::new(
+            type_bridge_contract::id::TypeKind::Relation,
+            "purchase",
+        )
+        .unwrap(),
+    );
+    selector.returning(vec![purchase]);
+    let selector = selector
+        .build(&proxy.declared, plan.managed_semantics().clone())
+        .unwrap();
+    let mut exact = db.transaction(TransactionOptions::default());
+    let pending = exact
+        .stage_plan_stack(
+            vec![
+                plain_entry(&proxy, &selector),
+                StagedPlan::new_with_hydration(
+                    &tight,
+                    type_bridge_contract::query_remote::StagedHydration {
+                        source_plan: 0,
+                        source_column: 0,
+                        provider_bytes: None,
+                    },
+                    &proxy.declared,
+                )
+                .unwrap(),
+            ],
+            Arc::new(proxy.declared.clone()),
+        )
+        .unwrap();
+    exact.commit().await.unwrap();
+    assert_eq!(
+        pending[1].get().unwrap().to_staged(&tight).unwrap(),
+        expected
+    );
     let optional_request = request(&proxy, vec![plain_entry(&proxy, &plan)]);
     let reply = verify(
         &proxy,
