@@ -797,6 +797,12 @@ assert query_session.query(person_var, employment_var.collect()).where(employee)
 lifecycle_session = Person.query(Database(address="localhost:1729", database="lifecycle-only"))
 lifecycle_person = lifecycle_session.exact(Person)
 lifecycle_predicate = lifecycle_person.field(Person.score).ge(Score(1))
+try:
+    bool(lifecycle_predicate)
+except TypeError as error:
+    assert "pass it to where()" in str(error)
+else:
+    raise AssertionError("a query predicate was accepted as a Python condition")
 lifecycle_source = lifecycle_session.query(lifecycle_person)
 lifecycle_clone = lifecycle_source.clone()
 lifecycle_derived = lifecycle_source.where(lifecycle_predicate)

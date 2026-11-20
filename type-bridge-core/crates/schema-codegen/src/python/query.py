@@ -147,6 +147,9 @@ class Predicate(_Frozen):
         object.__setattr__(self, "_Predicate__handle", handle)
         object.__setattr__(self, "_Predicate__projection", projection)
 
+    def __bool__(self) -> bool:
+        raise TypeError("a query predicate has no truth value; pass it to where()")
+
     def and_(self, other: Predicate) -> Predicate:
         _require_projection(other.projection_identity(), self.__projection, "predicate")
         return Predicate(self.__handle.and_(other.native_handle()), self.__projection)
