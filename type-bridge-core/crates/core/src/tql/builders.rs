@@ -224,6 +224,17 @@ pub fn iid(value: &str) -> Result<Constraint, TqlError> {
     })
 }
 
+/// Display-only IID operand in a value-free inspection tree.
+pub fn iid_placeholder(name: &str) -> Result<Constraint, TqlError> {
+    variable(name)?;
+    Ok(Constraint {
+        inner: thing::Constraint::Iid(thing::Iid {
+            span: None,
+            iid: format!("{{{name}}}"),
+        }),
+    })
+}
+
 pub fn has(name: &str, value: Expr) -> Result<Constraint, TqlError> {
     let value = match value.inner {
         Expression::Variable(v) => thing::HasValue::Variable(v),

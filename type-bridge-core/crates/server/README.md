@@ -7,6 +7,11 @@ Construct a `pipeline::PipelineBuilder::new()` with the host interceptors,
 then pass the built pipeline and a `transport::staged_state::StagedQueryState`
 to `transport::staged::create_router`.
 
+Client-side inspection can redact caller parameters before sending a
+staged request. The exact request digest binds the executable values.
+An older server can include literal values from that request in its own
+logs, even when the client displays a placeholder.
+
 #### Embedding the staged executor
 
 `StagedExecutor::execute_staged_request` runs `/v3/staged` in-process,

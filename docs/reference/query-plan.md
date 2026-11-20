@@ -1142,6 +1142,12 @@ policy is pinned, `provisional` is absent. This status does not enter the progra
 shape fingerprint. Native returning deletes capture every chunk before
 mutating; proxy execution retains its existing capture/delete pairs per chunk.
 
+For a local single-thing delete built with a caller-supplied root IID,
+the inspection statement uses `{root_iid_0}` where the provider receives
+the checked IID literal. The capture and delete steps share this parameter.
+The name also appears in `inlined_inputs`. Changing its value preserves
+the inspection shape fingerprint.
+
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
 `steps`, and `read_statements` / `write_statements` ranges. A range is

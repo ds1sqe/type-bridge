@@ -891,7 +891,7 @@ fn lower_inner(
         }
         Some(given_rows_spec(inputs, rows)?)
     };
-    let snapshot_iids = snapshot_iid_inputs(plan);
+    let mut snapshot_iids = snapshot_iid_inputs(plan);
     if !snapshot_iids.is_empty() {
         let encoding_failure = || {
             failure(
@@ -923,6 +923,11 @@ fn lower_inner(
                 "snapshot input rows exceed the structural transport ceiling",
             )));
         }
+        // Preserve the original snapshot admission preflight even for IID
+        // parameters that no longer need an auxiliary transport row.
+        snapshot_iids.retain(|input| !input.literal_parameter);
+    }
+    if !snapshot_iids.is_empty() {
         let given = given.get_or_insert_with(|| GivenRowsSpec {
             variables: Vec::new(),
             rows: vec![Vec::new()],
@@ -1038,6 +1043,13 @@ fn lower_inner(
         }),
         redact_inputs,
     };
+    if inline_inputs {
+        literal_policy.inlined_inputs.borrow_mut().extend(
+            inputs
+                .iter()
+                .map(|input| input.public_name().as_str().to_owned()),
+        );
+    }
     let mut scope = Scope {
         plan,
         bindings,
@@ -1056,7 +1068,7 @@ fn lower_inner(
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
-                stages.push(tql::match_stage(scope.patterns(patterns)?));
+                stages.push(tql::match_stage(scope.patterns(index, patterns)?));
                 for pattern in patterns {
                     match pattern {
                         Pattern::Read(pattern) => produced_bindings(pattern, &mut scope.visible),
@@ -1152,14 +1164,7 @@ fn lower_inner(
                         role.required = false;
                     }
                     scope.fetch(&complete, &mut captured)?;
-                    snapshot_value_bearing_inputs = if inline_inputs {
-                        inputs
-                            .iter()
-                            .map(|input| input.public_name().as_str().to_owned())
-                            .collect()
-                    } else {
-                        literal_policy.inlined_inputs.borrow().clone()
-                    };
+                    snapshot_value_bearing_inputs = literal_policy.inlined_inputs.borrow().clone();
                     snapshot = Some(tql::pipeline_with_functions(
                         lower_functions(inputs, plan.functions())?,
                         captured,
@@ -1223,14 +1228,7 @@ fn lower_inner(
     let functions = lower_functions(inputs, plan.functions())?;
     Ok(LoweredPlan {
         query: tql::pipeline_with_functions(functions, stages),
-        value_bearing_inputs: if inline_inputs {
-            inputs
-                .iter()
-                .map(|input| input.public_name().as_str().to_owned())
-                .collect()
-        } else {
-            literal_policy.inlined_inputs.into_inner()
-        },
+        value_bearing_inputs: literal_policy.inlined_inputs.into_inner(),
         snapshot,
         snapshot_value_bearing_inputs,
         given,
@@ -1659,6 +1657,7 @@ pub(crate) fn failure_context(plan: &QueryPlan) -> FailureContext {
 }
 
 struct SnapshotIidInput<'a> {
+    literal_parameter: bool,
     iid: &'a str,
     input: String,
     actual: String,
@@ -1692,11 +1691,12 @@ fn snapshot_iid_inputs(plan: &QueryPlan) -> Vec<SnapshotIidInput<'_>> {
         }
     };
     let mut result = Vec::new();
-    for stage in plan.pipeline() {
+    for (stage_index, stage) in plan.pipeline().iter().enumerate() {
         if let Stage::Match { patterns } = stage {
-            for pattern in patterns {
+            for (index, pattern) in patterns.iter().enumerate() {
                 if let Pattern::Iid { iid, .. } = pattern {
                     result.push(SnapshotIidInput {
+                        literal_parameter: plan.root_iid_parameter(stage_index, index).is_some(),
                         iid,
                         input: fresh(),
                         actual: fresh(),
@@ -1965,7 +1965,11 @@ impl Scope<'_> {
     /// generated witness names stay unique. IID constraints follow, then
     /// `let` assignments in source order; the validator resolves them after
     /// every read pattern.
-    fn patterns(&mut self, patterns: &[Pattern]) -> Result<Vec<tql::Pattern>, Diagnostic> {
+    fn patterns(
+        &mut self,
+        stage: usize,
+        patterns: &[Pattern],
+    ) -> Result<Vec<tql::Pattern>, Diagnostic> {
         let reads: Vec<QueryPattern> = patterns
             .iter()
             .filter_map(|pattern| match pattern {
@@ -1982,9 +1986,20 @@ impl Scope<'_> {
             Some(self.rows),
             Some(self.literal_policy),
         )?;
-        for pattern in patterns {
+        for (position, pattern) in patterns.iter().enumerate() {
             if let Pattern::Iid { binding, iid } = pattern {
-                if let Some(input) = self.snapshot_iids.next() {
+                if let Some(name) = self.plan.root_iid_parameter(stage, position) {
+                    self.literal_policy
+                        .inlined_inputs
+                        .borrow_mut()
+                        .insert(name.to_owned());
+                    let variable = self.name(*binding)?;
+                    output.push(if self.literal_policy.redact_inputs {
+                        ast(tql::thing(variable, vec![ast(tql::iid_placeholder(name))?]))?
+                    } else {
+                        crate::iid_hydration::literal_anchor(variable, iid)?
+                    });
+                } else if let Some(input) = self.snapshot_iids.next() {
                     output.push(ast(tql::let_value(
                         &[&input.actual],
                         ast(tql::function(

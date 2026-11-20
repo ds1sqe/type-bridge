@@ -598,6 +598,15 @@ pub struct PlanSpec {
     pub functions: Vec<LocalFunction>,
 }
 
+/// Location and inspection name of a caller-supplied literal root IID.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RootIidParameter {
+    stage: usize,
+    pattern: usize,
+    name: String,
+}
+
 /// A trusted canonical staged plan. Decoding always rebuilds through validation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct QueryPlan {
@@ -628,9 +637,44 @@ pub struct QueryPlan {
     standalone_scalar_entity: bool,
     #[serde(skip)]
     single_row_put: bool,
+    #[serde(skip)]
+    root_iid_parameters: Vec<RootIidParameter>,
 }
 
 impl QueryPlan {
+    /// Mark a validated manager root IID for local inspection.
+    #[doc(hidden)]
+    pub fn mark_root_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+    ) -> Result<(), Diagnostic> {
+        if !matches!(self.pipeline.get(stage), Some(Stage::Match { patterns }) if matches!(patterns.get(pattern), Some(Pattern::Iid { .. })))
+            || self.root_iid_parameter(stage, pattern).is_some()
+        {
+            return Err(failure(
+                DiagnosticCategory::InvalidContract,
+                "query_plan_literal_parameter",
+                "root IID parameter must identify a distinct IID pattern",
+            ));
+        }
+        self.root_iid_parameters.push(RootIidParameter {
+            stage,
+            pattern,
+            name: format!("root_iid_{}", self.root_iid_parameters.len()),
+        });
+        Ok(())
+    }
+
+    /// Return the durable inspection name for a marked literal IID.
+    #[doc(hidden)]
+    pub fn root_iid_parameter(&self, stage: usize, pattern: usize) -> Option<&str> {
+        self.root_iid_parameters
+            .iter()
+            .find(|p| p.stage == stage && p.pattern == pattern)
+            .map(|p| p.name.as_str())
+    }
+
     /// Schema-derived possible types observed for a binding across the pipeline.
     pub fn binding_types(&self, binding: BindingId) -> Option<&BTreeSet<TypeId>> {
         self.binding_types.get(&binding)
@@ -917,6 +961,7 @@ impl QueryPlan {
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
+            root_iid_parameters: Vec::new(),
         };
         plan.canonical_bytes()?;
         Ok(plan)
@@ -1008,7 +1053,7 @@ impl QueryPlan {
     ) -> Result<Self, Diagnostic> {
         let mut spec = self.spec();
         spec.given_rows = Some(rows);
-        Self::new_with_limits(spec, schema, self.limits)
+        self.rebuild_keeping_parameters(spec, schema)
     }
     pub(crate) fn selected_thing_types(
         &self,
@@ -1030,7 +1075,7 @@ impl QueryPlan {
     pub(crate) fn without_given_rows(&self, schema: &DeclaredSchema) -> Result<Self, Diagnostic> {
         let mut spec = self.spec();
         spec.given_rows = None;
-        Self::new_with_limits(spec, schema, self.limits)
+        self.rebuild_keeping_parameters(spec, schema)
     }
 
     /// Select the operation of an invocation.
@@ -1041,7 +1086,18 @@ impl QueryPlan {
     ) -> Result<Self, Diagnostic> {
         let mut spec = self.spec();
         spec.operation = operation;
-        Self::new_with_limits(spec, schema, self.limits)
+        self.rebuild_keeping_parameters(spec, schema)
+    }
+    fn rebuild_keeping_parameters(
+        &self,
+        spec: PlanSpec,
+        schema: &DeclaredSchema,
+    ) -> Result<Self, Diagnostic> {
+        let mut rebuilt = Self::new_with_limits(spec, schema, self.limits)?;
+        rebuilt
+            .root_iid_parameters
+            .clone_from(&self.root_iid_parameters);
+        Ok(rebuilt)
     }
     fn spec(&self) -> PlanSpec {
         PlanSpec {
@@ -1091,6 +1147,15 @@ impl QueryPlan {
     pub fn shape_fingerprint(&self) -> Result<Fingerprint, Diagnostic> {
         let mut shape = self.clone();
         shape.given_rows = None;
+        for parameter in &self.root_iid_parameters {
+            if let Stage::Match { patterns } = &mut shape.pipeline[parameter.stage]
+                && let Pattern::Iid { iid, .. } = &mut patterns[parameter.pattern]
+            {
+                // An empty IID cannot be authored. Its shorter encoding also keeps
+                // shape inspection within the admitted plan byte ceiling.
+                iid.clear();
+            }
+        }
         Ok(Fingerprint::compute(
             FingerprintDomain::new(QUERY_PLAN_SHAPE_FINGERPRINT_DOMAIN)?,
             CanonicalizationVersion::new(QUERY_PLAN_CANONICALIZATION)?,

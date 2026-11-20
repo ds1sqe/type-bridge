@@ -1355,10 +1355,35 @@ mod tests {
                 returns: WriteReturns::Rows
             }
         );
+        let another =
+            super::write::delete_by_iid_returning(&authority, &doctor, "0x02", vec![]).unwrap();
+        assert_eq!(
+            returning.local().shape_fingerprint().unwrap(),
+            another.local().shape_fingerprint().unwrap()
+        );
+        assert_ne!(
+            returning.local().fingerprint().unwrap(),
+            another.local().fingerprint().unwrap()
+        );
         let plain = lower(plain.local()).unwrap();
-        let returning = lower(returning.local()).unwrap();
         assert!(plain.snapshot.is_none());
         assert!(plain.given.is_none());
+        let returning = returning.local();
+        for supports_given in [false, true] {
+            let query = crate::query_plan_exec::staged_query(returning, supports_given).unwrap();
+            assert!(query.rows.is_none());
+            assert!(query.value_bearing_inputs.contains("root_iid_0"));
+            let display = query.redacted_typeql.as_deref().unwrap();
+            let snapshot = query.redacted_snapshot.as_deref().unwrap();
+            for (text, wire) in [
+                (display, &query.typeql),
+                (snapshot, &query.snapshot.as_ref().unwrap().0),
+            ] {
+                assert!(text.contains("iid {root_iid_0}"));
+                assert!(!text.contains(iid));
+                assert_eq!(&text.replace("{root_iid_0}", iid), wire);
+            }
+        }
         assert!(
             tql::equivalent(
                 &tql::render(&plain.query).unwrap(),
@@ -1366,22 +1391,30 @@ mod tests {
             )
             .unwrap()
         );
-        let snapshot = tql::render(returning.snapshot.as_ref().unwrap()).unwrap();
-        let deletion = tql::render(&returning.query).unwrap();
-        for statement in [&snapshot, &deletion] {
-            assert!(!statement.contains(iid));
-            assert!(statement.contains("given $delete_snapshot_iid0: string;"));
-            assert!(statement.contains("iid($thing0)"));
-            assert!(statement.contains("$delete_snapshot_iid1 == $delete_snapshot_iid0"));
-        }
-        let given = returning.given.unwrap();
-        assert_eq!(given.variables, ["delete_snapshot_iid0"]);
-        assert_eq!(
-            given.rows,
-            [vec![crate::session::backend::GivenValue::String(
-                iid.to_ascii_lowercase()
-            )]]
-        );
+    }
+
+    #[test]
+    fn literal_delete_iid_preserves_the_input_byte_boundary() {
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.input_bytes = 1;
+        limits.structural.bindings = 1;
+        limits.structural.selected_slots = 1;
+        let authority = authority().with_query_limits(std::sync::Arc::new(limits));
+        let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
+        let marker = format!("0x{}", "ab".repeat(120));
+        let built = super::write::delete_by_iid(&authority, &doctor, &marker).unwrap();
+        let plan = built.local();
+        assert!(plan.inputs().is_empty());
+        assert!(plan.given_rows().is_none());
+        let staged = crate::query_plan_exec::staged_query(plan, false).unwrap();
+        assert!(staged.typeql.contains(&marker));
+        let display = staged.redacted_typeql.unwrap();
+        assert!(display.contains("iid {root_iid_0}"));
+        assert!(!display.contains(&marker));
+        let capture =
+            super::write::delete_by_iid_returning(&authority, &doctor, &marker, vec![]).unwrap();
+        let error = crate::query_plan_exec::staged_query(capture.local(), true).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_invocation_input_byte_limit");
     }
 
     #[test]

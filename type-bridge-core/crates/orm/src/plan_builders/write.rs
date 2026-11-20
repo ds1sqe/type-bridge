@@ -342,5 +342,7 @@ fn delete_plan(
     pipeline.push(Stage::Delete {
         items: vec![DeleteItem::Thing { binding: thing }],
     });
-    draft.finish(authority, pipeline, operation, no_columns())
+    let mut built = draft.finish(authority, pipeline, operation, no_columns())?;
+    built.plan.mark_root_iid_parameter(0, 1)?;
+    Ok(built)
 }

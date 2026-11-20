@@ -613,6 +613,13 @@ wide, and generated tuple typing in every binding is sealed at sixteen
 positions. The remote codec accepts envelopes of at most 32 MiB.
 `selected_slots` can therefore be lowered but not raised.
 
+A single-thing delete helper records its root IID as a local
+literal-transport parameter. The name consists of `root_iid_` and its
+zero-based decimal position. Inspection renders the name in braces, and
+dispatch emits the validated literal at the same AST position. The local
+metadata occupies no Given input column. Canonical executable bytes and
+the exact request digest continue to include the value.
+
 The staged transport applies these byte ceilings at different points.
 
 | Ceiling | What it measures |
