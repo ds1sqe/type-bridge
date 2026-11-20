@@ -1846,6 +1846,28 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   identical workloads, including a large complex-query sweep and an
   ablation tool for emitted TypeQL. See `perf/README.md`.
 
+- Model reads evaluate the selection once. A typed model read or a split
+  manager fetch used to repeat the whole selection (match, joins, filters,
+  sort and window) in every fetch statement. It now runs the selection
+  once and fetches the documents by the selected IIDs in the same
+  transaction, in chunks. On a 100,003-object fixture the provider time of
+  joined reads fell by about half at every join width in Python and Node.
+  Explain and TRACE show the selection followed by a hydration template
+  with a `{hydration_iids}` placeholder and a chunk-count range, and the
+  plan fingerprints of split model reads change. Authored non-unique
+  `PlanFetchStack` reads keep the previous execution.
+- On these reads the statement budget counts the statements actually
+  run. An unset budget admits up to 4,096 statements. An explicit budget
+  is checked as hydration chunks run: `statement_count_limit` is reported
+  after the selection instead of before any I/O, and a read whose
+  selection is empty succeeds under a budget of one.
+- Proxy: the optional capability `query.stage.hydration-v1` lets a staged
+  entry name an earlier selection as its source
+  (`hydration {source_plan, source_column, provider_bytes}`). The server
+  setting `[staged].provider_bytes` (default 64 MiB) caps the combined
+  provider traffic of one hydration source. Peers without the capability
+  keep the static fetch stack.
+
 ### Fixed
 
 - Native writes count all their work against the call's limits, as the
