@@ -99,7 +99,7 @@ Plan.build(() => {
 <!-- walkthrough:purchase:call:rust -->
 ```rust
 Plan::build(|p| {
-    let item = Item::matching(p, "I1").where_(ItemType::stock.gt(0_i64));
+    let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set(p).stock(item.stock() - 1_i64);
@@ -660,7 +660,7 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 <!-- walkthrough:delete_subtypes:call:rust -->
 ```rust
 Plan::build(|p| {
-    let document = p.subtypes::<Document>(None).where_(DocumentType::status.eq("archived"));
+    let document = p.subtypes::<Document>(None).where_(Document::STATUS.eq("archived"));
     let selected = document.models(p, &[]);
     document.delete(p);
     selected
@@ -1261,7 +1261,7 @@ Item.manager(db).filter({ sku: Sku.create("M1") }).all()
 
 <!-- walkthrough:filtered_fetch:call:rust -->
 ```rust
-db.entities::<Item>().where_(ItemType::sku, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?
+db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?
 ```
 
 ### C

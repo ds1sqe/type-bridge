@@ -2433,7 +2433,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![
                 first.value().into_encoded_scalar(),
                 first.value().into_encoded_scalar(),
@@ -2449,8 +2449,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
         vec![
-            (PersonType::tag.owns_id_json(), vec![]),
-            (PersonType::tag.owns_id_json(), vec![]),
+            (Person::TAG.owns_id_json(), vec![]),
+            (Person::TAG.owns_id_json(), vec![]),
         ],
         vec![],
     );
@@ -2461,7 +2461,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wrong_domain_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
-        vec![(PersonType::tag.owns_id_json(), vec![1_i64.into_encoded_scalar()])],
+        vec![(Person::TAG.owns_id_json(), vec![1_i64.into_encoded_scalar()])],
         vec![],
     );
     let error = materialize_model_for_test::<Person>(&wrong_domain_row).unwrap_err();
@@ -2479,7 +2479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![hydrated_player.clone(), hydrated_player],
         )],
     );
@@ -2492,7 +2492,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![
                 HydratedPlayer::from_complete_row(HydratedRow::new(
                     Person::TYPE_ID_JSON,
@@ -2524,7 +2524,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![HydratedPlayer::from_complete_row(HydratedRow::new(
                 Person::TYPE_ID_JSON,
                 "person-a".to_owned(),
@@ -2541,7 +2541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Person::TYPE_ID_JSON,
         "0x3".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![
                 first.value().into_encoded_scalar(),
                 second.value().into_encoded_scalar(),
@@ -2560,7 +2560,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Person::TYPE_ID_JSON,
         "person-3".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![first.value().into_encoded_scalar()],
         )],
         vec![],

@@ -140,10 +140,10 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
         "/// Type */ documentation.\n/// \n/// Direct subtype of `actor`:\n/// Sub */ documentation."
     ));
     assert!(
-        rust_tokens.contains("  /// Owns */ documentation.\n  pub const display_name: FieldToken<")
+        rust_tokens.contains("  /// Owns */ documentation.\n  pub const DISPLAY_NAME: FieldToken<")
     );
     assert!(
-        rust_tokens.contains("  /// Relates */ documentation.\n  pub const employee: RoleToken<")
+        rust_tokens.contains("  /// Relates */ documentation.\n  pub const EMPLOYEE: RoleToken<")
     );
     assert!(rust_tokens.contains(
         "/// Plays */ documentation.\n#[allow(non_upper_case_globals)]\npub const plays_person_employment_employee:"

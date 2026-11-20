@@ -1458,7 +1458,7 @@
               "anchors": [
                 "scalar-domain predicates",
                 "QueryDateTimeTz::new",
-                ".field(PersonType::val_duration).eq("
+                ".field(Person::VAL_DURATION).eq("
               ]
             }
           ]

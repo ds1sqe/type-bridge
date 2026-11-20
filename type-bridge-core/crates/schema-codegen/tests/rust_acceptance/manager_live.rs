@@ -508,16 +508,16 @@ async fn pre_io_observations(
     database: &GeneratedDatabase<AppSchema>,
 ) -> ProducerResult<(Vec<Value>, Value)> {
     let wrong_owner = FieldToken::<Person, RobotId>::new(
-        RobotType::robot_id.owns_id_json(),
-        RobotType::robot_id.metadata_json(),
+        Robot::ROBOT_ID.owns_id_json(),
+        Robot::ROBOT_ID.metadata_json(),
     );
     let wrong_domain = FieldToken::<Person, Identifier>::new(
-        PersonType::foo__bar.owns_id_json(),
-        PersonType::foo__bar.metadata_json(),
+        Person::FOO__BAR.owns_id_json(),
+        Person::FOO__BAR.metadata_json(),
     );
     let wrong_package = FieldToken::<Person, FooBar>::new(
-        foreign::PersonType::foo__bar.owns_id_json(),
-        foreign::PersonType::foo__bar.metadata_json(),
+        foreign::Person::FOO__BAR.owns_id_json(),
+        foreign::Person::FOO__BAR.metadata_json(),
     );
     let rejections = vec![
         require_where_error(
@@ -552,7 +552,7 @@ async fn pre_io_observations(
         )?,
         require_where_error(
             database.entities::<Person>().where_(
-                PersonType::val_bool,
+                Person::VAL_BOOL,
                 ProjectedManagerComparison::Gt,
                 &generated(ValBool::new(true), "boolean-ordering literal")?,
             ),
@@ -563,7 +563,7 @@ async fn pre_io_observations(
     ];
 
     let nonsingular = database.entities::<Person>().where_(
-        PersonType::foo__bar,
+        Person::FOO__BAR,
         ProjectedManagerComparison::Ge,
         &generated(FooBar::new(7), "nonsingular literal")?,
     );
@@ -595,11 +595,11 @@ async fn pre_io_observations(
 
 fn field_token_observation() -> ProducerResult<Value> {
     let owns: Value =
-        serde_json::from_str(PersonType::foo__bar.owns_id_json()).map_err(|error| {
+        serde_json::from_str(Person::FOO__BAR.owns_id_json()).map_err(|error| {
             ProducerError::caused("generated_token_identity", "owns ID is malformed", error)
         })?;
     let metadata: Value =
-        serde_json::from_str(PersonType::foo__bar.metadata_json()).map_err(|error| {
+        serde_json::from_str(Person::FOO__BAR.metadata_json()).map_err(|error| {
             ProducerError::caused("generated_token_identity", "metadata is malformed", error)
         })?;
     if owns != json!({"attribute": "foo__bar", "owner": {"kind": "entity", "label": "person"}})
@@ -647,7 +647,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
             plan_mark(&format!("manager_field_token_filter.operator.{name}"));
             let selected = live(
                 live(
-                    manager.where_(PersonType::foo__bar, comparison, &seven),
+                    manager.where_(Person::FOO__BAR, comparison, &seven),
                     "compose operator filter",
                 )?
                 .all()
@@ -663,14 +663,14 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         let forty = generated(Score::new(40), "conjunction score")?;
         let conjunction = live(
             manager.where_(
-                PersonType::foo__bar,
+                Person::FOO__BAR,
                 ProjectedManagerComparison::Ge,
                 &seven,
             ),
             "compose conjunction first predicate",
         )?;
         let conjunction = live(
-            conjunction.where_(PersonType::score, ProjectedManagerComparison::Gt, &forty),
+            conjunction.where_(Person::SCORE, ProjectedManagerComparison::Gt, &forty),
             "compose conjunction second predicate",
         )?;
         plan_mark("manager_field_token_filter.conjunction");
@@ -694,7 +694,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         let first = live(
             live(
                 manager.where_(
-                    PersonType::identifier,
+                    Person::IDENTIFIER,
                     ProjectedManagerComparison::Eq,
                     &ada_key,
                 ),
@@ -716,7 +716,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         let person = live(session.exact::<Person>(), "bind sibling query person")?;
         let sibling_query = live(
             live(session.query(person), "select sibling query person")?.where_(
-                person.field(PersonType::identifier).eq(generated(
+                person.field(Person::IDENTIFIER).eq(generated(
                     Identifier::new("data-ada"),
                     "sibling query identity",
                 )?),
@@ -739,7 +739,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
 
         let nine = generated(FooBar::new(9), "sibling literal")?;
         let sibling = live(
-            manager.where_(PersonType::foo__bar, ProjectedManagerComparison::Eq, &nine),
+            manager.where_(Person::FOO__BAR, ProjectedManagerComparison::Eq, &nine),
             "compose sibling manager filter",
         )?;
         plan_mark("manager_field_token_filter.sibling_filter");
@@ -975,7 +975,7 @@ async fn run() -> ProducerResult<()> {
         ));
     }
     if foreign::SEMANTIC_SCHEMA_FINGERPRINT_JSON == SEMANTIC_SCHEMA_FINGERPRINT_JSON
-        || foreign::PersonType::foo__bar.metadata_json() == PersonType::foo__bar.metadata_json()
+        || foreign::Person::FOO__BAR.metadata_json() == Person::FOO__BAR.metadata_json()
     {
         return Err(ProducerError::new(
             "foreign_package_mismatch",

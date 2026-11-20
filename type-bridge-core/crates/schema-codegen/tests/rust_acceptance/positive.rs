@@ -119,9 +119,9 @@ fn bounded_reachability_compiles(
     target: type_bridge::Binding<AppSchema, Person>,
 ) -> type_bridge::Result<()> {
     let reachable = session.reachable(
-        NetworkLinkType::TOKEN,
-        NetworkLinkType::origin,
-        NetworkLinkType::destination,
+        NetworkLink::TOKEN,
+        NetworkLink::ORIGIN,
+        NetworkLink::DESTINATION,
         source,
         target,
         1,
@@ -138,7 +138,7 @@ fn projected_function_call_compiles<Target: type_bridge::query::QueryTarget>(
 ) -> type_bridge::Result<()> {
     let minimum: IntegerInput = integer_input(session, minimum_value)?;
     let score: IntegerCall = qualifying_score(session, person, &minimum)?;
-    let predicate = score.ge_field(person.field(PersonType::score));
+    let predicate = score.ge_field(person.field(Person::SCORE));
     let _ = session.query(person)?.where_(predicate)?;
     let nested = qualifying_score(session, person, &score)?;
     let _ = score.ge_call(&nested)?;
@@ -151,8 +151,8 @@ fn polymorphic_role_binding_modes_compile(
     let mut session = database.query()?;
     let actor = session.subtypes::<Actor>()?;
     let interaction = session.exact::<Interaction>()?;
-    let predicate = interaction.role(InteractionType::actor).links(actor)
-        & actor.field(ActorType::nickname).is_present();
+    let predicate = interaction.role(Interaction::ACTOR).links(actor)
+        & actor.field(Actor::NICKNAME).is_present();
     let _ = session
         .query(interaction)?
         .matching(actor)?
@@ -168,15 +168,15 @@ async fn reusable_read_context_compiles(
     let person = session.exact::<Person>()?;
     let _ = session
         .query(person)?
-        .where_(person.field(PersonType::score).is_present())?;
+        .where_(person.field(Person::SCORE).is_present())?;
     let _ = session.query(person)?.where_(person.iid(&type_bridge::Iid::new("0x1").unwrap()))?;
     let _ = session
         .query(person)?
         .where_(person.iid_in([&type_bridge::Iid::new("0x1").unwrap(), &type_bridge::Iid::new("0x2").unwrap()]))?;
     let query = session.query(person)?;
     let tuple_field_grouped = query.group_by_fields((
-        person.field(PersonType::val_bool),
-        person.field(PersonType::score),
+        person.field(Person::VAL_BOOL),
+        person.field(Person::SCORE),
     ))?;
     let _: Vec<((ValBool, Score), (u64,))> = tuple_field_grouped
         .reduce((type_bridge::aggregate::count(),))
@@ -197,12 +197,12 @@ async fn canonical_manager_filters_compile(
     let ada = Identifier::new("data-ada").unwrap();
 
     let base = database.entities::<Person>().where_(
-        PersonType::foo__bar,
+        Person::FOO__BAR,
         type_bridge::ProjectedManagerComparison::Ge,
         &seven,
     )?;
     let sibling = base.where_(
-        PersonType::score,
+        Person::SCORE,
         type_bridge::ProjectedManagerComparison::Gt,
         &forty,
     )?;
@@ -212,7 +212,7 @@ async fn canonical_manager_filters_compile(
     let _: Option<Person> = database
         .entities::<Person>()
         .where_(
-            PersonType::identifier,
+            Person::IDENTIFIER,
             type_bridge::ProjectedManagerComparison::Eq,
             &ada,
         )?
@@ -221,7 +221,7 @@ async fn canonical_manager_filters_compile(
 
     let read = database.read().await?;
     let borrowed = read.entities::<Person>().where_(
-        PersonType::foo__bar,
+        Person::FOO__BAR,
         type_bridge::ProjectedManagerComparison::Eq,
         &seven,
     )?;
@@ -231,7 +231,7 @@ async fn canonical_manager_filters_compile(
     let _: Option<Person> = read
         .entities::<Person>()
         .where_(
-            PersonType::identifier,
+            Person::IDENTIFIER,
             type_bridge::ProjectedManagerComparison::Eq,
             &ada,
         )?
@@ -386,7 +386,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .code(),
         "unexpected_field_evidence"
     );
-    let role = ContainerType::item.role_id_json().to_owned();
+    let role = Container::ITEM.role_id_json().to_owned();
     let duplicate = DecodedCreate::new(
         Container::TYPE_ID_JSON.to_owned(),
         vec![],
@@ -443,28 +443,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x1".to_owned(),
         vec![
             (
-                PersonType::identifier.owns_id_json(),
+                Person::IDENTIFIER.owns_id_json(),
                 vec![id_scalar.clone()],
             ),
-            (PersonType::score.owns_id_json(), vec![score_scalar]),
-            (PersonType::val_double.owns_id_json(), vec![double_scalar]),
-            (PersonType::val_decimal.owns_id_json(), vec![decimal_scalar]),
-            (PersonType::val_bool.owns_id_json(), vec![bool_scalar]),
-            (PersonType::val_date.owns_id_json(), vec![date_scalar]),
+            (Person::SCORE.owns_id_json(), vec![score_scalar]),
+            (Person::VAL_DOUBLE.owns_id_json(), vec![double_scalar]),
+            (Person::VAL_DECIMAL.owns_id_json(), vec![decimal_scalar]),
+            (Person::VAL_BOOL.owns_id_json(), vec![bool_scalar]),
+            (Person::VAL_DATE.owns_id_json(), vec![date_scalar]),
             (
-                PersonType::val_datetime.owns_id_json(),
+                Person::VAL_DATETIME.owns_id_json(),
                 vec![datetime_scalar],
             ),
             (
-                PersonType::val_datetime_tz.owns_id_json(),
+                Person::VAL_DATETIME_TZ.owns_id_json(),
                 vec![datetimetz_scalar],
             ),
             (
-                PersonType::val_duration.owns_id_json(),
+                Person::VAL_DURATION.owns_id_json(),
                 vec![duration_scalar],
             ),
             (
-                PersonType::val_constrained.owns_id_json(),
+                Person::VAL_CONSTRAINED.owns_id_json(),
                 vec![constrained_scalar],
             ),
         ],
@@ -472,7 +472,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let invalid_iid_row = HydratedRow::new(
         Counter::TYPE_ID_JSON, "not-an-iid".to_owned(),
-        vec![(CounterType::counter_value.owns_id_json(), vec![1i64.into_encoded_scalar()])], vec![],
+        vec![(Counter::COUNTER_VALUE.owns_id_json(), vec![1i64.into_encoded_scalar()])], vec![],
     );
     let invalid_iid = materialize_model_for_test::<Counter>(&invalid_iid_row).unwrap_err();
     assert_eq!((invalid_iid.code(), invalid_iid.field()), ("invalid_iid", "iid"));
@@ -517,7 +517,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0xa113".to_owned(),
         vec![],
         vec![(
-            EventType::subject.role_id_json(),
+            Event::SUBJECT.role_id_json(),
             vec![person_player_evidence.clone()],
         )],
     );
@@ -548,7 +548,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0xa115".to_owned(),
         vec![],
         vec![(
-            EmploymentType::employee.role_id_json(),
+            Employment::EMPLOYEE.role_id_json(),
             vec![person_player_evidence],
         )],
     );
@@ -556,12 +556,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let family = MembershipFamily::Employment(emp_read);
     assert_eq!(family.iid().as_str(), "0xa115");
     assert_eq!(family.exact_type(), "employment");
-    let membership_row = HydratedRow::new(Membership::TYPE_ID_JSON, "0xa116".to_owned(), vec![], vec![(MembershipType::member.role_id_json(), emp_row.roles()[0].1.clone())]);
+    let membership_row = HydratedRow::new(Membership::TYPE_ID_JSON, "0xa116".to_owned(), vec![], vec![(Membership::MEMBER.role_id_json(), emp_row.roles()[0].1.clone())]);
     let membership = MembershipFamily::Membership(materialize_model_for_test(&membership_row)?);
     assert_eq!(membership.exact_type(), "membership");
     assert!(family.as_employment().is_some());
 
-    let role: RoleToken<Container, ContainerItemPlayer> = ContainerType::item;
+    let role: RoleToken<Container, ContainerItemPlayer> = Container::ITEM;
     assert!(role.role_id_json().contains("item"));
     let _: PlaysToken<Event, Container, ContainerItemPlayer> = plays_event_container_item;
     let _: FunctionToken<AppSchema, (Event,), Stream<Event>> = find_events;

@@ -310,8 +310,17 @@ impl<'a> ProjectionNamer<'a> {
             python_identifier(name)
         } else if self.target == BindingTarget::Rust {
             let mut name = self.member_identifier(label)?.as_str().to_owned();
+            let original = name.clone();
             while RUST_MODEL_RESERVED_NAMES.contains(&name.as_str()) {
                 name.push('_');
+            }
+            if name != original {
+                escapes.push(MemberEscape {
+                    target: BindingTarget::Rust,
+                    owner: owner.as_str().to_owned(),
+                    label: label.to_owned(),
+                    projected: name.to_ascii_uppercase(),
+                });
             }
             rust_identifier(name)
         } else {
@@ -343,9 +352,7 @@ impl<'a> ProjectionNamer<'a> {
         &self,
         model_name: &TargetIdentifier,
     ) -> Result<Option<TargetIdentifier>, SchemaDiagnostics> {
-        if self.target == BindingTarget::Rust {
-            rust_identifier(format!("{}Type", model_name.as_str())).map(Some)
-        } else if self.target == BindingTarget::C {
+        if self.target == BindingTarget::C {
             c_identifier(format!("{}_type", model_name.as_str())).map(Some)
         } else {
             Ok(None)
@@ -1250,7 +1257,9 @@ fn project_with_known_stems(
         } else {
             None
         };
-        let query_token_name = if let Some(name) = namer.query_token_identifier(&target_name)? {
+        let query_token_name = if target == BindingTarget::Rust {
+            Some(target_name.clone())
+        } else if let Some(name) = namer.query_token_identifier(&target_name)? {
             let name = names.insert("root", name, format!("query-token:{id:?}"))?;
             Some(name)
         } else {

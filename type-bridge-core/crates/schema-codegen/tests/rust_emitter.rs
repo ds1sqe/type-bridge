@@ -129,7 +129,9 @@ fn emits_exact_deterministic_single_dependency_crate() {
     let read = String::from_utf8(first.get("src/read.rs").unwrap().to_vec()).unwrap();
     assert!(read.contains("impl QueryValued for Identifier { type Domain = String; }"));
     let tokens = String::from_utf8(first.get("src/tokens.rs").unwrap().to_vec()).unwrap();
-    assert!(tokens.contains("pub struct ContainerType"));
+    assert!(tokens.contains("impl Container {"));
+    assert!(tokens.contains("pub const ITEM: RoleToken<"));
+    assert!(!tokens.contains("pub struct ContainerType"));
     assert!(tokens.contains("pub enum ContainerItemPlayer"));
     assert!(tokens.contains("impl RolePlayer<Person> for EmploymentEmployeePlayer {}"));
     assert!(tokens.contains("pub const plays_event_container_item"));
@@ -298,6 +300,38 @@ fn reserved_plan_handle_getter_names_escape_before_emission() {
     let plan = std::str::from_utf8(package.get("src/plan.rs").unwrap()).unwrap();
     assert!(plan.contains("pub fn where__"));
     assert!(plan.contains("pub fn where_<"));
+}
+
+#[test]
+fn model_token_collision_is_reported_and_emits_the_reported_constant() {
+    let source = "format: typebridge.schema/v2\nattributes:\n  token: { value: string }\nentities:\n  item:\n    owns: { token: {} }\n";
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("token.yaml").unwrap(), source)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+    )
+    .unwrap();
+    let emitter = RustEmitter::new();
+    let (projection, escapes) = type_bridge_schema::project_with_member_escapes(
+        &resolved,
+        BindingTarget::Rust,
+        &ProjectionConfig::rust(),
+        &emitter.generator_handlers(),
+        &emitter.code_resources().unwrap(),
+    )
+    .unwrap();
+    assert!(
+        escapes
+            .iter()
+            .any(|e| e.owner == "Item" && e.label == "token" && e.projected == "TOKEN_")
+    );
+    let package = emitter
+        .emit(&projection, &support::authority(source))
+        .unwrap();
+    let tokens = std::str::from_utf8(package.get("src/tokens.rs").unwrap()).unwrap();
+    assert!(tokens.contains("pub const TOKEN_: FieldToken<Item, Token>"));
 }
 
 #[test]

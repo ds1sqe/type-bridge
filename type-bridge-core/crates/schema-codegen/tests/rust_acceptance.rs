@@ -312,7 +312,7 @@ fn recording_operator_probes(probe: &serde_json::Value) -> Vec<String> {
     let field = recording["python_field"].as_str().unwrap();
     let call = recording["rust"].as_str().unwrap();
     vec![
-        format!("PersonType::{field}.{call}"),
+        format!("Person::{}.{call}", field.to_ascii_uppercase()),
         format!("handle.{field}().{call}"),
     ]
 }
@@ -767,11 +767,11 @@ fn main() {}"#,
         ),
         (
             "manager-filter-rejects-wrong-owner",
-            r#"use generated::{AppSchema, Person, RobotId, RobotType};
+            r#"use generated::{AppSchema, Person, RobotId, Robot};
 use type_bridge::{Database, ProjectedManagerComparison};
 fn check(db: &Database<AppSchema>) {
     let _ = db.entities::<Person>().where_(
-        RobotType::robot_id,
+        Robot::ROBOT_ID,
         ProjectedManagerComparison::Eq,
         &RobotId::new(7).unwrap(),
     );
@@ -781,12 +781,12 @@ fn main() {}"#,
         ),
         (
             "manager-filter-rejects-wrong-value",
-            r#"use generated::{AppSchema, Identifier, Person, PersonType};
+            r#"use generated::{AppSchema, Identifier, Person};
 use type_bridge::{Database, ProjectedManagerComparison};
 fn check(db: &Database<AppSchema>) {
     let identifier = Identifier::new("data-ada").unwrap();
     let _ = db.entities::<Person>().where_(
-        PersonType::score,
+        Person::SCORE,
         ProjectedManagerComparison::Eq,
         &identifier,
     );
@@ -1074,25 +1074,25 @@ fn generated_role_bindings_admit_only_overlapping_subtype_domains() {
     let cases = [
         (
             "role-rejects-exact-robot",
-            r#"use generated::{AppSchema, Event, EventType, Robot};
+            r#"use generated::{AppSchema, Event, Robot};
 use type_bridge::Database;
 fn check(db: &Database<AppSchema>) {
     let mut session = db.query().unwrap();
     let event = session.exact::<Event>().unwrap();
     let robot = session.exact::<Robot>().unwrap();
-    let _ = event.role(EventType::subject).links(robot);
+    let _ = event.role(Event::SUBJECT).links(robot);
 }
 fn main() {}"#,
         ),
         (
             "role-rejects-disjoint-robot-subtypes",
-            r#"use generated::{AppSchema, Event, EventType, Robot};
+            r#"use generated::{AppSchema, Event, Robot};
 use type_bridge::Database;
 fn check(db: &Database<AppSchema>) {
     let mut session = db.query().unwrap();
     let event = session.exact::<Event>().unwrap();
     let robots = session.subtypes::<Robot>().unwrap();
-    let _ = event.role(EventType::subject).links(robots);
+    let _ = event.role(Event::SUBJECT).links(robots);
 }
 fn main() {}"#,
         ),
@@ -1288,7 +1288,7 @@ fn generated_external_manager_contract_compiles_exact_matrix() {
         &consumer,
         "manager-consumer",
         r#"
-use generated::{AppSchema, Contract, ContractCreate, ContractType, Empty, Employment, EmploymentFamily, EmploymentType, Helper, Model, Name, Never, Party, PartyFamily, PartyType, Person, PersonCreate, PersonType, Placement, Root, RootChild, RootFamily};
+use generated::{AppSchema, Contract, ContractCreate, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, PersonCreate, Placement, Root, RootChild, RootFamily};
 use type_bridge::{Database, EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction, WriteResult, BatchWriteResult};
 use type_bridge::value::Text;
 fn target_factories(connection: &type_bridge::Connection<AppSchema>, proxy: &type_bridge::ProxyDatabase<AppSchema>) {
@@ -1395,11 +1395,11 @@ fn query_positive(db: &Database<AppSchema>) {
     let helper = session.exact::<Helper>().unwrap();
     let placement = session.exact::<Placement>().unwrap();
     let contract = session.exact::<Contract>().unwrap();
-    let party_name = party.field(PartyType::name);
-    let person_name = person.field(PartyType::name);
-    let person_only = person.field(PersonType::person_only);
-    let placement_employee = placement.role(EmploymentType::employee);
-    let contract_contractor = contract.role(ContractType::contractor);
+    let party_name = party.field(Party::NAME);
+    let person_name = person.field(Party::NAME);
+    let person_only = person.field(Person::PERSON_ONLY);
+    let placement_employee = placement.role(Employment::EMPLOYEE);
+    let contract_contractor = contract.role(Contract::CONTRACTOR);
     let predicate: Predicate<AppSchema> = party_name.eq(Name::new("Alice").unwrap())
         & party_name.starts_with(Text::new("Al").unwrap())
         & person_only.eq(Text::new("x").unwrap())
@@ -1606,7 +1606,7 @@ plays:
         ),
         (
             "query-cross-owner-field",
-            "use generated::{AppSchema, Party, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let party = session.subtypes::<Party>().unwrap(); let _ = party.field(PersonType::person_only); } fn main() {}",
+            "use generated::{AppSchema, Party, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let party = session.subtypes::<Party>().unwrap(); let _ = party.field(Person::PERSON_ONLY); } fn main() {}",
             "mismatched types",
         ),
         (
@@ -1616,32 +1616,32 @@ plays:
         ),
         (
             "query-missing-first-removed",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).asc().missing_first(); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).asc().missing_first(); } fn main() {}",
             "no method named `missing_first`",
         ),
         (
             "query-missing-last-removed",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).desc().missing_last(); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).desc().missing_last(); } fn main() {}",
             "no method named `missing_last`",
         ),
         (
             "query-ordered-operator-on-text-field",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).gt(2_i64); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).gt(2_i64); } fn main() {}",
             "OrderedValued",
         ),
         (
             "query-specialized-away-ancestor-role",
-            "use generated::{AppSchema, Contract, EmploymentType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let _ = contract.role(EmploymentType::employee); } fn main() {}",
+            "use generated::{AppSchema, Contract, Employment}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let _ = contract.role(Employment::EMPLOYEE); } fn main() {}",
             "mismatched types",
         ),
         (
             "query-role-rejects-non-player",
-            "use generated::{AppSchema, Contract, ContractType, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = contract.role(ContractType::contractor).links(person); } fn main() {}",
+            "use generated::{AppSchema, Contract, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = contract.role(Contract::CONTRACTOR).links(person); } fn main() {}",
             "RolePlayerBinding",
         ),
         (
             "query-equality-rejects-wrong-domain",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).eq(2_i64); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).eq(2_i64); } fn main() {}",
             "type mismatch",
         ),
         (
@@ -3031,8 +3031,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(AlphaOwnerCreate::new(SharedScore::new(75i64)?).is_err());
 
     // True inherited owns edge: child_owner does not redeclare inherited_score.
-    assert!(ChildOwnerType::inherited_score.owns_id_json().contains("base_owner"));
-    assert!(ChildOwnerType::inherited_score.metadata_json().contains("child_owner"));
+    assert!(ChildOwner::INHERITED_SCORE.owns_id_json().contains("base_owner"));
+    assert!(ChildOwner::INHERITED_SCORE.metadata_json().contains("child_owner"));
     let inherited = InheritedScore::new(25i64)?;
     let encoded = ChildOwnerCreate::new(inherited.clone())?.into_encoded_create()?;
     assert!(encoded.fields()[0].0.contains("base_owner"));
@@ -3079,7 +3079,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         AttributeRegexOwner::TYPE_ID_JSON,
         "0xa100".to_owned(),
         vec![(
-            AttributeRegexOwnerType::attribute_pattern.owns_id_json(),
+            AttributeRegexOwner::ATTRIBUTE_PATTERN.owns_id_json(),
             vec![EncodedScalar::String("wrong".to_owned())],
         )],
         vec![],
@@ -3091,7 +3091,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         AttributeRangeOwner::TYPE_ID_JSON,
         "0xa101".to_owned(),
         vec![(
-            AttributeRangeOwnerType::decimal_window.owns_id_json(),
+            AttributeRangeOwner::DECIMAL_WINDOW.owns_id_json(),
             vec![Decimal::try_new("11")?.into_encoded_scalar()],
         )],
         vec![],
@@ -3103,7 +3103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         AttributeValuesOwner::TYPE_ID_JSON,
         "0xa102".to_owned(),
         vec![(
-            AttributeValuesOwnerType::attribute_choice.owns_id_json(),
+            AttributeValuesOwner::ATTRIBUTE_CHOICE.owns_id_json(),
             vec![3i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3116,7 +3116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         EdgeRegexOwner::TYPE_ID_JSON,
         "0xa103".to_owned(),
         vec![(
-            EdgeRegexOwnerType::edge_text.owns_id_json(),
+            EdgeRegexOwner::EDGE_TEXT.owns_id_json(),
             vec![
                 "edge-good".to_owned().into_encoded_scalar(),
                 "bad".to_owned().into_encoded_scalar(),
@@ -3130,7 +3130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         EdgeRegexOwner::TYPE_ID_JSON,
         "0xa104".to_owned(),
         vec![(
-            EdgeRegexOwnerType::edge_text.owns_id_json(),
+            EdgeRegexOwner::EDGE_TEXT.owns_id_json(),
             vec![1i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3145,7 +3145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         AlphaOwner::TYPE_ID_JSON,
         "0xa105".to_owned(),
         vec![(
-            AlphaOwnerType::shared_score.owns_id_json(),
+            AlphaOwner::SHARED_SCORE.owns_id_json(),
             vec![75i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3157,7 +3157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         EdgeValuesOwner::TYPE_ID_JSON,
         "0xa106".to_owned(),
         vec![(
-            EdgeValuesOwnerType::edge_choice.owns_id_json(),
+            EdgeValuesOwner::EDGE_CHOICE.owns_id_json(),
             vec![8i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3169,7 +3169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ChildOwner::TYPE_ID_JSON,
         "0xa107".to_owned(),
         vec![(
-            ChildOwnerType::inherited_score.owns_id_json(),
+            ChildOwner::INHERITED_SCORE.owns_id_json(),
             vec![25i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3180,7 +3180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ChildOwner::TYPE_ID_JSON,
         "0xa108".to_owned(),
         vec![(
-            ChildOwnerType::inherited_score.owns_id_json(),
+            ChildOwner::INHERITED_SCORE.owns_id_json(),
             vec![7i64.into_encoded_scalar()],
         )],
         vec![],
@@ -3195,7 +3195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TimezoneOwner::TYPE_ID_JSON,
         "0xa109".to_owned(),
         vec![(
-            TimezoneOwnerType::timezone_value.owns_id_json(),
+            TimezoneOwner::TIMEZONE_VALUE.owns_id_json(),
             vec![timezone.value().into_encoded_scalar()],
         )],
         vec![],
@@ -3214,7 +3214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TextOwner::TYPE_ID_JSON,
         "0xa10a".to_owned(),
         vec![(
-            TextOwnerType::plain_text.owns_id_json(),
+            TextOwner::PLAIN_TEXT.owns_id_json(),
             vec![EncodedScalar::String(oversized)],
         )],
         vec![],
@@ -3494,11 +3494,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0xa10b".to_owned(),
         vec![
             (
-                KeyedType::player.owns_id_json(),
+                Keyed::PLAYER.owns_id_json(),
                 vec![player.value().into_encoded_scalar()],
             ),
             (
-                KeyedType::seen_keys.owns_id_json(),
+                Keyed::SEEN_KEYS.owns_id_json(),
                 vec![seen_keys.value().into_encoded_scalar()],
             ),
         ],
@@ -3508,7 +3508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Holder::TYPE_ID_JSON,
         "0xa10c".to_owned(),
         vec![],
-        vec![(HolderType::participant.role_id_json(), vec![hydrated])],
+        vec![(Holder::PARTICIPANT.role_id_json(), vec![hydrated])],
     );
     let holder: Holder = materialize_model_for_test(&row)?;
     let keyed = holder.participant();
@@ -3755,7 +3755,7 @@ fn player_error(player: HydratedPlayer) -> ValidationError {
         "0xa10c".to_owned(),
         vec![],
         vec![(
-            ReferenceHolderType::participant.role_id_json(),
+            ReferenceHolder::PARTICIPANT.role_id_json(),
             vec![player],
         )],
     );
@@ -3773,14 +3773,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = one_key.into_encoded_reference()?;
     assert_eq!(encoded.iid(), None);
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, OneKeyType::email.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, OneKey::EMAIL.owns_id_json());
 
     let multi_email = MultiKeyRef::from_email(email.clone())?;
     assert!(multi_email.email().is_some());
     assert!(multi_email.external_id().is_none());
     let encoded = multi_email.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, MultiKeyType::email.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, MultiKey::EMAIL.owns_id_json());
 
     let external_id = ExternalId::new(42i64)?;
     let multi_external = MultiKeyRef::from_external_id(external_id.clone())?;
@@ -3788,24 +3788,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(multi_external.external_id().is_some());
     let encoded = multi_external.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, MultiKeyType::external_id.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, MultiKey::EXTERNAL_ID.owns_id_json());
 
     let inherited = InheritedKey::new("inherited")?;
     let inherited_ref = KeyedChildRef::from_key(inherited.clone())?;
     let encoded = inherited_ref.into_encoded_reference()?;
     assert!(encoded.keys()[0].0.contains("keyed-root"));
-    assert_eq!(encoded.keys()[0].0, KeyedChildType::inherited_key.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, KeyedChild::INHERITED_KEY.owns_id_json());
 
     let complete_row = HydratedRow::new(
         MultiKey::TYPE_ID_JSON,
         "0xa10e".to_owned(),
         vec![
             (
-                MultiKeyType::email.owns_id_json(),
+                MultiKey::EMAIL.owns_id_json(),
                 vec![email.value().into_encoded_scalar()],
             ),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 vec![external_id.value().into_encoded_scalar()],
             ),
         ],
@@ -3819,8 +3819,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = complete_ref.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 2);
 
-    let email_token = OneKeyType::email.owns_id_json();
-    let external_token = MultiKeyType::external_id.owns_id_json();
+    let email_token = OneKey::EMAIL.owns_id_json();
+    let external_token = MultiKey::EXTERNAL_ID.owns_id_json();
 
     let err = player_error(HydratedPlayer::new(OneKey::TYPE_ID_JSON, None, vec![]));
     assert_eq!((err.code(), err.field()), ("missing_reference_identity", "participant[0]"));
@@ -3860,9 +3860,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         MultiKey::TYPE_ID_JSON,
         None,
         vec![
-            (MultiKeyType::email.owns_id_json(), email.value().into_encoded_scalar()),
+            (MultiKey::EMAIL.owns_id_json(), email.value().into_encoded_scalar()),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 external_id.value().into_encoded_scalar(),
             ),
         ],
@@ -3883,9 +3883,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         MultiKey::TYPE_ID_JSON,
         Some("0xa110".to_owned()),
         vec![
-            (MultiKeyType::email.owns_id_json(), email.value().into_encoded_scalar()),
+            (MultiKey::EMAIL.owns_id_json(), email.value().into_encoded_scalar()),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 external_id.value().into_encoded_scalar(),
             ),
         ],
@@ -3895,7 +3895,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0xa117".to_owned(),
         vec![],
         vec![(
-            ReferenceHolderType::participant.role_id_json(),
+            ReferenceHolder::PARTICIPANT.role_id_json(),
             vec![success],
         )],
     );
@@ -4066,7 +4066,7 @@ use type_bridge::{Database, ProjectedManagerComparison};
 fn check(db: &Database<AppSchema>) {
     let value = foreign::FooBar::new(7).unwrap();
     let _ = db.entities::<Person>().where_(
-        foreign::PersonType::foo__bar,
+        foreign::Person::FOO__BAR,
         ProjectedManagerComparison::Eq,
         &value,
     );

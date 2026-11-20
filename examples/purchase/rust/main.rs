@@ -9,10 +9,7 @@
 //! report. `models` is the crate generated from
 //! tests/contracts/sdk_conformance/writes/purchase.
 
-use models::{
-    Account, AccountType, AppSchema, Doctor, DoctorType, Item, ItemType, Plan, Purchase,
-    PurchaseType,
-};
+use models::{Account, AppSchema, Doctor, Item, Plan, Purchase};
 use serde_json::{Map, Value as Json, json};
 use type_bridge::plan::recording::Argument;
 use type_bridge::plan::{FetchRole, PlanBuilder, Recording};
@@ -36,15 +33,15 @@ fn seed() -> Result<Built> {
     let doctor = plan.input::<String>("doctor");
     let on_call = plan.input::<bool>("on_call");
     plan.insert::<Item>()
-        .field(ItemType::item_id, item_id)
-        .field(ItemType::stock, stock)
-        .field(ItemType::price, price);
+        .field(Item::ITEM_ID, item_id)
+        .field(Item::STOCK, stock)
+        .field(Item::PRICE, price);
     plan.insert::<Account>()
-        .field(AccountType::account_id, account_id)
-        .field(AccountType::balance, balance);
+        .field(Account::ACCOUNT_ID, account_id)
+        .field(Account::BALANCE, balance);
     plan.insert::<Doctor>()
-        .field(DoctorType::name, doctor)
-        .field(DoctorType::on_call, on_call);
+        .field(Doctor::NAME, doctor)
+        .field(Doctor::ON_CALL, on_call);
     plan.row([
         item_id.value("I1".to_owned()),
         stock.value(1),
@@ -66,7 +63,7 @@ fn purchase() -> Result<Built> {
         let item = Item::matching_by(&mut p)
             .item_id("I1".to_owned())
             .handle()
-            .where_(ItemType::stock.gt(0_i64));
+            .where_(Item::STOCK.gt(0_i64));
         let buyer = Account::matching_by(&mut p)
             .account_id("A1".to_owned())
             .handle();
@@ -101,14 +98,14 @@ fn batch() -> Result<Built> {
     let item = plan.exact::<Item>();
     let buyer = plan.exact::<Account>();
     let order_input = plan.input::<String>("order_id");
-    let item_key = plan.field(item, ItemType::item_id);
+    let item_key = plan.field(item, Item::ITEM_ID);
     plan.where_(item_key.eq("I1".to_owned()));
-    let buyer_key = plan.field(buyer, AccountType::account_id);
+    let buyer_key = plan.field(buyer, Account::ACCOUNT_ID);
     plan.where_(buyer_key.eq("A1".to_owned()));
     plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
+        .field(Purchase::ORDER_ID, order_input)
+        .player(Purchase::BUYER, buyer)
+        .player(Purchase::ITEM, item);
     for number in 1..=50 {
         plan.row([order_input.value(format!("B{number:02}"))]);
     }
@@ -118,9 +115,9 @@ fn batch() -> Result<Built> {
 fn sold_out() -> Result<Built> {
     let mut plan = Plan::builder();
     let item = plan.exact::<Item>();
-    let key = plan.field(item, ItemType::item_id);
+    let key = plan.field(item, Item::ITEM_ID);
     plan.where_(key.eq("I1".to_owned()));
-    let stock = plan.field(item, ItemType::stock);
+    let stock = plan.field(item, Item::STOCK);
     plan.where_(stock.eq(0_i64));
     plan.count();
     plan.build(&models::SCHEMA)
@@ -129,9 +126,9 @@ fn sold_out() -> Result<Built> {
 fn charged() -> Result<Built> {
     let mut plan = Plan::builder();
     let account = plan.exact::<Account>();
-    let key = plan.field(account, AccountType::account_id);
+    let key = plan.field(account, Account::ACCOUNT_ID);
     plan.where_(key.eq("A1".to_owned()));
-    let balance = plan.field(account, AccountType::balance);
+    let balance = plan.field(account, Account::BALANCE);
     plan.where_(balance.eq(60_i64));
     plan.count();
     plan.build(&models::SCHEMA)
@@ -147,7 +144,7 @@ fn orders() -> Result<Built> {
 fn on_call() -> Result<Built> {
     let mut plan = Plan::builder();
     let doctor = plan.exact::<Doctor>();
-    let on_call = plan.field(doctor, DoctorType::on_call);
+    let on_call = plan.field(doctor, Doctor::ON_CALL);
     plan.where_(on_call.eq(true));
     plan.exists();
     plan.build(&models::SCHEMA)
@@ -157,8 +154,8 @@ fn on_call() -> Result<Built> {
 fn put_doctor() -> Result<Built> {
     let mut plan = Plan::builder();
     plan.put::<Doctor>()
-        .field(DoctorType::name, "D2".to_owned())
-        .field(DoctorType::on_call, false);
+        .field(Doctor::NAME, "D2".to_owned())
+        .field(Doctor::ON_CALL, false);
     plan.build(&models::SCHEMA)
 }
 
@@ -166,9 +163,9 @@ fn put_doctor() -> Result<Built> {
 fn returns() -> Result<Built> {
     let mut plan = Plan::builder();
     let doctor = plan.exact::<Doctor>();
-    let name = plan.field(doctor, DoctorType::name);
+    let name = plan.field(doctor, Doctor::NAME);
     plan.where_(name.eq("D2".to_owned()));
-    plan.update(doctor, DoctorType::on_call, true);
+    plan.update(doctor, Doctor::ON_CALL, true);
     plan.returning([name]);
     plan.build(&models::SCHEMA)
 }
@@ -178,19 +175,19 @@ fn refer() -> Result<Built> {
     let mut plan = Plan::builder();
     let item = plan
         .insert::<Item>()
-        .field(ItemType::item_id, "I2".to_owned())
-        .field(ItemType::stock, 3_i64)
-        .field(ItemType::price, 10_i64)
+        .field(Item::ITEM_ID, "I2".to_owned())
+        .field(Item::STOCK, 3_i64)
+        .field(Item::PRICE, 10_i64)
         .thing();
     let buyer = plan
         .insert::<Account>()
-        .field(AccountType::account_id, "A2".to_owned())
-        .field(AccountType::balance, 50_i64)
+        .field(Account::ACCOUNT_ID, "A2".to_owned())
+        .field(Account::BALANCE, 50_i64)
         .thing();
     plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, "R1".to_owned())
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
+        .field(Purchase::ORDER_ID, "R1".to_owned())
+        .player(Purchase::BUYER, buyer)
+        .player(Purchase::ITEM, item);
     plan.build(&models::SCHEMA)
 }
 
@@ -198,7 +195,7 @@ fn refer() -> Result<Built> {
 fn remove() -> Result<Built> {
     let mut plan = Plan::builder();
     let order = plan.exact::<Purchase>();
-    let key = plan.field(order, PurchaseType::order_id);
+    let key = plan.field(order, Purchase::ORDER_ID);
     plan.where_(key.eq("O1".to_owned()));
     plan.delete(order);
     plan.build(&models::SCHEMA)
@@ -208,13 +205,13 @@ fn remove() -> Result<Built> {
 fn read_back() -> Result<Built> {
     let mut plan = Plan::builder(); // PlanBuilder<AppSchema>
     let purchase = plan.exact::<Purchase>(); // Thing<Purchase>
-    let key = plan.field(purchase, PurchaseType::order_id);
+    let key = plan.field(purchase, Purchase::ORDER_ID);
     let order = plan.input::<String>("order_id");
     plan.where_(key.eq(order)).fetch(
         purchase,
         [
-            FetchRole::new(PurchaseType::buyer, true),
-            FetchRole::new(PurchaseType::item, true),
+            FetchRole::new(Purchase::BUYER, true),
+            FetchRole::new(Purchase::ITEM, true),
         ],
     );
     plan.row([order.value("R1".to_owned())]);
@@ -225,7 +222,7 @@ fn read_back() -> Result<Built> {
 fn doctors_on_call() -> Result<Built> {
     let mut plan = Plan::builder();
     let doctor = plan.exact::<Doctor>();
-    let on_call = plan.field(doctor, DoctorType::on_call);
+    let on_call = plan.field(doctor, Doctor::ON_CALL);
     plan.where_(on_call.eq(true));
     plan.count();
     plan.build(&models::SCHEMA)
@@ -235,11 +232,11 @@ fn referred() -> Result<Built> {
     let mut plan = Plan::builder();
     let order = plan.exact::<Purchase>();
     let buyer = plan.exact::<Account>();
-    let key = plan.field(order, PurchaseType::order_id);
+    let key = plan.field(order, Purchase::ORDER_ID);
     plan.where_(key.eq("R1".to_owned()));
-    let buyer_key = plan.field(buyer, AccountType::account_id);
+    let buyer_key = plan.field(buyer, Account::ACCOUNT_ID);
     plan.where_(buyer_key.eq("A2".to_owned()));
-    plan.links(order, PurchaseType::buyer, buyer);
+    plan.links(order, Purchase::BUYER, buyer);
     plan.count();
     plan.build(&models::SCHEMA)
 }
@@ -247,7 +244,7 @@ fn referred() -> Result<Built> {
 fn removed() -> Result<Built> {
     let mut plan = Plan::builder();
     let order = plan.exact::<Purchase>();
-    let key = plan.field(order, PurchaseType::order_id);
+    let key = plan.field(order, Purchase::ORDER_ID);
     plan.where_(key.eq("O1".to_owned()));
     plan.exists();
     plan.build(&models::SCHEMA)
@@ -257,8 +254,8 @@ fn removed() -> Result<Built> {
 fn ghost() -> Result<Built> {
     let mut plan = Plan::builder();
     plan.insert::<Doctor>()
-        .field(DoctorType::name, "D3".to_owned())
-        .field(DoctorType::on_call, true);
+        .field(Doctor::NAME, "D3".to_owned())
+        .field(Doctor::ON_CALL, true);
     plan.build(&models::SCHEMA)
 }
 
@@ -266,8 +263,8 @@ fn ghost() -> Result<Built> {
 fn kept() -> Result<Built> {
     let mut plan = Plan::builder();
     plan.insert::<Doctor>()
-        .field(DoctorType::name, "D4".to_owned())
-        .field(DoctorType::on_call, false);
+        .field(Doctor::NAME, "D4".to_owned())
+        .field(Doctor::ON_CALL, false);
     plan.build(&models::SCHEMA)
 }
 

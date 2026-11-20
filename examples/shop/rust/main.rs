@@ -19,12 +19,12 @@
 
 use std::sync::Arc;
 
-use models::{Account, AccountType, AppSchema, Item, ItemType, OrderLine, OrderLineType, Plan};
+use models::{Account, AppSchema, Item, OrderLine, Plan};
 use serde_json::{Map, Value as Json, json};
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
 use type_bridge::failure::{Failure, Reason};
-use type_bridge::plan::{PlanExpr, PlanBuilder};
+use type_bridge::plan::{PlanBuilder, PlanExpr};
 use type_bridge::staged::{Pending, PlanAnswer, Transaction, TransactionKind, TransactionOptions};
 use type_bridge::{
     ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, Result,
@@ -38,8 +38,8 @@ fn seed_accounts() -> Result<Built> {
     let account_id = plan.input::<String>("account_id");
     let balance = plan.input::<i64>("balance");
     plan.insert::<Account>()
-        .field(AccountType::account_id, account_id)
-        .field(AccountType::balance, balance);
+        .field(Account::ACCOUNT_ID, account_id)
+        .field(Account::BALANCE, balance);
     for (key, value) in [("A1", 100), ("A2", 30), ("R1", 100)] {
         plan.row([account_id.value(key.to_owned()), balance.value(value)]);
     }
@@ -53,9 +53,9 @@ fn seed_items() -> Result<Built> {
     let price = plan.input::<i64>("price");
     let stock = plan.input::<i64>("stock");
     plan.insert::<Item>()
-        .field(ItemType::sku, sku)
-        .field(ItemType::price, price)
-        .field(ItemType::stock, stock);
+        .field(Item::SKU, sku)
+        .field(Item::PRICE, price)
+        .field(Item::STOCK, stock);
     for (key, cost, count) in [
         ("pen", 3, 10),
         ("book", 40, 1),
@@ -76,19 +76,19 @@ fn seed_items() -> Result<Built> {
 fn checkout(account_id: &str, order_id: &str, cart: &[(&str, i64)]) -> Result<Built> {
     let mut plan = Plan::builder();
     let buyer = plan.exact::<Account>();
-    let balance = plan.field(buyer, AccountType::balance);
-    let buyer_key = plan.field(buyer, AccountType::account_id);
+    let balance = plan.field(buyer, Account::BALANCE);
+    let buyer_key = plan.field(buyer, Account::ACCOUNT_ID);
     plan.where_(buyer_key.eq(account_id.to_owned()));
 
     let mut lines = Vec::new();
     let mut total: Option<PlanExpr> = None;
     for &(sku, quantity) in cart {
         let item = plan.exact::<Item>();
-        let stock = plan.field(item, ItemType::stock);
-        let item_key = plan.field(item, ItemType::sku);
+        let stock = plan.field(item, Item::STOCK);
+        let item_key = plan.field(item, Item::SKU);
         plan.where_(item_key.eq(sku.to_owned()))
             .where_(stock.ge(quantity));
-        let cost = plan.field(item, ItemType::price) * quantity;
+        let cost = plan.field(item, Item::PRICE) * quantity;
         total = Some(match total {
             None => cost,
             Some(total) => total + cost,
@@ -100,16 +100,16 @@ fn checkout(account_id: &str, order_id: &str, cart: &[(&str, i64)]) -> Result<Bu
 
     for (number, &(item, stock, quantity)) in (1..).zip(&lines) {
         let next_stock = plan.let_(&format!("stock_{number}"), stock - quantity);
-        plan.update(item, ItemType::stock, next_stock);
+        plan.update(item, Item::STOCK, next_stock);
     }
     let balance_after = plan.let_("balance_after", balance - total);
-    plan.update(buyer, AccountType::balance, balance_after);
+    plan.update(buyer, Account::BALANCE, balance_after);
     for &(item, _, quantity) in &lines {
         plan.insert::<OrderLine>()
-            .field(OrderLineType::order_id, order_id.to_owned())
-            .field(OrderLineType::quantity, quantity)
-            .player(OrderLineType::buyer, buyer)
-            .player(OrderLineType::item, item);
+            .field(OrderLine::ORDER_ID, order_id.to_owned())
+            .field(OrderLine::QUANTITY, quantity)
+            .player(OrderLine::BUYER, buyer)
+            .player(OrderLine::ITEM, item);
     }
     plan.build(&models::SCHEMA)
 }
@@ -119,9 +119,9 @@ fn checkout(account_id: &str, order_id: &str, cart: &[(&str, i64)]) -> Result<Bu
 fn balance_is(account_id: &str, value: i64) -> Result<Built> {
     let mut plan = Plan::builder();
     let account = plan.exact::<Account>();
-    let key = plan.field(account, AccountType::account_id);
+    let key = plan.field(account, Account::ACCOUNT_ID);
     plan.where_(key.eq(account_id.to_owned()));
-    let balance = plan.field(account, AccountType::balance);
+    let balance = plan.field(account, Account::BALANCE);
     plan.where_(balance.eq(value));
     plan.count();
     plan.build(&models::SCHEMA)
@@ -131,9 +131,9 @@ fn balance_is(account_id: &str, value: i64) -> Result<Built> {
 fn stock_is(sku: &str, value: i64) -> Result<Built> {
     let mut plan = Plan::builder();
     let item = plan.exact::<Item>();
-    let key = plan.field(item, ItemType::sku);
+    let key = plan.field(item, Item::SKU);
     plan.where_(key.eq(sku.to_owned()));
-    let stock = plan.field(item, ItemType::stock);
+    let stock = plan.field(item, Item::STOCK);
     plan.where_(stock.eq(value));
     plan.count();
     plan.build(&models::SCHEMA)

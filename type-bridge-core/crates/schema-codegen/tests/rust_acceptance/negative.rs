@@ -59,12 +59,12 @@ async fn active_read_borrow_prevents_close(read: type_bridge::ReadTransaction<'_
 fn manager_filter_owner_and_value_are_static(database: &type_bridge::Database<AppSchema>) {
     let identifier = Identifier::new("data-ada").unwrap();
     let _ = database.entities::<Person>().where_(
-        RobotType::robot_id,
+        Robot::ROBOT_ID,
         type_bridge::ProjectedManagerComparison::Eq,
         &RobotId::new(7).unwrap(),
     );
     let _ = database.entities::<Person>().where_(
-        PersonType::score,
+        Person::SCORE,
         type_bridge::ProjectedManagerComparison::Eq,
         &identifier,
     );
@@ -75,7 +75,7 @@ fn canonical_filter_exposes_no_mutations(database: &type_bridge::Database<AppSch
     let filter = database
         .entities::<Person>()
         .where_(
-            PersonType::identifier,
+            Person::IDENTIFIER,
             type_bridge::ProjectedManagerComparison::Eq,
             &identifier,
         )
@@ -98,7 +98,7 @@ fn complete_is_not_reference(value: Event) {
 }
 
 fn role_owner_is_nominal() {
-    let _: RoleToken<Membership, MembershipMemberPlayer> = EventType::subject;
+    let _: RoleToken<Membership, MembershipMemberPlayer> = Event::SUBJECT;
 }
 
 fn reachability_endpoint_roles_are_static(
@@ -107,9 +107,9 @@ fn reachability_endpoint_roles_are_static(
     event: type_bridge::Binding<AppSchema, Event>,
 ) {
     let _ = session.reachable(
-        NetworkLinkType::TOKEN,
-        NetworkLinkType::origin,
-        NetworkLinkType::destination,
+        NetworkLink::TOKEN,
+        NetworkLink::ORIGIN,
+        NetworkLink::DESTINATION,
         person,
         event,
         1,

@@ -22,17 +22,17 @@
 //!
 //! Handles belong to the builder that created them.
 //!
-//! This example is ignored because `Item`, `ItemType` and `models::SCHEMA`
+//! This example is ignored because `Item` and `models::SCHEMA`
 //! come from an application's generated schema package, which this crate
 //! does not ship.
 //!
 //! ```ignore
 //! let mut plan = Plan::builder();
 //! let item = plan.exact::<Item>();
-//! let stock = plan.field(item, ItemType::stock);
+//! let stock = plan.field(item, Item::STOCK);
 //! plan.where_(stock.gt(0_i64));
 //! let next = plan.let_("next_stock", stock - 1_i64);
-//! plan.update(item, ItemType::stock, next);
+//! plan.update(item, Item::STOCK, next);
 //! let plan = plan.build(&models::SCHEMA)?;
 //! ```
 

@@ -139,7 +139,7 @@ fn rust_manager_live_producer_is_bounded_and_expectation_independent() {
     }
     for required in [
         "ProjectedManagerComparison",
-        "PersonType::foo__bar",
+        "Person::FOO__BAR",
         "sdk_category()",
         "read.entities::<Person>()",
         "read.query()",

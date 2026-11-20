@@ -273,6 +273,21 @@ entities:
             decode_runtime_projection_verified(&projection_bytes, &semantic_bytes, &binding_bytes)
                 .unwrap();
         assert_eq!(decoded, projected);
+        if projected.target() == BindingTarget::Rust {
+            let legacy = std::str::from_utf8(&projection_bytes)
+                .unwrap()
+                .replace("typebridge.rust/v2", "typebridge.rust/v1");
+            let error = decode_runtime_projection_verified(
+                legacy.as_bytes(),
+                &semantic_bytes,
+                &binding_bytes,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "rust_naming_policy_requires_regeneration"
+            );
+        }
         if projected.target() == BindingTarget::C {
             let old = std::str::from_utf8(&projection_bytes)
                 .unwrap()
@@ -1015,7 +1030,7 @@ functions:
     );
     assert_eq!(
         model.query_tokens().target_name().unwrap().as_str(),
-        "ContainerType"
+        "Container"
     );
     assert_eq!(
         model.query_tokens().roles()[&item].target_name().as_str(),

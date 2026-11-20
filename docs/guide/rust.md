@@ -161,14 +161,14 @@ opening the broader typed-query grammar:
 use type_bridge::ProjectedManagerComparison;
 
 let adult = db.entities::<Person>().where_(
-    PersonType::age,
+    Person::AGE,
     ProjectedManagerComparison::Ge,
     &Age::new(18)?,
 )?;
 let people: Vec<Person> = adult.all().await?;
 
 let ada = db.entities::<Person>().where_(
-    PersonType::person_id,
+    Person::PERSON_ID,
     ProjectedManagerComparison::Eq,
     &PersonId::new("ada")?,
 )?.first().await?;
@@ -225,7 +225,7 @@ queries must share one snapshot:
 ```rust
 let read = db.read().await?;
 let adults = read.entities::<Person>().where_(
-    PersonType::age,
+    Person::AGE,
     ProjectedManagerComparison::Ge,
     &Age::new(18)?,
 )?;
@@ -246,13 +246,13 @@ from the installed projection.
 ## Immutable typed queries
 
 ```rust
-use models::{EmployeeId, Person, PersonType};
+use models::{EmployeeId, Person};
 use type_bridge::value::Text;
 use type_bridge::RowsOptions;
 
 let mut session = db.query()?;
 let person = session.exact::<Person>()?;
-let employee_id = person.field(PersonType::employee_id);
+let employee_id = person.field(Person::EMPLOYEE_ID);
 
 let query = session
     .query(person)?
@@ -308,7 +308,7 @@ the price, and records the purchase:
 
 <!-- rust-plan-example:begin -->
 ```rust
-use models::{Account, AccountType, AppSchema, Item, ItemType, Plan, Purchase, PurchaseType};
+use models::{Account, AppSchema, Item, Plan, Purchase};
 use type_bridge::staged::{PlanAnswer, TransactionOptions};
 use type_bridge::Database;
 
@@ -319,23 +319,23 @@ fn purchase(order: &str, item_id: &str, account_id: &str) -> type_bridge::Result
     let order_input = plan.input::<String>("order_id");
     let item_input = plan.input::<String>("item_id");
     let account_input = plan.input::<String>("account_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    let balance = plan.field(buyer, AccountType::balance);
+    let item_key = plan.field(item, Item::ITEM_ID);
+    let buyer_key = plan.field(buyer, Account::ACCOUNT_ID);
+    let stock = plan.field(item, Item::STOCK);
+    let price = plan.field(item, Item::PRICE);
+    let balance = plan.field(buyer, Account::BALANCE);
     plan.where_(item_key.eq(item_input))
         .where_(buyer_key.eq(account_input))
         .where_(stock.gt(0_i64))
         .where_(balance.ge(price));
     let next_stock = plan.let_("next_stock", stock - 1_i64);
     let next_balance = plan.let_("next_balance", balance - price);
-    plan.update(item, ItemType::stock, next_stock)
-        .update(buyer, AccountType::balance, next_balance);
+    plan.update(item, Item::STOCK, next_stock)
+        .update(buyer, Account::BALANCE, next_balance);
     plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
+        .field(Purchase::ORDER_ID, order_input)
+        .player(Purchase::BUYER, buyer)
+        .player(Purchase::ITEM, item);
     plan.row([
         order_input.value(order.to_owned()),
         item_input.value(item_id.to_owned()),
@@ -355,7 +355,7 @@ async fn buy(db: &Database<AppSchema>) -> type_bridge::Result<bool> {
 <!-- rust-plan-example:end -->
 
 Generated models also expose a closure recorder. Class conditions use the
-existing token namespace (`ItemType::stock.gt(0)`), while a matched handle's
+existing token namespace (`Item::STOCK.gt(0)`), while a matched handle's
 `stock()` returns a typed plan value. A named match finishes explicitly:
 
 ```rust

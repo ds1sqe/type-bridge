@@ -185,7 +185,7 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
                         .unwrap(),
                 )
             })
-            .find(|(_, metadata)| metadata.contains("ItemType::"))
+            .find(|(_, metadata)| metadata.contains("Item::"))
             .unwrap();
         assert!(!row_mapping.contains("owns_id_json"));
         assert_eq!(metadata.matches("owns_id_json()").count(), 3);
@@ -198,14 +198,14 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
 use models::*;
 fn main() {
     let plan: Plan<Vec<Purchase>> = Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(ItemType::stock.gt(0_i64));
-        let buyer = Account::matching(p, "A1").where_(AccountType::balance.ge(item.price()));
+        let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
+        let buyer = Account::matching(p, "A1").where_(Account::BALANCE.ge(item.price()));
         item.set(p).stock(item.stock() - 1_i64);
         buyer.set(p).balance(buyer.balance() - item.price());
         Purchase::insert(p, PurchaseInsert { order_id: "O1".into(), buyer: &buyer, item: &item })
     }).unwrap();
     let strings: Plan<i64> = Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(ItemType::item_id.contains("I")).where_(ItemType::item_id.starts_with("I"));
+        let item = Item::matching(p, "I1").where_(Item::ITEM_ID.contains("I")).where_(Item::ITEM_ID.starts_with("I"));
         let text = item.item_id();
         item.where_(text.ends_with("1")).where_(text.like("I.*"));
         p.count()

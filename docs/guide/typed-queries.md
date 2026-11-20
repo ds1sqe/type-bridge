@@ -471,7 +471,7 @@ continues to measure affected rows.
     ```rust
     let order: Plan<Vec<Purchase>> = Plan::build(|p| {
         let item = Item::matching_by(p).item_id("I1").handle()
-            .where_(ItemType::stock.gt(0_i64)); // ItemHandle
+            .where_(Item::STOCK.gt(0_i64)); // ItemHandle
         let buyer = Account::matching_by(p).account_id("A1").handle(); // AccountHandle
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set(p).stock(item.stock() - 1_i64);

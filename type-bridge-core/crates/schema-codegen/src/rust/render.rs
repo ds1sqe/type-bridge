@@ -106,7 +106,15 @@ fn render_lib(projection: &RuntimeProjection) -> String {
     if !projection.emission().structs().is_empty() {
         output.push_str("pub use structs::*;\n");
     }
-    output.push_str("pub use plan::*;\npub use tokens::*;\n");
+    output.push_str("pub use plan::*;\n");
+    if !projection.playing_facts().is_empty()
+        || projection
+            .models()
+            .values()
+            .any(|model| !model.query_tokens().roles().is_empty())
+    {
+        output.push_str("pub use tokens::*;\n");
+    }
     output
 }
 
@@ -1465,16 +1473,8 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
 
     for id in projection.emission().model_shells() {
         let model = model(projection, id)?;
-        let query_name = model
-            .query_tokens()
-            .target_name()
-            .ok_or_else(|| facet_error("Rust model has no type/query-token name"))?
-            .as_str();
         let owner = model.target_name().as_str();
-        let _ = writeln!(
-            output,
-            "#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]\npub struct {query_name};\n\n#[allow(non_upper_case_globals)]\nimpl {query_name} {{"
-        );
+        let _ = writeln!(output, "impl {owner} {{");
         let _ = writeln!(
             output,
             "  pub const TOKEN: TypeToken<{owner}> = TypeToken::new({}, {});",
@@ -1489,7 +1489,7 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             let _ = writeln!(
                 output,
                 "  pub const {}: FieldToken<{owner}, {value}> = FieldToken::new({}, {});",
-                token.target_name().as_str(),
+                token.target_name().as_str().to_ascii_uppercase(),
                 rust_literal(&canonical_text!(token.declaring_id())),
                 rust_literal(&canonical_text!(token)),
             );
@@ -1502,7 +1502,7 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             let _ = writeln!(
                 output,
                 "  pub const {}: RoleToken<{token_owner}, {token_union}> = RoleToken::new({}, {});",
-                token.target_name().as_str(),
+                token.target_name().as_str().to_ascii_uppercase(),
                 rust_literal(&canonical_text!(token.role())),
                 rust_literal(&canonical_text!(token)),
             );
@@ -2869,19 +2869,9 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
         }
-        let query = model
-            .query_tokens()
-            .target_name()
-            .ok_or_else(|| facet_error("query-token name is absent"))?;
         reserve_rust_name(
             &mut reservations,
-            "root",
-            query.as_str(),
-            format!("query token {id:?}"),
-        )?;
-        reserve_rust_name(
-            &mut reservations,
-            query.as_str(),
+            model_name,
             "TOKEN",
             format!("type token for {id:?}"),
         )?;
@@ -2911,16 +2901,16 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
         for token in model.query_tokens().fields().values() {
             reserve_rust_name(
                 &mut reservations,
-                query.as_str(),
-                token.target_name().as_str(),
+                model_name,
+                &token.target_name().as_str().to_ascii_uppercase(),
                 format!("query member for {id:?}:{}", token.target_name().as_str()),
             )?;
         }
         for token in model.query_tokens().roles().values() {
             reserve_rust_name(
                 &mut reservations,
-                query.as_str(),
-                token.target_name().as_str(),
+                model_name,
+                &token.target_name().as_str().to_ascii_uppercase(),
                 format!("query member for {id:?}:{}", token.target_name().as_str()),
             )?;
         }

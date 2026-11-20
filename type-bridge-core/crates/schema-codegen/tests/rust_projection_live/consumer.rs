@@ -1225,11 +1225,11 @@ fn sdk_queries_model_observation(person: &Person, record: &Value) -> Value {
     json!({
         "aliases": aliases,
         "key": person.identifier().value(),
-        "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+        "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
         "nickname": person.nickname().expect("queries Ada nickname is present").value(),
         "reference": {
             "key": key,
-            "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+            "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
         },
         "scalar_domains": scalar_domains,
     })
@@ -1458,13 +1458,13 @@ fn sdk_queries_family_identity(value: &EmployeeFamily) -> Value {
     match value {
         EmployeeFamily::Employee(employee) => {
             json!({
-                "model": sdk_queries_type_label(EmployeeType::TOKEN.type_id_json()),
+                "model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
                 "key": employee.identifier().value(),
             })
         }
         EmployeeFamily::Manager(manager) => {
             json!({
-                "model": sdk_queries_type_label(ManagerType::TOKEN.type_id_json()),
+                "model": sdk_queries_type_label(Manager::TOKEN.type_id_json()),
                 "key": manager.identifier().value(),
             })
         }
@@ -1541,10 +1541,10 @@ async fn sdk_queries_query_observations(
     let shape_participant = session
         .exact::<Person>()
         .expect("queries shape participant binding");
-    let identifier = person.field(PersonType::identifier);
-    let grouped_identifier = grouped_person.field(PersonType::identifier);
-    let score = person.field(PersonType::score);
-    let score_gte = person.field(PersonType::score__gte);
+    let identifier = person.field(Person::IDENTIFIER);
+    let grouped_identifier = grouped_person.field(Person::IDENTIFIER);
+    let score = person.field(Person::SCORE);
+    let score_gte = person.field(Person::SCORE__GTE);
     let scope = identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
         | identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key"));
     let people_query = session
@@ -1588,7 +1588,7 @@ async fn sdk_queries_query_observations(
         &session
             .query(person)
             .expect("queries presence selection")
-            .where_(person.field(PersonType::nickname).is_present() & scope.clone())
+            .where_(person.field(Person::NICKNAME).is_present() & scope.clone())
             .expect("queries nickname presence predicate")
             .rows(RowsOptions::new(2).sort(identifier.asc()))
             .await
@@ -1606,14 +1606,14 @@ async fn sdk_queries_query_observations(
             .expect("queries IID-set rows"),
     );
     let owner_iid_set = json!({
-        "owner_field": sdk_queries_field_label(PersonType::score.owns_id_json()),
+        "owner_field": sdk_queries_field_label(Person::SCORE.owns_id_json()),
         "owner_keys": owner_keys,
-        "optional_field": sdk_queries_field_label(PersonType::nickname.owns_id_json()),
+        "optional_field": sdk_queries_field_label(Person::NICKNAME.owns_id_json()),
         "optional_present_keys": optional_present_keys,
         "iid_set_keys": iid_set_keys,
     });
 
-    let employee_identifier = employee.field(EmployeeType::identifier);
+    let employee_identifier = employee.field(Employee::IDENTIFIER);
     witness_mark("exact_subtypes.exact", exchange_count.is_some());
     let exact_employees = session
         .query(employee)
@@ -1632,12 +1632,12 @@ async fn sdk_queries_query_observations(
         .iter()
         .map(|employee| {
             json!({
-                "model": sdk_queries_type_label(EmployeeType::TOKEN.type_id_json()),
+                "model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
                 "key": employee.identifier().value(),
             })
         })
         .collect::<Vec<_>>();
-    let family_identifier = employee_family.field(EmployeeType::identifier);
+    let family_identifier = employee_family.field(Employee::IDENTIFIER);
     let employee_scope = family_identifier
         .eq(Identifier::new(employee_key.clone()).expect("queries employee key"))
         | family_identifier.eq(Identifier::new(manager_key.clone()).expect("queries manager key"));
@@ -1654,7 +1654,7 @@ async fn sdk_queries_query_observations(
         .map(sdk_queries_family_identity)
         .collect::<Vec<_>>();
     let exact_subtypes = json!({
-        "declared_model": sdk_queries_type_label(EmployeeType::TOKEN.type_id_json()),
+        "declared_model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
         "exact": exact,
         "subtypes": subtypes,
     });
@@ -1665,7 +1665,7 @@ async fn sdk_queries_query_observations(
             .where_(
                 score.ge(scalar_operand)
                     & person
-                        .field(PersonType::val_bool)
+                        .field(Person::VAL_BOOL)
                         .eq(ValBool::new(true).expect("queries true value")),
             )
             .expect("queries conjunction")
@@ -1692,7 +1692,7 @@ async fn sdk_queries_query_observations(
         &people_query
             .where_(
                 !person
-                    .field(PersonType::val_bool)
+                    .field(Person::VAL_BOOL)
                     .eq(ValBool::new(true).expect("queries true value")),
             )
             .expect("queries negation")
@@ -1716,7 +1716,7 @@ async fn sdk_queries_query_observations(
         "field_comparison_keys": field_comparison_keys,
     });
 
-    let membership_person_identifier = membership_person.field(PersonType::identifier);
+    let membership_person_identifier = membership_person.field(Person::IDENTIFIER);
     witness_mark("roles.membership", exchange_count.is_some());
     let hydrated_membership = session
         .query(membership)
@@ -1726,7 +1726,7 @@ async fn sdk_queries_query_observations(
         .where_(
             membership.iid(&type_bridge::Iid::new(membership_iid).unwrap())
                 & membership
-                    .role(MembershipType::member)
+                    .role(Membership::MEMBER)
                     .links(membership_person)
                 & membership_person_identifier
                     .eq(Identifier::new(ada_key.clone()).expect("queries Ada key")),
@@ -1756,16 +1756,16 @@ async fn sdk_queries_query_observations(
         .where_(
             network.iid(&type_bridge::Iid::new(network_iid).unwrap())
                 & network
-                    .role(NetworkLinkType::origin)
+                    .role(NetworkLink::ORIGIN)
                     .links(network_origin)
                 & network
-                    .role(NetworkLinkType::destination)
+                    .role(NetworkLink::DESTINATION)
                     .links(network_destination)
                 & network_origin
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
                 & network_destination
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
         )
         .expect("queries network role predicates")
@@ -1781,15 +1781,15 @@ async fn sdk_queries_query_observations(
     participant_keys.sort();
     let roles = json!({
         "membership": {
-            "relation": sdk_queries_type_label(MembershipType::TOKEN.type_id_json()),
-            "role": sdk_queries_role_label(MembershipType::member.role_id_json()),
+            "relation": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
+            "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
             "players": [{
-                "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
                 "key": membership_player_key,
             }],
         },
         "network_link": {
-            "relation": sdk_queries_type_label(NetworkLinkType::TOKEN.type_id_json()),
+            "relation": sdk_queries_type_label(NetworkLink::TOKEN.type_id_json()),
             "origin": sdk_queries_network_origin_key(hydrated_network.origin()),
             "destination": sdk_queries_network_destination_key(hydrated_network.destination()),
             "participants": participant_keys,
@@ -1797,23 +1797,23 @@ async fn sdk_queries_query_observations(
     });
     let hydrated_result = json!({
         "rows": [{
-            "model": sdk_queries_type_label(MembershipType::TOKEN.type_id_json()),
-            "roles": {sdk_queries_role_label(MembershipType::member.role_id_json()): [{
-                "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+            "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
+            "roles": {sdk_queries_role_label(Membership::MEMBER.role_id_json()): [{
+                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
                 "key": membership_player_key,
             }]},
         }],
     });
 
-    let source_identifier = source.field(PersonType::identifier);
-    let target_identifier = target.field(PersonType::identifier);
+    let source_identifier = source.field(Person::IDENTIFIER);
+    let target_identifier = target.field(Person::IDENTIFIER);
     let reachability_min_hops = 1;
     let reachability_max_hops = 1;
     let reachable = session
         .reachable(
-            NetworkLinkType::TOKEN,
-            NetworkLinkType::origin,
-            NetworkLinkType::destination,
+            NetworkLink::TOKEN,
+            NetworkLink::ORIGIN,
+            NetworkLink::DESTINATION,
             source,
             target,
             reachability_min_hops,
@@ -1848,8 +1848,8 @@ async fn sdk_queries_query_observations(
         })
         .collect::<Vec<_>>();
 
-    let cross_left_identifier = cross_left.field(PersonType::identifier);
-    let cross_right_identifier = cross_right.field(PersonType::identifier);
+    let cross_left_identifier = cross_left.field(Person::IDENTIFIER);
+    let cross_right_identifier = cross_right.field(Person::IDENTIFIER);
     let left_scope = cross_left_identifier
         .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
         | cross_left_identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key"));
@@ -1879,7 +1879,7 @@ async fn sdk_queries_query_observations(
         "cross_join_pairs": cross_join_pairs,
     });
 
-    let shape_participant_identifier = shape_participant.field(PersonType::identifier);
+    let shape_participant_identifier = shape_participant.field(Person::IDENTIFIER);
     let collected = shape_participant
         .collect()
         .distinct()
@@ -1887,10 +1887,10 @@ async fn sdk_queries_query_observations(
         .expect("queries collection order");
     let shape_predicate = shape_link.iid(&type_bridge::Iid::new(network_iid).unwrap())
         & shape_link
-            .role(NetworkLinkType::origin)
+            .role(NetworkLink::ORIGIN)
             .links(shape_origin)
         & shape_link
-            .role(NetworkLinkType::participant)
+            .role(NetworkLink::PARTICIPANT)
             .links(shape_participant);
     witness_mark("selection_shapes.positional", exchange_count.is_some());
     let positional_page = session
@@ -1904,7 +1904,7 @@ async fn sdk_queries_query_observations(
             shape_origin,
             PageOptions::new(1)
                 .include_total(true)
-                .sort(shape_origin.field(PersonType::identifier).asc()),
+                .sort(shape_origin.field(Person::IDENTIFIER).asc()),
         )
         .await
         .expect("queries positional page");
@@ -1935,7 +1935,7 @@ async fn sdk_queries_query_observations(
             shape_origin,
             PageOptions::new(1)
                 .include_total(true)
-                .sort(shape_origin.field(PersonType::identifier).asc()),
+                .sort(shape_origin.field(Person::IDENTIFIER).asc()),
         )
         .await
         .expect("queries named page");
@@ -1959,7 +1959,7 @@ async fn sdk_queries_query_observations(
         "collected_distinct": positional_distinct,
         "collection_order": format!(
             "{}_asc",
-            sdk_queries_field_label(PersonType::identifier.owns_id_json()),
+            sdk_queries_field_label(Person::IDENTIFIER.owns_id_json()),
         ),
     });
 
@@ -2060,7 +2060,7 @@ async fn sdk_queries_query_observations(
         .into_iter()
         .map(|(person, (count,))| {
             json!({
-                "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
                 "key": person.identifier().value(),
                 "count": count,
             })
@@ -2387,9 +2387,9 @@ async fn sdk_queries_enforced_role_player_limit(
         .matching(person)
         .expect("queries limited member match")
         .where_(
-            membership.role(MembershipType::member).links(person)
+            membership.role(Membership::MEMBER).links(person)
                 & person
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new(ada_key.to_owned()).expect("queries limited Ada key")),
         )
         .expect("queries limited membership predicate")
@@ -2414,7 +2414,7 @@ async fn sdk_queries_lifecycle_lane(
     let person = session
         .exact::<Person>()
         .expect("queries lifecycle person binding");
-    let identifier = person.field(PersonType::identifier);
+    let identifier = person.field(Person::IDENTIFIER);
     let key_predicate =
         identifier.eq(Identifier::new(key.to_owned()).expect("queries lifecycle key"));
     let ancestor = session
@@ -2423,10 +2423,10 @@ async fn sdk_queries_lifecycle_lane(
         .where_(key_predicate)
         .expect("queries lifecycle ancestor predicate");
     let descendant = ancestor
-        .where_(person.field(PersonType::score).is_present())
+        .where_(person.field(Person::SCORE).is_present())
         .expect("queries lifecycle descendant");
     let sibling = ancestor
-        .where_(person.field(PersonType::val_bool).is_present())
+        .where_(person.field(Person::VAL_BOOL).is_present())
         .expect("queries lifecycle sibling");
 
     descendant.close();
@@ -2434,7 +2434,7 @@ async fn sdk_queries_lifecycle_lane(
         ancestor.count().await.is_ok_and(|count| count == 1);
 
     let descendant_after_ancestor = ancestor
-        .where_(person.field(PersonType::aliases).is_present())
+        .where_(person.field(Person::ALIASES).is_present())
         .expect("queries descendant retained before ancestor close");
     ancestor.close();
     ancestor.close();
@@ -2692,7 +2692,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let membership_order_key = format!(
         "{}{}",
         sdk_queries_common_key_prefix(&keyed_create_order),
-        sdk_queries_type_label(MembershipType::TOKEN.type_id_json()),
+        sdk_queries_type_label(Membership::TOKEN.type_id_json()),
     );
     let actual_create_order = [
         keyed_create_order[0].clone(),
@@ -2793,7 +2793,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         let person = session
             .exact::<Person>()
             .expect("queries structured diagnostic binding");
-        let identifier = person.field(PersonType::identifier);
+        let identifier = person.field(Person::IDENTIFIER);
         let error = session
             .query(person)
             .expect("queries structured diagnostic query")
@@ -2972,7 +2972,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "created": !person_iids[0].is_empty(),
         "deleted": people_deleted,
         "key": ada_key,
-        "model": sdk_queries_type_label(PersonType::TOKEN.type_id_json()),
+        "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
         "read_after_create": read_after_create,
     });
     let membership_player_key = match membership.member() {
@@ -2988,9 +2988,9 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let relation_lifecycle = json!({
         "created": !membership_iid.is_empty() && membership_read_after_create,
         "deleted": membership_deleted,
-        "model": sdk_queries_type_label(MembershipType::TOKEN.type_id_json()),
+        "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
         "player_key": membership_player_key,
-        "role": sdk_queries_role_label(MembershipType::member.role_id_json()),
+        "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
     });
 
     let mut actual = BTreeMap::new();
@@ -3150,23 +3150,23 @@ async fn generated_sdk_report_journeys() {
 #[tokio::test]
 async fn generated_schema_handshake_and_tokens() {
     assert_eq!(
-        PersonType::identifier.owns_id_json(),
+        Person::IDENTIFIER.owns_id_json(),
         r#"{"attribute":"identifier","owner":{"kind":"entity","label":"person"}}"#
     );
     assert_eq!(
-        MembershipType::member.role_id_json(),
+        Membership::MEMBER.role_id_json(),
         r#"{"declaring_relation":"membership","label":"member"}"#
     );
     assert_eq!(
-        EmploymentType::employee.role_id_json(),
+        Employment::EMPLOYEE.role_id_json(),
         r#"{"declaring_relation":"employment","label":"employee"}"#
     );
     assert_eq!(
-        EventType::subject.role_id_json(),
+        Event::SUBJECT.role_id_json(),
         r#"{"declaring_relation":"event","label":"subject"}"#
     );
     assert_eq!(
-        ContainerType::item.role_id_json(),
+        Container::ITEM.role_id_json(),
         r#"{"declaring_relation":"container","label":"item"}"#
     );
     assert_eq!(
@@ -3273,29 +3273,29 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
             .expect("scalar-domain person selection")
             .where_(
                 binding
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new("p-100").expect("scalar-domain identifier"))
                     & binding
-                        .field(PersonType::val_bool)
+                        .field(Person::VAL_BOOL)
                         .eq(ValBool::new(true).expect("scalar-domain bool"))
                     & binding
-                        .field(PersonType::val_double)
+                        .field(Person::VAL_DOUBLE)
                         .ge(QueryDouble::new(3.14).expect("scalar-domain double boundary"))
                     & binding
-                        .field(PersonType::val_decimal)
+                        .field(Person::VAL_DECIMAL)
                         .ge(QueryDecimal::new("123.45").expect("scalar-domain decimal boundary"))
                     & binding
-                        .field(PersonType::val_date)
+                        .field(Person::VAL_DATE)
                         .ge(QueryDate::new("2026-07-28").expect("scalar-domain date boundary"))
                     & binding
-                        .field(PersonType::val_datetime)
+                        .field(Person::VAL_DATETIME)
                         .ge(QueryDateTime::new("2026-07-28T03:55:00")
                             .expect("scalar-domain datetime boundary"))
                     & binding
-                        .field(PersonType::val_datetime_tz)
+                        .field(Person::VAL_DATETIME_TZ)
                         .ge(QueryDateTimeTz::new("2026-07-28T03:55:00Z")
                             .expect("scalar-domain datetime-tz boundary"))
-                    & binding.field(PersonType::val_duration).eq(ValDuration::new(
+                    & binding.field(Person::VAL_DURATION).eq(ValDuration::new(
                         Duration::try_new("P1D").expect("duration literal"),
                     )
                     .expect("scalar-domain duration")),
@@ -4012,11 +4012,11 @@ async fn generated_inheritance_exact_and_subtype_reads() {
         let mut session = db.query().expect("query session");
         let party_binding = session.subtypes::<Party>().expect("party binding");
         let employee_binding = session.exact::<Employee>().expect("employee binding");
-        let party_name = party_binding.field(type_bridge_generated_schema::PartyType::party_name);
+        let party_name = party_binding.field(type_bridge_generated_schema::Party::PARTY_NAME);
         let employee_name =
-            employee_binding.field(type_bridge_generated_schema::PartyType::party_name);
+            employee_binding.field(type_bridge_generated_schema::Party::PARTY_NAME);
         let employee_rank =
-            employee_binding.field(type_bridge_generated_schema::EmployeeType::rank);
+            employee_binding.field(type_bridge_generated_schema::Employee::RANK);
 
         let manager_name = PartyName::new("manager").expect("manager query wrapper");
         let manager_predicate = party_name.eq(manager_name.clone())
@@ -4426,13 +4426,13 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let mut session = db.query().expect("F5 reachability session");
         let source = session.exact::<Person>().expect("F5 source binding");
         let target = session.exact::<Person>().expect("F5 target binding");
-        let source_identifier = source.field(PersonType::identifier);
-        let target_identifier = target.field(PersonType::identifier);
+        let source_identifier = source.field(Person::IDENTIFIER);
+        let target_identifier = target.field(Person::IDENTIFIER);
         let reachable = session
             .reachable(
-                NetworkLinkType::TOKEN,
-                NetworkLinkType::origin,
-                NetworkLinkType::destination,
+                NetworkLink::TOKEN,
+                NetworkLink::ORIGIN,
+                NetworkLink::DESTINATION,
                 source,
                 target,
                 1,
@@ -4460,9 +4460,9 @@ async fn generated_relation_query_and_remote_lifecycle() {
 
         let cycle_at_two = session
             .reachable(
-                NetworkLinkType::TOKEN,
-                NetworkLinkType::origin,
-                NetworkLinkType::destination,
+                NetworkLink::TOKEN,
+                NetworkLink::ORIGIN,
+                NetworkLink::DESTINATION,
                 source,
                 target,
                 1,
@@ -4486,9 +4486,9 @@ async fn generated_relation_query_and_remote_lifecycle() {
         );
         let cycle_at_three = session
             .reachable(
-                NetworkLinkType::TOKEN,
-                NetworkLinkType::origin,
-                NetworkLinkType::destination,
+                NetworkLink::TOKEN,
+                NetworkLink::ORIGIN,
+                NetworkLink::DESTINATION,
                 source,
                 target,
                 1,
@@ -4604,12 +4604,12 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let person_binding = session.exact::<Person>().expect("person binding");
         let employment_binding = session.exact::<Employment>().expect("employment binding");
         let network_binding = session.exact::<NetworkLink>().expect("network binding");
-        let identifier = person_binding.field(PersonType::identifier);
-        let aliases = person_binding.field(PersonType::aliases);
-        let nickname = person_binding.field(PersonType::nickname);
-        let score = person_binding.field(PersonType::score);
-        let val_bool = person_binding.field(PersonType::val_bool);
-        let employee_role = employment_binding.role(EmploymentType::employee);
+        let identifier = person_binding.field(Person::IDENTIFIER);
+        let aliases = person_binding.field(Person::ALIASES);
+        let nickname = person_binding.field(Person::NICKNAME);
+        let score = person_binding.field(Person::SCORE);
+        let val_bool = person_binding.field(Person::VAL_BOOL);
+        let employee_role = employment_binding.role(Employment::EMPLOYEE);
 
         let worker_predicate = identifier.starts_with(Text::new("p-2").expect("worker prefix"))
             & identifier.contains(Text::new("p-20").expect("worker substring"))
@@ -4686,10 +4686,10 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .where_(
                 network_binding.iid(&type_bridge::Iid::new(graph_link_iids[0].clone()).unwrap())
                     & network_binding
-                        .field(NetworkLinkType::identifier)
+                        .field(NetworkLink::IDENTIFIER)
                         .is_present()
                     & network_binding
-                        .field(NetworkLinkType::nickname)
+                        .field(NetworkLink::NICKNAME)
                         .is_missing(),
             )
             .expect("network IID and presence predicates")
@@ -4778,8 +4778,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
 
         let cross_left = session.exact::<Person>().expect("cross left binding");
         let cross_right = session.exact::<Person>().expect("cross right binding");
-        let cross_left_identifier = cross_left.field(PersonType::identifier);
-        let cross_right_identifier = cross_right.field(PersonType::identifier);
+        let cross_left_identifier = cross_left.field(Person::IDENTIFIER);
+        let cross_right_identifier = cross_right.field(Person::IDENTIFIER);
         let cross_pair = session
             .query((cross_left, cross_right))
             .expect("cross query")
@@ -4805,8 +4805,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let mut session = db.query().expect("F4 local query session");
         let person_binding = session.exact::<Person>().expect("F4 local person binding");
         let member_binding = session.exact::<Person>().expect("F4 local member binding");
-        let identifier = person_binding.field(PersonType::identifier);
-        let member_identifier = member_binding.field(PersonType::identifier);
+        let identifier = person_binding.field(Person::IDENTIFIER);
+        let member_identifier = member_binding.field(Person::IDENTIFIER);
         let members = member_binding
             .collect()
             .distinct()
@@ -4850,7 +4850,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let read = db.read().await.expect("F4 read transaction opens");
         let mut session = read.query();
         let person_binding = session.exact::<Person>().expect("F4 read person binding");
-        let identifier = person_binding.field(PersonType::identifier);
+        let identifier = person_binding.field(Person::IDENTIFIER);
         let query = session
             .query(person_binding)
             .expect("F4 read query")
@@ -4878,8 +4878,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let mut session = remote.query().expect("F4 remote query session");
         let person_binding = session.exact::<Person>().expect("F4 remote person binding");
         let member_binding = session.exact::<Person>().expect("F4 remote member binding");
-        let identifier = person_binding.field(PersonType::identifier);
-        let member_identifier = member_binding.field(PersonType::identifier);
+        let identifier = person_binding.field(Person::IDENTIFIER);
+        let member_identifier = member_binding.field(Person::IDENTIFIER);
         let members = member_binding
             .collect()
             .distinct()
@@ -4924,8 +4924,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         assert_eq!(remote_page.total(), Some(4));
         assert_eq!(observed_page, expected_page);
 
-        let remote_score = person_binding.field(PersonType::score);
-        let remote_val_bool = person_binding.field(PersonType::val_bool);
+        let remote_score = person_binding.field(Person::SCORE);
+        let remote_val_bool = person_binding.field(Person::VAL_BOOL);
         let remote_worker_predicate =
             identifier.starts_with(Text::new("p-2").expect("F4 remote aggregate worker prefix"));
         let remote_worker_query = session
@@ -4988,7 +4988,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let remote_employment = session
             .exact::<Employment>()
             .expect("F4 remote employment binding");
-        let remote_employee_role = remote_employment.role(EmploymentType::employee);
+        let remote_employee_role = remote_employment.role(Employment::EMPLOYEE);
         let remote_binding_grouped = session
             .query(remote_employment)
             .expect("F4 remote employment aggregate query")
@@ -5018,8 +5018,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .expect("F4 remote worker IID query")
             .where_(
                 person_binding.iid(worker_a.iid())
-                    & person_binding.field(PersonType::aliases).is_present()
-                    & person_binding.field(PersonType::nickname).is_missing(),
+                    & person_binding.field(Person::ALIASES).is_present()
+                    & person_binding.field(Person::NICKNAME).is_missing(),
             )
             .expect("F4 remote worker IID and presence predicates")
             .one()
@@ -5050,9 +5050,9 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .where_(
                 remote_network.iid(&type_bridge::Iid::new(graph_link_iids[0].clone()).unwrap())
                     & remote_network
-                        .field(NetworkLinkType::identifier)
+                        .field(NetworkLink::IDENTIFIER)
                         .is_present()
-                    & remote_network.field(NetworkLinkType::nickname).is_missing(),
+                    & remote_network.field(NetworkLink::NICKNAME).is_missing(),
             )
             .expect("F4 remote network IID and presence predicates")
             .one()
@@ -5065,8 +5065,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let remote_cross_right = session
             .exact::<Person>()
             .expect("F4 remote cross right binding");
-        let remote_cross_left_identifier = remote_cross_left.field(PersonType::identifier);
-        let remote_cross_right_identifier = remote_cross_right.field(PersonType::identifier);
+        let remote_cross_left_identifier = remote_cross_left.field(Person::IDENTIFIER);
+        let remote_cross_right_identifier = remote_cross_right.field(Person::IDENTIFIER);
         let remote_cross_pair = session
             .query((remote_cross_left, remote_cross_right))
             .expect("F4 remote cross query")
@@ -5263,8 +5263,8 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
     let employment = session
         .exact::<Employment>()
         .expect("one-program employment");
-    let identifier = person.field(PersonType::identifier);
-    let score = person.field(PersonType::score);
+    let identifier = person.field(Person::IDENTIFIER);
+    let score = person.field(Person::SCORE);
     let people = session
         .query(person)
         .expect("one-program people")
@@ -5304,9 +5304,9 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
         .matching(member)
         .expect("one-program employee match")
         .where_(
-            employment.role(EmploymentType::employee).links(member)
+            employment.role(Employment::EMPLOYEE).links(member)
                 & member
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new("p-600").expect("one-program employee key")),
         )
         .expect("one-program employment predicate")
@@ -5420,9 +5420,9 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
         };
         let mut builder = type_bridge::plan::PlanBuilder::<AppSchema>::new();
         let person = builder.exact::<Person>();
-        let identifier = builder.field(person, PersonType::identifier);
+        let identifier = builder.field(person, Person::IDENTIFIER);
         builder.where_(identifier.eq("p-600".to_owned()));
-        builder.update(person, PersonType::score, score);
+        builder.update(person, Person::SCORE, score);
         let write = builder.build(&SCHEMA).expect("staged update plan");
         tx.stage(&write).expect("queue write");
         let pending: type_bridge::query::Pending<Person> = {
@@ -5433,7 +5433,7 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
                 .expect("staged query")
                 .where_(
                     person
-                        .field(PersonType::identifier)
+                        .field(Person::IDENTIFIER)
                         .eq(Identifier::new("p-600").unwrap()),
                 )
                 .expect("staged predicate")
@@ -5580,7 +5580,7 @@ async fn manager_program(
     }
     let people = exercise!(
         connection.entities::<Person>(),
-        PersonType::identifier,
+        Person::IDENTIFIER,
         "person",
         |key: &str, version: &str| ownership_edge_person_input(
             &format!("manager-person-{key}"),
@@ -5591,7 +5591,7 @@ async fn manager_program(
     );
     let links = exercise!(
         connection.relations::<NetworkLink>(),
-        NetworkLinkType::identifier,
+        NetworkLink::IDENTIFIER,
         "network-link",
         |key: &str, version: &str| NetworkLinkCreate::new(
             Identifier::new(format!("manager-link-{key}")).unwrap(),
@@ -5879,7 +5879,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     {
         let mut session = db.query().expect("integer-key query session");
         let robot = session.exact::<Robot>().expect("robot binding");
-        let robot_id = robot.field(RobotType::robot_id);
+        let robot_id = robot.field(Robot::ROBOT_ID);
         let exact = session
             .query(robot)
             .expect("exact integer-key query")
@@ -5917,14 +5917,14 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
             .matching(actor)
             .expect("hidden actor match")
             .where_(
-                interaction.role(InteractionType::actor).links(actor)
+                interaction.role(Interaction::ACTOR).links(actor)
                     & actor
-                        .field(ActorType::nickname)
+                        .field(Actor::NICKNAME)
                         .contains(Text::new("parity-actor").expect("shared actor nickname")),
             )
             .expect("abstract-root role predicate")
             .rows(
-                RowsOptions::new(10).sort(interaction.field(InteractionType::identifier).asc()),
+                RowsOptions::new(10).sort(interaction.field(Interaction::IDENTIFIER).asc()),
             )
             .await
             .expect("polymorphic interaction rows")
@@ -5946,14 +5946,14 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
             .query((interaction, robot, person))
             .expect("combined role selection")
             .where_(
-                interaction.role(InteractionType::actor).links(robot)
-                    & interaction.role(InteractionType::target).links(person)
+                interaction.role(Interaction::ACTOR).links(robot)
+                    & interaction.role(Interaction::TARGET).links(person)
                     & interaction
-                        .field(InteractionType::nickname)
+                        .field(Interaction::NICKNAME)
                         .contains(Text::new("keep").expect("relation nickname predicate"))
-                    & robot.field(RobotType::robot_id).eq(-42_i64)
+                    & robot.field(Robot::ROBOT_ID).eq(-42_i64)
                     & person
-                        .field(PersonType::identifier)
+                        .field(Person::IDENTIFIER)
                         .eq(Identifier::new("parity-person-target").expect("target key predicate")),
             )
             .expect("combined relation and role predicates")
@@ -5974,7 +5974,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
             .expect("filtered delete selection")
             .where_(
                 interaction
-                    .field(InteractionType::nickname)
+                    .field(Interaction::NICKNAME)
                     .starts_with(Text::new("drop-").expect("delete prefix")),
             )
             .expect("filtered delete predicate")
@@ -6101,10 +6101,10 @@ async fn generated_plain_inherited_abstract_role_parity() {
             .expect("plain activity selection")
             .where_(
                 activity_binding
-                    .role(PlainActivityType::participant)
+                    .role(PlainActivity::PARTICIPANT)
                     .links(participant)
                     & participant
-                        .field(PersonType::identifier)
+                        .field(Person::IDENTIFIER)
                         .eq(Identifier::new("plain-activity-person")
                             .expect("participant identifier predicate")),
             )
@@ -6172,7 +6172,7 @@ async fn generated_unkeyed_entity_iid_lifecycle_and_singular_query() {
             .expect("counter selection")
             .where_(
                 binding
-                    .field(CounterType::counter_value)
+                    .field(Counter::COUNTER_VALUE)
                     .eq(CounterValue::new(42).expect("counter predicate")),
             )
             .expect("counter predicate query");
@@ -6499,7 +6499,7 @@ async fn generated_write_transaction_commit_rollback_and_drop() {
     );
     let uncommitted = tx.entities::<Person>()
         .filter().expect("borrowed filter")
-        .where_(PersonType::identifier, ProjectedManagerComparison::Eq,
+        .where_(Person::IDENTIFIER, ProjectedManagerComparison::Eq,
             &Identifier::new("p-300".to_owned()).expect("borrowed key"))
         .expect("borrowed key predicate");
     assert_eq!(uncommitted.count().await.expect("uncommitted count"), 1);
@@ -6614,10 +6614,10 @@ async fn sdk_serialization_live() {
             .expect("Serialization direct selection")
             .where_(
                 relation
-                    .role(EmploymentType::employee)
+                    .role(Employment::EMPLOYEE)
                     .links(person_binding)
                     & person_binding
-                        .field(PersonType::identifier)
+                        .field(Person::IDENTIFIER)
                         .eq(Identifier::new("v5-live-person").expect("Serialization direct key")),
             )
             .expect("Serialization direct predicate")
@@ -6657,10 +6657,10 @@ async fn sdk_serialization_live() {
             .expect("Serialization remote selection")
             .where_(
                 relation
-                    .role(EmploymentType::employee)
+                    .role(Employment::EMPLOYEE)
                     .links(person_binding)
                     & person_binding
-                        .field(PersonType::identifier)
+                        .field(Person::IDENTIFIER)
                         .eq(Identifier::new("v5-live-person").expect("Serialization remote key")),
             )
             .expect("Serialization remote predicate")
@@ -6701,7 +6701,7 @@ async fn sdk_serialization_live() {
             .expect("Serialization rebound selection")
             .where_(
                 binding
-                    .field(PersonType::identifier)
+                    .field(Person::IDENTIFIER)
                     .eq(Identifier::new("v5-live-person").expect("Serialization rebound key")),
             )
             .expect("Serialization rebound predicate")
@@ -7653,7 +7653,7 @@ async fn sdk_models_data_model_runtime_live() {
     let network_prefix_persisted = db
         .relations::<NetworkLink>()
         .where_(
-            NetworkLinkType::identifier,
+            NetworkLink::IDENTIFIER,
             ProjectedManagerComparison::Eq,
             &Identifier::new("data-link-prefix").expect("network-link prefix key"),
         )
@@ -7976,7 +7976,7 @@ async fn sdk_models_data_model_runtime_live() {
     let read_manager = read.entities::<Person>();
     let read_filter = read_manager
         .where_(
-            PersonType::identifier,
+            Person::IDENTIFIER,
             ProjectedManagerComparison::Eq,
             &Identifier::new("data-transaction-seed").expect("transaction seed key"),
         )
@@ -7994,7 +7994,7 @@ async fn sdk_models_data_model_runtime_live() {
         .expect("borrowed first result");
     let sibling_filter_usable = read_manager
         .where_(
-            PersonType::identifier,
+            Person::IDENTIFIER,
             ProjectedManagerComparison::Eq,
             &Identifier::new("data-transaction-seed").expect("transaction seed key"),
         )

@@ -202,7 +202,7 @@ fn item(key: &str, price: i64, stock: i64) -> Result<Plan<Vec<Item>>> {
 }
 fn purchase() -> Result<Plan<Vec<OrderLine>>> {
     Ok(Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(ItemType::stock.gt(0_i64));
+        let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
         let buyer = Account::matching(p, "A1");
         let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
         item.set(p).stock(item.stock() - 1_i64);
@@ -219,7 +219,7 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
     })?)
 }
 const PURCHASE_CALL: &str = r#"Plan::build(|p| {
-    let item = Item::matching(p, "I1").where_(ItemType::stock.gt(0_i64));
+    let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set(p).stock(item.stock() - 1_i64);
@@ -276,7 +276,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let deletion: Plan<Vec<DocumentFamily>> = Plan::build(|p| {
         let document = p
             .subtypes::<Document>(None)
-            .where_(DocumentType::status.eq("archived"));
+            .where_(Document::STATUS.eq("archived"));
         let selected = document.models(p, &[]);
         document.delete(p);
         selected
@@ -286,7 +286,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "delete_subtypes",
         r#"Plan::build(|p| {
-    let document = p.subtypes::<Document>(None).where_(DocumentType::status.eq("archived"));
+    let document = p.subtypes::<Document>(None).where_(Document::STATUS.eq("archived"));
     let selected = document.models(p, &[]);
     document.delete(p);
     selected
@@ -345,7 +345,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     )
     .await?;
     assert_eq!(found[0].iid(), iid);
-    manager(capture, "filtered_fetch", "db.entities::<Item>().where_(ItemType::sku, ProjectedManagerComparison::Eq, &Sku::try_new(\"M1\")?)?.all().await?", async { Ok(item_manager.where_(ItemType::sku, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
+    manager(capture, "filtered_fetch", "db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new(\"M1\")?)?.all().await?", async { Ok(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
     manager(
         capture,
         "update",

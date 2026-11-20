@@ -78,6 +78,28 @@ uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates k
 | datetime-tz | `Date` or canonical timezone-aware text |
 | duration | Canonical duration `string` |
 
+Rust naming policy `typebridge.rust/v2` places field and role constants on
+the model. Replace `ItemType::stock` with `Item::STOCK`. A reserved member
+such as `token` receives the reported escape `TOKEN_` alongside the model's
+`TOKEN` constant. When opening old projection evidence reports
+`rust_naming_policy_requires_regeneration`, regenerate the Rust package.
+
+The C recording API uses typed operands. A string view carries a pointer and
+byte length. Temporal and decimal literal constructors take the canonical
+text as a view.
+
+| Schema type | C literal input | Recording constructor |
+| --- | --- | --- |
+| string | UTF-8 `type_bridge_byte_view_t` | `tb_string` |
+| integer | `int64_t` | `tb_long` |
+| double | Finite `double` | `tb_double` |
+| decimal | Canonical decimal view | `tb_decimal` |
+| boolean | `uint8_t` boolean | `tb_bool` |
+| date | Canonical date view | `tb_date` |
+| datetime | Canonical datetime view | `tb_datetime` |
+| datetime-tz | Canonical timezone-aware view | `tb_datetime_tz` |
+| duration | Canonical duration view | `tb_duration` |
+
 ## Migrations in 3.0
 
 Use the canonical workspace migration commands and generated SDK catalogs.

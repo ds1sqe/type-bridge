@@ -891,6 +891,9 @@ pub const C_AUTHORING_MEMBER_RESERVED_NAMES: &[&str] = &[
 /// Generated Rust plan-handle helpers that share a namespace with field getters.
 #[doc(hidden)]
 pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
+    "token",
+    "type_id_json",
+    "new",
     "deleted",
     "subtypes",
     "where_",
@@ -1375,9 +1378,9 @@ pub enum TypeScriptNamingPolicy {
 /// The exact label-to-Rust-name transformation consumed by native projection.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum RustNamingPolicy {
-    /// The first collision-checked TypeBridge Rust naming policy.
-    #[serde(rename = "typebridge.rust/v1")]
-    TypeBridgeV1,
+    /// Model-associated uppercase field and role constants with reported reserved-name escapes.
+    #[serde(rename = "typebridge.rust/v2")]
+    TypeBridgeV2,
 }
 
 /// The generated Rust construction surface committed by the projection fingerprint.
@@ -1534,7 +1537,7 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn rust() -> Self {
         Self::Rust {
-            naming_policy: RustNamingPolicy::TypeBridgeV1,
+            naming_policy: RustNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
             create_policy: RustCreatePolicy::ValidatedInputV1,
         }

@@ -171,6 +171,8 @@ enum TypeScriptNamingPolicyWire {
 
 #[derive(Deserialize, Serialize)]
 enum RustNamingPolicyWire {
+    #[serde(rename = "typebridge.rust/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.rust/v1")]
     TypeBridgeV1,
 }
@@ -200,6 +202,15 @@ impl ProjectionConfigWire {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::typescript(), type_name_overrides),
+            Self::Rust {
+                naming_policy: RustNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(invalid(
+                    "rust_naming_policy_requires_regeneration",
+                    "this Rust package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
             Self::Rust {
                 type_name_overrides,
                 ..

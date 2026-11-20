@@ -25,7 +25,7 @@ async fn main() -> Result<()> {
     for comparator in 0..6 {
         let mut unsafe_plan = type_bridge::plan::PlanBuilder::new();
         let owner = unsafe_plan.subtypes::<Party>();
-        let value = unsafe_plan.field(owner, PartyType::score);
+        let value = unsafe_plan.field(owner, Party::SCORE);
         let condition = match comparator {
             0 => value.eq(value), 1 => value.ne(value), 2 => value.lt(value),
             3 => value.le(value), 4 => value.gt(value), _ => value.ge(value),
@@ -134,111 +134,111 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|_| "12".into())
         .parse()?;
     let mut query = s.query((p, e))?.where_all([
-        e.role(EmploymentType::worker).links(p),
-        p.field(PersonType::tag).eq(Tag::new("a")?),
-        p.field(PersonType::tag).eq(Tag::new("z")?),
-        p.field(PersonType::score).ge(20_i64),
-        e.field(EmploymentType::note).is_present(),
+        e.role(Employment::WORKER).links(p),
+        p.field(Person::TAG).eq(Tag::new("a")?),
+        p.field(Person::TAG).eq(Tag::new("z")?),
+        p.field(Person::SCORE).ge(20_i64),
+        e.field(Employment::NOTE).is_present(),
     ])?;
-    query = query.where_all([e.field(EmploymentType::note).starts_with(Text::new("cross-")?).not()])?;
-    query = query.where_all([p.field(PersonType::identifier).starts_with(Text::new("P")?).or(p.field(PersonType::identifier).starts_with(Text::new("W")?))])?;
+    query = query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()])?;
+    query = query.where_all([p.field(Person::IDENTIFIER).starts_with(Text::new("P")?).or(p.field(Person::IDENTIFIER).starts_with(Text::new("W")?))])?;
     if width >= 4 {
         query = query.matching(c)?.matching(m)?.where_all([
-            e.role(EmploymentType::employer).links(c),
-            m.role(MembershipType::member).links(p),
-            c.field(CompanyType::identifier)
+            e.role(Employment::EMPLOYER).links(c),
+            m.role(Membership::MEMBER).links(p),
+            c.field(Company::IDENTIFIER)
                 .starts_with(Text::new("C")?),
         ])?;
     }
     if width >= 6 {
         query = query.matching(d)?.matching(l)?.where_all([
-            m.role(MembershipType::department).links(d),
-            l.role(LocatedType::department).links(d),
-            d.field(DepartmentType::blocked).eq(true).not(),
+            m.role(Membership::DEPARTMENT).links(d),
+            l.role(Located::DEPARTMENT).links(d),
+            d.field(Department::BLOCKED).eq(true).not(),
         ])?;
     }
     if width >= 8 {
         query = query.matching(o)?.matching(z)?.where_all([
-            l.role(LocatedType::office).links(o),
-            z.role(CompanyOfficeType::company).links(c),
-            z.role(CompanyOfficeType::office).links(o),
-            o.field(OfficeType::site).contains(Text::new("north")?),
+            l.role(Located::OFFICE).links(o),
+            z.role(CompanyOffice::COMPANY).links(c),
+            z.role(CompanyOffice::OFFICE).links(o),
+            o.field(Office::SITE).contains(Text::new("north")?),
         ])?;
     }
     if width >= 10 {
         query = query.matching(a)?.matching(j)?.where_all([
-            a.role(AssignmentType::worker).links(p),
-            a.role(AssignmentType::project).links(j),
-            j.field(ProjectType::priority).ge(1_i64),
-            p.field(PersonType::score)
-                .ge_field(j.field(ProjectType::priority)),
+            a.role(Assignment::WORKER).links(p),
+            a.role(Assignment::PROJECT).links(j),
+            j.field(Project::PRIORITY).ge(1_i64),
+            p.field(Person::SCORE)
+                .ge_field(j.field(Project::PRIORITY)),
         ])?;
     }
     if width >= 12 {
         query = query.matching(x)?.matching(t)?.where_all([
-            x.role(ProjectTaskType::project).links(j),
-            x.role(ProjectTaskType::task).links(t),
-            t.field(TaskType::done).eq(false).or(t
-                .field(TaskType::identifier)
+            x.role(ProjectTask::PROJECT).links(j),
+            x.role(ProjectTask::TASK).links(t),
+            t.field(Task::DONE).eq(false).or(t
+                .field(Task::IDENTIFIER)
                 .starts_with(Text::new("T0008")?)),
         ])?;
     }
     let mut root_query = s.query(p)?.matching(e)?.where_all([
-        e.role(EmploymentType::worker).links(p),
-        p.field(PersonType::tag).eq(Tag::new("a")?),
-        p.field(PersonType::tag).eq(Tag::new("z")?),
-        p.field(PersonType::score).ge(20_i64),
-        e.field(EmploymentType::note).is_present(),
+        e.role(Employment::WORKER).links(p),
+        p.field(Person::TAG).eq(Tag::new("a")?),
+        p.field(Person::TAG).eq(Tag::new("z")?),
+        p.field(Person::SCORE).ge(20_i64),
+        e.field(Employment::NOTE).is_present(),
     ])?;
-    root_query = root_query.where_all([e.field(EmploymentType::note).starts_with(Text::new("cross-")?).not()])?;
-    root_query = root_query.where_all([p.field(PersonType::identifier).starts_with(Text::new("P")?).or(p.field(PersonType::identifier).starts_with(Text::new("W")?))])?;
+    root_query = root_query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()])?;
+    root_query = root_query.where_all([p.field(Person::IDENTIFIER).starts_with(Text::new("P")?).or(p.field(Person::IDENTIFIER).starts_with(Text::new("W")?))])?;
     if width >= 4 {
         root_query = root_query.matching(c)?.matching(m)?.where_all([
-            e.role(EmploymentType::employer).links(c),
-            m.role(MembershipType::member).links(p),
-            c.field(CompanyType::identifier)
+            e.role(Employment::EMPLOYER).links(c),
+            m.role(Membership::MEMBER).links(p),
+            c.field(Company::IDENTIFIER)
                 .starts_with(Text::new("C")?),
         ])?;
     }
     if width >= 6 {
         root_query = root_query.matching(d)?.matching(l)?.where_all([
-            m.role(MembershipType::department).links(d),
-            l.role(LocatedType::department).links(d),
-            d.field(DepartmentType::blocked).eq(true).not(),
+            m.role(Membership::DEPARTMENT).links(d),
+            l.role(Located::DEPARTMENT).links(d),
+            d.field(Department::BLOCKED).eq(true).not(),
         ])?;
     }
     if width >= 8 {
         root_query = root_query.matching(o)?.matching(z)?.where_all([
-            l.role(LocatedType::office).links(o),
-            z.role(CompanyOfficeType::company).links(c),
-            z.role(CompanyOfficeType::office).links(o),
-            o.field(OfficeType::site).contains(Text::new("north")?),
+            l.role(Located::OFFICE).links(o),
+            z.role(CompanyOffice::COMPANY).links(c),
+            z.role(CompanyOffice::OFFICE).links(o),
+            o.field(Office::SITE).contains(Text::new("north")?),
         ])?;
     }
     if width >= 10 {
         root_query = root_query.matching(a)?.matching(j)?.where_all([
-            a.role(AssignmentType::worker).links(p),
-            a.role(AssignmentType::project).links(j),
-            j.field(ProjectType::priority).ge(1_i64),
-            p.field(PersonType::score)
-                .ge_field(j.field(ProjectType::priority)),
+            a.role(Assignment::WORKER).links(p),
+            a.role(Assignment::PROJECT).links(j),
+            j.field(Project::PRIORITY).ge(1_i64),
+            p.field(Person::SCORE)
+                .ge_field(j.field(Project::PRIORITY)),
         ])?;
     }
     if width >= 12 {
         root_query = root_query.matching(x)?.matching(t)?.where_all([
-            x.role(ProjectTaskType::project).links(j),
-            x.role(ProjectTaskType::task).links(t),
-            t.field(TaskType::done).eq(false).or(t
-                .field(TaskType::identifier)
+            x.role(ProjectTask::PROJECT).links(j),
+            x.role(ProjectTask::TASK).links(t),
+            t.field(Task::DONE).eq(false).or(t
+                .field(Task::IDENTIFIER)
                 .starts_with(Text::new("T0008")?)),
         ])?;
     }
-    let sort = p.field(PersonType::identifier).asc();
+    let sort = p.field(Person::IDENTIFIER).asc();
     let rows = query
         .rows(
             RowsOptions::new(limit)
                 .sort(sort.clone())
-                .sort(e.field(EmploymentType::note).asc()),
+                .sort(e.field(Employment::NOTE).asc()),
         )
         .await?;
     let first = query.first(sort).await?;
@@ -250,7 +250,7 @@ async fn main() -> Result<()> {
             p,
             PageOptions::new(1)
                 .offset(1)
-                .sort(p.field(PersonType::identifier).asc())
+                .sort(p.field(Person::IDENTIFIER).asc())
                 .include_total(true),
         )
         .await?;
@@ -270,7 +270,7 @@ async fn main() -> Result<()> {
         .rows(
             RowsOptions::new(1)
                 .offset(1)
-                .sort(p.field(PersonType::identifier).asc()),
+                .sort(p.field(Person::IDENTIFIER).asc()),
         )
         .await?;
     assert_eq!(
@@ -278,7 +278,7 @@ async fn main() -> Result<()> {
         rows.iter().skip(1).take(1).map(encode).collect::<Vec<_>>()
     );
     let grouped = root_query
-        .group_by_field(p.field(PersonType::identifier))?
+        .group_by_field(p.field(Person::IDENTIFIER))?
         .reduce((aggregate::count(),))
         .await?;
     let mut actual_groups = grouped
@@ -306,12 +306,12 @@ async fn main() -> Result<()> {
         .subtypes()
         .filter()?
         .where_(
-            PartyType::tag,
+            Party::TAG,
             ProjectedManagerComparison::Eq,
             &Tag::new("a")?,
         )?
         .where_(
-            PartyType::tag,
+            Party::TAG,
             ProjectedManagerComparison::Eq,
             &Tag::new("z")?,
         )?;
@@ -320,7 +320,7 @@ async fn main() -> Result<()> {
     assert_eq!(
         tagged
             .where_(
-                PartyType::identifier,
+                Party::IDENTIFIER,
                 ProjectedManagerComparison::Eq,
                 &Identifier::new("P0002")?
             )?

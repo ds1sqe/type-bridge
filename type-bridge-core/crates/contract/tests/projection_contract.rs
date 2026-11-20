@@ -325,7 +325,7 @@ fn rust_projection_has_versioned_config_create_policy_handler_and_identifiers() 
     assert_eq!(to_canonical_json(&target).unwrap(), br#""rust""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"rust","create_policy":"typebridge.rust.validated-create-input/v1","naming_policy":"typebridge.rust/v1"}"#,
+        br#"{"binding":"rust","create_policy":"typebridge.rust.validated-create-input/v1","naming_policy":"typebridge.rust/v2"}"#,
     );
     assert_eq!(
         config.rust_create_policy(),

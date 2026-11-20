@@ -66,9 +66,10 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         for (id, field) in model.query_tokens().fields() {
             let ty = scalar(projection, id)?;
             let field = field.target_name().as_str();
+            let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn {field}(&self) -> recording::Value<{ty}> {{ self.__tb_handle.value({token_type}::{field}.owns_id_json()) }}"
+                "pub fn {field}(&self) -> recording::Value<{ty}> {{ self.__tb_handle.value({token_type}::{token}.owns_id_json()) }}"
             );
         }
         let _ = writeln!(
@@ -85,9 +86,10 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             }
             let ty = scalar(projection, id)?;
             let field = field.target_name().as_str();
+            let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn {field}(self, value: impl Into<recording::Argument<{ty}>>) -> Self {{ self.__tb_handle.__tb_handle.set(self.__tb_recording, {token_type}::{field}.owns_id_json(), value); self }}"
+                "pub fn {field}(self, value: impl Into<recording::Argument<{ty}>>) -> Self {{ self.__tb_handle.__tb_handle.set(self.__tb_recording, {token_type}::{token}.owns_id_json(), value); self }}"
             );
         }
         let _ = writeln!(
@@ -116,9 +118,10 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             for role in link_roles {
                 let field = role.target_name().as_str();
                 let (_, players) = role_owner_and_union(projection, role.role())?;
+                let token = field.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "pub fn {field}(self, value: &dyn recording::Player<{players}>) -> Self {{ self.__tb_handle.__tb_handle.link(self.__tb_recording, {token_type}::{field}, value, self.__tb_unlink); self }}"
+                    "pub fn {field}(self, value: &dyn recording::Player<{players}>) -> Self {{ self.__tb_handle.__tb_handle.link(self.__tb_recording, {token_type}::{token}, value, self.__tb_unlink); self }}"
                 );
             }
             let _ = writeln!(
@@ -141,9 +144,10 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         if let [(id, key)] = keys.as_slice() {
             let ty = scalar(projection, id)?;
             let field = key.target_name().as_str();
+            let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{field}.owns_id_json(), key.into()) }} }}\npub fn subtypes(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None).key({token_type}::{field}.owns_id_json(), key.into()) }} }}"
+                "pub fn matching(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}\npub fn subtypes(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
             );
         } else {
             let _ = writeln!(
@@ -162,9 +166,10 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         for (index, (id, field)) in model.query_tokens().fields().iter().enumerate() {
             let ty = scalar(projection, id)?;
             let field = field.target_name().as_str();
+            let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn {field}(mut self, value: impl Into<recording::Comparable<{ty}>>) -> Self {{ if self.__tb_seen[{index}] {{ self.__tb_handle.__tb_handle.duplicate_match_field(); return self; }} self.__tb_seen[{index}] = true; self.__tb_handle = self.__tb_handle.where_({token_type}::{field}.eq(value)); self }}"
+                "pub fn {field}(mut self, value: impl Into<recording::Comparable<{ty}>>) -> Self {{ if self.__tb_seen[{index}] {{ self.__tb_handle.__tb_handle.duplicate_match_field(); return self; }} self.__tb_seen[{index}] = true; self.__tb_handle = self.__tb_handle.where_({token_type}::{token}.eq(value)); self }}"
             );
         }
         output.push_str("}\n");
@@ -248,7 +253,7 @@ fn creates(
                     let name = model.query_tokens().fields()[field.token()]
                         .target_name()
                         .as_str();
-                    format!("{token_type}::{name}.owns_id_json()")
+                    format!("{token_type}::{}.owns_id_json()", name.to_ascii_uppercase())
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -308,20 +313,23 @@ fn creates(
                 .target_name()
                 .as_str();
             if field.multiplicity().required() {
+                let token = field_name.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "created.field::<{ty}>(p, {token_type}::{field_name}.owns_id_json(), values.{field_name});"
+                    "created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), values.{field_name});"
                 );
             } else {
+                let token = field_name.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "if let Some(value) = values.{field_name} {{ created.field::<{ty}>(p, {token_type}::{field_name}.owns_id_json(), value); }}"
+                    "if let Some(value) = values.{field_name} {{ created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), value); }}"
                 );
             }
         }
         for (id, create) in model.create().roles() {
             let field = model.query_tokens().roles()[id].target_name().as_str();
-            let statement = format!("created.player(p, {token_type}::{field}, value);");
+            let token = field.to_ascii_uppercase();
+            let statement = format!("created.player(p, {token_type}::{token}, value);");
             if create.multiplicity().container() != ProjectedContainer::Scalar {
                 let _ = writeln!(output, "for value in values.{field} {{ {statement} }}");
             } else if !create.multiplicity().required() {
@@ -330,9 +338,10 @@ fn creates(
                     "if let Some(value) = values.{field} {{ {statement} }}"
                 );
             } else {
+                let token = field.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "created.player(p, {token_type}::{field}, values.{field});"
+                    "created.player(p, {token_type}::{token}, values.{field});"
                 );
             }
         }

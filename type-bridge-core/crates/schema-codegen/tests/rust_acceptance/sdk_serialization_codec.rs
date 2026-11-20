@@ -125,47 +125,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x501".to_owned(),
         vec![
             (
-                PersonType::identifier.owns_id_json(),
+                Person::IDENTIFIER.owns_id_json(),
                 vec![identifier_scalar.clone()],
             ),
             (
-                PersonType::score.owns_id_json(),
+                Person::SCORE.owns_id_json(),
                 vec![score.value().into_encoded_scalar()],
             ),
             (
-                PersonType::score__gte.owns_id_json(),
+                Person::SCORE__GTE.owns_id_json(),
                 vec![7_i64.into_encoded_scalar()],
             ),
             (
-                PersonType::val_bool.owns_id_json(),
+                Person::VAL_BOOL.owns_id_json(),
                 vec![val_bool.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_constrained.owns_id_json(),
+                Person::VAL_CONSTRAINED.owns_id_json(),
                 vec![val_constrained.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_date.owns_id_json(),
+                Person::VAL_DATE.owns_id_json(),
                 vec![val_date.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_datetime.owns_id_json(),
+                Person::VAL_DATETIME.owns_id_json(),
                 vec![val_datetime.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_datetime_tz.owns_id_json(),
+                Person::VAL_DATETIME_TZ.owns_id_json(),
                 vec![val_datetime_tz.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_decimal.owns_id_json(),
+                Person::VAL_DECIMAL.owns_id_json(),
                 vec![val_decimal.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_double.owns_id_json(),
+                Person::VAL_DOUBLE.owns_id_json(),
                 vec![val_double.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_duration.owns_id_json(),
+                Person::VAL_DURATION.owns_id_json(),
                 vec![val_duration.value().into_encoded_scalar()],
             ),
         ],
@@ -192,7 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Employment::TYPE_ID_JSON,
         "0x801".to_owned(),
         vec![],
-        vec![(EmploymentType::employee.role_id_json(), vec![player])],
+        vec![(Employment::EMPLOYEE.role_id_json(), vec![player])],
     );
     let employment: Employment = materialize_model_for_test(&employment_row)?;
     let employment_snapshot = SCHEMA.encode_snapshot(employment)?;

@@ -648,7 +648,7 @@ fn foreign_construction_diagnostic(
     let [(owns_json, encoded_values)] = encoded.fields() else {
         return Err("generated foreign Counter create did not encode exactly one field".into());
     };
-    if *owns_json != foreign::CounterType::counter_value.owns_id_json() {
+    if *owns_json != foreign::Counter::COUNTER_VALUE.owns_id_json() {
         return Err("generated foreign Counter create encoded the wrong ownership identity".into());
     }
     let owns = OwnsFactId::new(foreign_type.clone(), AttributeId::new("counter_value")?)?;
@@ -862,9 +862,9 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     use type_bridge::__codegen::{IntoHydratedSnapshot,HydratedRow,MaterializeModel,HydrationCapability};
     let empty=empty.into_hydrated_snapshot()?;
     let players=|identity:&str|empty.roles().iter().find(|(role,_)|role==identity).unwrap().1.clone();
-    let origin=players(NetworkLinkType::origin.role_id_json());
-    let destination=players(NetworkLinkType::destination.role_id_json());
-    let row=HydratedRow::new(NetworkLink::TYPE_ID_JSON,"0x10".into(),vec![(NetworkLinkType::identifier.owns_id_json(),vec![EncodedScalar::String("network-link-ordered".into())])],vec![(NetworkLinkType::origin.role_id_json(),origin.clone()),(NetworkLinkType::destination.role_id_json(),destination.clone()),(NetworkLinkType::participant.role_id_json(),[origin,destination].concat())]);
+    let origin=players(NetworkLink::ORIGIN.role_id_json());
+    let destination=players(NetworkLink::DESTINATION.role_id_json());
+    let row=HydratedRow::new(NetworkLink::TYPE_ID_JSON,"0x10".into(),vec![(NetworkLink::IDENTIFIER.owns_id_json(),vec![EncodedScalar::String("network-link-ordered".into())])],vec![(NetworkLink::ORIGIN.role_id_json(),origin.clone()),(NetworkLink::DESTINATION.role_id_json(),destination.clone()),(NetworkLink::PARTICIPANT.role_id_json(),[origin,destination].concat())]);
     let complete=NetworkLink::materialize(&row,&HydrationCapability::new())?;
     let link:NetworkLink=SCHEMA.decode_snapshot(&SCHEMA.encode_snapshot(complete)?)?;
     let container = hydrate_one!(Container);
@@ -1062,7 +1062,7 @@ fn constraint_observation(
         "field_constructibility",
         validator.validate_create(&with_field(
             &ada,
-            PartyType::party_name.owns_id_json(),
+            Party::PARTY_NAME.owns_id_json(),
             vec![EncodedScalar::String("Ada".to_owned())],
         )),
         &["unexpected_field_evidence"],
@@ -1072,7 +1072,7 @@ fn constraint_observation(
         "inherited_owns",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::nickname.owns_id_json(),
+            Person::NICKNAME.owns_id_json(),
             vec![EncodedScalar::Long(38)],
         )),
         &["wrong_scalar_domain"],
@@ -1082,7 +1082,7 @@ fn constraint_observation(
         "inherited_plays",
         validator.validate_create(&with_role(
             &plain,
-            PlainActivityType::participant.role_id_json(),
+            PlainActivity::PARTICIPANT.role_id_json(),
             vec![RobotRef::from_key(RobotId::new(7)?)?.into_encoded_reference()?],
         )),
         &["role_player_not_accepted"],
@@ -1092,7 +1092,7 @@ fn constraint_observation(
         "inherited_relates",
         validator.validate_create(&without_role(
             &plain,
-            PlainActivityType::participant.role_id_json(),
+            PlainActivity::PARTICIPANT.role_id_json(),
         )),
         &["missing_required_role"],
     );
@@ -1102,7 +1102,7 @@ fn constraint_observation(
         "invalid_player_type",
         validator.validate_create(&with_role(
             &event,
-            EventType::subject.role_id_json(),
+            Event::SUBJECT.role_id_json(),
             vec![RobotRef::from_key(RobotId::new(7)?)?.into_encoded_reference()?],
         )),
         &["role_player_not_accepted"],
@@ -1110,7 +1110,7 @@ fn constraint_observation(
     rejected(
         &mut families,
         "key",
-        validator.validate_create(&without_field(&ada, PersonType::identifier.owns_id_json())),
+        validator.validate_create(&without_field(&ada, Person::IDENTIFIER.owns_id_json())),
         &["missing_required_field"],
     );
     rejected(
@@ -1118,7 +1118,7 @@ fn constraint_observation(
         "maximum_cardinality",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::aliases.owns_id_json(),
+            Person::ALIASES.owns_id_json(),
             ["one", "two", "three", "four"]
                 .into_iter()
                 .map(|value| EncodedScalar::String(value.to_owned()))
@@ -1156,7 +1156,7 @@ fn constraint_observation(
         "ownership_cardinality",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::score.owns_id_json(),
+            Person::SCORE.owns_id_json(),
             vec![EncodedScalar::Long(38), EncodedScalar::Long(39)],
         )),
         &["field_cardinality_violation"],
@@ -1166,7 +1166,7 @@ fn constraint_observation(
         "range",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::val_constrained.owns_id_json(),
+            Person::VAL_CONSTRAINED.owns_id_json(),
             vec![EncodedScalar::Long(81)],
         )),
         &["range_constraint_violation"],
@@ -1176,7 +1176,7 @@ fn constraint_observation(
         "regex",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::nickname.owns_id_json(),
+            Person::NICKNAME.owns_id_json(),
             vec![EncodedScalar::String("ada".to_owned())],
         )),
         &["regex_constraint_violation"],
@@ -1192,7 +1192,7 @@ fn constraint_observation(
         "role_cardinality",
         validator.validate_create(&with_role(
             &container,
-            ContainerType::item.role_id_json(),
+            Container::ITEM.role_id_json(),
             ["0x01", "0x02", "0x03"]
                 .into_iter()
                 .map(|iid| EventRef::from_iid(type_bridge::Iid::new(iid).unwrap()).and_then(|value| value.into_encoded_reference()))
@@ -1206,7 +1206,7 @@ fn constraint_observation(
         "role_constructibility",
         validator.validate_create(&with_role(
             &employment,
-            MembershipType::member.role_id_json(),
+            Membership::MEMBER.role_id_json(),
             vec![person_ref("data-ada")?.into_encoded_reference()?],
         )),
         &["role_not_creatable"],
@@ -1216,7 +1216,7 @@ fn constraint_observation(
         "scalar_domain",
         validator.validate_create(&with_field(
             &ada,
-            PersonType::score.owns_id_json(),
+            Person::SCORE.owns_id_json(),
             vec![EncodedScalar::String("38".to_owned())],
         )),
         &["wrong_scalar_domain"],
@@ -1261,12 +1261,12 @@ fn constraint_observation(
         "player duplicate retained its rejected index"
     );
 
-    let aliases_metadata: Value = serde_json::from_str(PersonType::aliases.metadata_json())?;
+    let aliases_metadata: Value = serde_json::from_str(Person::ALIASES.metadata_json())?;
     assert_eq!(
         aliases_metadata["unique"], true,
         "provider-owned uniqueness is retained"
     );
-    let range_metadata: Value = serde_json::from_str(PersonType::val_constrained.metadata_json())?;
+    let range_metadata: Value = serde_json::from_str(Person::VAL_CONSTRAINED.metadata_json())?;
     let range_annotation = range_metadata["annotations"]
         .as_array()
         .and_then(|annotations| {
@@ -1427,11 +1427,11 @@ fn build_report(
     assert_eq!(constructed_scalars, hydrated_scalars);
 
     let generated_tokens = vec![
-        token_observation(PersonType::foo__bar.owns_id_json(), "foo__bar")?,
-        token_observation(PersonType::score__gte.owns_id_json(), "score__gte")?,
+        token_observation(Person::FOO__BAR.owns_id_json(), "foo__bar")?,
+        token_observation(Person::SCORE__GTE.owns_id_json(), "score__gte")?,
     ];
     let token_identities_distinct =
-        PersonType::foo__bar.owns_id_json() != PersonType::score__gte.owns_id_json();
+        Person::FOO__BAR.owns_id_json() != Person::SCORE__GTE.owns_id_json();
     let package_branded = RustTypeId::of::<PersonRef>() != RustTypeId::of::<foreign::PersonRef>()
         && RustTypeId::of::<Person>() != RustTypeId::of::<foreign::Person>()
         && RustTypeId::of::<PersonCreate>() != RustTypeId::of::<foreign::PersonCreate>()
@@ -1446,7 +1446,7 @@ fn build_report(
     let event_model = generated_type_label(Event::TYPE_ID_JSON)?;
 
     let inherited_role: Value =
-        serde_json::from_str(PlainActivityType::participant.role_id_json())?;
+        serde_json::from_str(PlainActivity::PARTICIPANT.role_id_json())?;
     let inherited_constructed = person_key(constructed.plain.participant()) == "data-ada";
     let inherited_hydrated = hydrated_person_key(hydrated.plain.participant()) == "data-ada";
     let role_identity_preserved =
@@ -1541,11 +1541,11 @@ fn build_report(
     assert_eq!(constructed_participants, ["data-ada", "data-dana"]);
     assert_eq!(hydrated_participants, constructed_participants);
 
-    let aliases_metadata: Value = serde_json::from_str(PersonType::aliases.metadata_json())?;
+    let aliases_metadata: Value = serde_json::from_str(Person::ALIASES.metadata_json())?;
     let participant_metadata: Value =
-        serde_json::from_str(NetworkLinkType::participant.metadata_json())?;
-    let container_metadata: Value = serde_json::from_str(ContainerType::item.metadata_json())?;
-    let interaction_actor: Value = serde_json::from_str(InteractionType::actor.role_id_json())?;
+        serde_json::from_str(NetworkLink::PARTICIPANT.metadata_json())?;
+    let container_metadata: Value = serde_json::from_str(Container::ITEM.metadata_json())?;
+    let interaction_actor: Value = serde_json::from_str(Interaction::ACTOR.role_id_json())?;
     let aliases_mode = aliases_metadata["multiplicity"]["collection_mode"]
         .as_str()
         .expect("aliases retains ordered-list mode");
