@@ -43,7 +43,8 @@ pub(crate) struct PlanDraft {
     inputs: Vec<InputColumn>,
     row: Vec<Option<CanonicalValue>>,
     slot_limit: usize,
-    literal_root_positions: Vec<usize>,
+    literal_root_positions: Vec<(usize, bool)>,
+    literal_player_bindings: std::collections::BTreeSet<BindingId>,
 }
 
 impl PlanDraft {
@@ -60,6 +61,7 @@ impl PlanDraft {
             row: Vec::new(),
             slot_limit,
             literal_root_positions: Vec::new(),
+            literal_player_bindings: std::collections::BTreeSet::new(),
         }
     }
 
@@ -77,7 +79,17 @@ impl PlanDraft {
         binding: BindingId,
         iid: &str,
     ) {
-        self.literal_root_positions.push(patterns.len());
+        self.push_initial_iid(patterns, binding, iid, false);
+    }
+
+    fn push_initial_iid(
+        &mut self,
+        patterns: &mut Vec<type_bridge_contract::query_plan::Pattern>,
+        binding: BindingId,
+        iid: &str,
+        probe: bool,
+    ) {
+        self.literal_root_positions.push((patterns.len(), probe));
         patterns.push(type_bridge_contract::query_plan::Pattern::Iid {
             binding,
             iid: iid.to_owned(),
@@ -217,8 +229,30 @@ impl PlanDraft {
             authority.declared(),
             authority.query_limits(),
         )?;
-        for position in self.literal_root_positions {
-            plan.mark_root_iid_parameter(0, position)?;
+        for (position, probe) in self.literal_root_positions {
+            if probe {
+                plan.mark_probe_iid_parameter(0, position)?;
+            } else {
+                plan.mark_root_iid_parameter(0, position)?;
+            }
+        }
+        if !self.literal_player_bindings.is_empty() {
+            let mut positions = Vec::new();
+            for (stage, node) in plan.pipeline().iter().enumerate() {
+                if let Stage::Match { patterns } = node {
+                    for (position, pattern) in patterns.iter().enumerate() {
+                        if let type_bridge_contract::query_plan::Pattern::Iid { binding, .. } =
+                            pattern
+                            && self.literal_player_bindings.contains(binding)
+                        {
+                            positions.push((stage, position));
+                        }
+                    }
+                }
+            }
+            for (stage, position) in positions {
+                plan.mark_player_iid_parameter(stage, position)?;
+            }
         }
         Ok(BuiltPlan {
             plan,
@@ -1577,6 +1611,14 @@ mod tests {
             ],
             Vec::new(),
         )?;
+        let staged = crate::query_plan_exec::staged_query(plan.local(), true)?;
+        let inspection = staged
+            .redacted_typeql
+            .as_deref()
+            .expect("player IID parameter");
+        assert!(inspection.contains("$player3 iid {player_iid_0}"));
+        assert!(!inspection.contains("0x1e00000000000000000001"));
+        assert!(staged.value_bearing_inputs.contains("player_iid_0"));
         let lowered = lower(plan.local()).unwrap();
         let (query, given) = (lowered.query, lowered.given);
         Ok((

@@ -628,6 +628,11 @@ zero-based decimal position. Inspection renders the name in braces, and
 dispatch emits the validated literal at the same AST position. The local
 metadata occupies no Given input column. Canonical executable bytes and
 the exact request digest continue to include the value.
+Role-player references use `player_iid_N` in the match that resolves the
+player. A key-mismatch probe that restricts its root by IID uses
+`probe_iid_N`. Each role numbers its parameters from zero. Generated
+root, probe and player IID literals retain their parameter names when the
+database supports Given rows.
 
 The staged transport applies these byte ceilings at different points.
 

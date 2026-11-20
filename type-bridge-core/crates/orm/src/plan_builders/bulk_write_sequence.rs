@@ -277,6 +277,7 @@ fn one(
             }
             patterns.push(QueryPattern::Or { branches }.into());
             if let ReferenceIdentity::Iid(iid) = reference.identity {
+                draft.literal_player_bindings.insert(player);
                 patterns.push(Pattern::Iid {
                     binding: player,
                     iid: iid.into(),

@@ -608,7 +608,7 @@ struct RootIidParameter {
 }
 
 /// A trusted canonical staged plan. Decoding always rebuilds through validation.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Eq, PartialEq, Serialize)]
 pub struct QueryPlan {
     bindings: Vec<AssertionBinding>,
     format: String,
@@ -641,6 +641,18 @@ pub struct QueryPlan {
     root_iid_parameters: Vec<RootIidParameter>,
 }
 
+impl std::fmt::Debug for QueryPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueryPlan")
+            .field("operation", &self.operation)
+            .field("stage_count", &self.pipeline.len())
+            .field("binding_count", &self.bindings.len())
+            .field("input_count", &self.inputs.len())
+            .field("row_count", &self.given_rows.as_ref().map(Vec::len))
+            .finish_non_exhaustive()
+    }
+}
+
 impl QueryPlan {
     /// Mark a validated manager root IID for local inspection.
     #[doc(hidden)]
@@ -649,19 +661,53 @@ impl QueryPlan {
         stage: usize,
         pattern: usize,
     ) -> Result<(), Diagnostic> {
+        self.mark_iid_parameter(stage, pattern, "root_iid")
+    }
+
+    /// Mark the caller's IID in an identity guard.
+    #[doc(hidden)]
+    pub fn mark_probe_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+    ) -> Result<(), Diagnostic> {
+        self.mark_iid_parameter(stage, pattern, "probe_iid")
+    }
+
+    /// Mark an IID used to resolve a role player for local inspection.
+    #[doc(hidden)]
+    pub fn mark_player_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+    ) -> Result<(), Diagnostic> {
+        self.mark_iid_parameter(stage, pattern, "player_iid")
+    }
+
+    fn mark_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+        role: &str,
+    ) -> Result<(), Diagnostic> {
         if !matches!(self.pipeline.get(stage), Some(Stage::Match { patterns }) if matches!(patterns.get(pattern), Some(Pattern::Iid { .. })))
             || self.root_iid_parameter(stage, pattern).is_some()
         {
             return Err(failure(
                 DiagnosticCategory::InvalidContract,
                 "query_plan_literal_parameter",
-                "root IID parameter must identify a distinct IID pattern",
+                "IID parameter must identify a distinct IID pattern",
             ));
         }
+        let ordinal = self
+            .root_iid_parameters
+            .iter()
+            .filter(|p| p.name.starts_with(role))
+            .count();
         self.root_iid_parameters.push(RootIidParameter {
             stage,
             pattern,
-            name: format!("root_iid_{}", self.root_iid_parameters.len()),
+            name: format!("{role}_{ordinal}"),
         });
         Ok(())
     }

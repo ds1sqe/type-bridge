@@ -662,6 +662,10 @@ mod tests {
         let plan = race::scoped_given_iid("0x0123", false, false)
             .with_given_rows(rows.to_vec(), &race::schema())
             .unwrap();
+        for display in [format!("{plan:?}"), format!("{plan:#?}")] {
+            assert!(display.contains("row_count"));
+            assert!(!display.contains("0x0123") && !display.contains("0xabcd"));
+        }
         let query = tql::render(&lower(&plan).unwrap().query).unwrap();
         for iid in ["0x0123", "0xabcd"] {
             assert!(

@@ -172,10 +172,7 @@ pub(crate) fn update(
         });
     }
     match update.selection {
-        UpdateSelection::Iid(iid) => patterns.push(Pattern::Iid {
-            binding: thing,
-            iid: iid.to_owned(),
-        }),
+        UpdateSelection::Iid(iid) => draft.push_initial_root_iid(&mut patterns, thing, iid),
         UpdateSelection::Filter(filter) => {
             filter.append_write_predicates(&mut draft, thing, &mut patterns)?
         }
@@ -273,10 +270,7 @@ pub(crate) fn mismatched_keys(
         .into(),
     ];
     match selection {
-        UpdateSelection::Iid(iid) => patterns.push(Pattern::Iid {
-            binding: thing,
-            iid: iid.to_owned(),
-        }),
+        UpdateSelection::Iid(iid) => draft.push_initial_iid(&mut patterns, thing, iid, true),
         UpdateSelection::Filter(filter) => {
             filter.append_write_predicates(&mut draft, thing, &mut patterns)?
         }

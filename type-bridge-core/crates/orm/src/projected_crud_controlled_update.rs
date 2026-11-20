@@ -2689,7 +2689,13 @@ mod tests {
                 assert_eq!(seen.len(), 1);
                 assert_eq!(seen[0].plans().len(), 2);
                 assert_eq!(
-                    explained_bound_text(&explanation.steps),
+                    explained_bound_text(&explanation.steps)
+                        .iter()
+                        .map(|statement| statement
+                            .replace("{player_iid_0}", "0x10")
+                            .replace("{root_iid_0}", "0x20")
+                            .replace("{probe_iid_0}", "0x20"))
+                        .collect::<Vec<_>>(),
                     staged_bound_text(&seen[0], &transport.schema)
                 );
                 assert_eq!(
@@ -3311,7 +3317,13 @@ mod tests {
                         assert_eq!(seen.len(), 1);
                         if let Some(bytes) = inline {
                             assert_eq!(
-                                explained_bound_text(&explanation.steps),
+                                explained_bound_text(&explanation.steps)
+                                    .iter()
+                                    .map(|statement| statement
+                                        .replace("{player_iid_0}", "0x10")
+                                        .replace("{root_iid_0}", "0x20")
+                                        .replace("{probe_iid_0}", "0x20"))
+                                    .collect::<Vec<_>>(),
                                 staged_bound_text(&seen[0], &transport.schema)
                             );
                             assert_eq!(

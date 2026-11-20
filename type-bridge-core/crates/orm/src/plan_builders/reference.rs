@@ -75,6 +75,7 @@ pub(crate) fn reference_binding(
         patterns.push(Pattern::Read(QueryPattern::Or { branches }));
     }
     if let ReferenceIdentity::Iid(iid) = reference.identity {
+        draft.literal_player_bindings.insert(player);
         patterns.push(Pattern::Iid {
             binding: player,
             iid: iid.to_owned(),
