@@ -3707,6 +3707,12 @@ fn standalone_c17_consumer_links_and_runs_the_generated_schema_package() {
     let stage = TempDirectory::new("schema_package_abi");
     write_package(&fixture.package, stage.path());
     let consumer = stage.path().join("consumer.c");
+    let token_unit = stage.path().join("token.c");
+    fs::write(
+        &token_unit,
+        "#include <fixture/models.h>\nconst type_bridge_projected_token_v1_t *const person_token = &fixture_person_model;\n",
+    )
+    .unwrap();
     fs::write(
         &consumer,
         r#"#include <stdint.h>
@@ -3738,7 +3744,10 @@ static int execution_code_is(
          memcmp(diagnostic.code.data, expected, expected_length) == 0;
 }
 
+extern const type_bridge_projected_token_v1_t *const person_token;
+
 int main(void) {
+  CHECK(person_token == &fixture_person_model);
   type_bridge_byte_view_t actual = {0};
   type_bridge_schema_package_t *package =
       (type_bridge_schema_package_t *)(uintptr_t)1u;
@@ -4300,6 +4309,7 @@ int main(void) {
             .arg("-I")
             .arg(&generated_include)
             .arg(&generated_source)
+            .arg(&token_unit)
             .arg(&consumer)
             .arg("-L")
             .arg(native_directory)

@@ -486,7 +486,9 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
     ] {
         for (ordinal, symbol) in symbols.iter().enumerate() {
             assert!(header.contains(symbol));
-            assert!(source.contains(&format!("\n  {}u,\n  {ordinal}u,", kind.as_u32())));
+            let definition = source.split_once(&format!(" {symbol} = {{")).unwrap().1;
+            let initializer = definition.split_once("};").unwrap().0;
+            assert!(initializer.contains(&format!("\n  {}u,\n  {ordinal}u,", kind.as_u32())));
         }
     }
 
