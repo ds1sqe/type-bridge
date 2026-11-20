@@ -1363,17 +1363,17 @@ impl BindingTarget {
 /// The exact label-to-Python-name transformation consumed by the emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum PythonNamingPolicy {
-    /// The first collision-checked TypeBridge Python naming policy.
-    #[serde(rename = "typebridge.python/v1")]
-    TypeBridgeV1,
+    /// The Python naming policy with generated API names reserved.
+    #[serde(rename = "typebridge.python/v2")]
+    TypeBridgeV2,
 }
 
 /// The exact label-to-TypeScript-name transformation consumed by the emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum TypeScriptNamingPolicy {
-    /// The first collision-checked TypeBridge TypeScript naming policy.
-    #[serde(rename = "typebridge.typescript/v1")]
-    TypeBridgeV1,
+    /// The TypeScript naming policy with generated API names reserved.
+    #[serde(rename = "typebridge.typescript/v2")]
+    TypeBridgeV2,
 }
 
 /// The exact label-to-Rust-name transformation consumed by native projection.
@@ -1518,7 +1518,7 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn python() -> Self {
         Self::Python {
-            naming_policy: PythonNamingPolicy::TypeBridgeV1,
+            naming_policy: PythonNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
         }
     }
@@ -1527,7 +1527,7 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn typescript() -> Self {
         Self::TypeScript {
-            naming_policy: TypeScriptNamingPolicy::TypeBridgeV1,
+            naming_policy: TypeScriptNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
         }
     }

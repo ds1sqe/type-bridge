@@ -159,12 +159,16 @@ struct TypeNameOverrideWire {
 
 #[derive(Deserialize, Serialize)]
 enum PythonNamingPolicyWire {
+    #[serde(rename = "typebridge.python/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.python/v1")]
     TypeBridgeV1,
 }
 
 #[derive(Deserialize, Serialize)]
 enum TypeScriptNamingPolicyWire {
+    #[serde(rename = "typebridge.typescript/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.typescript/v1")]
     TypeBridgeV1,
 }
@@ -197,9 +201,27 @@ impl ProjectionConfigWire {
     fn rebuild(self) -> Result<ProjectionConfig, Diagnostic> {
         let (mut config, overrides) = match self {
             Self::Python {
+                naming_policy: PythonNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(invalid(
+                    "python_naming_policy_requires_regeneration",
+                    "this Python package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
+            Self::Python {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::python(), type_name_overrides),
+            Self::TypeScript {
+                naming_policy: TypeScriptNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(invalid(
+                    "typescript_naming_policy_requires_regeneration",
+                    "this TypeScript package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
             Self::TypeScript {
                 type_name_overrides,
                 ..

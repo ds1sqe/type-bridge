@@ -273,6 +273,27 @@ entities:
             decode_runtime_projection_verified(&projection_bytes, &semantic_bytes, &binding_bytes)
                 .unwrap();
         assert_eq!(decoded, projected);
+        for (target, language) in [
+            (BindingTarget::Python, "python"),
+            (BindingTarget::TypeScript, "typescript"),
+        ] {
+            if projected.target() == target {
+                let legacy = std::str::from_utf8(&projection_bytes).unwrap().replace(
+                    &format!("typebridge.{language}/v2"),
+                    &format!("typebridge.{language}/v1"),
+                );
+                let error = decode_runtime_projection_verified(
+                    legacy.as_bytes(),
+                    &semantic_bytes,
+                    &binding_bytes,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    error.code().as_str(),
+                    format!("{language}_naming_policy_requires_regeneration")
+                );
+            }
+        }
         if projected.target() == BindingTarget::Rust {
             let legacy = std::str::from_utf8(&projection_bytes)
                 .unwrap()
