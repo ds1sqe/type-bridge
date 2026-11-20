@@ -56,21 +56,21 @@ fn seed() -> Result<Built> {
 // --8<-- [start:purchase]
 /// The one-query purchase: take one item and its price, record the order.
 fn purchase() -> Result<Built> {
-    let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
+    let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     // Handles share the recording, so they must drop before `build`.
     {
-        let item = Item::matching_by(&mut p)
+        let item = Item::matching_by(&p)
             .item_id("I1".to_owned())
             .handle()
             .where_(Item::STOCK.gt(0_i64));
-        let buyer = Account::matching_by(&mut p)
+        let buyer = Account::matching_by(&p)
             .account_id("A1".to_owned())
             .handle();
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
         Purchase::insert(
-            &mut p,
+            &p,
             Purchase::new().order_id("O1").buyer(&buyer).item(&item),
         );
     }
@@ -80,8 +80,8 @@ fn purchase() -> Result<Built> {
 
 /// Rewrite every doctor's on-call value with itself, taking its lock.
 fn touch() -> Result<Built> {
-    let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
-    let doctor = Doctor::matching_by(&mut p).handle();
+    let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
+    let doctor = Doctor::matching_by(&p).handle();
     doctor.set().on_call(doctor.on_call());
     drop(doctor);
     p.build(&models::SCHEMA)
@@ -265,9 +265,9 @@ fn kept() -> Result<Built> {
 
 /// The doctor whose name the constraints suite inserts twice.
 fn seed_doctor() -> Result<Built> {
-    let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
+    let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     Doctor::insert(
-        &mut p,
+        &p,
         Doctor::new().name("D1").on_call(true),
     );
     p.build(&models::SCHEMA)
@@ -275,9 +275,9 @@ fn seed_doctor() -> Result<Built> {
 
 /// A second doctor named D1: the key rejects the commit.
 fn duplicate_doctor() -> Result<Built> {
-    let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
+    let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     Doctor::insert(
-        &mut p,
+        &p,
         Doctor::new().name("D1").on_call(false),
     );
     p.build(&models::SCHEMA)

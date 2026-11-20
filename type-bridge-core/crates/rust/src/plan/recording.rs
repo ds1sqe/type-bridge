@@ -184,7 +184,7 @@ pub struct Recording<S: Schema> {
 
 impl<S: Schema> Recording<S> {
     #[doc(hidden)]
-    pub fn missing_required_member(&mut self, field: &'static str) {
+    pub fn missing_required_member(&self, field: &'static str) {
         self.inner.borrow_mut().error.get_or_insert_with(|| {
             crate::entity_codec::map_validation_error(
                 crate::__codegen::ValidationError::new(field, "missing_required_member"),
@@ -211,17 +211,17 @@ impl<S: Schema> Recording<S> {
     }
 
     /// Select the recorded matched-row count.
-    pub fn matched(&mut self) -> super::Plan<super::Matched, S> {
+    pub fn matched(&self) -> super::Plan<super::Matched, S> {
         self.select(SelectionKind::Matched)
     }
 
     /// Count matched read rows.
-    pub fn count(&mut self) -> super::Plan<i64, S> {
+    pub fn count(&self) -> super::Plan<i64, S> {
         self.select(SelectionKind::Count)
     }
 
     /// Test whether any read row matches.
-    pub fn exists(&mut self) -> super::Plan<bool, S> {
+    pub fn exists(&self) -> super::Plan<bool, S> {
         self.select(SelectionKind::Exists)
     }
 
@@ -230,7 +230,7 @@ impl<S: Schema> Recording<S> {
     /// For example, `p.returning((&item, item.stock()))` selects the model
     /// and its scalar in that order. Model proofs resolve before commit.
     pub fn returning<Columns: ReturningColumns<S>>(
-        &mut self,
+        &self,
         columns: Columns,
     ) -> super::Plan<Vec<Columns::Output>, S> {
         let references = columns.references();
@@ -295,7 +295,7 @@ impl<S: Schema> Recording<S> {
     }
 
     /// Require a condition involving bound values in this recording.
-    pub fn require(&mut self, condition: Condition) {
+    pub fn require(&self, condition: Condition) {
         let mut inner = self.inner.borrow_mut();
         if inner.owns(condition.id) {
             inner
@@ -306,7 +306,7 @@ impl<S: Schema> Recording<S> {
 
     /// Begin a generated insert or put without allocating a handle cache.
     #[doc(hidden)]
-    pub fn create<M: ThingModel<Schema = S>>(&mut self, put: bool) -> Created<M> {
+    pub fn create<M: ThingModel<Schema = S>>(&self, put: bool) -> Created<M> {
         let mut inner = self.inner.borrow_mut();
         let binding = match inner.check(super::type_id::<M>()) {
             Some(model) if put => inner.core.put(model),
@@ -326,7 +326,7 @@ impl<S: Schema> Recording<S> {
     /// Record standalone entity rows; the core groups shapes and splits limits.
     #[doc(hidden)]
     pub fn bulk<M: ThingModel<Schema = S>>(
-        &mut self,
+        &self,
         put: bool,
         columns: &[&'static str],
         rows: Vec<Vec<Option<ScalarInput>>>,
@@ -357,27 +357,27 @@ impl<S: Schema> Recording<S> {
     /// Match exactly one generated model domain.
     #[doc(hidden)]
     pub fn matching<M: ThingModel<Schema = S>>(
-        &mut self,
+        &self,
         subtypes: bool,
         iid: Option<&crate::Iid>,
-    ) -> Handle<M> {
+    ) -> Handle<'_, M> {
         self.matching_mode::<M, Exact>(subtypes, iid)
     }
 
     /// Match a generated root including its known subtypes.
     #[doc(hidden)]
     pub fn subtypes<M: ThingModel<Schema = S>>(
-        &mut self,
+        &self,
         iid: Option<&crate::Iid>,
-    ) -> Handle<M, Subtypes> {
+    ) -> Handle<'_, M, Subtypes> {
         self.matching_mode::<M, Subtypes>(true, iid)
     }
 
     fn matching_mode<M: ThingModel<Schema = S>, Mode: SelectionMode>(
-        &mut self,
+        &self,
         subtypes: bool,
         iid: Option<&crate::Iid>,
-    ) -> Handle<M, Mode> {
+    ) -> Handle<'_, M, Mode> {
         let mut inner = self.inner.borrow_mut();
         let binding = match inner.check(super::type_id::<M>()) {
             Some(model) => {
@@ -394,7 +394,7 @@ impl<S: Schema> Recording<S> {
         }
         Handle {
             inner: Rc::new(HandleInner {
-                recording: Rc::downgrade(&self.inner),
+                recording: &self.inner,
                 id: inner.id,
                 binding,
                 fields: RefCell::new(BTreeMap::new()),
@@ -472,7 +472,7 @@ impl<M: ThingModel> Created<M> {
     /// Populate one scalar field through implicit given inputs.
     pub fn field<T: Scalar>(
         &self,
-        recording: &mut Recording<M::Schema>,
+        recording: &Recording<M::Schema>,
         owns: &'static str,
         value: impl Into<Argument<T>>,
     ) {
@@ -495,7 +495,7 @@ impl<M: ThingModel> Created<M> {
     /// Populate one nominal generated role.
     pub fn player<Owner, Accepted>(
         &self,
-        recording: &mut Recording<M::Schema>,
+        recording: &Recording<M::Schema>,
         role: RoleToken<Owner, Accepted>,
         player: &dyn Player<Accepted>,
     ) where
@@ -508,7 +508,7 @@ impl<M: ThingModel> Created<M> {
     #[doc(hidden)]
     pub fn player_reference<Owner, Accepted>(
         &self,
-        recording: &mut Recording<M::Schema>,
+        recording: &Recording<M::Schema>,
         role: RoleToken<Owner, Accepted>,
         reference: Result<PlayerReference>,
     ) where
@@ -533,7 +533,7 @@ impl<M: ThingModel> Created<M> {
     /// Select this new model as the plan result.
     pub fn models(
         &self,
-        recording: &mut Recording<M::Schema>,
+        recording: &Recording<M::Schema>,
         roles: &'static [(&'static str, bool)],
     ) -> super::Plan<Vec<M>, M::Schema> {
         recording.inner.borrow_mut().owns(self.reference.id);
@@ -545,8 +545,8 @@ impl<M: ThingModel> Created<M> {
     }
 }
 
-struct HandleInner {
-    recording: Weak<RefCell<Recorder>>,
+struct HandleInner<'rec> {
+    recording: &'rec Rc<RefCell<Recorder>>,
     id: u64,
     binding: BindingId,
     fields: RefCell<BTreeMap<&'static str, CachedField>>,
@@ -579,11 +579,11 @@ impl<M: crate::__codegen::SubtypeRootModel> ModelSelection<M> for Subtypes {
 }
 
 /// A bound generated model inside a recording.
-pub struct Handle<M: ThingModel, Mode: SelectionMode = Exact> {
-    inner: Rc<HandleInner>,
+pub struct Handle<'rec, M: ThingModel, Mode: SelectionMode = Exact> {
+    inner: Rc<HandleInner<'rec>>,
     marker: PhantomData<fn() -> (M, Mode)>,
 }
-impl<M: ThingModel, Mode: SelectionMode> Clone for Handle<M, Mode> {
+impl<M: ThingModel, Mode: SelectionMode> Clone for Handle<'_, M, Mode> {
     fn clone(&self) -> Self {
         Self {
             inner: Rc::clone(&self.inner),
@@ -592,15 +592,10 @@ impl<M: ThingModel, Mode: SelectionMode> Clone for Handle<M, Mode> {
     }
 }
 
-impl<M: ThingModel, Mode: SelectionMode> BoundModel for Handle<M, Mode> {
+impl<M: ThingModel, Mode: SelectionMode> BoundModel for Handle<'_, M, Mode> {
     type Model = M;
     type Mode = Mode;
     fn player_reference(&self) -> Result<PlayerReference> {
-        self.inner
-            .recording
-            .upgrade()
-            .filter(|inner| inner.borrow().open)
-            .ok_or_else(context_error)?;
         Ok(PlayerReference {
             id: self.inner.id,
             binding: self.inner.binding,
@@ -608,9 +603,9 @@ impl<M: ThingModel, Mode: SelectionMode> BoundModel for Handle<M, Mode> {
     }
 }
 
-impl HandleInner {
-    fn set(&self, recording: &Rc<RefCell<Recorder>>, owns: &'static str, value: UntypedArgument) {
-        let mut recorder = recording.borrow_mut();
+impl HandleInner<'_> {
+    fn set(&self, owns: &'static str, value: UntypedArgument) {
+        let mut recorder = self.recording.borrow_mut();
         if !recorder.owns(self.id) {
             return;
         }
@@ -628,8 +623,8 @@ impl HandleInner {
             binding: BindingId::new(0).expect("zero binding"),
             name: "value",
         };
-        if let Some(recording) = self.recording.upgrade() {
-            let mut recorder = recording.borrow_mut();
+        {
+            let mut recorder = self.recording.borrow_mut();
             if recorder.owns(self.id) {
                 let cached = self.fields.borrow().get(owns).copied();
                 if let Some(existing) = cached {
@@ -649,7 +644,7 @@ impl HandleInner {
             }
         }
         BoundValue {
-            recording: self.recording.clone(),
+            recording: Rc::downgrade(self.recording),
             id: self.id,
             binding: field.binding,
             owner: self.binding,
@@ -658,7 +653,7 @@ impl HandleInner {
     }
 }
 
-impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
+impl<M: ThingModel, Mode: SelectionMode> Handle<'_, M, Mode> {
     /// Select this generated model after the recorded writes.
     #[doc(hidden)]
     pub fn models(
@@ -675,11 +670,7 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
         })
     }
     fn selection<R>(&self, kind: SelectionKind) -> super::Plan<R, M::Schema> {
-        let writes = self
-            .inner
-            .recording
-            .upgrade()
-            .is_some_and(|recorder| recorder.borrow().writes);
+        let writes = self.inner.recording.borrow().writes;
         super::Plan::held(Selection {
             id: self.inner.id,
             kind,
@@ -690,16 +681,20 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     /// Refuse repeated fields in a generated named-match builder.
     #[doc(hidden)]
     pub fn duplicate_match_field(&self) {
-        if let Some(recording) = self.inner.recording.upgrade() {
-            recording.borrow_mut().error.get_or_insert_with(|| {
-                Error::model_validation(
-                    ModelValidationPhase::Input,
-                    "plan_duplicate_match_field",
-                    vec![],
-                    "a named match field was supplied more than once",
-                    None,
-                )
-            });
+        {
+            self.inner
+                .recording
+                .borrow_mut()
+                .error
+                .get_or_insert_with(|| {
+                    Error::model_validation(
+                        ModelValidationPhase::Input,
+                        "plan_duplicate_match_field",
+                        vec![],
+                        "a named match field was supplied more than once",
+                        None,
+                    )
+                });
         }
     }
 
@@ -707,8 +702,8 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     #[doc(hidden)]
     pub fn key<T: Scalar>(self, owns: &'static str, value: T) -> Self {
         let field = self.value::<T>(owns);
-        if let Some(recording) = self.inner.recording.upgrade() {
-            let mut inner = recording.borrow_mut();
+        {
+            let mut inner = self.inner.recording.borrow_mut();
             if inner.owns(self.inner.id) {
                 let operand = inner.operand(
                     Site::new(self.inner.binding, "key"),
@@ -728,8 +723,8 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
 
     /// Delete this matched model after any earlier recorded operations.
     pub fn delete(&self) -> super::Plan<super::Matched, M::Schema> {
-        if let Some(recorder) = self.inner.recording.upgrade() {
-            let mut inner = recorder.borrow_mut();
+        {
+            let mut inner = self.inner.recording.borrow_mut();
             if inner.owns(self.inner.id) {
                 inner.core.delete(self.inner.binding);
                 inner.writes = true;
@@ -741,10 +736,7 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     /// Remove one generated ownership, preserving its owner.
     #[doc(hidden)]
     pub fn unset(&self, owns: &'static str) {
-        let Some(recorder) = self.inner.recording.upgrade() else {
-            return;
-        };
-        let mut inner = recorder.borrow_mut();
+        let mut inner = self.inner.recording.borrow_mut();
         if !inner.owns(self.inner.id) {
             return;
         }
@@ -766,10 +758,7 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
         Owner: RelationModel<Schema = M::Schema>,
     {
         let reference = player.player_reference();
-        let Some(recorder) = self.inner.recording.upgrade() else {
-            return;
-        };
-        let mut inner = recorder.borrow_mut();
+        let mut inner = self.inner.recording.borrow_mut();
         let Some(player) = inner.check(reference) else {
             return;
         };
@@ -806,9 +795,7 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     /// Replace a scalar owned value, recording an expression as one implicit let.
     #[doc(hidden)]
     pub fn set<T: Scalar>(&self, owns: &'static str, value: impl Into<Argument<T>>) {
-        if let Some(recorder) = self.inner.recording.upgrade() {
-            self.inner.set(&recorder, owns, value.into().erase());
-        }
+        self.inner.set(owns, value.into().erase());
     }
 }
 
@@ -1009,12 +996,12 @@ pub struct FieldCondition<Owner: Model, T: Scalar> {
 /// Admission of a condition to a nominal generated handle.
 #[doc(hidden)]
 pub trait FilterFor<M: ThingModel, Mode: SelectionMode = Exact> {
-    fn apply(self, handle: &Handle<M, Mode>);
+    fn apply(self, handle: &Handle<'_, M, Mode>);
 }
 impl<M: ThingModel, Mode: SelectionMode> FilterFor<M, Mode> for Condition {
-    fn apply(self, handle: &Handle<M, Mode>) {
-        if let Some(recording) = handle.inner.recording.upgrade() {
-            let mut recorder = recording.borrow_mut();
+    fn apply(self, handle: &Handle<'_, M, Mode>) {
+        {
+            let mut recorder = handle.inner.recording.borrow_mut();
             if recorder.owns(self.id) && recorder.owns(handle.inner.id) {
                 recorder
                     .core
@@ -1030,7 +1017,7 @@ where
     T: Scalar,
     Mode: SelectionMode,
 {
-    fn apply(self, handle: &Handle<M, Mode>) {
+    fn apply(self, handle: &Handle<'_, M, Mode>) {
         let value = handle.value::<T>(self.owns);
         value.compare(self.comparator, self.right).apply(handle);
     }

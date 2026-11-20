@@ -64,7 +64,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         let roles = format!("&[{roles}]");
         let _ = writeln!(
             output,
-            "pub struct {name}Handle<Mode: SelectionMode = Exact> {{ __tb_handle: recording::Handle<{name}, Mode> }}\nimpl<Mode: SelectionMode> Clone for {name}Handle<Mode> {{ fn clone(&self) -> Self {{ Self {{ __tb_handle: self.__tb_handle.clone() }} }} }}\nimpl<Mode: SelectionMode> recording::BoundModel for {name}Handle<Mode> {{ type Model = {name}; type Mode = Mode; fn player_reference(&self) -> type_bridge::Result<recording::PlayerReference> {{ recording::BoundModel::player_reference(&self.__tb_handle) }} }}\nimpl<Mode: SelectionMode> {name}Handle<Mode> {{"
+            "pub struct {name}Handle<'rec, Mode: SelectionMode = Exact> {{ __tb_handle: recording::Handle<'rec, {name}, Mode> }}\nimpl<Mode: SelectionMode> Clone for {name}Handle<'_, Mode> {{ fn clone(&self) -> Self {{ Self {{ __tb_handle: self.__tb_handle.clone() }} }} }}\nimpl<Mode: SelectionMode> recording::BoundModel for {name}Handle<'_, Mode> {{ type Model = {name}; type Mode = Mode; fn player_reference(&self) -> type_bridge::Result<recording::PlayerReference> {{ recording::BoundModel::player_reference(&self.__tb_handle) }} }}\nimpl<Mode: SelectionMode> {name}Handle<'_, Mode> {{"
         );
         for (id, field) in model.query_tokens().fields() {
             let ty = scalar(projection, id)?;
@@ -81,7 +81,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         );
         let _ = writeln!(
             output,
-            "pub struct {name}Set<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode> }}\nimpl<Mode: SelectionMode> {name}Set<'_, Mode> {{"
+            "pub struct {name}Set<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<'a, Mode> }}\nimpl<Mode: SelectionMode> {name}Set<'_, Mode> {{"
         );
         for (id, field) in model.query_tokens().fields() {
             if field.is_key() || field.multiplicity().container() != ProjectedContainer::Scalar {
@@ -105,7 +105,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         );
         let _ = writeln!(
             output,
-            "impl<Mode: SelectionMode + recording::ModelSelection<{name}>> {name}Handle<Mode> {{\npub fn unset<Owner, V>(&self, field: FieldToken<Owner, V>) -> Plan<Vec<Mode::Output>> where {name}: NominalUpcast<Owner>, Owner: Model<Schema = AppSchema> {{ self.__tb_handle.unset(field.owns_id_json()); self.models() }}\npub fn delete_returning(&self) -> Plan<Vec<Mode::Output>> {{ let result = self.models(); self.__tb_handle.delete(); result }}\n}}"
+            "impl<Mode: SelectionMode + recording::ModelSelection<{name}>> {name}Handle<'_, Mode> {{\npub fn unset<Owner, V>(&self, field: FieldToken<Owner, V>) -> Plan<Vec<Mode::Output>> where {name}: NominalUpcast<Owner>, Owner: Model<Schema = AppSchema> {{ self.__tb_handle.unset(field.owns_id_json()); self.models() }}\npub fn delete_returning(&self) -> Plan<Vec<Mode::Output>> {{ let result = self.models(); self.__tb_handle.delete(); result }}\n}}"
         );
         let link_roles = model
             .query_tokens()
@@ -116,7 +116,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         if !link_roles.is_empty() {
             let _ = writeln!(
                 output,
-                "impl<Mode: SelectionMode> {name}Handle<Mode> {{\npub fn link(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: false }} }}\npub fn unlink(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: true }} }}\n}}\npub struct {name}Link<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode>, __tb_unlink: bool }}\nimpl<Mode: SelectionMode> {name}Link<'_, Mode> {{"
+                "impl<Mode: SelectionMode> {name}Handle<'_, Mode> {{\npub fn link(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: false }} }}\npub fn unlink(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: true }} }}\n}}\npub struct {name}Link<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<'a, Mode>, __tb_unlink: bool }}\nimpl<Mode: SelectionMode> {name}Link<'_, Mode> {{"
             );
             for role in link_roles {
                 let field = role.target_name().as_str();
@@ -136,7 +136,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         let field_count = model.query_tokens().fields().len();
         let _ = writeln!(
             output,
-            "/// Begin a named match; call `.handle()` after supplying its fields.\npub fn matching_by(p: &mut recording::Recording<AppSchema>) -> {name}Match {{ {name}Match {{ __tb_handle: {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }}, __tb_seen: [false; {field_count}] }} }}"
+            "/// Begin a named match; call `.handle()` after supplying its fields.\npub fn matching_by(p: &recording::Recording<AppSchema>) -> {name}Match<'_> {{ {name}Match {{ __tb_handle: {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }}, __tb_seen: [false; {field_count}] }} }}"
         );
         let keys = model
             .query_tokens()
@@ -150,25 +150,25 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
+                "pub fn matching(p: &recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
             );
         } else {
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &mut recording::Recording<AppSchema>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}"
+                "pub fn matching(p: &recording::Recording<AppSchema>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}"
             );
         }
         let _ = writeln!(
             output,
-            "pub fn subtypes(p: &mut recording::Recording<AppSchema>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
+            "pub fn subtypes(p: &recording::Recording<AppSchema>) -> {name}Handle<'_, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
         );
         let _ = writeln!(
             output,
-            "pub fn by_iid(p: &mut recording::Recording<AppSchema>, iid: &type_bridge::Iid) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(Some(iid)) }} }}\n}}"
+            "pub fn by_iid<'rec>(p: &'rec recording::Recording<AppSchema>, iid: &type_bridge::Iid) -> {name}Handle<'rec, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(Some(iid)) }} }}\n}}"
         );
         let _ = writeln!(
             output,
-            "pub struct {name}Match {{ __tb_handle: {name}Handle, __tb_seen: [bool; {field_count}] }}\nimpl {name}Match {{\npub fn handle(self) -> {name}Handle {{ self.__tb_handle }}"
+            "pub struct {name}Match<'rec> {{ __tb_handle: {name}Handle<'rec>, __tb_seen: [bool; {field_count}] }}\nimpl<'rec> {name}Match<'rec> {{\npub fn handle(self) -> {name}Handle<'rec> {{ self.__tb_handle }}"
         );
         for (index, (id, field)) in model.query_tokens().fields().iter().enumerate() {
             let ty = scalar(projection, id)?;
@@ -215,7 +215,7 @@ fn creates(
         for (method, put) in [("insert_many", false), ("put_many", true)] {
             let _ = writeln!(
                 output,
-                "pub fn {method}(p: &mut recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
+                "pub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
             );
             if model.create().fields().is_empty() {
                 output.push_str("let _ = values; Vec::new()\n");
@@ -262,7 +262,7 @@ fn creates(
     for (method, put) in [("insert", false), ("put", true)] {
         let _ = writeln!(
             output,
-            "pub fn {method}(p: &mut recording::Recording<AppSchema>, values: impl Into<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = values.into(); let created = p.create::<Self>({put});"
+            "pub fn {method}(p: &recording::Recording<AppSchema>, values: impl Into<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = values.into(); let created = p.create::<Self>({put});"
         );
         if model.create().fields().is_empty() && model.create().roles().is_empty() {
             output.push_str("let _ = values;\n");

@@ -51,7 +51,7 @@ fn generated_field_cache_and_implicit_inputs_equal_the_explicit_builder() {
 fn typed_recording_operators_and_class_tokens_equal_the_raw_builder() {
     use super::recording::Recording;
     use type_bridge_contract::limits::QueryLimits;
-    let mut recording = Recording::<Shop>::new(QueryLimits::CANONICAL);
+    let recording = Recording::<Shop>::new(QueryLimits::CANONICAL);
     let item = recording
         .matching::<Item>(false, None)
         .where_(ItemType::stock.gt(0_i64));
@@ -77,19 +77,19 @@ fn typed_recording_operators_and_class_tokens_equal_the_raw_builder() {
 #[test]
 fn recording_insert_roles_and_key_inputs_equal_the_raw_builder() {
     use super::recording::Recording;
-    let mut recording = Recording::<Shop>::new(Default::default());
+    let recording = Recording::<Shop>::new(Default::default());
     let item = recording
         .matching::<Item>(false, None)
         .key(ItemType::item_id.owns_id_json(), "I1".to_owned());
     let buyer = recording.matching::<Account>(false, None);
     let purchase = recording.create::<Purchase>(false);
     purchase.field::<String>(
-        &mut recording,
+        &recording,
         PurchaseType::order_id.owns_id_json(),
         "O1".to_owned(),
     );
-    purchase.player(&mut recording, PurchaseType::buyer, &buyer);
-    purchase.player(&mut recording, PurchaseType::item, &item);
+    purchase.player(&recording, PurchaseType::buyer, &buyer);
+    purchase.player(&recording, PurchaseType::item, &item);
     let built = recording.build(&package()).unwrap();
 
     let mut raw = Plan::<PlanAnswer, Shop>::builder();
@@ -161,10 +161,10 @@ async fn empty_bulk_keeps_the_commit_barrier_without_provider_io() {
 fn typed_recording_refuses_foreign_and_closed_values() {
     use super::recording::Recording;
     use type_bridge_contract::limits::QueryLimits;
-    let mut first = Recording::<Shop>::new(QueryLimits::CANONICAL);
+    let first = Recording::<Shop>::new(QueryLimits::CANONICAL);
     let first_item = first.matching::<Item>(false, None);
     let value = first_item.value::<i64>(ItemType::stock.owns_id_json());
-    let mut second = Recording::<Shop>::new(QueryLimits::CANONICAL);
+    let second = Recording::<Shop>::new(QueryLimits::CANONICAL);
     let second_item = second.matching::<Item>(false, None);
     second.require(
         second_item
@@ -178,7 +178,7 @@ fn typed_recording_refuses_foreign_and_closed_values() {
     );
     first.count();
     first.build(&package()).unwrap();
-    let mut third = Recording::<Shop>::new(QueryLimits::CANONICAL);
+    let third = Recording::<Shop>::new(QueryLimits::CANONICAL);
     third.matching::<Item>(false, None);
     third.require(value.gt(0_i64));
     third.count();
@@ -218,7 +218,7 @@ fn closure_limits_and_foreign_selection_fail_during_build() {
         p.count()
     });
     assert_eq!(result.unwrap_err().code(), Some("canonical_json_too_large"));
-    let mut other = super::recording::Recording::<Shop>::new(Default::default());
+    let other = super::recording::Recording::<Shop>::new(Default::default());
     let foreign = other.count();
     let result = Plan::<i64, Shop>::build(|p| {
         p.matching::<Item>(false, None);
@@ -228,17 +228,57 @@ fn closure_limits_and_foreign_selection_fail_during_build() {
 }
 
 #[test]
-fn an_expired_handle_cannot_select_a_delete_in_a_new_recording() {
-    let item = {
-        let mut recording = super::recording::Recording::<Shop>::new(Default::default());
-        recording.matching::<Item>(false, None)
-    };
-    let error = Plan::<super::Matched, Shop>::build(|p| {
-        p.matching::<Item>(false, None);
-        item.delete()
-    })
-    .unwrap_err();
-    assert_eq!(error.code(), Some("plan_context_missing"));
+fn foreign_players_are_rejected_by_link_unlink_and_create() {
+    use super::recording::Recording;
+    let foreign = Recording::<Shop>::new(Default::default());
+    let buyer = foreign.matching::<Account>(false, None);
+    for unlink in [false, true] {
+        let recording = Recording::<Shop>::new(Default::default());
+        let purchase = recording.matching::<Purchase>(false, None);
+        purchase.link(PurchaseType::buyer, &buyer, unlink);
+        assert_eq!(
+            recording.build(&package()).unwrap_err().code(),
+            Some("plan_context_missing")
+        );
+    }
+    let recording = Recording::<Shop>::new(Default::default());
+    recording
+        .create::<Purchase>(false)
+        .player(&recording, PurchaseType::buyer, &buyer);
+    assert_eq!(
+        recording.build(&package()).unwrap_err().code(),
+        Some("plan_context_missing")
+    );
+}
+
+#[test]
+fn nested_handle_writes_belong_to_the_originating_plan() {
+    for operation in ["set", "unset", "delete", "link", "unlink"] {
+        let outer: Plan<super::Matched, Shop> = Plan::build(|p| {
+            let item = p.matching::<Item>(false, None);
+            let buyer = p.matching::<Account>(false, None);
+            let purchase = p.matching::<Purchase>(false, None);
+            let nested: Plan<i64, Shop> = Plan::build(|nested| {
+                nested.matching::<Item>(false, None);
+                match operation {
+                    "set" => item.set(ItemType::stock.owns_id_json(), 2_i64),
+                    "unset" => item.unset(ItemType::stock.owns_id_json()),
+                    "delete" => {
+                        item.delete();
+                    }
+                    "link" => purchase.link(PurchaseType::buyer, &buyer, false),
+                    "unlink" => purchase.link(PurchaseType::buyer, &buyer, true),
+                    _ => unreachable!(),
+                }
+                nested.count()
+            })
+            .unwrap();
+            assert!(!nested.writes(), "{operation} wrote to nested recorder");
+            p.matched()
+        })
+        .unwrap();
+        assert!(outer.writes(), "{operation} did not reach its recorder");
+    }
 }
 
 #[test]
@@ -844,7 +884,7 @@ fn bulk_introspection_uses_one_real_chunk_and_refuses_ambiguous_programs() {
 #[test]
 fn authored_string_conditions_equal_the_raw_core_comparisons() {
     use super::recording::Recording;
-    let mut recording = Recording::<Shop>::new(Default::default());
+    let recording = Recording::<Shop>::new(Default::default());
     let item = recording
         .matching::<Item>(false, None)
         .where_(ItemType::item_id.contains("I"))
