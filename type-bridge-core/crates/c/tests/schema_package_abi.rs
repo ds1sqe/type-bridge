@@ -3638,6 +3638,8 @@ int main(void) {
             String::from_utf8_lossy(&compile.stderr)
         );
         let run = Command::new(executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .expect("old consumer runs");
         assert!(
@@ -6834,6 +6836,8 @@ int main(void) {
         .expect("the post-rollback count fixture schema is installed");
 
     let run = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env("TYPEDB_ADDRESS", &address)
         .env("TYPEDB_HTTP_PORT", &http_port_text)
         .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
@@ -7286,6 +7290,8 @@ $buyer isa account, has id \"buyer-1\", has balance 100;",
         .expect("the staged plan fixture data is seeded");
 
     let run = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env("TYPEDB_ADDRESS", &address)
         .env("TYPEDB_HTTP_PORT", &http_port_text)
         .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
@@ -7714,6 +7720,8 @@ int main(void) {{
         .expect("the purchase data is seeded");
 
     let run = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env("TYPEDB_ADDRESS", &address)
         .env("TYPEDB_HTTP_PORT", &http_port_text)
         .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
