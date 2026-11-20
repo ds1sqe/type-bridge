@@ -26,7 +26,7 @@ pub(super) struct HeldSelection {
 
 pub(crate) enum SelectionProgram {
     Raw(Box<BuiltPlans>),
-    Models(PlanFetchStack),
+    Models(Box<PlanFetchStack>),
 }
 pub(crate) struct CompiledSelection {
     pub(crate) program: SelectionProgram,
@@ -168,7 +168,7 @@ impl TypeBridgePlanBuilder {
                 )
             }
             .map_err(|error| contract_error(&error, "The selected model projection is invalid"))?;
-            (SelectionProgram::Models(stack), Some(registry))
+            (SelectionProgram::Models(Box::new(stack)), Some(registry))
         } else {
             (SelectionProgram::Raw(Box::new(plans)), None)
         };
