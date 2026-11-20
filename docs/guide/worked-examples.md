@@ -557,7 +557,7 @@ given $item_key: string, $item_stock_2: integer, $account_key: string, $item_sto
       {
         "optional": false,
         "public_name": "item_stock_2",
-        "value_type": "long"
+        "value_type": "integer"
       },
       {
         "optional": false,
@@ -567,7 +567,7 @@ given $item_key: string, $item_stock_2: integer, $account_key: string, $item_sto
       {
         "optional": false,
         "public_name": "item_stock_3",
-        "value_type": "long"
+        "value_type": "integer"
       },
       {
         "optional": false,
@@ -577,7 +577,7 @@ given $item_key: string, $item_stock_2: integer, $account_key: string, $item_sto
       {
         "optional": false,
         "public_name": "order_line_quantity",
-        "value_type": "long"
+        "value_type": "integer"
       }
     ]
   }
@@ -2179,7 +2179,7 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
       {
         "optional": false,
         "public_name": "account_balance",
-        "value_type": "long"
+        "value_type": "integer"
       }
     ]
   },
@@ -2192,7 +2192,7 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
       {
         "optional": false,
         "public_name": "item_price",
-        "value_type": "long"
+        "value_type": "integer"
       },
       {
         "optional": false,
@@ -2202,7 +2202,7 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
       {
         "optional": false,
         "public_name": "item_stock",
-        "value_type": "long"
+        "value_type": "integer"
       }
     ]
   },
@@ -2230,7 +2230,7 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
       {
         "optional": false,
         "public_name": "order_line_quantity",
-        "value_type": "long"
+        "value_type": "integer"
       }
     ]
   }
