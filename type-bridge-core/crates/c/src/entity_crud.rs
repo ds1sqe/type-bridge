@@ -203,71 +203,7 @@ functions:
         state: Arc<FakeState>,
     }
 
-    // The real provider owns materialized-plan TRACE events. This adapter adds
-    // that observation to the fake while retaining TransactionOps' bounded
-    // default implementation (including its dispatch and resource accounting).
-    struct MaterializedFake<'a> {
-        inner: &'a mut FakeTransaction,
-        canonical: bool,
-        display: Option<&'a str>,
-    }
-    impl MaterializedFake<'_> {
-        fn statement(&self, typeql: &str) {
-            if self.canonical {
-                tracing::trace!(target: "type_bridge.io", statement = self.display.unwrap_or(typeql), "type_bridge.io.provider.statement");
-            }
-        }
-    }
-    impl TransactionOps for MaterializedFake<'_> {
-        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            self.inner.query(typeql)
-        }
-        fn query_canonical(
-            &mut self,
-            typeql: &str,
-        ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            self.statement(typeql);
-            self.inner.query_canonical(typeql)
-        }
-        fn query_with_rows(
-            &mut self,
-            typeql: &str,
-            rows: GivenRowsSpec,
-        ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            self.statement(typeql);
-            self.inner.query_with_rows(typeql, rows)
-        }
-        fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
-            self.inner.commit()
-        }
-        fn rollback(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
-            self.inner.rollback()
-        }
-        fn close(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
-            self.inner.close()
-        }
-    }
-
     impl TransactionOps for FakeTransaction {
-        fn query_materialized_bounded<'a>(
-            &'a mut self,
-            typeql: &'a str,
-            rows: Option<GivenRowsSpec>,
-            limits: type_bridge_orm::session::backend::AnswerLimits,
-            canonical: bool,
-            display: Option<&'a str>,
-        ) -> BoxFuture<'a, Result<QueryResult, OrmError>> {
-            Box::pin(async move {
-                MaterializedFake {
-                    inner: self,
-                    canonical,
-                    display,
-                }
-                .query_materialized_bounded(typeql, rows, limits, canonical, display)
-                .await
-            })
-        }
-
         fn supports_given_rows(&self) -> bool {
             true
         }
@@ -957,13 +893,19 @@ functions:
                     TypeBridgeStatus::Ok
                 );
                 assert!(diagnostics.is_null());
-                let mut redacted = fixture.state.queries.lock().unwrap().clone();
-                let delete = redacted.last_mut().unwrap();
-                assert!(delete.contains("$thing1 iid 0x10;"));
-                *delete = delete.replace("$thing1 iid 0x10;", "iid($thing1) == $target_iid;");
-                assert!(!delete.contains("0x10"));
-                assert_eq!(*captured[index].lock().unwrap(), redacted);
-                assert_eq!(captured[index].lock().unwrap().len(), 4);
+                let queries = fixture.state.queries.lock().unwrap();
+                let [insert, read, update, delete] = queries.as_slice() else {
+                    panic!("unexpected provider statements: {queries:?}");
+                };
+                let read = read.replace("iid 0x10", "iid {root_iid_0}");
+                let expected = [
+                    insert.clone(),
+                    read,
+                    update.replace("iid 0x10", "iid {root_iid_0}"),
+                    delete.replace("iid 0x10", "iid {target_iid_iid_0}"),
+                ];
+                assert!(expected.iter().all(|statement| !statement.contains("0x10")));
+                assert_eq!(*captured[index].lock().unwrap(), expected);
                 assert_eq!(
                     captured[1 - index].lock().unwrap().len(),
                     if index == 0 { 0 } else { 4 }

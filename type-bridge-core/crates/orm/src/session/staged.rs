@@ -135,6 +135,8 @@ pub struct StagedQuery {
     /// Whether the statement may write.
     pub writes: bool,
     pub(crate) canonical: bool,
+    /// Returning captures and mutations share bounded streaming across both transports.
+    pub(crate) returning_delete_phase: bool,
     pub(crate) fingerprint: Option<String>,
     pub(crate) redacted_typeql: Option<String>,
     pub(crate) redacted_snapshot: Option<String>,
@@ -164,6 +166,7 @@ impl StagedQuery {
             rows: None,
             writes,
             canonical: false,
+            returning_delete_phase: false,
             fingerprint: None,
             redacted_typeql: None,
             redacted_snapshot: None,
@@ -236,13 +239,14 @@ impl StagedQuery {
         use tracing::Instrument;
         let mut meter = (count || self.snapshot.is_some())
             .then(|| crate::answer_meter::AnswerMeter::new(&limits.answer));
+        let streamed = count && (self.rows.is_some() || self.returning_delete_phase);
         let snapshot = if let Some((typeql, plan, _)) = self.snapshot.as_deref() {
-            let answer = if count && let Some(rows) = &self.rows {
+            let answer = if streamed {
                 tracing::trace!(target: "type_bridge.io", statement = self.redacted_snapshot.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
-                collect_counted_given(
+                collect_counted(
                     ops,
                     typeql,
-                    rows.clone(),
+                    self.rows.clone(),
                     limits.clone(),
                     meter.as_mut().expect("snapshot meter"),
                     true,
@@ -262,9 +266,7 @@ impl StagedQuery {
                 .await?
             };
             let meter = meter.as_mut().expect("snapshot meter");
-            if !(count && self.rows.is_some())
-                && let QueryResult::Rows(items) | QueryResult::Documents(items) = &answer
-            {
+            if !streamed && let QueryResult::Rows(items) | QueryResult::Documents(items) = &answer {
                 for item in items {
                     meter.accept_value(item)?;
                 }
@@ -280,13 +282,12 @@ impl StagedQuery {
         } else {
             None
         };
-        let streamed = count && self.rows.is_some();
-        let answer = if let Some(rows) = self.rows.as_ref().filter(|_| streamed) {
+        let answer = if streamed {
             tracing::trace!(target: "type_bridge.io", statement = self.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
-            collect_counted_given(
+            collect_counted(
                 ops,
                 &self.typeql,
-                rows.clone(),
+                self.rows.clone(),
                 limits.clone(),
                 meter.as_mut().expect("counted meter"),
                 validation.map_or(!self.writes, |plan| {
@@ -406,10 +407,10 @@ impl std::fmt::Debug for PendingError {
     }
 }
 
-async fn collect_counted_given(
+async fn collect_counted(
     ops: &mut dyn super::backend::TransactionOps,
     typeql: &str,
-    rows: GivenRowsSpec,
+    rows: Option<GivenRowsSpec>,
     limits: AnswerLimits,
     meter: &mut crate::answer_meter::AnswerMeter,
     documents: bool,
@@ -446,9 +447,13 @@ async fn collect_counted_given(
         }
         Ok(AnswerControl::Continue)
     };
-    let result = ops
-        .query_plan_with_rows_bounded(typeql, rows, limits, &mut consumer)
-        .await;
+    let result = match rows {
+        Some(rows) => {
+            ops.query_plan_with_rows_bounded(typeql, rows, limits, &mut consumer)
+                .await
+        }
+        None => ops.query_plan_bounded(typeql, limits, &mut consumer).await,
+    };
     if let Some(error) = deferred {
         return Err(error);
     }

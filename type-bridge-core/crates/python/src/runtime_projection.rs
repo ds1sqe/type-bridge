@@ -9912,6 +9912,23 @@ plays:
             })
         }
 
+        fn query_bounded<'a>(
+            &'a mut self,
+            typeql: &'a str,
+            limits: BoundedAnswerLimits,
+            consumer: &'a mut dyn AnswerConsumer,
+        ) -> BoxFuture<'a, Result<BoundedAnswerStats, OrmError>> {
+            self.query_with_rows_bounded(
+                typeql,
+                GivenRowsSpec {
+                    variables: vec![],
+                    rows: vec![],
+                },
+                limits,
+                consumer,
+            )
+        }
+
         fn query_with_rows(
             &mut self,
             _typeql: &str,
@@ -16079,11 +16096,7 @@ def public_state(value):
                             batch_person_document(2, "0x22", "person-2", "stored-2"),
                             batch_person_document(0, "0x20", "person-0", "stored-0"),
                         ]),
-                        BatchResponse::Documents(vec![
-                            serde_json::json!({"ordinal": 0}),
-                            serde_json::json!({"ordinal": 1}),
-                            serde_json::json!({"ordinal": 2}),
-                        ]),
+                        BatchResponse::Documents(vec![]),
                     ],
                     fail_commit,
                 );

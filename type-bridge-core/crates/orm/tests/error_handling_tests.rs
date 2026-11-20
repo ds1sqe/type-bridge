@@ -26,7 +26,7 @@ async fn entity_insert_backend_failure_propagates() {
 
     assert!(result.is_err());
     match result.unwrap_err() {
-        OrmError::Transaction(msg) => assert!(msg.contains("simulated failure")),
+        OrmError::Transaction(msg) => assert_eq!(msg, "Provider transaction failed"),
         other => panic!("Expected Transaction error, got: {other}"),
     }
 }
@@ -41,7 +41,7 @@ async fn entity_get_backend_failure_propagates() {
 
     assert!(result.is_err());
     match result.unwrap_err() {
-        OrmError::Transaction(msg) => assert!(msg.contains("simulated failure")),
+        OrmError::Transaction(msg) => assert_eq!(msg, "Provider transaction failed"),
         other => panic!("Expected Transaction error, got: {other}"),
     }
 }
@@ -57,7 +57,7 @@ async fn entity_delete_backend_failure_propagates() {
 
     assert!(result.is_err());
     match result.unwrap_err() {
-        OrmError::Transaction(msg) => assert!(msg.contains("simulated failure")),
+        OrmError::Transaction(msg) => assert_eq!(msg, "Provider transaction failed"),
         other => panic!("Expected Transaction error, got: {other}"),
     }
 }
@@ -80,7 +80,7 @@ async fn relation_insert_backend_failure_propagates() {
 
     assert!(result.is_err());
     match result.unwrap_err() {
-        OrmError::Transaction(msg) => assert!(msg.contains("simulated failure")),
+        OrmError::Transaction(msg) => assert_eq!(msg, "Provider transaction failed"),
         other => panic!("Expected Transaction error, got: {other}"),
     }
 }
@@ -95,7 +95,7 @@ async fn relation_get_backend_failure_propagates() {
 
     assert!(result.is_err());
     match result.unwrap_err() {
-        OrmError::Transaction(msg) => assert!(msg.contains("simulated failure")),
+        OrmError::Transaction(msg) => assert_eq!(msg, "Provider transaction failed"),
         other => panic!("Expected Transaction error, got: {other}"),
     }
 }

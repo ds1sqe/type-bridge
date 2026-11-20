@@ -758,7 +758,7 @@ async fn native_write_provider_failure_keeps_primary_and_owned_commit_failure_is
                 assert_eq!(diagnostic.code().as_str(), "commit_outcome_unknown");
             } else {
                 assert!(
-                    matches!(error, OrmError::QueryExecution(message) if message == "primary write failed")
+                    matches!(error, OrmError::QueryExecution(message) if message == "Provider query failed")
                 );
             }
             let state = state.lock().unwrap();
@@ -960,7 +960,7 @@ async fn native_read_cleanup_preserves_primary_errors_and_reports_read_close_fai
                 native_people(&db).all().await.map(|_| ()).unwrap_err()
             };
             assert!(
-                matches!(error, OrmError::QueryExecution(ref message) if query_failure && message == "primary read failed")
+                matches!(error, OrmError::QueryExecution(ref message) if query_failure && message == "Provider query failed")
                     || matches!(error, OrmError::Transaction(ref message) if !query_failure && message == "close failed"),
                 "{error:?}"
             );

@@ -3032,18 +3032,12 @@ async fn returning_batch_captures_all_chunks_before_any_deletion() {
                 .iter()
                 .all(|(query, _)| query.contains("delete"))
         );
-        assert_eq!(
-            state
-                .calls
-                .iter()
-                .map(|(_, rows)| rows.rows.len())
-                .collect::<Vec<_>>(),
-            ranges
-                .iter()
-                .chain(&ranges)
-                .map(|range| range.len())
-                .collect::<Vec<_>>()
-        );
+        for ((query, rows), range) in state.calls.iter().zip(ranges.iter().chain(&ranges)) {
+            assert!(rows.rows.is_empty());
+            for ordinal in range.clone() {
+                assert!(query.contains(&format!("iid 0x{:04x};", ordinal + 1)));
+            }
+        }
         assert_eq!((state.commits, state.rollbacks), (1, 0));
     }
 }
@@ -4085,7 +4079,7 @@ async fn manager_read_explanations_match_recorded_dispatches() {
                 state
                     .calls
                     .iter()
-                    .map(|(text, _)| text.clone())
+                    .map(|(text, _)| text.replace("iid 0x10;", "iid {root_iid_0};"))
                     .collect::<Vec<_>>(),
                 expected,
                 "{case} {terminal:?}"
@@ -4250,7 +4244,12 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
                 let state = state.lock().unwrap();
                 assert_eq!(state.calls.len(), 1);
                 assert_eq!(plan.given.row_count, state.calls[0].1.rows.len());
-                if first || (given && version.is_some()) {
+                if first {
+                    assert_eq!(
+                        plan.statements,
+                        [state.calls[0].0.replace("iid 0x10;", "iid {root_iid_0};")]
+                    );
+                } else if given && version.is_some() {
                     assert_eq!(
                         plan.statements.as_slice(),
                         std::slice::from_ref(&state.calls[0].0)

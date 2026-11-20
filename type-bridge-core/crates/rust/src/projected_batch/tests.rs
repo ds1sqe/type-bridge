@@ -502,6 +502,23 @@ impl TransactionOps for RecordingTransaction {
         Box::pin(async move { result })
     }
 
+    fn query_bounded<'a>(
+        &'a mut self,
+        typeql: &'a str,
+        limits: BoundedAnswerLimits,
+        consumer: &'a mut dyn AnswerConsumer,
+    ) -> BoxFuture<'a, Result<BoundedAnswerStats, OrmError>> {
+        self.query_with_rows_bounded(
+            typeql,
+            GivenRowsSpec {
+                variables: vec![],
+                rows: vec![],
+            },
+            limits,
+            consumer,
+        )
+    }
+
     fn query_with_rows(
         &mut self,
         _typeql: &str,
@@ -891,11 +908,7 @@ async fn returning_delete_models_keep_snapshot_origin_and_input_order() {
                 person_document(2, "0x12", "last", &[]),
                 person_document(0, "0x10", "first", &["old"]),
             ]),
-            Response::Documents(vec![
-                json!({"ordinal":0}),
-                json!({"ordinal":1}),
-                json!({"ordinal":2}),
-            ]),
+            Response::Documents(vec![]),
         ],
         CommitBehavior::Success,
     );
@@ -919,7 +932,7 @@ async fn returning_delete_models_keep_snapshot_origin_and_input_order() {
     let (database, state) = fixture(
         vec![
             Response::Documents(vec![person_document(0, "0x10", "borrowed", &[])]),
-            Response::Documents(vec![json!({"ordinal":0})]),
+            Response::Documents(vec![]),
         ],
         CommitBehavior::Success,
     );

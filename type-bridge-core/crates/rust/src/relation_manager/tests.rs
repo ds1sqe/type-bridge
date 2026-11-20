@@ -800,7 +800,8 @@ async fn public_relation_insert_provider_error_rolls_back() {
         .await
         .unwrap_err();
     assert!(matches!(error, crate::Error::QueryExecution { .. }));
-    assert!(error.to_string().contains("insert failed"));
+    assert!(error.to_string().contains("Provider query failed"));
+    assert!(!error.to_string().contains("insert failed"));
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Write), Event::Query(_), Event::Rollback] = guard.events.as_slice()
     else {

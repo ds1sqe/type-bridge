@@ -1986,8 +1986,15 @@ plays:
             true
         }
 
-        fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            Box::pin(async { panic!("projected batch C adapter used a raw query seam") })
+        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            assert!(typeql.contains(" iid 0x"));
+            self.query_with_rows(
+                typeql,
+                GivenRowsSpec {
+                    variables: vec![],
+                    rows: vec![],
+                },
+            )
         }
 
         fn query_with_rows(

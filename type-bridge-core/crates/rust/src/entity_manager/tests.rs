@@ -383,7 +383,8 @@ async fn public_canonical_read_error_closes_once_and_preserves_primary() {
     let (db, state) = test_db(vec![Response::Error("canonical read failed".into())]);
     let error = db.entities::<Record>().all().await.unwrap_err();
     assert!(matches!(error, crate::Error::QueryExecution { .. }));
-    assert!(error.to_string().contains("canonical read failed"));
+    assert!(error.to_string().contains("Provider query failed"));
+    assert!(!error.to_string().contains("canonical read failed"));
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
     else {
@@ -756,10 +757,13 @@ async fn public_insert_provider_error_survives_rollback_failure() {
     let crate::Error::QueryExecution { message, .. } = &error else {
         panic!("expected query error")
     };
-    assert_eq!(message, "Query execution error: provider failed");
+    assert_eq!(message, "Query execution error: Provider query failed");
     let source = std::error::Error::source(&error).expect("query source");
     assert!(source.is::<type_bridge_orm::OrmError>());
-    assert_eq!(source.to_string(), "Query execution error: provider failed");
+    assert_eq!(
+        source.to_string(),
+        "Query execution error: Provider query failed"
+    );
     assert!(!error.to_string().contains("recording rollback failed"));
     let guard = state.lock().unwrap();
     assert!(matches!(guard.events.last(), Some(Event::Close)));
@@ -1125,7 +1129,7 @@ async fn public_subtypes_all_discovery_provider_failure_closes_and_preserves_pri
     let crate::Error::QueryExecution { message, .. } = &error else {
         panic!("wrong error: {error:?}")
     };
-    assert_eq!(message, "Query execution error: discovery failed");
+    assert_eq!(message, "Query execution error: Provider query failed");
     let source = std::error::Error::source(&error).unwrap();
     assert!(source.is::<type_bridge_orm::OrmError>());
     assert_eq!(source.to_string(), message.as_str());
@@ -1210,10 +1214,10 @@ async fn public_insert_provider_query_error_rolls_back() {
     let crate::Error::QueryExecution { message, .. } = &err else {
         panic!("wrong public error")
     };
-    assert_eq!(message, "Query execution error: provider failed");
+    assert_eq!(message, "Query execution error: Provider query failed");
     assert_eq!(
         std::error::Error::source(&err).unwrap().to_string(),
-        "Query execution error: provider failed"
+        "Query execution error: Provider query failed"
     );
     assert_insert_failure_events(&state.lock().unwrap().events);
 }
@@ -1512,7 +1516,7 @@ async fn public_subtypes_all_provider_error_survives_close_failure() {
     let crate::Error::QueryExecution { message, .. } = &error else {
         panic!("wrong error: {error:?}")
     };
-    assert_eq!(message, "Query execution error: discovery failed");
+    assert_eq!(message, "Query execution error: Provider query failed");
     let source = std::error::Error::source(&error).unwrap();
     assert!(source.is::<type_bridge_orm::OrmError>());
     assert_eq!(source.to_string(), message.as_str());
@@ -1758,7 +1762,7 @@ async fn iid_lookup_preserves_provider_errors_and_classifies_bad_documents_as_hy
                 assert_eq!(error.category(), crate::ErrorCategory::QueryExecution);
                 assert_eq!(
                     std::error::Error::source(&error).unwrap().to_string(),
-                    "Query execution error: provider failed"
+                    "Query execution error: Provider query failed"
                 );
             } else {
                 assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);

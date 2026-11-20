@@ -612,6 +612,7 @@ pub(crate) fn detach_returning_delete_capture(
         .take()
         .expect("returning deletion snapshot");
     let mutation_inputs = std::mem::take(&mut mutation.value_bearing_inputs);
+    mutation.returning_delete_phase = true;
     let mut capture = mutation.clone();
     mutation.value_bearing_inputs = mutation_inputs;
     capture.value_bearing_inputs = capture_inputs;
