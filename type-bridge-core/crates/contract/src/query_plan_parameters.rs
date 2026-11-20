@@ -31,6 +31,47 @@ pub(super) enum ParameterPosition {
 }
 
 impl QueryPlan {
+    /// Carry caller positions from the first match into a derived match.
+    /// Each pair identifies the same cloned pattern before and after the edit.
+    pub(super) fn remap_first_match_parameters(
+        &mut self,
+        source: &Self,
+        stage: usize,
+        indices: &[(usize, usize)],
+    ) {
+        use ParameterPosition::{Assignment, Comparison, Iid, NestedIid};
+        if stage == 0 {
+            self.literal_parameters.retain(|key, _| {
+                !matches!(
+                    key,
+                    Iid { stage: 0, .. }
+                        | Assignment { stage: 0, .. }
+                        | NestedIid { stage: 0, .. }
+                        | Comparison { stage: 0, .. }
+                )
+            });
+        }
+        for (key, name) in &source.literal_parameters {
+            let mut next = key.clone();
+            match &mut next {
+                Iid { stage: s, pattern } | Assignment { stage: s, pattern } if *s == 0 => {
+                    let Some((_, new)) = indices.iter().find(|(old, _)| old == pattern) else {
+                        continue;
+                    };
+                    *pattern = *new;
+                    *s = stage;
+                }
+                NestedIid { stage: s, .. } | Comparison { stage: s, .. }
+                    if *s == 0 && !indices.is_empty() =>
+                {
+                    *s = stage
+                }
+                _ => continue,
+            }
+            self.literal_parameters.insert(next, name.clone());
+        }
+    }
+
     pub(crate) fn enable_remote_inspection(&mut self) {
         self.remote_inspection = true;
     }

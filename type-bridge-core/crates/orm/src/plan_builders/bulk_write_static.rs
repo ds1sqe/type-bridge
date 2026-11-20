@@ -44,7 +44,6 @@ impl StaticProgram {
     }
 
     pub(super) fn new(program: SplitProgram) -> Result<Self, Diagnostic> {
-        use type_bridge_contract::query_plan::QueryPlan;
         use type_bridge_contract::query_plan::{InputColumn, InputColumnId};
         use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
         let mut entries: Vec<StagedPlan> = Vec::with_capacity(program.steps.len());
@@ -112,7 +111,7 @@ impl StaticProgram {
                         cells[column] = None;
                         *row = InputRow::new(cells);
                     }
-                    let unbound = QueryPlan::new_with_limits(
+                    let unbound = plan.derive_with_parameters(
                         crate::plan_builders::PlanSpec {
                             bindings: plan.bindings().to_vec(),
                             inputs,
@@ -124,7 +123,7 @@ impl StaticProgram {
                             functions: plan.functions().to_vec(),
                         },
                         program.authority.declared(),
-                        plan.limits(),
+                        None,
                     )?;
                     let entry = StagedPlan::new_with_result_refs(
                         &unbound,
@@ -310,7 +309,6 @@ impl StaticProgram {
         ordinal: usize,
     ) -> Result<Self, Diagnostic> {
         use type_bridge_contract::migration_assertion::QueryVariable;
-        use type_bridge_contract::query_plan::QueryPlan;
         use type_bridge_contract::query_plan::{InputColumn, InputColumnId};
         use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
         let mut program = Self::new(miss)?;
@@ -425,7 +423,7 @@ impl StaticProgram {
                     );
                 }
             }
-            let plan = QueryPlan::new_with_limits(
+            let plan = plan.derive_with_parameters(
                 crate::plan_builders::PlanSpec {
                     bindings: plan.bindings().to_vec(),
                     inputs,
@@ -437,7 +435,7 @@ impl StaticProgram {
                     functions: plan.functions().to_vec(),
                 },
                 program.authority.declared(),
-                plan.limits(),
+                None,
             )?;
             entries.push(StagedPlan::new_with_result_refs(
                 &plan,
@@ -720,7 +718,7 @@ fn gate(
             "Guard dependencies exceed the configured binding ceiling",
         ));
     }
-    let plan = type_bridge_contract::query_plan::QueryPlan::new_with_limits(
+    let plan = plan.derive_with_parameters(
         crate::plan_builders::PlanSpec {
             bindings: plan.bindings().to_vec(),
             inputs,
@@ -732,7 +730,7 @@ fn gate(
             functions: plan.functions().to_vec(),
         },
         authority.declared(),
-        plan.limits(),
+        None,
     )?;
     StagedPlan::new_with_result_refs(
         &plan,

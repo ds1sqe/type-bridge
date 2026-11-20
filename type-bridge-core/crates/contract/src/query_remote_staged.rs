@@ -345,6 +345,7 @@ impl StagedPlan {
             },
             schema,
             plan.limits(),
+            Some(plan),
         )
     }
     /// Stage a document fetch restricted to the selected identities.
@@ -362,6 +363,7 @@ impl StagedPlan {
             },
             schema,
             plan.limits(),
+            Some(plan),
         )
     }
 
@@ -382,6 +384,7 @@ impl StagedPlan {
         wire: PlanWire,
         schema: &DeclaredSchema,
         limits: QueryLimits,
+        source: Option<&QueryPlan>,
     ) -> Result<Self, Diagnostic> {
         to_canonical_json_with_limits(&wire.rows, limits.codec)
             .map_err(|error| limits.annotate(error))?;
@@ -400,7 +403,10 @@ impl StagedPlan {
                 "embedded plan bytes are not canonical lowercase hexadecimal",
             )
         })?;
-        let plan = decode_query_plan_with_limits(&bytes, schema, limits)?;
+        let mut plan = decode_query_plan_with_limits(&bytes, schema, limits)?;
+        if let Some(source) = source {
+            plan.inherit_inspection(source);
+        }
         if wire.hydration.is_some()
             && (plan.fetch_document_shape().is_none()
                 || plan.writes()
@@ -559,16 +565,17 @@ impl StagedRequest {
             kind: spec.kind,
             limits,
             nonce: spec.nonce,
-            plans: spec.plans.into_iter().map(|p| p.wire).collect(),
+            plans: spec.plans.iter().map(|p| p.wire.clone()).collect(),
             prepared_at_unix_ms: spec.prepared_at_unix_ms,
         };
-        Self::rebuild(wire, schema, advertisement, query_limits)
+        Self::rebuild(wire, schema, advertisement, query_limits, Some(&spec.plans))
     }
     fn rebuild(
         wire: RequestWire,
         schema: &DeclaredSchema,
         advertisement: &RemoteCapabilities,
         receiver: QueryLimits,
+        sources: Option<&[StagedPlan]>,
     ) -> Result<Self, Diagnostic> {
         wire.limits.validate()?;
         if wire.format != QUERY_REMOTE_REQUEST_FORMAT {
@@ -619,7 +626,10 @@ impl StagedRequest {
             .plans
             .iter()
             .cloned()
-            .map(|p| StagedPlan::rebuild(p, schema, limits))
+            .enumerate()
+            .map(|(index, p)| {
+                StagedPlan::rebuild(p, schema, limits, sources.map(|s| s[index].plan()))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         validate_staged_result_refs(&plans, schema)?;
         let (reads, writes) = plans.iter().fold((0, 0), |(reads, writes), entry| {
@@ -759,7 +769,7 @@ impl StagedRequest {
                 .collect::<Result<_, _>>()?,
             prepared_at_unix_ms: wire.prepared_at_unix_ms,
         };
-        let request = Self::rebuild(wire, schema, advertisement, limits)?;
+        let request = Self::rebuild(wire, schema, advertisement, limits, None)?;
         if request.encode()?.as_slice() != bytes {
             return Err(invalid(
                 "query_remote_noncanonical",

@@ -1071,6 +1071,7 @@ pub(crate) fn adapt_match_request_under_authority(
                         source: &source,
                         stages: &prefix,
                         rematch: &[],
+                        origins: &[],
                         baseline: Some(*binding),
                     },
                     std::slice::from_ref(metadata),

@@ -160,6 +160,7 @@ impl StagedPlan {
             },
             schema,
             plan.limits(),
+            Some(&plan),
         )
     }
 

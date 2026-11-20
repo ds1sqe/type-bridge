@@ -367,7 +367,7 @@ pub(crate) fn build_under_authority(
             binding,
             first_roles.unwrap(),
         )));
-        match rebuild(plan, pipeline, vec![], authority) {
+        match rebuild(plan, pipeline, vec![], authority, None) {
             Ok(fetch) => {
                 return Ok(PlanFetchStack {
                     plans: vec![fetch],
@@ -414,7 +414,7 @@ pub(crate) fn build_under_authority(
         retained.sort();
         retained.dedup();
         prefix.insert(1, Stage::Select { bindings: retained });
-        source = rebuild(&source, prefix.clone(), columns.clone(), authority)?;
+        source = rebuild(&source, prefix.clone(), columns.clone(), authority, None)?;
     }
     let Stage::Match { patterns: original } = prefix.first().ok_or_else(refusal)? else {
         return Err(refusal());
@@ -440,17 +440,26 @@ pub(crate) fn build_under_authority(
                 .map(|binding| binding.id())
                 .collect()
         });
-    let rematch = original
+    let retained_patterns = original
         .iter()
-        .filter(|pattern| match pattern {
+        .enumerate()
+        .filter(|(_, pattern)| match pattern {
             Pattern::Let { binding, .. } => !retained.contains(binding),
             Pattern::Read(QueryPattern::FunctionCall { assigned, .. }) => {
                 !retained.contains(assigned)
             }
             _ => true,
         })
-        .cloned()
         .collect::<Vec<_>>();
+    let origins: Vec<_> = retained_patterns
+        .iter()
+        .enumerate()
+        .map(|(new, (old, _))| (*old, new))
+        .collect();
+    let rematch: Vec<_> = retained_patterns
+        .into_iter()
+        .map(|(_, p)| p.clone())
+        .collect();
     let mut plans = Vec::new();
     let (selection, mapping, partitions) = {
         // A lone thing's independent fetch is also its selection baseline.
@@ -471,6 +480,7 @@ pub(crate) fn build_under_authority(
         {
             pipeline.push(Stage::Distinct);
         }
+        let rematch_stage = pipeline.len();
         pipeline.push(Stage::Match {
             patterns: rematch.clone(),
         });
@@ -484,12 +494,19 @@ pub(crate) fn build_under_authority(
         });
         pipeline.push(Stage::Distinct);
         let mapping = plans.len();
-        plans.push(rebuild(&source, pipeline, mapping_columns, authority)?);
+        plans.push(rebuild(
+            &source,
+            pipeline,
+            mapping_columns,
+            authority,
+            Some((rematch_stage, &origins)),
+        )?);
         let partitions = append_hydration_partitions(
             FetchPrefix {
                 source: &source,
                 stages: &prefix,
                 rematch: &rematch,
+                origins: &origins,
                 baseline,
             },
             hydration.bindings(),
@@ -517,8 +534,16 @@ fn rebuild(
     pipeline: Vec<Stage>,
     columns: Vec<BindingId>,
     authority: &MatchRequestAdapterAuthority,
+    first_match_copy: Option<(usize, &[(usize, usize)])>,
 ) -> Result<QueryPlan, Diagnostic> {
-    rebuild_with_bindings(plan, plan.bindings().to_vec(), pipeline, columns, authority)
+    rebuild_with_bindings(
+        plan,
+        plan.bindings().to_vec(),
+        pipeline,
+        columns,
+        authority,
+        first_match_copy,
+    )
 }
 
 fn rebuild_with_bindings(
@@ -527,8 +552,9 @@ fn rebuild_with_bindings(
     pipeline: Vec<Stage>,
     columns: Vec<BindingId>,
     authority: &MatchRequestAdapterAuthority,
+    first_match_copy: Option<(usize, &[(usize, usize)])>,
 ) -> Result<QueryPlan, Diagnostic> {
-    QueryPlan::new_with_limits(
+    plan.derive_with_parameters(
         PlanSpec {
             bindings,
             inputs: plan.inputs().to_vec(),
@@ -540,7 +566,7 @@ fn rebuild_with_bindings(
             functions: plan.functions().to_vec(),
         },
         authority.declared(),
-        plan.limits(),
+        first_match_copy,
     )
 }
 
@@ -610,8 +636,10 @@ fn retain_inputs(
             "model selection must start with a match",
         ));
     };
+    let offset = lets.len();
+    let origins: Vec<_> = (0..patterns.len()).map(|i| (i, i + offset)).collect();
     patterns.splice(0..0, lets);
-    QueryPlan::new_with_limits(
+    plan.derive_with_parameters(
         PlanSpec {
             bindings,
             inputs: plan.inputs().to_vec(),
@@ -623,7 +651,7 @@ fn retain_inputs(
             functions: plan.functions().to_vec(),
         },
         authority.declared(),
-        plan.limits(),
+        Some((0, &origins)),
     )
 }
 
@@ -1383,6 +1411,7 @@ pub(crate) struct FetchPrefix<'a> {
     pub(crate) source: &'a QueryPlan,
     pub(crate) stages: &'a [Stage],
     pub(crate) rematch: &'a [Pattern],
+    pub(crate) origins: &'a [(usize, usize)],
     pub(crate) baseline: Option<BindingId>,
 }
 fn unique_partition_iids(
@@ -1511,6 +1540,7 @@ pub(crate) fn append_hydration_partitions(
                 }
                 .into(),
             );
+            let rematch_stage = pipeline.len();
             pipeline.push(Stage::Match { patterns });
             let bindings = if prefix.baseline != Some(binding.binding()) {
                 unique_partition_iids(prefix.source, &mut pipeline, binding.binding())?
@@ -1523,7 +1553,16 @@ pub(crate) fn append_hydration_partitions(
                     binding.binding(),
                     roles.to_vec(),
                 )));
-                rebuild_with_bindings(prefix.source, bindings.clone(), stages, vec![], authority)
+                let copy = (prefix.baseline != Some(binding.binding()))
+                    .then_some((rematch_stage, prefix.origins));
+                rebuild_with_bindings(
+                    prefix.source,
+                    bindings.clone(),
+                    stages,
+                    vec![],
+                    authority,
+                    copy,
+                )
             };
             let mut remaining = roles.as_slice();
             loop {

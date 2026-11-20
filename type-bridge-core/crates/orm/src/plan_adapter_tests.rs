@@ -1388,6 +1388,7 @@ fn wide_relation_single_role_refuses_after_root_and_prefix_fit() {
             source: &source,
             stages: &prefix,
             rematch: &[],
+            origins: &[],
             baseline: Some(binding),
         },
         stack.hydration.bindings(),

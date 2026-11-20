@@ -6664,7 +6664,7 @@ mod tests {
                 .into_iter()
                 .map(|step| match step {
                     crate::execution_program::ExplainedStep::Bound { plan, .. } => {
-                        plan.statements[0].clone()
+                        plan.statements[0].replace("{root_iid_0}", "0x20")
                     }
                     crate::execution_program::ExplainedStep::DeferredProgram {
                         template, ..

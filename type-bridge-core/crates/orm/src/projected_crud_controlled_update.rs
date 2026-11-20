@@ -1718,7 +1718,19 @@ mod tests {
                 };
                 assert_eq!(plan.given.row_count, entry.rows().len());
                 let bound = entry.bound_plan(&transport.schema).unwrap();
-                assert_eq!(plan, &crate::plan_explain::explain(&bound).unwrap());
+                let decoded = crate::plan_explain::explain(&bound).unwrap();
+                if iid_first {
+                    let json = String::from_utf8(plan.canonical_bytes().unwrap()).unwrap();
+                    assert!(!json.contains("0x20"));
+                    let statements = plan
+                        .statements
+                        .iter()
+                        .map(|text| text.replace("{root_iid_0}", "0x20"))
+                        .collect::<Vec<_>>();
+                    assert_eq!(statements, decoded.statements);
+                } else {
+                    assert_eq!(plan, &decoded);
+                }
             }
         }
     }
@@ -2251,6 +2263,23 @@ mod tests {
                 ],
             )
             .unwrap();
+            let inspection = ProjectedBatchExecutor::new(&installed)
+                .explain_on_target(
+                    crate::QueryTarget::Proxy(&proxy),
+                    &batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .unwrap();
+            let json = String::from_utf8(inspection.canonical_bytes().unwrap()).unwrap();
+            for marker in ["prior-key", "second-key"] {
+                assert!(
+                    !json.contains(marker),
+                    "static write explanation exposed a caller key"
+                );
+            }
             let result = ProjectedBatchExecutor::new(&installed)
                 .execute_on_target_mapped(
                     crate::QueryTarget::Proxy(&proxy),
@@ -2266,6 +2295,8 @@ mod tests {
             let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
                 panic!("signed refusal")
             };
+            let error_text = format!("{error:?} {error}");
+            assert!(!error_text.contains("prior-key") && !error_text.contains("second-key"));
             let expected = crate::projected_batch_executor::integrity_at_reference(
                 "projected_batch_reference_missing",
                 "A projected role-player reference did not resolve exactly once",

@@ -603,7 +603,7 @@ mod parameters;
 use parameters::ParameterPosition;
 
 /// A trusted canonical staged plan. Decoding always rebuilds through validation.
-#[derive(Clone, Eq, PartialEq, Serialize)]
+#[derive(Clone, Eq, Serialize)]
 pub struct QueryPlan {
     bindings: Vec<AssertionBinding>,
     format: String,
@@ -636,6 +636,27 @@ pub struct QueryPlan {
     literal_parameters: BTreeMap<ParameterPosition, String>,
     #[serde(skip)]
     remote_inspection: bool,
+}
+
+impl PartialEq for QueryPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.bindings == other.bindings
+            && self.format == other.format
+            && self.functions == other.functions
+            && self.inputs == other.inputs
+            && self.given_rows == other.given_rows
+            && self.operation == other.operation
+            && self.limits == other.limits
+            && self.managed_semantics == other.managed_semantics
+            && self.output == other.output
+            && self.pipeline == other.pipeline
+            && self.required_capabilities == other.required_capabilities
+            && self.fetch_document_shape == other.fetch_document_shape
+            && self.binding_types == other.binding_types
+            && self.scalar_types == other.scalar_types
+            && self.standalone_scalar_entity == other.standalone_scalar_entity
+            && self.single_row_put == other.single_row_put
+    }
 }
 
 impl std::fmt::Debug for QueryPlan {
@@ -1065,17 +1086,33 @@ impl QueryPlan {
         spec.operation = operation;
         self.rebuild_keeping_parameters(spec, schema)
     }
+    /// Revalidate a derived plan whose marked stages and operands retain their positions.
+    #[doc(hidden)]
+    pub fn derive_with_parameters(
+        &self,
+        spec: PlanSpec,
+        schema: &DeclaredSchema,
+        first_match_copy: Option<(usize, &[(usize, usize)])>,
+    ) -> Result<Self, Diagnostic> {
+        let mut rebuilt = self.rebuild_keeping_parameters(spec, schema)?;
+        if let Some((stage, indices)) = first_match_copy {
+            rebuilt.remap_first_match_parameters(self, stage, indices);
+        }
+        Ok(rebuilt)
+    }
     fn rebuild_keeping_parameters(
         &self,
         spec: PlanSpec,
         schema: &DeclaredSchema,
     ) -> Result<Self, Diagnostic> {
         let mut rebuilt = Self::new_with_limits(spec, schema, self.limits)?;
-        rebuilt.remote_inspection = self.remote_inspection;
-        rebuilt
-            .literal_parameters
-            .clone_from(&self.literal_parameters);
+        rebuilt.inherit_inspection(self);
         Ok(rebuilt)
+    }
+    pub(crate) fn inherit_inspection(&mut self, source: &Self) {
+        self.remote_inspection = source.remote_inspection;
+        self.literal_parameters
+            .clone_from(&source.literal_parameters);
     }
     fn spec(&self) -> PlanSpec {
         PlanSpec {
