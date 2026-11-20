@@ -868,6 +868,98 @@ pub(crate) fn lower_redacted(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic
     lower_inner(plan, true, false)
 }
 
+/// A unique, canonical IID per input row gives the same match multiplicity
+/// as membership when no ordinal, payload, or identity variable is observed.
+struct DeleteIidMembership<'a> {
+    root: BindingId,
+    ids: Vec<&'a str>,
+}
+
+impl<'a> DeleteIidMembership<'a> {
+    fn from_plan(plan: &'a QueryPlan) -> Option<Self> {
+        use type_bridge_contract::migration_assertion::ValueComparator;
+        let (patterns, fetch, items) = match plan.pipeline() {
+            [
+                Stage::Match { patterns },
+                Stage::Fetch(fetch),
+                Stage::Delete { items },
+            ] => (patterns, Some(fetch), items),
+            [Stage::Match { patterns }, Stage::Delete { items }] => (patterns, None, items),
+            _ => return None,
+        };
+        let [
+            Pattern::Read(QueryPattern::Isa { binding: root, .. }),
+            Pattern::Let {
+                binding: identity,
+                expr: Expr::Iid { binding },
+            },
+            Pattern::Read(QueryPattern::Value {
+                comparator: ValueComparator::Equal,
+                left: QueryOperand::Binding { binding: compared },
+                right: QueryOperand::Input { column },
+            }),
+        ] = patterns.as_slice()
+        else {
+            return None;
+        };
+        let [input] = plan.inputs() else { return None };
+        if root != binding
+            || compared != identity
+            || column.get() != 0
+            || input.optional()
+            || input.value_type() != ValueTypeTag::String
+            || !matches!(items.as_slice(), [DeleteItem::Thing {binding}] if binding == root)
+            || fetch.is_some_and(|f| f.thing != *root || !f.scalars.is_empty())
+            || !matches!(plan.output(), QueryOutput::Rows { columns } if columns.is_empty())
+        {
+            return None;
+        }
+        let rows = plan.given_rows()?;
+        if rows.is_empty() || rows.len() > plan.limits().structural.boolean_terms {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let mut ids = Vec::with_capacity(rows.len());
+        for row in rows {
+            let [Some(CanonicalValue::String(iid))] = row.values() else {
+                return None;
+            };
+            let iid = iid.as_str();
+            if !type_bridge_contract::id::is_canonical_thing_iid(iid)
+                || iid.bytes().any(|b| b.is_ascii_uppercase())
+                || !seen.insert(iid)
+            {
+                return None;
+            }
+            ids.push(iid);
+        }
+        Some(Self { root: *root, ids })
+    }
+
+    fn predicate(
+        &self,
+        plan: &QueryPlan,
+        policy: &LiteralComparisonPolicy<'_>,
+    ) -> Result<tql::Pattern, Diagnostic> {
+        let variable = local_variable(plan.bindings(), self.root)?;
+        let mut terms = Vec::with_capacity(self.ids.len());
+        for (index, iid) in self.ids.iter().enumerate() {
+            let name = format!("root_iid_{index}");
+            let term = if policy.redact_inputs {
+                ast(tql::thing(
+                    variable,
+                    vec![ast(tql::iid_placeholder(&name))?],
+                ))?
+            } else {
+                crate::iid_hydration::literal_anchor(variable, iid)?
+            };
+            policy.inlined_inputs.borrow_mut().insert(name);
+            terms.push(term);
+        }
+        Ok(crate::iid_hydration::membership_predicate(terms).expect("nonempty membership"))
+    }
+}
+
 fn lower_inner(
     plan: &QueryPlan,
     redact_inputs: bool,
@@ -891,6 +983,10 @@ fn lower_inner(
         }
         Some(given_rows_spec(inputs, rows)?)
     };
+    let membership = DeleteIidMembership::from_plan(plan);
+    if membership.is_some() {
+        given = None;
+    }
     let mut snapshot_iids = snapshot_iid_inputs(plan);
     if !snapshot_iids.is_empty() {
         let encoding_failure = || {
@@ -1043,7 +1139,7 @@ fn lower_inner(
         }),
         redact_inputs,
     };
-    if inline_inputs {
+    if inline_inputs && membership.is_none() {
         literal_policy.inlined_inputs.borrow_mut().extend(
             inputs
                 .iter()
@@ -1068,7 +1164,14 @@ fn lower_inner(
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
-                stages.push(tql::match_stage(scope.patterns(index, patterns)?));
+                let lowered = if let Some(membership) = &membership {
+                    let mut lowered = scope.patterns(index, &patterns[..1])?;
+                    lowered.push(membership.predicate(plan, &literal_policy)?);
+                    lowered
+                } else {
+                    scope.patterns(index, patterns)?
+                };
+                stages.push(tql::match_stage(lowered));
                 for pattern in patterns {
                     match pattern {
                         Pattern::Read(pattern) => produced_bindings(pattern, &mut scope.visible),
@@ -2673,30 +2776,12 @@ mod tests {
     }
 
     #[test]
-    fn scoped_given_iids_use_fresh_lets_only_under_negation() {
+    fn scoped_given_iids_keep_literal_branches_inside_negation() {
         let (negative, _) = typeql(&race::scoped_given_iid("0x10", true, false));
-        assert!(
-            negative.contains("let $PlanNestedIid0 = iid($buyer);"),
-            "{negative}"
-        );
-        assert!(
-            negative.contains("let $PlanNestedIid1 = iid($buyer);"),
-            "{negative}"
-        );
-        assert!(
-            negative.contains("$PlanNestedIid0 == $wanted_iid;"),
-            "{negative}"
-        );
-        assert!(!negative.contains("iid($buyer) =="), "{negative}");
-        let branch = |index| {
-            format!(
-                "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); let $PlanNestedIid{index} = iid($buyer); $PlanNestedIid{index} == $wanted_iid;"
-            )
-        };
+        let branch =
+            "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); $buyer iid 0x10;";
         let expected = format!(
-            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {} }} or {{ {} }}; }}; select $purchase; distinct; select $purchase;",
-            branch(0),
-            branch(1)
+            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {branch} }} or {{ {branch} }}; }}; select $purchase; distinct; select $purchase;"
         );
         assert_eq!(
             negative,

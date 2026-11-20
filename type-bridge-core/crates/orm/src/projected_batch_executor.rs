@@ -3456,20 +3456,8 @@ mod tests {
         state: Arc<Mutex<AllocationState>>,
     }
 
-    impl TransactionOps for AllocationTransaction {
-        fn supports_given_rows(&self) -> bool {
-            true
-        }
-
-        fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            Box::pin(async { panic!("batch allocation probe used an unbounded query") })
-        }
-
-        fn query_with_rows(
-            &mut self,
-            typeql: &str,
-            _rows: GivenRowsSpec,
-        ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+    impl AllocationTransaction {
+        fn fixture_answer(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
             let answer = {
                 let mut state = self.state.lock().unwrap();
                 state.calls += 1;
@@ -3510,6 +3498,25 @@ mod tests {
                     )
                 })
             })
+        }
+    }
+
+    impl TransactionOps for AllocationTransaction {
+        fn supports_given_rows(&self) -> bool {
+            true
+        }
+
+        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            assert!(typeql.contains(" iid 0x"), "unexpected row-free statement");
+            self.fixture_answer(typeql)
+        }
+
+        fn query_with_rows(
+            &mut self,
+            typeql: &str,
+            _rows: GivenRowsSpec,
+        ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            self.fixture_answer(typeql)
         }
 
         fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
@@ -4253,7 +4260,18 @@ plays:
                 vec!["0x20", "0x22"]
             );
             let state = state.lock().unwrap();
-            assert_eq!(expected, state.statements);
+            let bound = expected
+                .iter()
+                .map(|statement| {
+                    ["0x20", "0x21", "0x22"]
+                        .iter()
+                        .enumerate()
+                        .fold(statement.clone(), |text, (index, iid)| {
+                            text.replace(&format!("{{root_iid_{index}}}"), iid)
+                        })
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(bound, state.statements);
             assert_eq!(state.calls, 2);
             assert!(!state.statements[0].contains("delete"));
             assert!(state.statements[1].contains("delete"));

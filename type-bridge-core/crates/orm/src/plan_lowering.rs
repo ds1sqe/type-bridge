@@ -236,11 +236,26 @@ fn lower_input_iids(
         if !seen.insert(iid.as_str()) {
             continue;
         }
-        let literal =
-            crate::iid_hydration::literal_anchor(local_variable(bindings, binding)?, iid.as_str())?;
+        let variable = local_variable(bindings, binding)?;
+        let input = inputs[usize::from(column.get())].public_name().as_str();
+        let name = format!("{input}_iid_{}", branches.len());
+        let redacted = policy.is_some_and(|policy| policy.redact_inputs);
+        let literal = if redacted {
+            ast(tql::thing(
+                variable,
+                vec![ast(tql::iid_placeholder(&name))?],
+            ))?
+        } else {
+            crate::iid_hydration::literal_anchor(variable, iid.as_str())?
+        };
         if rows.len() == 1 {
             return Ok(literal);
         }
+        let guard_value = if redacted {
+            type_bridge_contract::value::CanonicalString::new(format!("{{{name}}}"))?
+        } else {
+            iid.clone()
+        };
         let guard = ast(tql::compare(
             lower_operand(inputs, bindings, operand, None)?,
             "==",
@@ -248,7 +263,7 @@ fn lower_input_iids(
                 inputs,
                 bindings,
                 &QueryOperand::Literal {
-                    value: CanonicalValue::String(iid.clone()),
+                    value: CanonicalValue::String(guard_value),
                 },
                 None,
             )?,
@@ -291,9 +306,7 @@ fn lower_scoped_patterns_inner(
                         local_variable(bindings, *binding)?,
                         iid.as_str(),
                     )?);
-                } else if scope.negative_depth == 0
-                    && !literal_policy.is_some_and(|policy| policy.redact_inputs)
-                    && let QueryOperand::Input { column } = iid
+                } else if let QueryOperand::Input { column } = iid
                     && let Some(rows) = values
                     && rows.iter().any(|row| {
                         row.values()
@@ -672,7 +685,7 @@ mod tests {
             .unwrap();
         let query = tql::render(&lower(&negative).unwrap().query).unwrap();
         assert!(
-            query.contains("PlanNestedIid") && !query.contains("iid 0x"),
+            !query.contains("PlanNestedIid") && query.contains("$buyer iid 0x0123"),
             "{query}"
         );
     }
@@ -690,8 +703,8 @@ mod tests {
         assert!(!staged.redacted_typeql.as_ref().unwrap().contains("0x0123"));
         let negative = race::scoped_given_iid("0x0123", true, false);
         let query = tql::render(&lower(&negative).unwrap().query).unwrap();
-        assert!(query.contains("PlanNestedIid"), "{query}");
-        assert!(!query.contains("iid 0x0123"), "{query}");
+        assert!(!query.contains("PlanNestedIid"), "{query}");
+        assert!(query.contains("iid 0x0123"), "{query}");
         assert!(tql::iid("0x01; delete $x;").is_err());
     }
 }

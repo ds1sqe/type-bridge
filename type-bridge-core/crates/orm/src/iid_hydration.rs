@@ -30,6 +30,17 @@ pub(crate) fn literal_anchor(variable: &str, iid: &str) -> Result<tql::Pattern, 
     ast(tql::thing(variable, vec![ast(tql::iid(iid))?]))
 }
 
+/// Combine a nonempty set of checked identity constraints into a single predicate.
+pub(crate) fn membership_predicate(mut anchors: Vec<tql::Pattern>) -> Option<tql::Pattern> {
+    match anchors.len() {
+        0 => None,
+        1 => anchors.pop(),
+        _ => Some(tql::or(
+            anchors.into_iter().map(|anchor| vec![anchor]).collect(),
+        )),
+    }
+}
+
 /// Render an IID-fed fetch and its structural trace from the same template.
 pub(crate) fn render(
     plan: &QueryPlan,
@@ -43,24 +54,20 @@ pub(crate) fn render(
         ));
     };
     let variable = local_variable(plan.bindings(), document.thing)?;
-    let mut branches = Vec::with_capacity(iids.len());
-    for iid in iids {
-        branches.push(vec![literal_anchor(variable, iid.as_str())?]);
-    }
-    let predicate = match branches.len() {
-        0 => {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_stage_hydration_empty",
-                "an empty selection has no hydration statement",
-            ));
-        }
-        1 => branches.pop().expect("one branch"),
-        _ => vec![tql::or(branches)],
-    };
+    let anchors = iids
+        .iter()
+        .map(|iid| literal_anchor(variable, iid.as_str()))
+        .collect::<Result<_, _>>()?;
+    let predicate = membership_predicate(anchors).ok_or_else(|| {
+        failure(
+            DiagnosticCategory::InvalidContract,
+            "query_stage_hydration_empty",
+            "an empty selection has no hydration statement",
+        )
+    })?;
     let anchor = ast(tql::render(&tql::pipeline_with_functions(
         Vec::new(),
-        vec![tql::match_stage(predicate)],
+        vec![tql::match_stage(vec![predicate])],
     )))?;
     let template = template(plan)?;
     // The placeholder denotes a whole match stage, so its name and location

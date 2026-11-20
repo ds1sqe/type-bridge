@@ -866,17 +866,9 @@ mod tests {
             for given in [true, false] {
                 let mut mutation =
                     crate::query_plan_exec::prepare_statement(&plan, given, false).unwrap();
-                let inlined = !given || !negative;
-                let expected = if inlined {
-                    vec!["wanted_iid".to_owned()]
-                } else {
-                    vec![]
-                };
-                assert_eq!(mutation.typeql.contains("0x10"), inlined);
-                assert_eq!(
-                    mutation.snapshot.as_ref().unwrap().0.contains("0x10"),
-                    inlined
-                );
+                let expected = vec!["wanted_iid".to_owned()];
+                assert!(mutation.typeql.contains("0x10"));
+                assert!(mutation.snapshot.as_ref().unwrap().0.contains("0x10"));
                 let capture = detach_returning_delete_capture(&mut mutation);
                 for query in [capture, mutation] {
                     assert_eq!(

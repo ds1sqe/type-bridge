@@ -14,8 +14,8 @@ use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, QueryResult, TransactionOps};
 use type_bridge_orm::{
     ClassifiedCommitError, CommitFailureCertainty, Database, DatabaseConnectionAuthority,
-    GivenRowsSpec, GivenValue, InstalledRuntimeProjection, OrmError, ProjectedAttributeValue,
-    ProjectedCreate, ProjectedCrudExecutor, ProjectedReference, ProjectedThing, TxType,
+    GivenRowsSpec, InstalledRuntimeProjection, OrmError, ProjectedAttributeValue, ProjectedCreate,
+    ProjectedCrudExecutor, ProjectedReference, ProjectedThing, TxType,
 };
 use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 
@@ -906,7 +906,7 @@ async fn single_relation_writes_refuse_stale_ordered_players_and_preserve_transa
             );
             let modes = match operation {
                 "put" | "controlled_put" | "update" | "controlled_update" => vec!["given"],
-                "delete_returning" => vec!["given", "given"],
+                "delete_returning" => vec!["canonical", "canonical"],
                 _ => vec!["canonical"],
             };
             assert_eq!(state.query_modes, modes, "{operation} borrowed={borrowed}");
@@ -1610,20 +1610,11 @@ async fn dynamic_returning_delete_captures_all_roots_before_mutation() {
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 1);
     assert_eq!(state.queries.len(), 2);
-    assert_eq!(state.given_rows.len(), 2);
-    for (query, rows) in state.queries.iter().zip(&state.given_rows) {
-        assert!(query.starts_with("given $in0: string;"));
-        assert!(!query.contains("0x10") && !query.contains("0x11"));
-        assert_eq!(rows.variables, ["in0"]);
-    }
-    for rows in &state.given_rows {
-        assert_eq!(
-            rows.rows,
-            ["0x10", "0x11", "0x12"]
-                .into_iter()
-                .map(|iid| vec![GivenValue::String(iid.into())])
-                .collect::<Vec<_>>()
-        );
+    assert!(state.given_rows.is_empty());
+    for query in &state.queries {
+        for iid in ["0x10", "0x11", "0x12"] {
+            assert!(query.contains(&format!("$root0 iid {iid}")));
+        }
     }
     assert!(state.queries[0].contains("fetch") && !state.queries[0].contains("delete"));
     assert!(state.queries[1].contains("delete"));
@@ -1657,10 +1648,8 @@ async fn dynamic_returning_delete_normalizes_iid_case_in_given_rows() {
     .unwrap();
     assert_eq!(snapshots, vec![person_document("0xab")]);
     let state = state.lock().unwrap();
-    assert_eq!(state.given_rows.len(), 2);
-    for rows in &state.given_rows {
-        assert_eq!(rows.rows, vec![vec![GivenValue::String("0xab".into())]]);
-    }
+    assert!(state.given_rows.is_empty());
+    assert!(state.queries.iter().all(|q| q.contains("$root0 iid 0xab")));
 }
 
 #[tokio::test]
@@ -1906,12 +1895,8 @@ async fn dynamic_returning_relation_coalesces_all_player_documents() {
     assert!(snapshots[0].get("_role_0_iid").is_none());
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 1);
-    assert_eq!(state.given_rows.len(), 2);
-    for (query, rows) in state.queries.iter().zip(&state.given_rows) {
-        assert!(query.starts_with("given $in0: string;"));
-        assert!(!query.contains("0x20"));
-        assert_eq!(rows.rows, vec![vec![GivenValue::String("0x20".into())]]);
-    }
+    assert!(state.given_rows.is_empty());
+    assert!(state.queries.iter().all(|q| q.contains("$root0 iid 0x20")));
 }
 
 #[tokio::test]

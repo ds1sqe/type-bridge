@@ -2291,6 +2291,48 @@ mod tests {
     }
 
     #[test]
+    fn returning_delete_lowers_unique_iids_without_a_row_join() {
+        let plans = read_fixture();
+        for exact in [false, true] {
+            let built = plans
+                .delete_many("person", &["0x11".into(), "0x22".into()], exact, true)
+                .unwrap();
+            let plan = built.local();
+            assert_eq!(plan.given_rows().unwrap().len(), 2);
+            let query = crate::query_plan_exec::staged_query(plan, true).unwrap();
+            assert!(query.rows.is_none());
+            assert_eq!(query.value_bearing_inputs.len(), 2);
+            for (display, wire) in [
+                (query.redacted_typeql.as_ref().unwrap(), &query.typeql),
+                (
+                    query.redacted_snapshot.as_ref().unwrap(),
+                    &query.snapshot.as_ref().unwrap().0,
+                ),
+            ] {
+                assert!(
+                    wire.contains(if exact { "isa! person" } else { "isa person" }),
+                    "{wire}"
+                );
+                assert!(
+                    !wire.contains("given ") && !wire.contains("let $identity"),
+                    "{wire}"
+                );
+                assert_eq!(
+                    &display
+                        .replace("{root_iid_0}", "0x11")
+                        .replace("{root_iid_1}", "0x22"),
+                    wire
+                );
+            }
+        }
+        let repeated = plans
+            .delete_many("person", &["0x11".into(), "0x11".into()], true, true)
+            .unwrap();
+        let query = crate::query_plan_exec::staged_query(repeated.local(), true).unwrap();
+        assert_eq!(query.rows.unwrap().rows.len(), 2);
+    }
+
+    #[test]
     fn manager_transport_preserves_literal_root_admission() {
         let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
         limits.structural.input_bytes = 1;

@@ -1148,6 +1148,13 @@ the checked IID literal. The capture and delete steps share this parameter.
 The name also appears in `inlined_inputs`. Changing its value preserves
 the inspection shape fingerprint.
 
+Returning deletion by a list of distinct, canonical lowercase IIDs uses the
+same literal membership predicate in capture and delete. Inspection names
+the IIDs `{root_iid_0}`, `{root_iid_1}`, and so on in input order.
+A query that observes an ordinal or another input column keeps its row
+correlation. Bound role-player IID predicates inside negation stay inside
+their original branch when lowered.
+
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
 `steps`, and `read_statements` / `write_statements` ranges. A range is
