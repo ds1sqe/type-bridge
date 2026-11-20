@@ -430,17 +430,11 @@ impl ManagerPlans {
         patterns: &mut Vec<Pattern>,
     ) -> Result<()> {
         match selection {
-            ManagerSelection::Iid(iid) => patterns.push(Pattern::Iid {
-                binding: root,
-                iid: iid.into(),
-            }),
+            ManagerSelection::Iid(iid) => draft.push_initial_root_iid(patterns, root, iid),
             ManagerSelection::Filter(expressions) => {
                 for expression in expressions {
                     if let DynamicExpr::Iid { iid } = expression {
-                        patterns.push(Pattern::Iid {
-                            binding: root,
-                            iid: iid.clone(),
-                        });
+                        draft.push_initial_root_iid(patterns, root, iid);
                     } else {
                         patterns.extend(
                             self.expression(draft, root, type_id, expression, include_subtypes)?
@@ -2294,6 +2288,24 @@ mod tests {
             generic.local().canonical_bytes().unwrap(),
             exact.local().canonical_bytes().unwrap()
         );
+    }
+
+    #[test]
+    fn manager_transport_preserves_literal_root_admission() {
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.input_bytes = 1;
+        limits.structural.bindings = 1;
+        limits.structural.selected_slots = 1;
+        for transport in [ValueTransport::Given, ValueTransport::Literal] {
+            let mut plans = read_fixture().with_query_limits(Some(&Arc::new(limits)));
+            plans.transport = transport;
+            let plan = plans.delete("person", "0xdeadbeef", true, false).unwrap();
+            assert!(plan.local().inputs().is_empty());
+            let query = crate::query_plan_exec::staged_query(plan.local(), true).unwrap();
+            assert!(query.rows.is_none());
+            assert!(query.typeql.contains("iid 0xdeadbeef"));
+            assert!(query.redacted_typeql.unwrap().contains("iid {root_iid_0}"));
+        }
     }
 
     fn read_fixture() -> ManagerPlans {

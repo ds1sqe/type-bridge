@@ -317,20 +317,16 @@ fn delete_plan(
 ) -> Result<BuiltPlan, Diagnostic> {
     let mut draft = authority.draft(ValueTransport::Literal);
     let thing = draft.bind("thing")?;
-    let mut pipeline = vec![Stage::Match {
-        patterns: vec![
-            QueryPattern::Isa {
-                binding: thing,
-                include_subtypes: false,
-                type_id: type_id.clone(),
-            }
-            .into(),
-            Pattern::Iid {
-                binding: thing,
-                iid: iid.to_owned(),
-            },
-        ],
-    }];
+    let mut patterns = vec![
+        QueryPattern::Isa {
+            binding: thing,
+            include_subtypes: false,
+            type_id: type_id.clone(),
+        }
+        .into(),
+    ];
+    draft.push_initial_root_iid(&mut patterns, thing, iid);
+    let mut pipeline = vec![Stage::Match { patterns }];
     let operation = if let Some(roles) = roles {
         pipeline.push(Stage::Fetch(ThingDocument::new(thing, roles)));
         ROWS
@@ -342,7 +338,5 @@ fn delete_plan(
     pipeline.push(Stage::Delete {
         items: vec![DeleteItem::Thing { binding: thing }],
     });
-    let mut built = draft.finish(authority, pipeline, operation, no_columns())?;
-    built.plan.mark_root_iid_parameter(0, 1)?;
-    Ok(built)
+    draft.finish(authority, pipeline, operation, no_columns())
 }

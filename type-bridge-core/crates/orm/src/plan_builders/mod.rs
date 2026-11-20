@@ -43,6 +43,7 @@ pub(crate) struct PlanDraft {
     inputs: Vec<InputColumn>,
     row: Vec<Option<CanonicalValue>>,
     slot_limit: usize,
+    literal_root_positions: Vec<usize>,
 }
 
 impl PlanDraft {
@@ -58,7 +59,29 @@ impl PlanDraft {
             inputs: Vec::new(),
             row: Vec::new(),
             slot_limit,
+            literal_root_positions: Vec::new(),
         }
+    }
+
+    /// Operand source determines representation before inspecting its value.
+    ///
+    /// | Operand source | Local representation |
+    /// | --- | --- |
+    /// | Always-literal root, probe or player IID | Literal parameter for either transport |
+    /// | Caller value routed through a Given draft | Given column and bound cell |
+    /// | Caller value routed through a Literal draft | Literal parameter |
+    /// | Authored structural literal | Ordinary plan literal |
+    pub(crate) fn push_initial_root_iid(
+        &mut self,
+        patterns: &mut Vec<type_bridge_contract::query_plan::Pattern>,
+        binding: BindingId,
+        iid: &str,
+    ) {
+        self.literal_root_positions.push(patterns.len());
+        patterns.push(type_bridge_contract::query_plan::Pattern::Iid {
+            binding,
+            iid: iid.to_owned(),
+        });
     }
 
     /// Declare the next binding. Names are `<stem><ordinal>`, so they never
@@ -180,7 +203,7 @@ impl PlanDraft {
         output: QueryOutput,
         given_rows: Option<Vec<InputRow>>,
     ) -> Result<BuiltPlan, Diagnostic> {
-        let plan = QueryPlan::new_with_limits(
+        let mut plan = QueryPlan::new_with_limits(
             PlanSpec {
                 bindings: self.bindings,
                 inputs: self.inputs,
@@ -194,6 +217,9 @@ impl PlanDraft {
             authority.declared(),
             authority.query_limits(),
         )?;
+        for position in self.literal_root_positions {
+            plan.mark_root_iid_parameter(0, position)?;
+        }
         Ok(BuiltPlan {
             plan,
             verified: authority.verified(),

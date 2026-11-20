@@ -613,6 +613,15 @@ wide, and generated tuple typing in every binding is sealed at sixteen
 positions. The remote codec accepts envelopes of at most 32 MiB.
 `selected_slots` can therefore be lowered but not raised.
 
+The operand source determines how the builder represents a value. Its size does not affect this choice.
+
+| Operand source | Representation |
+| --- | --- |
+| Always-literal root, probe or player IID | Literal parameter for either transport |
+| Caller value routed through a Given draft | Given column and bound cell |
+| Caller value routed through a Literal draft | Literal parameter |
+| Authored structural literal | Ordinary plan literal |
+
 A single-thing delete helper records its root IID as a local
 literal-transport parameter. The name consists of `root_iid_` and its
 zero-based decimal position. Inspection renders the name in braces, and
