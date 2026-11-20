@@ -19,7 +19,7 @@ ABI = "2.0.0"
 TARGET = "x86_64-unknown-linux-gnu"
 CLI = f"type-bridge-cli-artifact-{TARGET}.tar.gz"
 RUNTIME = f"type-bridge-c-runtime-abi-2.0-{TARGET}.tar.gz"
-GENERATED = "tb_sdk-c-7eaf02b70c697a84a6e5968fb624456f6d9afd3d175bda5517c803b89ed84bea.tar.gz"
+GENERATED = "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz"
 SECURITY_FILES = [
     "artifact-manifest.json",
     "cli.spdx.json",

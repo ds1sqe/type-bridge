@@ -653,7 +653,7 @@
     ],
     "c-package-artifacts-linux-x86_64-gnu": [
       "type-bridge-c-runtime-abi-2.0-x86_64-unknown-linux-gnu.tar.gz",
-      "tb_sdk-c-7eaf02b70c697a84a6e5968fb624456f6d9afd3d175bda5517c803b89ed84bea.tar.gz"
+      "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz"
     ],
     "standalone-cli-artifact-linux-x86_64-gnu": [
       "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz"
@@ -1118,6 +1118,7 @@
       "Check C provider-free Projected parity producer": "success",
       "Check C runtime, transaction, and cancellation ABI": "success",
       "Check C typed-query, diagnostic, function, and remote ABI": "success",
+      "Check Rust workspace formatting": "success",
       "Check TypeQL text construction boundary": "skipped",
       "Check alternate serde_json backends": "success",
       "Check generated C entity and relation CRUD strict C17 consumer": "success",
@@ -1126,6 +1127,7 @@
       "Check internal eager dependency boundary": "skipped",
       "Check private TypeQL AST public API boundary": "skipped",
       "Check released validation-rule wire without feature unification": "success",
+      "Check standalone rule-wire formatting": "success",
       "Checkout code": "success",
       "Initialize MSVC and require clang-cl for every Windows C evidence step": "skipped",
       "Install IANA zone data for Python": "skipped",
@@ -1221,6 +1223,7 @@
       "Check C provider-free Projected parity producer": "success",
       "Check C runtime, transaction, and cancellation ABI": "success",
       "Check C typed-query, diagnostic, function, and remote ABI": "success",
+      "Check Rust workspace formatting": "success",
       "Check TypeQL text construction boundary": "success",
       "Check alternate serde_json backends": "success",
       "Check generated C entity and relation CRUD strict C17 consumer": "success",
@@ -1229,6 +1232,7 @@
       "Check internal eager dependency boundary": "success",
       "Check private TypeQL AST public API boundary": "success",
       "Check released validation-rule wire without feature unification": "success",
+      "Check standalone rule-wire formatting": "success",
       "Checkout code": "success",
       "Initialize MSVC and require clang-cl for every Windows C evidence step": "skipped",
       "Install IANA zone data for Python": "skipped",
@@ -1258,6 +1262,7 @@
       "Check C provider-free Projected parity producer": "skipped",
       "Check C runtime, transaction, and cancellation ABI": "skipped",
       "Check C typed-query, diagnostic, function, and remote ABI": "skipped",
+      "Check Rust workspace formatting": "success",
       "Check TypeQL text construction boundary": "skipped",
       "Check alternate serde_json backends": "success",
       "Check generated C entity and relation CRUD strict C17 consumer": "skipped",
@@ -1266,6 +1271,7 @@
       "Check internal eager dependency boundary": "skipped",
       "Check private TypeQL AST public API boundary": "skipped",
       "Check released validation-rule wire without feature unification": "success",
+      "Check standalone rule-wire formatting": "success",
       "Checkout code": "success",
       "Initialize MSVC and require clang-cl for every Windows C evidence step": "success",
       "Install IANA zone data for Python": "success",
@@ -1413,14 +1419,14 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "ebd72d8f23fb2e16e70b3b2dde2378550ef9c98ad67e3e05962b5b536420d5af",
+  "ci_workflow_sha256": "fb88789eabbc4c0d1efb09ed1832ed66f54adcf43940c79e7aafc14b34062b26",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
   "linkage": "shared",
   "promotion_record": "type-bridge-c-promotion-3.0.0.json",
   "public_files": {
-    "tb_sdk-c-7eaf02b70c697a84a6e5968fb624456f6d9afd3d175bda5517c803b89ed84bea.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
+    "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
     "type-bridge-c-runtime-abi-2.0-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-c-runtime-3.0.0-abi-2.0-x86_64-unknown-linux-gnu.tar.gz",
     "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-cli-3.0.0-x86_64-unknown-linux-gnu.tar.gz"
   },
