@@ -1440,16 +1440,42 @@ impl ManagerPlans {
         exact: bool,
         returning: bool,
     ) -> Result<super::bulk_write::WriteProgram> {
-        let limit = self
-            .authority()?
-            .query_limits()
+        let limits = self.authority()?.query_limits();
+        let maximum = limits
             .structural
             .input_rows
             .min(super::bulk_write::INDEXED_IID_ROWS);
-        iids.chunks(limit)
-            .map(|chunk| self.delete_many(name, chunk, exact, returning))
-            .collect::<Result<Vec<_>>>()
-            .map(super::bulk_write::WriteProgram::compact)
+        let ceiling = limits.codec.max_bytes as u64;
+        let mut plans = Vec::new();
+        for batch in iids.chunks(maximum) {
+            let mut remaining = batch;
+            while !remaining.is_empty() {
+                let (take, plan, bytes) = crate::iid_hydration::fit_rendered_chunk(
+                    remaining.len(),
+                    ceiling,
+                    |take| -> Result<_> {
+                        let plan = self.delete_many(name, &remaining[..take], exact, returning)?;
+                        let bytes = crate::iid_hydration::mutation_bytes(plan.local())
+                            .map_err(diagnostic)?;
+                        Ok((plan, bytes))
+                    },
+                )?;
+                if bytes as u64 > ceiling {
+                    return Err(OrmError::ExecutionDiagnostic(Box::new(
+                        crate::projected_batch_executor::resource_limit(
+                            type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+                            "Raise the statement byte ceiling to admit a single deletion identity",
+                            "plan_bytes",
+                            bytes as u64,
+                            ceiling,
+                        ),
+                    )));
+                }
+                plans.push(plan);
+                remaining = &remaining[take..];
+            }
+        }
+        Ok(super::bulk_write::WriteProgram::compact(plans))
     }
 
     pub(crate) fn delete_many(
@@ -2301,7 +2327,7 @@ mod tests {
             assert_eq!(plan.given_rows().unwrap().len(), 2);
             let query = crate::query_plan_exec::staged_query(plan, true).unwrap();
             assert!(query.rows.is_none());
-            assert_eq!(query.value_bearing_inputs.len(), 2);
+            assert_eq!(query.value_bearing_inputs, ["root_iids".to_owned()].into());
             for (display, wire) in [
                 (query.redacted_typeql.as_ref().unwrap(), &query.typeql),
                 (
@@ -2318,18 +2344,156 @@ mod tests {
                     "{wire}"
                 );
                 assert_eq!(
-                    &display
-                        .replace("{root_iid_0}", "0x11")
-                        .replace("{root_iid_1}", "0x22"),
+                    &display.replace(
+                        "$root0 iid {root_iids};",
+                        "{ $root0 iid 0x11; } or { $root0 iid 0x22; };"
+                    ),
                     wire
                 );
             }
         }
+        let upper = plans
+            .delete_many("person", &["0xAB".into(), "0xCD".into()], true, true)
+            .unwrap();
+        let query = crate::query_plan_exec::staged_query(upper.local(), true).unwrap();
+        assert!(query.rows.is_none());
+        assert!(query.typeql.contains("$root0 iid 0xab"));
+        assert!(query.typeql.contains("$root0 iid 0xcd"));
         let repeated = plans
             .delete_many("person", &["0x11".into(), "0x11".into()], true, true)
             .unwrap();
         let query = crate::query_plan_exec::staged_query(repeated.local(), true).unwrap();
         assert_eq!(query.rows.unwrap().rows.len(), 2);
+    }
+
+    #[test]
+    fn narrow_term_ceiling_preserves_existing_delete_statement_admission() {
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.boolean_terms = 8;
+        let plans = read_fixture().with_query_limits(Some(&Arc::new(limits)));
+        let iids = (0..9).map(|i| format!("0x1{i}")).collect::<Vec<_>>();
+        let program = plans
+            .delete_many_program("person", &iids, true, true)
+            .unwrap()
+            .into_static()
+            .unwrap();
+        assert_eq!(program.len(), 1);
+        let query = crate::query_plan_exec::staged_query(program[0].local(), true).unwrap();
+        assert!(query.snapshot.is_some());
+        assert!(query.rows.is_none());
+        assert!(query.typeql.contains("{ { $root0 iid 0x10; }"));
+        for iid in iids {
+            assert!(query.typeql.contains(&iid));
+        }
+        assert!(
+            query
+                .redacted_typeql
+                .unwrap()
+                .contains("$root0 iid {root_iids}")
+        );
+    }
+
+    #[test]
+    fn a_wide_relation_capture_splits_through_the_manager_entry_point() {
+        let mut yaml =
+            String::from("format: typebridge.schema/v2\nrelations:\n  meeting:\n    relates:\n");
+        for i in 0..80 {
+            yaml.push_str(&format!(
+                "      member-{i:02}: {{ card: {{ min: 0, max: 1 }} }}\n"
+            ));
+        }
+        let plans = manager_fixture(&yaml);
+        let ids = (0..64).map(|i| format!("0x1e{i:020x}")).collect::<Vec<_>>();
+        let batch = plans.delete_many("meeting", &ids, true, true).unwrap();
+        let physical = crate::iid_hydration::mutation_bytes(batch.local()).unwrap();
+        let canonical = batch.local().canonical_bytes().unwrap().len();
+        assert!(
+            physical > canonical,
+            "physical={physical}, canonical={canonical}"
+        );
+        assert_eq!((canonical, physical), (12_307, 21_534));
+        for (limit, count) in [(physical, 1), (physical - 1, 2)] {
+            let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+            limits.codec.max_bytes = limit;
+            let bounded = plans.clone().with_query_limits(Some(&Arc::new(limits)));
+            let program = bounded
+                .delete_many_program("meeting", &ids, true, true)
+                .unwrap();
+            let chunks = program.into_static().unwrap();
+            assert_eq!(chunks.len(), count);
+            let statements = chunks
+                .iter()
+                .map(|chunk| {
+                    let (read, write) = chunk.local().statement_counts();
+                    read + write
+                })
+                .sum::<usize>();
+            let policy = crate::QueryExecutionResourceLimits {
+                statements: Some(2),
+                ..Default::default()
+            };
+            let mut ledger = crate::projected_batch_executor::ExecutionLedger::new(policy, 0);
+            let admission = ledger.admit_additional_statements(statements, policy);
+            if count == 1 {
+                admission.unwrap();
+            } else {
+                let error = admission.unwrap_err();
+                assert_eq!(error.code().as_str(), "statement_count_limit");
+            }
+        }
+        let single = plans.delete_many("meeting", &ids[..1], true, true).unwrap();
+        let size = crate::iid_hydration::mutation_bytes(single.local()).unwrap();
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.codec.max_bytes = size - 1;
+        let bounded = plans.with_query_limits(Some(&Arc::new(limits)));
+        let Err(OrmError::ExecutionDiagnostic(diagnostic)) =
+            bounded.delete_many_program("meeting", &ids[..1], true, true)
+        else {
+            panic!("expected a single identity to exceed the statement-byte ceiling");
+        };
+        assert_eq!(diagnostic.code().as_str(), "statement_size_limit");
+        assert!(diagnostic.message().as_str().contains("byte ceiling"));
+        assert_eq!(size, 18_757);
+    }
+
+    #[test]
+    fn rendered_returning_delete_splits_only_below_the_measured_byte_ceiling() {
+        let ids = (0..64).map(|i| format!("0x1e{i:020x}")).collect::<Vec<_>>();
+        for width in [256, 3] {
+            let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+            limits.structural.boolean_terms = width;
+            let plans = read_fixture().with_query_limits(Some(&Arc::new(limits)));
+            let bytes = |take| -> Result<_> {
+                let plan = plans.delete_many("person", &ids[..take], true, true)?;
+                let size =
+                    crate::iid_hydration::mutation_bytes(plan.local()).map_err(diagnostic)?;
+                Ok((plan, size))
+            };
+            let (full, threshold) = bytes(64).unwrap();
+            assert_eq!(full.local().canonical_bytes().unwrap().len(), 4760);
+            assert_eq!(threshold, if width == 256 { 2963 } else { 3118 });
+            for (ceiling, expected) in [(threshold, 64), (threshold - 1, 32)] {
+                let (take, _, actual) =
+                    crate::iid_hydration::fit_rendered_chunk(64, ceiling as u64, bytes).unwrap();
+                assert_eq!(take, expected);
+                assert!(actual <= ceiling);
+                let policy = crate::QueryExecutionResourceLimits {
+                    statements: Some(2),
+                    ..Default::default()
+                };
+                let mut ledger = crate::projected_batch_executor::ExecutionLedger::new(policy, 0);
+                let admission =
+                    ledger.admit_additional_statements(2 * ids.len().div_ceil(take), policy);
+                if take == ids.len() {
+                    admission.unwrap();
+                } else {
+                    assert_eq!(
+                        admission.unwrap_err().code().as_str(),
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -2351,16 +2515,8 @@ mod tests {
     }
 
     fn read_fixture() -> ManagerPlans {
-        use type_bridge_contract::fingerprint::SemanticProfileId;
-        use type_bridge_contract::projection::{
-            BindingTarget, ProjectionConfig, ProjectionHandler,
-        };
-        use type_bridge_contract::schema::DocumentId;
-        use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
-        let declared = normalize_documents(
-            &SchemaDocumentSet::parse([(
-                DocumentId::new("manager-fetch.yaml").unwrap(),
-                r#"format: typebridge.schema/v2
+        manager_fixture(
+            r#"format: typebridge.schema/v2
 attributes:
   note: { value: string }
   identifier: { value: string }
@@ -2387,8 +2543,19 @@ plays:
     membership: [member]
     employment: [worker]
 "#,
-            )])
-            .unwrap(),
+        )
+    }
+
+    fn manager_fixture(yaml: &str) -> ManagerPlans {
+        use type_bridge_contract::fingerprint::SemanticProfileId;
+        use type_bridge_contract::projection::{
+            BindingTarget, ProjectionConfig, ProjectionHandler,
+        };
+        use type_bridge_contract::schema::DocumentId;
+        use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+        let declared = normalize_documents(
+            &SchemaDocumentSet::parse([(DocumentId::new("manager-fetch.yaml").unwrap(), yaml)])
+                .unwrap(),
         )
         .unwrap();
         let resolved = resolve(

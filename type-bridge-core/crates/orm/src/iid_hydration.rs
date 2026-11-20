@@ -2,7 +2,7 @@
 
 use crate::error::OrmError;
 use crate::plan_lowering::{ast, failure, local_variable};
-use crate::query_plan_exec::{failure_context, lower, plan_diagnostic_error};
+use crate::query_plan_exec::{failure_context, lower, lower_redacted, plan_diagnostic_error};
 use crate::session::backend::{AnswerLimits, QueryResult, TransactionOps};
 use crate::session::staged::{StagedQuery, bounded};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
@@ -21,7 +21,11 @@ fn evidence_error(message: &'static str) -> Diagnostic {
 const INPUT_NAME: &str = "hydration_iids";
 
 pub(crate) fn template(plan: &QueryPlan) -> Result<String, Diagnostic> {
-    let base = ast(tql::render(&lower(plan)?.query))?;
+    let base = if plan.remote_inspection() {
+        ast(tql::render_remote_inspection(lower(plan)?.query))?
+    } else {
+        ast(tql::render(&lower_redacted(plan)?.query))?
+    };
     Ok(format!("{{{INPUT_NAME}}}\n{base}"))
 }
 
@@ -31,14 +35,47 @@ pub(crate) fn literal_anchor(variable: &str, iid: &str) -> Result<tql::Pattern, 
 }
 
 /// Combine a nonempty set of checked identity constraints into a single predicate.
-pub(crate) fn membership_predicate(mut anchors: Vec<tql::Pattern>) -> Option<tql::Pattern> {
-    match anchors.len() {
-        0 => None,
-        1 => anchors.pop(),
-        _ => Some(tql::or(
-            anchors.into_iter().map(|anchor| vec![anchor]).collect(),
-        )),
+pub(crate) fn membership_predicate(
+    mut anchors: Vec<tql::Pattern>,
+    limits: type_bridge_contract::limits::StructuralLimits,
+) -> Result<Option<tql::Pattern>, Diagnostic> {
+    if anchors.is_empty() {
+        return Ok(None);
     }
+    let mut nodes = anchors.len();
+    let mut depth = 1;
+    let width = limits.boolean_terms;
+    while anchors.len() > 1 {
+        if width < 2 || depth >= limits.predicate_depth {
+            return Err(failure(
+                DiagnosticCategory::ResourceLimit,
+                "query_plan_pattern_depth_limit",
+                "the configured predicate depth or branch width cannot express this IID membership",
+            ));
+        }
+        let mut parents = Vec::with_capacity(anchors.len().div_ceil(width));
+        let mut children = anchors.into_iter();
+        while let Some(first) = children.next() {
+            if children.len() == 0 {
+                parents.push(first);
+                break;
+            }
+            let mut branches = vec![vec![first]];
+            branches.extend(children.by_ref().take(width - 1).map(|anchor| vec![anchor]));
+            nodes = nodes.saturating_add(1);
+            parents.push(tql::or(branches));
+        }
+        anchors = parents;
+        depth += 1;
+    }
+    if nodes > limits.predicate_nodes {
+        return Err(failure(
+            DiagnosticCategory::ResourceLimit,
+            "query_plan_pattern_node_limit",
+            "the IID membership exceeds the configured predicate node ceiling",
+        ));
+    }
+    Ok(anchors.pop())
 }
 
 /// Render an IID-fed fetch and its structural trace from the same template.
@@ -58,7 +95,7 @@ pub(crate) fn render(
         .iter()
         .map(|iid| literal_anchor(variable, iid.as_str()))
         .collect::<Result<_, _>>()?;
-    let predicate = membership_predicate(anchors).ok_or_else(|| {
+    let predicate = membership_predicate(anchors, plan.limits().structural)?.ok_or_else(|| {
         failure(
             DiagnosticCategory::InvalidContract,
             "query_stage_hydration_empty",
@@ -69,18 +106,11 @@ pub(crate) fn render(
         Vec::new(),
         vec![tql::match_stage(vec![predicate])],
     )))?;
-    let template = template(plan)?;
-    // The placeholder denotes a whole match stage, so its name and location
-    // stay stable when a chunk contains a different number of IIDs.
-    let mut query = StagedQuery::new(template.replacen("{hydration_iids}", &anchor, 1), false)
+    let base = ast(tql::render(&lower(plan)?.query))?;
+    let mut query = StagedQuery::new(format!("{anchor}\n{base}"), false)
         .canonical()
         .with_failure_context(failure_context(plan));
-    query.redacted_typeql = Some(if plan.remote_inspection() {
-        let base = ast(tql::render_remote_inspection(lower(plan)?.query))?;
-        format!("{{{INPUT_NAME}}}\n{base}")
-    } else {
-        template
-    });
+    query.redacted_typeql = Some(template(plan)?);
     query.value_bearing_inputs.insert(INPUT_NAME.to_owned());
     query.fingerprint = Some(plan.shape_fingerprint()?.digest().to_hex());
     Ok(query)
@@ -91,21 +121,49 @@ fn render_chunk(
     remaining: &[type_bridge_contract::id::Iid],
     remaining_bytes: u64,
 ) -> Result<(usize, StagedQuery), Diagnostic> {
-    let mut take = remaining
+    let take = remaining
         .len()
         .min(plan.limits().structural.boolean_terms)
-        .min(plan.limits().structural.input_rows)
-        .max(1);
-    loop {
+        .min(plan.limits().structural.input_rows);
+    let ceiling = (plan.limits().codec.max_bytes as u64).min(remaining_bytes);
+    let (take, query, _) = fit_rendered_chunk(take, ceiling, |take| -> Result<_, Diagnostic> {
         let query = render(plan, &remaining[..take])?;
-        if take == 1
-            || (query.typeql.len() <= plan.limits().codec.max_bytes
-                && query.typeql.len() as u64 <= remaining_bytes)
-        {
-            return Ok((take, query));
+        let bytes = query.typeql.len();
+        Ok((query, bytes))
+    })?;
+    Ok((take, query))
+}
+
+/// Halve an admitted nonempty batch until its rendered physical statement fits.
+/// A single indivisible item is returned with its measured cost so the caller
+/// can report the relevant ledger dimension.
+pub(crate) fn fit_rendered_chunk<T, E>(
+    mut take: usize,
+    ceiling: u64,
+    mut render: impl FnMut(usize) -> Result<(T, usize), E>,
+) -> Result<(usize, T, usize), E> {
+    debug_assert!(take > 0);
+    loop {
+        let (item, bytes) = render(take)?;
+        if take == 1 || bytes as u64 <= ceiling {
+            return Ok((take, item, bytes));
         }
         take = take.div_ceil(2);
     }
+}
+
+/// Returning deletion emits separate capture and mutation statements. Each
+/// physical statement must independently fit the provider ceiling.
+pub(crate) fn mutation_bytes(plan: &QueryPlan) -> Result<usize, Diagnostic> {
+    let lowered = lower(plan)?;
+    let mutation = ast(tql::render(&lowered.query))?.len();
+    let capture = lowered
+        .snapshot
+        .as_ref()
+        .map(|query| ast(tql::render(query)))
+        .transpose()?
+        .map_or(0, |text| text.len());
+    Ok(mutation.max(capture))
 }
 
 pub(crate) fn check_statement_size(

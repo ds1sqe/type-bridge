@@ -915,7 +915,7 @@ impl<'a> DeleteIidMembership<'a> {
             return None;
         }
         let rows = plan.given_rows()?;
-        if rows.is_empty() || rows.len() > plan.limits().structural.boolean_terms {
+        if rows.is_empty() {
             return None;
         }
         let mut seen = BTreeSet::new();
@@ -942,21 +942,20 @@ impl<'a> DeleteIidMembership<'a> {
         policy: &LiteralComparisonPolicy<'_>,
     ) -> Result<tql::Pattern, Diagnostic> {
         let variable = local_variable(plan.bindings(), self.root)?;
-        let mut terms = Vec::with_capacity(self.ids.len());
-        for (index, iid) in self.ids.iter().enumerate() {
-            let name = format!("root_iid_{index}");
-            let term = if policy.redact_inputs {
-                ast(tql::thing(
-                    variable,
-                    vec![ast(tql::iid_placeholder(&name))?],
-                ))?
-            } else {
-                crate::iid_hydration::literal_anchor(variable, iid)?
-            };
-            policy.inlined_inputs.borrow_mut().insert(name);
-            terms.push(term);
+        let name = "root_iids";
+        policy.inlined_inputs.borrow_mut().insert(name.to_owned());
+        if policy.redact_inputs {
+            return ast(tql::thing(variable, vec![ast(tql::iid_placeholder(name))?]));
         }
-        Ok(crate::iid_hydration::membership_predicate(terms).expect("nonempty membership"))
+        let terms = self
+            .ids
+            .iter()
+            .map(|iid| crate::iid_hydration::literal_anchor(variable, iid))
+            .collect::<Result<_, _>>()?;
+        Ok(
+            crate::iid_hydration::membership_predicate(terms, plan.limits().structural)?
+                .expect("nonempty membership"),
+        )
     }
 }
 

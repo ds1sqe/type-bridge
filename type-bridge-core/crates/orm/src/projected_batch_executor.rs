@@ -1442,7 +1442,7 @@ impl ExecutionLedger {
         if statements > self.limits.statement_limit() {
             return Err(resource_limit(
                 type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-                "Projected batch execution exceeds the provider statement ceiling",
+                "Raise the provider statement count ceiling to admit this batch",
                 "statements",
                 u64::from(statements),
                 u64::from(self.limits.statement_limit()),

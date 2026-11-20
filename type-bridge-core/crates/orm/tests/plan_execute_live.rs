@@ -2991,6 +2991,54 @@ async fn handwritten_returning_delete_dispatches_exact_subtypes_and_preserves_re
             })
         }
     }
+    let exact = type_bridge_orm::_manager::DynamicEntityManager::from_registry(
+        &db,
+        Arc::clone(&registry),
+        registry.entity("person").unwrap(),
+    );
+    for (ids, code) in [
+        (
+            vec![
+                parties[0].iid().into(),
+                parties[0].iid().into(),
+                "invalid".into(),
+            ],
+            "duplicate_batch_target",
+        ),
+        (
+            vec![
+                "invalid".into(),
+                parties[0].iid().into(),
+                parties[0].iid().into(),
+            ],
+            "query_plan_invalid_iid",
+        ),
+    ] {
+        let type_bridge_orm::OrmError::Match(error) = exact
+            .delete_many_by_iid_exact_returning(&ids)
+            .await
+            .unwrap_err()
+        else {
+            panic!("expected deletion argument error");
+        };
+        assert_eq!(error.code().as_str(), code);
+    }
+    // A relation and an entity of another concrete type both survive. The
+    // typed managers below subsequently verify their complete snapshots.
+    assert!(
+        exact
+            .delete_many_by_iid_exact_returning(&[relation.iid().into(), parties[1].iid().into(),])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        exact
+            .delete_many_by_iid_exact_returning(&["0xAB".into(), "0xCD".into()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let relations =
         RelationManager::<MembershipSnapshot>::from_registry(&db, Arc::clone(&registry)).unwrap();
     let snapshots = relations
@@ -3002,6 +3050,13 @@ async fn handwritten_returning_delete_dispatches_exact_subtypes_and_preserves_re
         .unwrap();
     assert_eq!(snapshots[0].iid.as_deref(), Some(relation.iid()));
     assert_eq!(snapshots[0].players, [parties[0].iid()]);
+    assert!(
+        exact
+            .delete_many_by_iid_exact_returning(&[relation.iid().into(), "0x10".into()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let manager = EntityManager::<HandwrittenParty>::from_registry(&db, registry).unwrap();
     let input = parties
         .iter()

@@ -5037,7 +5037,7 @@ fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDia
         ),
         type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
             "statements",
-            "Projected batch execution exceeds the provider statement ceiling",
+            "Raise the provider statement count ceiling to admit this batch",
         ),
         type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT => (
             "items",
