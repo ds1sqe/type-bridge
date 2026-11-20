@@ -205,8 +205,8 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
         let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
         let buyer = Account::matching(p, "A1");
         let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
-        item.set(p).stock(item.stock() - 1_i64);
-        buyer.set(p).balance(buyer.balance() - item.price());
+        item.set().stock(item.stock() - 1_i64);
+        buyer.set().balance(buyer.balance() - item.price());
         OrderLine::insert(
             p,
             OrderLineInsert {
@@ -222,8 +222,8 @@ const PURCHASE_CALL: &str = r#"Plan::build(|p| {
     let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
-    item.set(p).stock(item.stock() - 1_i64);
-    buyer.set(p).balance(buyer.balance() - item.price());
+    item.set().stock(item.stock() - 1_i64);
+    buyer.set().balance(buyer.balance() - item.price());
     OrderLine::insert(p, OrderLineInsert { order_id:Some("O1".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
 })"#;
 fn item_create(stock: i64) -> Result<ItemCreate> {
@@ -274,22 +274,14 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     assert_eq!(*bought[0].buyer().unwrap().balance().unwrap().value(), 7);
     assert_eq!(*bought[0].item().unwrap().stock().unwrap().value(), 4);
     let deletion: Plan<Vec<DocumentFamily>> = Plan::build(|p| {
-        let document = p
-            .subtypes::<Document>(None)
-            .where_(Document::STATUS.eq("archived"));
-        let selected = document.models(p, &[]);
-        document.delete(p);
-        selected
+        Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
     })?;
     let removed = show(
         db,
         capture,
         "delete_subtypes",
         r#"Plan::build(|p| {
-    let document = p.subtypes::<Document>(None).where_(Document::STATUS.eq("archived"));
-    let selected = document.models(p, &[]);
-    document.delete(p);
-    selected
+    Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
 })"#,
         deletion,
         2,

@@ -56,11 +56,7 @@ fn typed_recording_operators_and_class_tokens_equal_the_raw_builder() {
         .matching::<Item>(false, None)
         .where_(ItemType::stock.gt(0_i64));
     let stock = item.value::<i64>(ItemType::stock.owns_id_json());
-    item.set(
-        &mut recording,
-        ItemType::stock.owns_id_json(),
-        stock - 1_i64,
-    );
+    item.set(ItemType::stock.owns_id_json(), stock - 1_i64);
     let built = recording.build(&package()).unwrap();
 
     let mut raw = Plan::<PlanAnswer, Shop>::builder();
@@ -229,6 +225,20 @@ fn closure_limits_and_foreign_selection_fail_during_build() {
         foreign
     });
     assert_eq!(result.unwrap_err().code(), Some("plan_context_missing"));
+}
+
+#[test]
+fn an_expired_handle_cannot_select_a_delete_in_a_new_recording() {
+    let item = {
+        let mut recording = super::recording::Recording::<Shop>::new(Default::default());
+        recording.matching::<Item>(false, None)
+    };
+    let error = Plan::<super::Matched, Shop>::build(|p| {
+        p.matching::<Item>(false, None);
+        item.delete()
+    })
+    .unwrap_err();
+    assert_eq!(error.code(), Some("plan_context_missing"));
 }
 
 #[test]
@@ -481,9 +491,9 @@ async fn model_pending_consumes_the_core_proof_once_and_preserves_direct_deleted
         let plan: Plan<Vec<ReturnedItem>, Shop> = Plan::build(|p| {
             let item = p.matching::<ReturnedItem>(false, None);
             if deleted {
-                item.delete(p);
+                item.delete();
             }
-            item.models(p, &[])
+            item.models(&[])
         })
         .unwrap();
         let (db, log) = database();

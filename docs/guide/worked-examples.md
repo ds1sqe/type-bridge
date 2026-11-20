@@ -102,8 +102,8 @@ Plan::build(|p| {
     let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
-    item.set(p).stock(item.stock() - 1_i64);
-    buyer.set(p).balance(buyer.balance() - item.price());
+    item.set().stock(item.stock() - 1_i64);
+    buyer.set().balance(buyer.balance() - item.price());
     OrderLine::insert(p, OrderLineInsert { order_id:Some("O1".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
 })
 ```
@@ -660,10 +660,7 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 <!-- walkthrough:delete_subtypes:call:rust -->
 ```rust
 Plan::build(|p| {
-    let document = p.subtypes::<Document>(None).where_(Document::STATUS.eq("archived"));
-    let selected = document.models(p, &[]);
-    document.delete(p);
-    selected
+    Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
 })
 ```
 

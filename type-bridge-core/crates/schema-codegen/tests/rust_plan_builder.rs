@@ -200,8 +200,8 @@ fn main() {
     let plan: Plan<Vec<Purchase>> = Plan::build(|p| {
         let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
         let buyer = Account::matching(p, "A1").where_(Account::BALANCE.ge(item.price()));
-        item.set(p).stock(item.stock() - 1_i64);
-        buyer.set(p).balance(buyer.balance() - item.price());
+        item.set().stock(item.stock() - 1_i64);
+        buyer.set().balance(buyer.balance() - item.price());
         Purchase::insert(p, PurchaseInsert { order_id: "O1".into(), buyer: &buyer, item: &item })
     }).unwrap();
     let strings: Plan<i64> = Plan::build(|p| {
@@ -230,7 +230,7 @@ fn main() {
     assert_eq!(duplicate.code(), Some("plan_duplicate_match_field"));
     let updated: Plan<Vec<Item>> = Plan::build(|p| {
         let item = Item::matching(p, "I1");
-        let updated: Plan<Vec<Item>> = item.set(p).stock(1_i64).into();
+        let updated: Plan<Vec<Item>> = item.set().stock(1_i64).into();
         updated
     }).unwrap();
     assert!(updated.writes());

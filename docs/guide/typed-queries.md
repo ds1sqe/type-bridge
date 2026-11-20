@@ -474,8 +474,8 @@ continues to measure affected rows.
             .where_(Item::STOCK.gt(0_i64)); // ItemHandle
         let buyer = Account::matching_by(p).account_id("A1").handle(); // AccountHandle
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
-        item.set(p).stock(item.stock() - 1_i64);
-        buyer.set(p).balance(buyer.balance() - item.price());
+        item.set().stock(item.stock() - 1_i64);
+        buyer.set().balance(buyer.balance() - item.price());
         Purchase::insert(p, PurchaseInsert {
             order_id: Argument::from("O1").into(), buyer: Some(&buyer), item: Some(&item),
         })
@@ -610,7 +610,7 @@ not perform a second query while it is read.
 
     ```rust
     let removed: Plan<Vec<Item>> = Plan::build(|p| {
-        Item::matching_by(p).item_id("I1").handle().delete_returning(p)
+        Item::matching_by(p).item_id("I1").handle().delete_returning()
     })?;
     let pending = tx.stage(&removed)?; // Pending<Vec<Item>>
     tx.commit().await?;

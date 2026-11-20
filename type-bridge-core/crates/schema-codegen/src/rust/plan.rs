@@ -74,11 +74,11 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         }
         let _ = writeln!(
             output,
-            "pub fn where_<C: recording::FilterFor<{name}, Mode>>(self, condition: C) -> Self {{ Self {{ __tb_handle: self.__tb_handle.where_(condition) }} }}\npub fn models(&self, p: &mut recording::Recording<AppSchema>) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models(p, {roles}) }}\npub fn delete(&self, p: &mut recording::Recording<AppSchema>) -> Plan<type_bridge::plan::Matched> {{ self.__tb_handle.delete(p); p.matched() }}\npub fn set<'a>(&'a self, p: &'a mut recording::Recording<AppSchema>) -> {name}Set<'a, Mode> {{ {name}Set {{ __tb_handle: self, __tb_recording: p }} }}\n}}"
+            "pub fn where_<C: recording::FilterFor<{name}, Mode>>(self, condition: C) -> Self {{ Self {{ __tb_handle: self.__tb_handle.where_(condition) }} }}\npub fn models(&self) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models({roles}) }}\npub fn delete(&self) -> Plan<type_bridge::plan::Matched> {{ self.__tb_handle.delete() }}\npub fn set(&self) -> {name}Set<'_, Mode> {{ {name}Set {{ __tb_handle: self }} }}\n}}"
         );
         let _ = writeln!(
             output,
-            "pub struct {name}Set<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode>, __tb_recording: &'a mut recording::Recording<AppSchema> }}\nimpl<Mode: SelectionMode> {name}Set<'_, Mode> {{"
+            "pub struct {name}Set<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode> }}\nimpl<Mode: SelectionMode> {name}Set<'_, Mode> {{"
         );
         for (id, field) in model.query_tokens().fields() {
             if field.is_key() || field.multiplicity().container() != ProjectedContainer::Scalar {
@@ -89,12 +89,12 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn {field}(self, value: impl Into<recording::Argument<{ty}>>) -> Self {{ self.__tb_handle.__tb_handle.set(self.__tb_recording, {token_type}::{token}.owns_id_json(), value); self }}"
+                "pub fn {field}(self, value: impl Into<recording::Argument<{ty}>>) -> Self {{ self.__tb_handle.__tb_handle.set({token_type}::{token}.owns_id_json(), value); self }}"
             );
         }
         let _ = writeln!(
             output,
-            "pub fn models(self) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models(self.__tb_recording) }}\n}}"
+            "pub fn models(self) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models() }}\n}}"
         );
         let _ = writeln!(
             output,
@@ -102,7 +102,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         );
         let _ = writeln!(
             output,
-            "impl<Mode: SelectionMode + recording::ModelSelection<{name}>> {name}Handle<Mode> {{\npub fn unset<Owner, V>(&self, p: &mut recording::Recording<AppSchema>, field: FieldToken<Owner, V>) -> Plan<Vec<Mode::Output>> where {name}: NominalUpcast<Owner>, Owner: Model<Schema = AppSchema> {{ self.__tb_handle.unset(p, field.owns_id_json()); self.models(p) }}\npub fn delete_returning(&self, p: &mut recording::Recording<AppSchema>) -> Plan<Vec<Mode::Output>> {{ let result = self.models(p); self.__tb_handle.delete(p); result }}\n}}"
+            "impl<Mode: SelectionMode + recording::ModelSelection<{name}>> {name}Handle<Mode> {{\npub fn unset<Owner, V>(&self, field: FieldToken<Owner, V>) -> Plan<Vec<Mode::Output>> where {name}: NominalUpcast<Owner>, Owner: Model<Schema = AppSchema> {{ self.__tb_handle.unset(field.owns_id_json()); self.models() }}\npub fn delete_returning(&self) -> Plan<Vec<Mode::Output>> {{ let result = self.models(); self.__tb_handle.delete(); result }}\n}}"
         );
         let link_roles = model
             .query_tokens()
@@ -113,7 +113,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         if !link_roles.is_empty() {
             let _ = writeln!(
                 output,
-                "impl<Mode: SelectionMode> {name}Handle<Mode> {{\npub fn link<'a>(&'a self, p: &'a mut recording::Recording<AppSchema>) -> {name}Link<'a, Mode> {{ {name}Link {{ __tb_handle: self, __tb_recording: p, __tb_unlink: false }} }}\npub fn unlink<'a>(&'a self, p: &'a mut recording::Recording<AppSchema>) -> {name}Link<'a, Mode> {{ {name}Link {{ __tb_handle: self, __tb_recording: p, __tb_unlink: true }} }}\n}}\npub struct {name}Link<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode>, __tb_recording: &'a mut recording::Recording<AppSchema>, __tb_unlink: bool }}\nimpl<Mode: SelectionMode> {name}Link<'_, Mode> {{"
+                "impl<Mode: SelectionMode> {name}Handle<Mode> {{\npub fn link(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: false }} }}\npub fn unlink(&self) -> {name}Link<'_, Mode> {{ {name}Link {{ __tb_handle: self, __tb_unlink: true }} }}\n}}\npub struct {name}Link<'a, Mode: SelectionMode = Exact> {{ __tb_handle: &'a {name}Handle<Mode>, __tb_unlink: bool }}\nimpl<Mode: SelectionMode> {name}Link<'_, Mode> {{"
             );
             for role in link_roles {
                 let field = role.target_name().as_str();
@@ -121,12 +121,12 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
                 let token = field.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "pub fn {field}(self, value: &dyn recording::Player<{players}>) -> Self {{ self.__tb_handle.__tb_handle.link(self.__tb_recording, {token_type}::{token}, value, self.__tb_unlink); self }}"
+                    "pub fn {field}(self, value: &dyn recording::Player<{players}>) -> Self {{ self.__tb_handle.__tb_handle.link({token_type}::{token}, value, self.__tb_unlink); self }}"
                 );
             }
             let _ = writeln!(
                 output,
-                "pub fn models(self) -> Plan<Vec<Mode::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models(self.__tb_recording) }}\n}}"
+                "pub fn models(self) -> Plan<Vec<Mode::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models() }}\n}}"
             );
         }
         let _ = writeln!(output, "impl {name} {{");
@@ -147,14 +147,18 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}\npub fn subtypes(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
+                "pub fn matching(p: &mut recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
             );
         } else {
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &mut recording::Recording<AppSchema>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}\npub fn subtypes(p: &mut recording::Recording<AppSchema>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
+                "pub fn matching(p: &mut recording::Recording<AppSchema>) -> {name}Handle {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}"
             );
         }
+        let _ = writeln!(
+            output,
+            "pub fn subtypes(p: &mut recording::Recording<AppSchema>) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
+        );
         let _ = writeln!(
             output,
             "pub fn by_iid(p: &mut recording::Recording<AppSchema>, iid: &type_bridge::Iid) -> {name}Handle<Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(Some(iid)) }} }}\n}}"

@@ -638,19 +638,30 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     #[doc(hidden)]
     pub fn models(
         &self,
-        recording: &mut Recording<M::Schema>,
         roles: &'static [(&'static str, bool)],
     ) -> super::Plan<Vec<<Mode as ModelSelection<M>>::Output>, M::Schema>
     where
         Mode: ModelSelection<M>,
     {
-        recording.inner.borrow_mut().owns(self.inner.id);
-        recording.select(SelectionKind::Models {
+        self.selection(SelectionKind::Models {
             binding: self.inner.binding,
             roles,
             descriptor_json: M::TYPE_ID_JSON,
         })
     }
+    fn selection<R>(&self, kind: SelectionKind) -> super::Plan<R, M::Schema> {
+        let writes = self
+            .inner
+            .recording
+            .upgrade()
+            .is_some_and(|recorder| recorder.borrow().writes);
+        super::Plan::held(Selection {
+            id: self.inner.id,
+            kind,
+            writes,
+        })
+    }
+
     /// Refuse repeated fields in a generated named-match builder.
     #[doc(hidden)]
     pub fn duplicate_match_field(&self) {
@@ -691,18 +702,24 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     }
 
     /// Delete this matched model after any earlier recorded operations.
-    pub fn delete(&self, recording: &mut Recording<M::Schema>) {
-        let mut inner = recording.inner.borrow_mut();
-        if inner.owns(self.inner.id) {
-            inner.core.delete(self.inner.binding);
-            inner.writes = true;
+    pub fn delete(&self) -> super::Plan<super::Matched, M::Schema> {
+        if let Some(recorder) = self.inner.recording.upgrade() {
+            let mut inner = recorder.borrow_mut();
+            if inner.owns(self.inner.id) {
+                inner.core.delete(self.inner.binding);
+                inner.writes = true;
+            }
         }
+        self.selection(SelectionKind::Matched)
     }
 
     /// Remove one generated ownership, preserving its owner.
     #[doc(hidden)]
-    pub fn unset(&self, recording: &mut Recording<M::Schema>, owns: &'static str) {
-        let mut inner = recording.inner.borrow_mut();
+    pub fn unset(&self, owns: &'static str) {
+        let Some(recorder) = self.inner.recording.upgrade() else {
+            return;
+        };
+        let mut inner = recorder.borrow_mut();
         if !inner.owns(self.inner.id) {
             return;
         }
@@ -716,7 +733,6 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
     #[doc(hidden)]
     pub fn link<Owner, Accepted>(
         &self,
-        recording: &mut Recording<M::Schema>,
         role: RoleToken<Owner, Accepted>,
         player: &dyn Player<Accepted>,
         unlink: bool,
@@ -725,7 +741,10 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
         Owner: RelationModel<Schema = M::Schema>,
     {
         let reference = player.player_reference();
-        let mut inner = recording.inner.borrow_mut();
+        let Some(recorder) = self.inner.recording.upgrade() else {
+            return;
+        };
+        let mut inner = recorder.borrow_mut();
         let Some(player) = inner.check(reference) else {
             return;
         };
@@ -761,13 +780,10 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<M, Mode> {
 
     /// Replace a scalar owned value, recording an expression as one implicit let.
     #[doc(hidden)]
-    pub fn set<T: Scalar>(
-        &self,
-        recording: &mut Recording<M::Schema>,
-        owns: &'static str,
-        value: impl Into<Argument<T>>,
-    ) {
-        self.inner.set(&recording.inner, owns, value.into().erase());
+    pub fn set<T: Scalar>(&self, owns: &'static str, value: impl Into<Argument<T>>) {
+        if let Some(recorder) = self.inner.recording.upgrade() {
+            self.inner.set(&recorder, owns, value.into().erase());
+        }
     }
 }
 
