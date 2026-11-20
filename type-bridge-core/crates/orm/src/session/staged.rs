@@ -1489,6 +1489,7 @@ impl Transaction {
     }
     /// Set the receiving executor's ceilings for result-dependent hydration.
     /// Static read statements also consume the transaction's read budget.
+    #[doc(hidden)]
     pub fn set_hydration_limits(&mut self, provider_bytes: u64, read_statements: u32) {
         self.hydration_provider_bytes = provider_bytes;
         self.hydration_read_statements = read_statements;
@@ -2094,6 +2095,7 @@ impl Transaction {
                         _ => Err(result_ref_error(proxy_refusal("hydration requires an earlier selected row answer"))),
                     };
                     hydrated.and_then(|answer| {
+                        crate::answer_meter::meter_result(&answer, &answer_limits)?;
                         let resolved = item.slot.resolve(answer).map_err(plan_answer_error)?;
                         if let Resolved::Plan { wire, .. } = &resolved {
                             plan_meter.accept(wire)?;
@@ -2352,6 +2354,11 @@ impl Transaction {
                 statements: None,
             };
             constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
+            if let Some(held) = policy {
+                for entry in &mut plans {
+                    entry.constrain_hydration_bytes(held.bytes);
+                }
+            }
             let deferred = plans
                 .iter()
                 .filter(|entry| entry.hydration().is_some())
@@ -2807,7 +2814,7 @@ mod tests {
         bad_projection: bool,
         pending_reply: Option<Arc<tokio::sync::Notify>>,
     ) -> (Transaction, DescriptorRegistry, Arc<Mutex<usize>>) {
-        proxy_match_fixture_with_transport(options, bad_projection, pending_reply, None)
+        proxy_match_fixture_with_transport(options, bad_projection, pending_reply, None, None)
     }
 
     fn proxy_match_fixture_with_transport(
@@ -2815,6 +2822,7 @@ mod tests {
         bad_projection: bool,
         pending_reply: Option<Arc<tokio::sync::Notify>>,
         transport: Option<Arc<dyn super::super::staged_proxy::StagedTransport>>,
+        connection_bytes: Option<u64>,
     ) -> (Transaction, DescriptorRegistry, Arc<Mutex<usize>>) {
         use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding};
         use type_bridge_contract::query_remote::{
@@ -2839,6 +2847,7 @@ mod tests {
         let schema = authority.declared().clone();
         let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
         for name in [
+            type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1,
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED,
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_WRITE,
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_ANSWER_DIMENSIONS,
@@ -2903,14 +2912,18 @@ mod tests {
                     .unwrap())
             })
         });
+        let mut connection_limits = crate::QueryExecutionResourceLimits::default_for(
+            crate::query_execution_limits::AnswerTransport::Proxy,
+        );
+        if let Some(bytes) = connection_bytes {
+            connection_limits.bytes = bytes;
+        }
         let proxy = super::super::staged_proxy::ProxyStaging::new(
             None,
             Some(exchange),
             &ad_bytes,
             schema,
-            crate::QueryExecutionResourceLimits::default_for(
-                crate::query_execution_limits::AnswerTransport::Proxy,
-            ),
+            connection_limits,
         )
         .unwrap();
         let proxy = match transport {
@@ -2918,9 +2931,7 @@ mod tests {
                 super::super::staged_proxy::Route::Transport(transport),
                 &ad_bytes,
                 Arc::new(proxy.declared().clone()),
-                crate::QueryExecutionResourceLimits::default_for(
-                    crate::query_execution_limits::AnswerTransport::Proxy,
-                ),
+                connection_limits,
             )
             .unwrap(),
             None => proxy,
@@ -2949,6 +2960,69 @@ mod tests {
         )
         .unwrap()
     }
+    #[tokio::test]
+    async fn proxy_clamps_hydration_to_the_negotiated_connection_budget() {
+        use crate::match_request::*;
+        const CONNECTION_BYTES: u64 = 1 << 20;
+        struct Capture(std::sync::Mutex<Option<serde_json::Value>>);
+        impl super::super::staged_proxy::StagedTransport for Capture {
+            fn staged_capabilities(
+                &self,
+            ) -> BoxFuture<'_, Result<Vec<u8>, crate::QueryTargetError>> {
+                panic!("fixture supplied capabilities")
+            }
+            fn exchange_staged<'a>(
+                &'a self,
+                bytes: &'a [u8],
+            ) -> BoxFuture<'a, Result<Vec<u8>, crate::QueryTargetError>> {
+                *self.0.lock().unwrap() = Some(serde_json::from_slice(bytes).unwrap());
+                Box::pin(async {
+                    Err(crate::QueryTargetError::Callback(Box::new(
+                        std::io::Error::other("captured request"),
+                    )))
+                })
+            }
+        }
+        let capture = Arc::new(Capture(Default::default()));
+        let (mut tx, registry, _) = proxy_match_fixture_with_transport(
+            Default::default(),
+            false,
+            None,
+            Some(capture.clone()),
+            Some(CONNECTION_BYTES),
+        );
+        let mut raw = proxy_count_request(&registry).request().clone();
+        let root = BindingId::new(0);
+        let witness = BindingId::new(1);
+        let mut second = raw.plan.bindings[0].clone();
+        second.id = witness;
+        raw.plan.bindings.push(second);
+        raw.plan
+            .allowed_cross_joins
+            .insert(BindingPair::new(root, witness));
+        raw.operation = MatchOperation::FetchRows {
+            output: FetchShape::Positional {
+                slots: vec![FetchSlot::One { binding: root }],
+            },
+            order: vec![],
+            window: Window {
+                offset: 0,
+                limit: 2,
+            },
+            cardinality: RowCardinality::BoundedMany,
+        };
+        let request = validate_match_request(&registry, raw).unwrap();
+        tx.stage_match(&registry, request).unwrap();
+        tx.commit().await.unwrap_err();
+        let captured = capture.0.lock().unwrap();
+        let wire = captured.as_ref().expect("staged request");
+        assert_eq!(wire["limits"]["max_bytes"], CONNECTION_BYTES);
+        assert_eq!(
+            wire["plans"][1]["hydration"]["provider_bytes"],
+            CONNECTION_BYTES
+        );
+    }
+
     #[tokio::test]
     async fn proxy_match_aggregate_limit_names_the_tighter_program_or_transaction() {
         for transaction_bound in [false, true] {
@@ -3054,6 +3128,7 @@ mod tests {
             false,
             None,
             Some(Arc::new(Fails)),
+            None,
         );
         let pending = tx
             .stage_match(&registry, proxy_count_request(&registry))
@@ -3494,6 +3569,114 @@ mod tests {
         iids.iter().map(|iid| serde_json::json!({"root": type_bridge_contract::query_remote::RemoteValue::Thing {
             iid: (*iid).into(), type_id: type_bridge_contract::id::TypeId::new(type_bridge_contract::id::TypeKind::Entity, "account").unwrap(),
         }})).collect()
+    }
+
+    fn hydration_stack(
+        root_type: type_bridge_contract::id::TypeId,
+        fetch: Option<QueryPlan>,
+    ) -> (
+        Vec<StagedPlan>,
+        Arc<type_bridge_contract::schema::DeclaredSchema>,
+    ) {
+        use type_bridge_contract::{query_plan::PlanBuilder, query_remote::StagedHydration};
+        let schema = Arc::new(crate::query_plan_exec::race::schema());
+        let semantics = crate::query_plan_exec::race::purchase_template()
+            .managed_semantics()
+            .clone();
+        let mut source = PlanBuilder::new();
+        let root = source.exact(root_type.clone());
+        source.returning(vec![root]);
+        let source = source.build(&schema, semantics.clone()).unwrap();
+        let fetch = fetch.unwrap_or_else(|| {
+            let mut plan = PlanBuilder::new();
+            let root = plan.exact(root_type);
+            plan.fetch(root, vec![]);
+            plan.build(&schema, semantics).unwrap()
+        });
+        (
+            vec![
+                StagedPlan::new(&source, vec![], &schema).unwrap(),
+                StagedPlan::new_with_hydration(
+                    &fetch,
+                    StagedHydration {
+                        source_plan: 0,
+                        source_column: 0,
+                        provider_bytes: None,
+                    },
+                    &schema,
+                )
+                .unwrap(),
+            ],
+            schema,
+        )
+    }
+
+    #[tokio::test]
+    async fn hydration_meters_the_combined_answer_before_resolving() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
+        let (entries, schema) = hydration_stack(doctor.clone(), None);
+        let ids: Vec<_> = (0..400).map(|i| format!("0x{i:04x}")).collect();
+        let (mut tx, state) = fixture(TransactionOptions::default().with_answer_limits(
+            BoundedAnswerLimits {
+                max_bytes: 215_000,
+                ..Default::default()
+            },
+        ));
+        {
+            let mut state = state.lock().unwrap();
+            state.row_values = Some(ids.iter().map(|iid| serde_json::json!({"doctor":
+                type_bridge_contract::query_remote::RemoteValue::Thing { iid: iid.clone(), type_id: doctor.clone() }
+            })).collect());
+            state.snapshot_batches = ids.chunks(256).map(|chunk| chunk.iter().map(|iid|
+                serde_json::json!({"_iid":iid,"_type":"doctor","attributes":{"name":"x".repeat(700)}})
+            ).collect()).collect();
+        }
+        let pending = tx.stage_plan_stack(entries, schema).unwrap();
+        let error = tx.commit().await.unwrap_err();
+        assert_eq!(
+            error.diagnostic().code().as_str(),
+            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            "{error:?}"
+        );
+        assert!(state.lock().unwrap().snapshot_batches.is_empty());
+        assert!(pending[1].get().is_err());
+    }
+
+    #[tokio::test]
+    async fn hydration_retains_multiple_role_players_for_one_relation() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+        let (entries, schema) = hydration_stack(
+            purchase.clone(),
+            Some(crate::query_plan_exec::race::purchase_fetch()),
+        );
+        let (mut tx, state) = fixture(Default::default());
+        {
+            let mut state = state.lock().unwrap();
+            state.row_values = Some(vec![serde_json::json!({"purchase":
+                type_bridge_contract::query_remote::RemoteValue::Thing { iid: "0x01".into(), type_id: purchase }
+            })]);
+            state.snapshot_documents = Some(
+                ["0x10", "0x20"]
+                    .map(|iid| {
+                        serde_json::json!({
+                            "_iid":"0x01","_type":"purchase","attributes":{},
+                            "_role_0_iid":iid,"_role_0_type":"account","_role_0_attributes":{}
+                        })
+                    })
+                    .into(),
+            );
+        }
+        let pending = tx.stage_plan_stack(entries, schema).unwrap();
+        tx.commit().await.unwrap();
+        let result = pending[1].get().unwrap();
+        let PlanAnswer::Documents(documents) = result.as_ref() else {
+            panic!("expected documents")
+        };
+        assert_eq!(documents.len(), 2);
+        assert_eq!(documents[0]["_role_0_iid"], "0x10");
+        assert_eq!(documents[1]["_role_0_iid"], "0x20");
     }
 
     #[tokio::test]

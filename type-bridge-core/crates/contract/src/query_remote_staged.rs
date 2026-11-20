@@ -361,6 +361,14 @@ impl StagedPlan {
         self.wire.hydration
     }
 
+    /// Tighten a hydration dependency after all enclosing budgets are known.
+    pub fn constrain_hydration_bytes(&mut self, ceiling: u64) {
+        if let Some(dependency) = &mut self.wire.hydration {
+            dependency.provider_bytes =
+                Some(dependency.provider_bytes.unwrap_or(u64::MAX).min(ceiling));
+        }
+    }
+
     fn rebuild(
         wire: PlanWire,
         schema: &DeclaredSchema,
