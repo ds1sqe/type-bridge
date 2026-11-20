@@ -2158,6 +2158,49 @@ fn rejects_runtime_symbol_namespace_before_c_emission() {
 }
 
 #[test]
+fn emitted_symbols_belong_to_the_allocated_model_families() {
+    let emitter = CEmitter::new();
+    let source = "format: typebridge.schema/v2\nattributes:\n  reading: {value: integer}\nentities:\n  sensor: {}\n";
+    let (projection, authority) = projected_source(source, &emitter.code_resources().unwrap());
+    let generated = emitter.emit(&projection, &authority).unwrap();
+    for (root, kind) in [
+        ("acme_reading", TypeKind::Attribute),
+        ("acme_sensor", TypeKind::Entity),
+    ] {
+        let mut allocated = type_bridge_contract::projection::c_model_suffixes(kind)
+            .map(|suffix| format!("{root}_{suffix}"))
+            .collect::<BTreeSet<_>>();
+        allocated.extend([root.to_owned(), format!("{root}_model")]);
+        if kind == TypeKind::Entity {
+            allocated.extend(
+                type_bridge_contract::projection::c_subtype_result_suffixes(
+                    root.strip_prefix("acme_").unwrap(),
+                )
+                .map(|suffix| format!("{root}_{suffix}")),
+            );
+        }
+        if kind == TypeKind::Attribute {
+            allocated.insert(format!("{root}_attribute"));
+        }
+        let prefix = format!("{root}_");
+        let mut emitted = BTreeSet::new();
+        for file in ["include/acme/models.h", "src/models.c"] {
+            let text = std::str::from_utf8(generated.get(file).unwrap()).unwrap();
+            emitted.extend(
+                text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .filter(|name| *name == root || name.starts_with(&prefix))
+                    .map(str::to_owned),
+            );
+        }
+        assert!(emitted.contains(root));
+        assert_eq!(
+            emitted.difference(&allocated).collect::<Vec<_>>(),
+            Vec::<&String>::new()
+        );
+    }
+}
+
+#[test]
 fn generated_exported_names_are_unique_and_bounded_after_derived_suffixes() {
     let long_entity = "a".repeat(240);
     let source = format!(

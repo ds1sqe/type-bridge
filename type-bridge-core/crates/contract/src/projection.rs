@@ -424,12 +424,23 @@ pub fn c_manager_suffixes(constructible: bool) -> Vec<String> {
     suffixes
 }
 
+/// Projection suffixes for the tags and accessors of one concrete subtype.
+#[doc(hidden)]
+pub fn c_subtype_result_suffixes(member: &str) -> [String; 2] {
+    [
+        format!("query_subtypes_result_as_{member}"),
+        format!("query_subtypes_result_kind_{member}"),
+    ]
+}
+
 /// Fixed model families reserved before automatic names are allocated.
 /// Conditional plan operations reserve their names across schema revisions.
 #[doc(hidden)]
 pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
     let groups: &[&[&str]] = match kind {
         TypeKind::Attribute => &[&[
+            "type",
+            "create",
             "open",
             "value",
             "close",
@@ -442,6 +453,7 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
             C_PLAN_INSERT_SUFFIXES,
             C_PLAN_VALUES_SUFFIXES,
             &[
+                "type",
                 "iid",
                 "reference",
                 "close",
@@ -469,6 +481,9 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "query_subtypes_collect_selection",
                 "query_subtypes_result",
                 "query_subtypes_result_kind_t",
+                "query_subtypes_result_kind",
+                "query_subtypes_result_kind_unknown",
+                "query_subtypes_result_close",
                 "query_exact_one_result_slot_v1_t",
                 "query_exact_collect_result_slot_v1_t",
                 "query_subtypes_one_result_slot_v1_t",
@@ -498,6 +513,12 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
             matches!(kind, TypeKind::Entity | TypeKind::Relation)
                 .then(|| {
                     let mut suffixes = c_crud_suffixes();
+                    for mode in ["exact", "subtypes"] {
+                        let slot = format!("query_{mode}_reduction_group_slot_v1_t");
+                        suffixes
+                            .extend(["from", "thing", "thing_at"].map(|op| format!("{slot}_{op}")));
+                        suffixes.push(slot);
+                    }
                     suffixes.extend(
                         c_query_accessor_suffixes()
                             .into_iter()
@@ -511,15 +532,19 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                     suffixes.extend(
                         ["count", "at", "close"].map(|op| format!("manager_all_result_{op}")),
                     );
-                    for operation in ["insert", "put", "update", "delete", "delete_returning"] {
-                        suffixes.extend(c_batch_type_suffixes(operation));
-                        suffixes
-                            .extend(c_batch_function_suffixes(operation, operation != "delete"));
-                    }
                     suffixes
                 })
                 .into_iter()
                 .flatten(),
+        )
+        .chain(
+            ["insert", "put", "update", "delete", "delete_returning"]
+                .into_iter()
+                .flat_map(|operation| {
+                    c_batch_type_suffixes(operation)
+                        .into_iter()
+                        .chain(c_batch_function_suffixes(operation, operation != "delete"))
+                }),
         )
 }
 

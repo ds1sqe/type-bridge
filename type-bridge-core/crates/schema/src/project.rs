@@ -480,12 +480,23 @@ impl NameRegistry {
     fn c_model(
         &mut self,
         id: &TypeId,
+        prefix: &str,
         base: TargetIdentifier,
     ) -> Result<TargetIdentifier, SchemaDiagnostics> {
         let mut name = base.clone();
         for index in 2_u32.. {
             let mut family = vec![name.as_str().to_owned()];
-            for suffix in type_bridge_contract::projection::c_model_suffixes(id.kind()) {
+            let stem = name
+                .as_str()
+                .strip_prefix(prefix)
+                .and_then(|suffix| suffix.strip_prefix('_'))
+                .unwrap_or(name.as_str());
+            let subtypes = type_bridge_contract::projection::c_subtype_result_suffixes(stem);
+            for suffix in type_bridge_contract::projection::c_model_suffixes(id.kind()).chain(
+                subtypes
+                    .into_iter()
+                    .filter(|_| matches!(id.kind(), TypeKind::Entity | TypeKind::Relation)),
+            ) {
                 family.push(
                     type_bridge_contract::projection::c_bounded_helper_name(&format!(
                         "{}_{suffix}",
@@ -1003,7 +1014,8 @@ pub fn project_with_member_escapes(
             );
         }
         for item in config.type_name_overrides() {
-            let chosen = names.c_model(item.type_id(), item.name().clone())?;
+            let chosen =
+                names.c_model(item.type_id(), namer.c_symbol_prefix(), item.name().clone())?;
             if chosen != *item.name() {
                 return Err(projection_error(
                     "projection_name_collision",
@@ -1026,9 +1038,11 @@ pub fn project_with_member_escapes(
             .find(|item| item.type_id() == id)
         {
             Some(item) => item.name().clone(),
-            None if target == BindingTarget::C => {
-                names.c_model(id, namer.class_identifier(id.label().as_str())?)?
-            }
+            None if target == BindingTarget::C => names.c_model(
+                id,
+                namer.c_symbol_prefix(),
+                namer.class_identifier(id.label().as_str())?,
+            )?,
             None => namer.class_identifier(id.label().as_str())?,
         };
         let target_name = names.insert("root", target_name, format!("model:{id:?}"))?;
