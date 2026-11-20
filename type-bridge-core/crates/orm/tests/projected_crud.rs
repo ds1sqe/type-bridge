@@ -4095,7 +4095,7 @@ async fn compatibility_read_failure_retains_the_borrowed_write_predispatch_state
         .await
         .unwrap_err();
     assert!(
-        matches!(error, type_bridge_orm::QueryTargetError::Direct(OrmError::QueryExecution(ref message)) if message == "read failed")
+        matches!(error, type_bridge_orm::QueryTargetError::Direct(OrmError::QueryExecution(ref message)) if message == "Provider query failed")
     );
     assert_eq!(
         transaction.lifecycle_state().await,
@@ -4120,7 +4120,7 @@ async fn compatibility_read_failure_retains_the_borrowed_write_predispatch_state
         registry.entity("person").unwrap(),
     );
     assert!(
-        matches!(prior_manager.all().await.unwrap_err(), OrmError::QueryExecution(ref message) if message == "read failed")
+        matches!(prior_manager.all().await.unwrap_err(), OrmError::QueryExecution(ref message) if message == "Provider query failed")
     );
     assert_eq!(
         transaction.lifecycle_state().await,

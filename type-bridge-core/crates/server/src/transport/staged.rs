@@ -1088,6 +1088,7 @@ mod pending_diagnostic_redaction_tests {
             context: Default::default(),
         };
         assert!(!error.to_string().contains("signed-server-secret"));
+        assert!(!format!("{error:?}").contains("signed-server-secret"));
         let surfaced = pending_diagnostic(error);
         assert!(
             !serde_json::to_string(&surfaced.host_json())

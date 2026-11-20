@@ -179,6 +179,7 @@ impl StagedQuery {
     ) -> Result<QueryResult, OrmError> {
         self.execute_inner(ops, limits, false, None)
             .await
+            .map_err(|error| self.provider_error(error))
             .map(|(answer, _)| answer)
     }
 
@@ -188,7 +189,29 @@ impl StagedQuery {
         limits: AnswerLimits,
         plan: Option<&QueryPlan>,
     ) -> Result<(QueryResult, super::backend::BoundedAnswerStats), OrmError> {
-        self.execute_inner(ops, limits, true, plan).await
+        self.execute_inner(ops, limits, true, plan)
+            .await
+            .map_err(|error| self.provider_error(error))
+    }
+
+    fn provider_error(&self, error: OrmError) -> OrmError {
+        // Custom providers may echo the full statement. Preserve runtime-
+        // classified failures, whose parser accepts only value-free messages.
+        if self.canonical && error.failure().is_none() {
+            match error {
+                OrmError::QueryExecution(_) => {
+                    return OrmError::QueryExecution("Provider query failed".into());
+                }
+                OrmError::Connection(_) => {
+                    return OrmError::Connection("Provider connection failed".into());
+                }
+                OrmError::Transaction(_) => {
+                    return OrmError::Transaction("Provider transaction failed".into());
+                }
+                _ => {}
+            }
+        }
+        error
     }
 
     /// Execute the shared provider program, retaining validated capture evidence.
@@ -320,7 +343,7 @@ impl StagedQuery {
 }
 
 /// Lifecycle or execution failure observed through a pending answer.
-#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+#[derive(Clone, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PendingError {
     /// Commit has not resolved this answer yet.
@@ -365,6 +388,12 @@ pub enum PendingError {
         /// The server's refusal, under its stable code.
         diagnostic: Box<SdkExecutionDiagnostic>,
     },
+}
+
+impl std::fmt::Debug for PendingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, formatter)
+    }
 }
 
 async fn collect_counted_given(
