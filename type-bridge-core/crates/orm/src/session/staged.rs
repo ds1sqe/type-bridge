@@ -126,7 +126,7 @@ impl TransactionOptions {
 }
 
 /// TypeQL and its transport inputs, until typed plans replace this adapter.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StagedQuery {
     /// TypeQL statement.
     pub typeql: String,
@@ -145,6 +145,17 @@ pub struct StagedQuery {
     /// Value-free schema context supplied by the plan lowering layer.
     pub failure_context: FailureContext,
 }
+impl std::fmt::Debug for StagedQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedQuery")
+            .field("writes", &self.writes)
+            .field("canonical", &self.canonical)
+            .field("row_count", &self.rows.as_ref().map(|rows| rows.rows.len()))
+            .field("has_snapshot", &self.snapshot.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl StagedQuery {
     /// Stage raw TypeQL with an explicit write declaration.
     pub fn new(typeql: impl Into<String>, writes: bool) -> Self {
@@ -2806,6 +2817,22 @@ mod tests {
                 assert!(!rendered.contains("signed-server-secret"), "{rendered}");
             }
             assert_eq!(error.diagnostic().code().as_str(), code);
+        }
+    }
+
+    #[test]
+    fn staged_query_debug_omits_caller_text_and_transport_cells() {
+        for marker in ["first_caller_value", "second_caller_value"] {
+            let mut query = StagedQuery::new(format!("match $x has name \"{marker}\";"), false);
+            query.rows = Some(GivenRowsSpec {
+                variables: vec![marker.to_owned()],
+                rows: vec![vec![super::super::backend::GivenValue::String(
+                    marker.to_owned(),
+                )]],
+            });
+            let rendered = format!("{query:#?}");
+            assert!(rendered.contains("row_count"));
+            assert!(!rendered.contains(marker));
         }
     }
 
