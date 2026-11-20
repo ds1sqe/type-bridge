@@ -220,7 +220,6 @@ fn lower_input_iids(
     binding: type_bridge_contract::migration_assertion::BindingId,
     column: type_bridge_contract::query_plan::InputColumnId,
     rows: &[InputRow],
-    negative: bool,
     policy: Option<&crate::query_plan_exec::LiteralComparisonPolicy<'_>>,
 ) -> Result<tql::Pattern, Diagnostic> {
     use type_bridge_contract::value::CanonicalValue;
@@ -237,16 +236,15 @@ fn lower_input_iids(
         else {
             continue;
         };
-        // The previous negated predicate compared textual iid() output, which
-        // uses lowercase hexadecimal. An uppercase spelling never matched.
-        if (negative && iid.as_str().bytes().any(|byte| byte.is_ascii_uppercase()))
-            || !seen.insert(iid.as_str())
-        {
+        if !seen.insert(iid.as_str()) {
             continue;
         }
         let variable = local_variable(bindings, binding)?;
         let input = inputs[usize::from(column.get())].public_name().as_str();
         let name = format!("{input}_iid_{}", branches.len());
+        if let Some(policy) = policy {
+            policy.record_literal(&name);
+        }
         let redacted = policy.is_some_and(|policy| policy.redact_inputs);
         let literal = if redacted {
             ast(tql::thing(
@@ -357,6 +355,7 @@ fn lower_scoped_patterns_inner(
                         iid.as_str(),
                     )?);
                 } else if let QueryOperand::Input { column } = iid
+                    && scope.negative_depth == 0
                     && let Some(rows) = values
                 {
                     output.push(lower_input_iids(
@@ -365,12 +364,8 @@ fn lower_scoped_patterns_inner(
                         *binding,
                         *column,
                         rows,
-                        scope.negative_depth > 0,
                         literal_policy,
                     )?);
-                    if let Some(policy) = literal_policy {
-                        policy.record_input(*column);
-                    }
                 } else if scope.negative_depth > 0 {
                     // TypeDB 3.12.3 drops the connection for direct iid() filters in negated disjunctions.
                     let actual = format!("PlanNestedIid{}", scope.next_iid);
@@ -734,39 +729,9 @@ mod tests {
             .unwrap();
         let query = tql::render(&lower(&negative).unwrap().query).unwrap();
         assert!(
-            !query.contains("PlanNestedIid") && query.contains("$buyer iid 0x0123"),
+            query.contains("$PlanNestedIid0 == $wanted_iid") && !query.contains("0x0123"),
             "{query}"
         );
-    }
-
-    #[test]
-    fn null_and_uppercase_inputs_cannot_match_a_negative_textual_identity() {
-        use type_bridge_contract::migration_assertion::BindingId;
-        use type_bridge_contract::query_plan::InputColumnId;
-        use type_bridge_contract::value::{CanonicalString, CanonicalValue};
-        let plan = crate::query_plan_exec::race::scoped_given_iid("0x10", true, false);
-        let upper = CanonicalValue::String(CanonicalString::new("0xABCD").unwrap());
-        for values in [vec![None], vec![Some(upper)], vec![None, None]] {
-            let rows: Vec<_> = values
-                .into_iter()
-                .map(|value| InputRow::new(vec![value]))
-                .collect();
-            let predicate = lower_input_iids(
-                plan.inputs(),
-                plan.bindings(),
-                BindingId::new(0).unwrap(),
-                InputColumnId::new(0),
-                &rows,
-                true,
-                None,
-            )
-            .unwrap();
-            let rendered = tql::render_pattern(&predicate).unwrap();
-            assert!(
-                rendered.contains("$wanted_iid != $wanted_iid"),
-                "{rendered}"
-            );
-        }
     }
 
     #[test]
@@ -782,8 +747,8 @@ mod tests {
         assert!(!staged.redacted_typeql.as_ref().unwrap().contains("0x0123"));
         let negative = race::scoped_given_iid("0x0123", true, false);
         let query = tql::render(&lower(&negative).unwrap().query).unwrap();
-        assert!(!query.contains("PlanNestedIid"), "{query}");
-        assert!(query.contains("iid 0x0123"), "{query}");
+        assert!(query.contains("$PlanNestedIid0 == $wanted_iid"), "{query}");
+        assert!(!query.contains("0x0123"), "{query}");
         assert!(tql::iid("0x01; delete $x;").is_err());
     }
 }

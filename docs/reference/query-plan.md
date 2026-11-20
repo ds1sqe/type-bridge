@@ -1334,3 +1334,9 @@ templates; validating the complete stack proves their earlier source columns.
 | `staged_request` | Encoded staged request | Staged decoder |
 | `statement_split` | Rows or bytes of one indivisible unit or plan | Batch splitter |
 | `write_statements` | Write statement admission | Staged decoder |
+
+A positive correlated Given IID uses `{input_iid_N}`, where `input` is the
+public column name and `N` is its zero-based distinct branch index.
+`inlined_inputs` lists the expanded placeholder names. Negated Given IID
+predicates keep the original scoped comparison to the Given column. Their
+statement size is independent of the number of supplied identities.

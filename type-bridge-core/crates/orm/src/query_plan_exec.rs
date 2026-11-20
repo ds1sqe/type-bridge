@@ -1417,12 +1417,12 @@ pub(crate) fn staged_query_inner(
         .with_failure_context(failure_context(plan));
     staged.fingerprint = fingerprint;
     if plan.remote_inspection() {
-        staged.redacted_typeql = Some(ast(tql::render_remote_inspection(query))?);
+        staged.redacted_typeql = Some(remote_statement_display(query)?);
     }
     if let Some(snapshot) = snapshot {
         let snapshot_text = ast(tql::render(&snapshot))?;
         if plan.remote_inspection() {
-            staged.redacted_snapshot = Some(ast(tql::render_remote_inspection(snapshot))?);
+            staged.redacted_snapshot = Some(remote_statement_display(snapshot)?);
         }
         let snapshot = snapshot_text;
         if snapshot.len() > plan.limits().codec.max_bytes {
@@ -1457,6 +1457,18 @@ pub(crate) fn staged_query_inner(
         staged = staged.with_rows(rows);
     }
     Ok(staged)
+}
+
+/// The server has no explain route. If a listener is attached after a
+/// statement is prepared, its trace still has a value-free fallback.
+pub(crate) fn remote_statement_display(query: tql::Query) -> Result<String, Diagnostic> {
+    if tracing::enabled!(target: "type_bridge.io", tracing::Level::TRACE)
+        || tracing::enabled!(target: "type_bridge.plan", tracing::Level::TRACE)
+    {
+        ast(tql::render_remote_inspection(query))
+    } else {
+        Ok("<redacted statement>".into())
+    }
 }
 
 /// Validate capture evidence before dispatching the destructive statement.
@@ -2825,12 +2837,30 @@ mod tests {
     }
 
     #[test]
-    fn scoped_given_iids_keep_literal_branches_inside_negation() {
+    fn scoped_given_iids_use_fresh_lets_only_under_negation() {
         let (negative, _) = typeql(&race::scoped_given_iid("0x10", true, false));
-        let branch =
-            "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); $buyer iid 0x10;";
+        assert!(
+            negative.contains("let $PlanNestedIid0 = iid($buyer);"),
+            "{negative}"
+        );
+        assert!(
+            negative.contains("let $PlanNestedIid1 = iid($buyer);"),
+            "{negative}"
+        );
+        assert!(
+            negative.contains("$PlanNestedIid0 == $wanted_iid;"),
+            "{negative}"
+        );
+        assert!(!negative.contains("iid($buyer) =="), "{negative}");
+        let branch = |index| {
+            format!(
+                "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); let $PlanNestedIid{index} = iid($buyer); $PlanNestedIid{index} == $wanted_iid;"
+            )
+        };
         let expected = format!(
-            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {branch} }} or {{ {branch} }}; }}; select $purchase; distinct; select $purchase;"
+            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {} }} or {{ {} }}; }}; select $purchase; distinct; select $purchase;",
+            branch(0),
+            branch(1)
         );
         assert_eq!(
             negative,

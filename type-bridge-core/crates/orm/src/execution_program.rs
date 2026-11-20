@@ -437,7 +437,7 @@ impl ExplainedStep {
         dependency: serde_json::Value,
         inspector: PlanInspector,
     ) -> Result<Self, Diagnostic> {
-        let template = QueryPlan::new_with_limits(
+        let template = plan.derive_with_parameters(
             type_bridge_contract::query_plan::PlanSpec {
                 bindings: plan.bindings().to_vec(),
                 inputs: plan.inputs().to_vec(),
@@ -449,7 +449,7 @@ impl ExplainedStep {
                 functions: plan.functions().to_vec(),
             },
             schema,
-            plan.limits(),
+            None,
         )?;
         inspector.check(&template)?;
         let (read_statements, write_statements) = template.statement_counts();
@@ -866,9 +866,18 @@ mod tests {
             for given in [true, false] {
                 let mut mutation =
                     crate::query_plan_exec::prepare_statement(&plan, given, false).unwrap();
-                let expected = vec!["wanted_iid".to_owned()];
-                assert!(mutation.typeql.contains("0x10"));
-                assert!(mutation.snapshot.as_ref().unwrap().0.contains("0x10"));
+                let mut expected = Vec::new();
+                if !given {
+                    expected.push("wanted_iid".to_owned());
+                }
+                if !negative {
+                    expected.push("wanted_iid_iid_0".to_owned());
+                }
+                assert_eq!(mutation.typeql.contains("0x10"), !negative || !given);
+                assert_eq!(
+                    mutation.snapshot.as_ref().unwrap().0.contains("0x10"),
+                    !negative || !given
+                );
                 let capture = detach_returning_delete_capture(&mut mutation);
                 for query in [capture, mutation] {
                     assert_eq!(
@@ -921,7 +930,7 @@ mod tests {
         else {
             panic!("bound")
         };
-        assert_eq!(inlined_inputs, &["wanted_iid"]);
+        assert_eq!(inlined_inputs, &["wanted_iid_iid_0"]);
         assert!(query.typeql.contains("0x10"));
         assert!(!explanation.statements[0].contains("0x10"));
         assert_eq!(explanation.statements, vec![query.redacted_typeql.unwrap()]);
