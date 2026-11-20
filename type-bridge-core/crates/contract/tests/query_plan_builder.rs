@@ -698,9 +698,15 @@ fn builder_refuses_typedb_3_14_query_rules_on_every_profile() {
             binding: other_shift,
         },
     );
-    let error = plan.build(&schema_with_duration(), semantics()).unwrap_err();
+    let error = plan
+        .build(&schema_with_duration(), semantics())
+        .unwrap_err();
     assert_eq!(error.code().as_str(), "query_plan_duration_range");
-    assert!(error.message().contains("compare a derived numeric value or use equality"));
+    assert!(
+        error
+            .message()
+            .contains("compare a derived numeric value or use equality")
+    );
 }
 
 #[test]

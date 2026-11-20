@@ -274,12 +274,16 @@ mod tests {
         builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
         let left = builder.input("left", ValueTypeTag::Duration, false);
         let right = builder.input("right", ValueTypeTag::Duration, false);
-        builder.compare(
-            QueryOperand::Input { column: left },
-            ValueComparator::Less,
-            QueryOperand::Input { column: right },
-        ).count();
-        let error = builder.build(authority.declared(), authority.managed_semantics().clone()).unwrap_err();
+        builder
+            .compare(
+                QueryOperand::Input { column: left },
+                ValueComparator::Less,
+                QueryOperand::Input { column: right },
+            )
+            .count();
+        let error = builder
+            .build(authority.declared(), authority.managed_semantics().clone())
+            .unwrap_err();
         assert_eq!(error.code().as_str(), "query_plan_duration_range");
     }
 
