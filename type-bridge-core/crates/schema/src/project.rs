@@ -439,6 +439,38 @@ impl NameRegistry {
             .collect()
     }
 
+    fn root_declaration(
+        &mut self,
+        name: TargetIdentifier,
+        label: &str,
+        kind: &str,
+    ) -> Result<TargetIdentifier, SchemaDiagnostics> {
+        let identity = format!("{kind}:{label}");
+        if self.c_escapes.is_none() {
+            return self.insert("root", name, identity);
+        }
+        let mut candidate = name.clone();
+        for index in 2_u32.. {
+            if !self.c_surface_symbols.contains(candidate.as_str())
+                && !self
+                    .names
+                    .contains_key(&("root".to_owned(), candidate.as_str().to_owned()))
+            {
+                break;
+            }
+            candidate = c_identifier(format!("{}_{index}", name.as_str()))?;
+        }
+        if candidate != name {
+            self.c_escapes.as_mut().unwrap().push(MemberEscape {
+                target: BindingTarget::C,
+                owner: "root".to_owned(),
+                label: label.to_owned(),
+                projected: candidate.as_str().to_owned(),
+            });
+        }
+        self.insert("root", candidate, identity)
+    }
+
     fn c_model(
         &mut self,
         id: &TypeId,
@@ -1337,7 +1369,7 @@ pub fn project_with_member_escapes(
     let mut structs = BTreeMap::new();
     for (id, structure) in resolved.structs() {
         let target_name = namer.class_identifier(id.label().as_str())?;
-        let target_name = names.insert("root", target_name, format!("struct:{id:?}"))?;
+        let target_name = names.root_declaration(target_name, id.label().as_str(), "struct")?;
         let mut fields = Vec::new();
         let member_names = names.members(
             &format!("struct:{id:?}"),
@@ -1365,7 +1397,7 @@ pub fn project_with_member_escapes(
     let mut functions = BTreeMap::new();
     for (id, function) in resolved.functions() {
         let target_name = namer.member_identifier(id.label().as_str())?;
-        let target_name = names.insert("root", target_name, format!("function:{id:?}"))?;
+        let target_name = names.root_declaration(target_name, id.label().as_str(), "function")?;
         let mut parameters = Vec::new();
         let member_names = names.members(
             &format!("function:{id:?}"),

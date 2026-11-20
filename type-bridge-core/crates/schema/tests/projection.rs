@@ -774,6 +774,41 @@ functions:
 "#,
         "acme",
     );
+    let helpers = c_projection(
+        r#"format: typebridge.schema/v2
+entities:
+  item: {}
+structs:
+  item-row:
+    fields: [{ name: count, type: integer }]
+functions:
+  item-match:
+    parameters: []
+    returns: { stream: [item] }
+    body: { typeql: "match $x isa item; return { $x };" }
+"#,
+        "acme",
+    );
+    assert_eq!(
+        helpers
+            .structs()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_item_row_2"
+    );
+    assert_eq!(
+        helpers
+            .functions()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_item_match_2"
+    );
     let model = &projection.models()[&TypeId::new(TypeKind::Relation, "membership").unwrap()];
     assert_eq!(
         model
