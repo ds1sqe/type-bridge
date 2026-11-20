@@ -1492,6 +1492,10 @@ impl ExecutionLedger {
         )
     }
 
+    pub(crate) fn statement_limit(&self) -> u32 {
+        self.limits.statement_limit()
+    }
+
     pub(crate) fn remaining_bytes(&self) -> u64 {
         self.limits.bytes.saturating_sub(self.bytes)
     }

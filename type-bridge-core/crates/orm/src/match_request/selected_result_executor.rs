@@ -2685,6 +2685,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_policy_fetches_three_ordered_chunks_for_one_partition() {
+        let registry = person_registry();
+        let mut raw = person_with_hidden_witness_request(&registry);
+        let MatchOperation::FetchRows {
+            cardinality,
+            window,
+            ..
+        } = &mut raw.operation
+        else {
+            unreachable!()
+        };
+        *cardinality = RowCardinality::BoundedMany;
+        window.limit = 600;
+        let request = validate_match_request(&registry, raw).unwrap();
+        let ids: Vec<_> = (0..513).map(|index| format!("0x{index:04x}")).collect();
+        let mut rows: Vec<_> = ids
+            .iter()
+            .map(|iid| {
+                serde_json::json!({
+                    "b0":{"category":"entity","label":"person","iid":iid},
+                    "b1":{"category":"entity","label":"person","iid":"0xffff"}
+                })
+            })
+            .collect();
+        rows.push(serde_json::json!({
+            "b0":{"category":"entity","label":"person","iid":ids[0]},
+            "b1":{"category":"entity","label":"person","iid":"0xfffe"}
+        }));
+        let mut answers = vec![QueryResult::Rows(rows)];
+        answers.extend(ids.chunks(256).map(|chunk| {
+            QueryResult::Documents(
+                chunk
+                    .iter()
+                    .rev()
+                    .map(|iid| person_document(iid, iid))
+                    .collect(),
+            )
+        }));
+        let (database, events) = native_database(CapabilitySet::all(), answers);
+        let result = database.execute_match(&registry, &request).await.unwrap();
+        let super::super::result::MatchResult::Rows { rows } = result.result() else {
+            panic!("expected rows")
+        };
+        assert_eq!(rows.len(), ids.len());
+        for (row, iid) in rows.iter().zip(&ids) {
+            let [super::super::result::SlotValue::One(root)] = row.slots() else {
+                panic!("expected one selected person")
+            };
+            assert_eq!(root.concept_id().as_str(), iid);
+        }
+        assert_eq!(events.lock().unwrap().queries.len(), 4);
+    }
+
+    #[tokio::test]
     async fn native_fetch_correlates_hidden_identity_and_detects_selected_window_drift() {
         let registry = person_registry();
         let request =
@@ -2756,6 +2810,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_statement_allows_an_empty_selection() {
+        let registry = person_registry();
+        let mut raw = person_with_hidden_witness_request(&registry);
+        let MatchOperation::FetchRows { cardinality, .. } = &mut raw.operation else {
+            unreachable!()
+        };
+        *cardinality = RowCardinality::BoundedMany;
+        let request = validate_match_request(&registry, raw).unwrap();
+        let (database, events) =
+            native_database(CapabilitySet::all(), vec![QueryResult::Rows(vec![])]);
+        let result = database
+            .execute_match_with_limits(
+                &registry,
+                &request,
+                MatchExecutionLimits::default().with_max_statements(1),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(result.result(), super::super::result::MatchResult::Rows { rows } if rows.is_empty())
+        );
+        assert_eq!(events.lock().unwrap().queries.len(), 1);
+    }
+
+    #[tokio::test]
     async fn native_statement_item_byte_and_graph_limits_refuse_atomically() {
         let registry = person_registry();
         let request =
@@ -2780,21 +2859,22 @@ mod tests {
         ] {
             let (database, events) = native_database(CapabilitySet::all(), hidden_answers());
             let error = database
-                .execute_match_with_limits(&registry, &request, limits)
+                .execute_match_with_limits(&registry, &request, limits.clone())
                 .await
                 .unwrap_err();
-            match &error {
-                OrmError::ExecutionDiagnostic(diagnostic) => {
-                    assert_eq!(
-                        diagnostic.code().as_str(),
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
-                    );
-                }
-                _ => assert_eq!(
-                    match_error(&error).category(),
-                    MatchErrorCategory::ResourceLimit,
-                    "{error}"
-                ),
+            let error = match_error(&error);
+            assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+            if limits.policy().statements == Some(1) {
+                assert_eq!(
+                    error.code().as_str(),
+                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                );
+                assert_eq!(
+                    error.details()["scope"],
+                    type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT.into()
+                );
+                assert_eq!(error.details()["actual"], 2_u64.into());
+                assert_eq!(error.details()["maximum"], 1_u64.into());
             }
             let events = events.lock().unwrap();
             assert_eq!(events.closes, events.opens);

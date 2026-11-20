@@ -72,6 +72,28 @@ pub(crate) fn render(
     Ok(query)
 }
 
+fn render_chunk(
+    plan: &QueryPlan,
+    remaining: &[type_bridge_contract::id::Iid],
+    remaining_bytes: u64,
+) -> Result<(usize, StagedQuery), Diagnostic> {
+    let mut take = remaining
+        .len()
+        .min(plan.limits().structural.boolean_terms)
+        .min(plan.limits().structural.input_rows)
+        .max(1);
+    loop {
+        let query = render(plan, &remaining[..take])?;
+        if take == 1
+            || (query.typeql.len() <= plan.limits().codec.max_bytes
+                && query.typeql.len() as u64 <= remaining_bytes)
+        {
+            return Ok((take, query));
+        }
+        take = take.div_ceil(2);
+    }
+}
+
 pub(crate) fn check_statement_size(
     plan: &QueryPlan,
     query: &StagedQuery,
@@ -154,21 +176,8 @@ async fn execute(
     let mut documents = Vec::new();
     let answer_limits = &limits.answer;
     while !remaining.is_empty() {
-        let mut take = remaining
-            .len()
-            .min(plan.limits().structural.boolean_terms)
-            .min(plan.limits().structural.input_rows)
-            .max(1);
-        let query = loop {
-            let query = render(plan, &remaining[..take]).map_err(plan_diagnostic_error)?;
-            if take == 1
-                || (query.typeql.len() <= plan.limits().codec.max_bytes
-                    && query.typeql.len() as u64 <= ledger.remaining_bytes())
-            {
-                break query;
-            }
-            take = take.div_ceil(2);
-        };
+        let (take, query) = render_chunk(plan, remaining, ledger.remaining_bytes())
+            .map_err(plan_diagnostic_error)?;
         let sdk_error = |diagnostic| OrmError::ExecutionDiagnostic(Box::new(diagnostic));
         check_statement_size(plan, &query).map_err(sdk_error)?;
         *read_count += 1;
@@ -177,7 +186,25 @@ async fn execute(
                 crate::projected_batch_executor::native_request_bytes(&query).map_err(sdk_error)?,
                 u32::try_from(*read_count).unwrap_or(u32::MAX),
             )
-            .map_err(sdk_error)?;
+            .map_err(|diagnostic| {
+                if diagnostic.code().as_str()
+                    == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                {
+                    crate::match_request::MatchError::new(
+                        crate::match_request::MatchErrorCategory::ResourceLimit,
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        "Model hydration exceeds the provider statement ceiling",
+                    )
+                    .measurement(
+                        type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+                        *read_count as u64,
+                        u64::from(ledger.statement_limit()),
+                    )
+                    .into()
+                } else {
+                    sdk_error(diagnostic)
+                }
+            })?;
         let mut chunk_limits = limits.clone();
         chunk_limits.answer.max_bytes = chunk_limits.answer.max_bytes.min(ledger.remaining_bytes());
         chunk_limits.answer.max_items = chunk_limits.answer.max_items.min(ledger.remaining_items());
@@ -224,4 +251,22 @@ async fn execute(
         remaining = &remaining[take..];
     }
     Ok(QueryResult::Documents(documents))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_budget_halves_the_chunk_until_the_rendered_query_fits() {
+        let plan = crate::query_plan_exec::race::purchase_fetch();
+        let ids: Vec<_> = (0..8)
+            .map(|i| type_bridge_contract::id::Iid::new(format!("0x{i:02x}")).unwrap())
+            .collect();
+        let expected = render(&plan, &ids[..2]).unwrap();
+        let (count, query) = render_chunk(&plan, &ids, expected.typeql.len() as u64).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(query.typeql, expected.typeql);
+        assert_eq!(query.redacted_typeql, expected.redacted_typeql);
+    }
 }

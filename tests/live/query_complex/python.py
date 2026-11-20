@@ -25,6 +25,7 @@ from complex_models import (
     schema_authority,
 )
 from queries import queries
+from type_bridge_core import MatchRequestError, QueryExecutionResourceLimits
 
 from type_bridge import Database
 from type_bridge.plan import Count, Plan, PlanError
@@ -336,6 +337,22 @@ async def main() -> None:
             for case in (entity_case, relation_case):
                 await case()
         width = int(os.environ.get("TYPE_BRIDGE_COMPLEX_WIDTH", "12"))
+        if width == 2 and size == 16:
+            limited = Party.query(db, resources=QueryExecutionResourceLimits(statements=1))
+            try:
+                person = limited.subtypes(Person)
+                employment = limited.exact(Employment)
+                pair = limited.query(person, employment).where(
+                    employment.role(Employment.worker).links(person)
+                )
+                try:
+                    await pair.rows(limit=2, sort=(person.field(Person.identifier).asc(),))
+                except MatchRequestError as error:
+                    assert error.code == "statement_count_limit", error
+                else:
+                    raise AssertionError("one statement cannot hydrate a nonempty tuple")
+            finally:
+                limited.close()
         session, p, e, query, root_query = queries(db, width)
         sort = (p.field(Person.identifier).asc(), e.field(Employment.note).asc())
         programs.clear()

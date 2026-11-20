@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Database, Plan, PlanError } from "@type-bridge/node";
 import {
   Association, Friendship, Relay, Employment, Identifier, Party, Person,
-  QuerySession, Tag, schemaAuthority, aggregate,
+  QueryExecutionResourceLimits, QuerySession, Tag, schemaAuthority, aggregate,
 } from "./index.js";
 
 async function main(): Promise<void> {
@@ -110,6 +110,14 @@ async function main(): Promise<void> {
       for (const test of cases) await test();
     }
     const width = Number(process.env.TYPE_BRIDGE_COMPLEX_WIDTH ?? "12");
+    if (width === 2 && size === 16n) {
+      const limited = new QuerySession(db, { resources: new QueryExecutionResourceLimits({ statements: 1n }) });
+      try {
+        const { p, query } = queries(limited, width);
+        await assert.rejects(query.rows({ limit: 2n, sort: [p.field(Person.identifier).asc()] }),
+          (error: unknown) => error instanceof PlanError && error.code === "statement_count_limit");
+      } finally { limited.close(); }
+    }
     const { p, e, query, rootQuery } = queries(s, width);
     const sort = [p.field(Person.identifier).asc(), e.field(Employment.note).asc()];
     const rows = await query.rows({ limit, sort });
