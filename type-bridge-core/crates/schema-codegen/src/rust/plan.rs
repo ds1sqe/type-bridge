@@ -10,7 +10,10 @@ use type_bridge_contract::projection::{ProjectedContainer, RuntimeProjection};
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::ValueTypeTag;
 
-fn scalar(projection: &RuntimeProjection, field: &OwnsFactId) -> Result<&'static str, Diagnostic> {
+pub(super) fn scalar(
+    projection: &RuntimeProjection,
+    field: &OwnsFactId,
+) -> Result<&'static str, Diagnostic> {
     let id = TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())?;
     let tag = projection.models()[&id]
         .declaration()
@@ -208,24 +211,11 @@ fn creates(
     }
     let name = model.target_name().as_str();
     if model.id().kind() == TypeKind::Entity {
-        let _ = writeln!(output, "pub struct {name}Values {{");
-        for field in model.create().fields() {
-            let ty = scalar(projection, field.token())?;
-            let ty = if field.multiplicity().required() {
-                ty.to_owned()
-            } else {
-                format!("Option<{ty}>")
-            };
-            let field = model.query_tokens().fields()[field.token()]
-                .target_name()
-                .as_str();
-            let _ = writeln!(output, "pub {field}: {ty},");
-        }
-        let _ = writeln!(output, "}}\nimpl {name} {{");
+        let _ = writeln!(output, "impl {name} {{");
         for (method, put) in [("insert_many", false), ("put_many", true)] {
             let _ = writeln!(
                 output,
-                "pub fn {method}(p: &mut recording::Recording<AppSchema>, rows: impl IntoIterator<Item = {name}Values>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
+                "pub fn {method}(p: &mut recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
             );
             if model.create().fields().is_empty() {
                 output.push_str("let _ = values; Vec::new()\n");
@@ -238,7 +228,7 @@ fn creates(
                     if field.multiplicity().required() {
                         let _ = writeln!(
                             output,
-                            "Some(recording::Scalar::into_plan_scalar(values.{name})),"
+                            "values.{name}.map(recording::Scalar::into_plan_scalar).or_else(|| {{ p.missing_required_member({name:?}); None }}),"
                         );
                     } else {
                         let _ = writeln!(
@@ -268,45 +258,11 @@ fn creates(
         }
         output.push_str("}\n");
     }
-    let lifetime = if model.create().roles().is_empty() {
-        ""
-    } else {
-        "<'a>"
-    };
-    let _ = writeln!(output, "pub struct {name}Insert{lifetime} {{");
-    for field in model.create().fields() {
-        let ty = scalar(projection, field.token())?;
-        let ty = format!("recording::Argument<{ty}>");
-        let ty = if field.multiplicity().required() {
-            ty
-        } else {
-            format!("Option<{ty}>")
-        };
-        let field = model.query_tokens().fields()[field.token()]
-            .target_name()
-            .as_str();
-        let _ = writeln!(output, "pub {field}: {ty},");
-    }
-    for (id, create) in model.create().roles() {
-        let token = &model.query_tokens().roles()[id];
-        let (_, players) = role_owner_and_union(projection, token.role())?;
-        let ty = format!("&'a dyn recording::Player<{players}>");
-        let ty = if create.multiplicity().container() != ProjectedContainer::Scalar {
-            format!("Vec<{ty}>")
-        } else if !create.multiplicity().required() {
-            format!("Option<{ty}>")
-        } else {
-            ty
-        };
-        let _ = writeln!(output, "pub {}: {ty},", token.target_name().as_str());
-    }
-    output.push_str("}\n");
     let _ = writeln!(output, "impl {name} {{");
     for (method, put) in [("insert", false), ("put", true)] {
-        let values_lifetime = if lifetime.is_empty() { "" } else { "<'_>" };
         let _ = writeln!(
             output,
-            "pub fn {method}(p: &mut recording::Recording<AppSchema>, values: {name}Insert{values_lifetime}) -> Plan<Vec<{name}>> {{\nlet created = p.create::<Self>({put});"
+            "pub fn {method}(p: &mut recording::Recording<AppSchema>, values: impl Into<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = values.into(); let created = p.create::<Self>({put});"
         );
         if model.create().fields().is_empty() && model.create().roles().is_empty() {
             output.push_str("let _ = values;\n");
@@ -320,7 +276,7 @@ fn creates(
                 let token = field_name.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), values.{field_name});"
+                    "if let Some(value) = values.{field_name} {{ created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), value); }} else {{ p.missing_required_member({field_name:?}); }}"
                 );
             } else {
                 let token = field_name.to_ascii_uppercase();
@@ -333,9 +289,17 @@ fn creates(
         for (id, create) in model.create().roles() {
             let field = model.query_tokens().roles()[id].target_name().as_str();
             let token = field.to_ascii_uppercase();
-            let statement = format!("created.player(p, {token_type}::{token}, value);");
+            let statement = format!("created.player_reference(p, {token_type}::{token}, value);");
             if create.multiplicity().container() != ProjectedContainer::Scalar {
-                let _ = writeln!(output, "for value in values.{field} {{ {statement} }}");
+                let missing = if create.multiplicity().required() {
+                    format!(" else {{ p.missing_required_member({field:?}); }}")
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(
+                    output,
+                    "if let Some(players) = values.{field} {{ for value in players {{ {statement} }} }}{missing}"
+                );
             } else if !create.multiplicity().required() {
                 let _ = writeln!(
                     output,
@@ -345,7 +309,7 @@ fn creates(
                 let token = field.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "created.player(p, {token_type}::{token}, values.{field});"
+                    "if let Some(value) = values.{field} {{ created.player_reference(p, {token_type}::{token}, value); }} else {{ p.missing_required_member({field:?}); }}"
                 );
             }
         }

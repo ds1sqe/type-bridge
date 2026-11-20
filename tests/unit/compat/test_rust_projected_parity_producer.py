@@ -27,7 +27,7 @@ def test_rust_projected_producer_uses_real_generated_projection_paths() -> None:
 
 def test_rust_projected_foreign_fence_is_derived_from_runtime_diagnostics() -> None:
     source = PRODUCER.read_text()
-    assert "foreign::CounterCreate::new" in source
+    assert "foreign::Counter::new" in source
     assert "ProjectedCreate::try_new" in source
     assert ".validate_for(local)" in source
     assert "claimed.decode(&response)" in source
@@ -59,7 +59,7 @@ def test_rust_projected_harness_proves_nominal_foreign_fence_and_canonical_repor
     negative = NEGATIVE.read_text()
     harness = HARNESS.read_text()
     assert "foreign::PersonRef" in negative
-    assert "generated::PlainActivityCreate" in negative
+    assert "generated::PlainActivity::new" in negative
     assert "foreign::Person" in negative and "generated::Person" in negative
     assert "generated_rust_projected_parity_producer" in harness
     assert "_load_report" in harness

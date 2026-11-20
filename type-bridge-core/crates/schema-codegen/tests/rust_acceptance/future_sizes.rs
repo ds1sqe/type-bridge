@@ -1,5 +1,5 @@
 use generated::{
-    AppSchema, Employment, EmploymentCreate, NetworkLink, NetworkLinkCreate, Person, PersonCreate,
+    AppSchema, Employment, EmploymentNew, NetworkLink, NetworkLinkNew, Person, PersonNew,
 };
 use type_bridge::{Binding, EntityManager, Iid, Query, RelationManager};
 
@@ -35,17 +35,17 @@ fn main() {
     );
     assert_future_size(
         "entity.insert",
-        |(m, input): (&'static People, PersonCreate)| m.insert(input),
+        |(m, input): (&'static People, PersonNew)| m.insert(input),
         15872,
     );
     assert_future_size(
         "entity.put",
-        |(m, input): (&'static People, PersonCreate)| m.put(input),
+        |(m, input): (&'static People, PersonNew)| m.put(input),
         15872,
     );
     assert_future_size(
         "entity.update",
-        |(m, iid, input): (&'static People, &'static Iid, PersonCreate)| m.update(iid, input),
+        |(m, iid, input): (&'static People, &'static Iid, PersonNew)| m.update(iid, input),
         18432,
     );
     assert_future_size(
@@ -55,17 +55,17 @@ fn main() {
     );
     assert_future_size(
         "relation.insert_many",
-        |(m, inputs): (&'static Employments, Vec<EmploymentCreate>)| m.insert_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::plan::recording::ManagerInput>>)| m.insert_many(inputs),
         12544,
     );
     assert_future_size(
         "relation.put_many",
-        |(m, inputs): (&'static Employments, Vec<EmploymentCreate>)| m.put_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::plan::recording::ManagerInput>>)| m.put_many(inputs),
         12544,
     );
     assert_future_size(
         "relation.update_many",
-        |(m, inputs): (&'static Employments, Vec<(Iid, EmploymentCreate)>)| m.update_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<(Iid, EmploymentNew<type_bridge::plan::recording::ManagerInput>)>)| m.update_many(inputs),
         13056,
     );
     assert_future_size(
@@ -75,17 +75,17 @@ fn main() {
     );
     assert_future_size(
         "relation.insert",
-        |(m, input): (&'static Links, NetworkLinkCreate)| m.insert(input),
+        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::plan::recording::ManagerInput>)| m.insert(input),
         15360,
     );
     assert_future_size(
         "relation.put",
-        |(m, input): (&'static Links, NetworkLinkCreate)| m.put(input),
+        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::plan::recording::ManagerInput>)| m.put(input),
         15360,
     );
     assert_future_size(
         "relation.update",
-        |(m, iid, input): (&'static Links, &'static Iid, NetworkLinkCreate)| m.update(iid, input),
+        |(m, iid, input): (&'static Links, &'static Iid, NetworkLinkNew)| m.update(iid, input),
         17920,
     );
     assert_future_size(

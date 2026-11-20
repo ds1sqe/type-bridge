@@ -104,7 +104,7 @@ Plan::build(|p| {
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
     buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::insert(p, OrderLineInsert { order_id:Some("O1".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
+    OrderLine::insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
 })
 ```
 
@@ -886,7 +886,7 @@ Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku
 
 <!-- walkthrough:bulk_insert:call:rust -->
 ```rust
-Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| ItemValues { price:Some(3), sku:format!("B{n}"), stock:Some(10) })))
+Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))
 ```
 
 ### C
@@ -1035,7 +1035,7 @@ Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create
 
 <!-- walkthrough:insert:call:rust -->
 ```rust
-db.entities::<Item>().insert(item_create(5)?).await?
+db.entities::<Item>().insert(item_create(5)).await?
 ```
 
 ### C
@@ -1109,7 +1109,7 @@ Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n
 
 <!-- walkthrough:put:call:rust -->
 ```rust
-db.entities::<Item>().put(item_create(6)?).await?
+db.entities::<Item>().put(item_create(6)).await?
 ```
 
 ### C
@@ -1333,7 +1333,7 @@ Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), pri
 
 <!-- walkthrough:update:call:rust -->
 ```rust
-db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)?).await?
+db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)).await?
 ```
 
 ### C
@@ -1655,7 +1655,7 @@ let new_item = item("I2", 4, 3)?;
 let new_order = Plan::build(|p| {
     let buyer = Account::matching(p, "A2");
     let item = Item::matching(p, "I2");
-    OrderLine::insert(p, OrderLineInsert { order_id:Some("O2".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
+    OrderLine::insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
 })?;
 let mut tx = db.transaction(Default::default());
 let account_pending = tx.stage(&new_account)?;

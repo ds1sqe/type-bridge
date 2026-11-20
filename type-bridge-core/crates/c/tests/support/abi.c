@@ -12,6 +12,24 @@
 #endif
 
 
+#ifndef __cplusplus
+/* Each recording literal accepts one host representation and returns a
+ * distinct operand type, including the six domains that share a byte view. */
+#define CHECK_LITERAL(name, host, other) \
+    ABI_ASSERT(_Generic(&tb_##name, tb_##name##_t (*)(host): 1, default: 0), #name " host type"); \
+    ABI_ASSERT(_Generic(&tb_##name, tb_##other##_t (*)(host): 0, default: 1), #name " operand domain")
+CHECK_LITERAL(string, type_bridge_byte_view_t, date);
+CHECK_LITERAL(long, int64_t, bool);
+CHECK_LITERAL(double, double, decimal);
+CHECK_LITERAL(decimal, type_bridge_byte_view_t, string);
+CHECK_LITERAL(bool, uint8_t, long);
+CHECK_LITERAL(date, type_bridge_byte_view_t, datetime);
+CHECK_LITERAL(datetime, type_bridge_byte_view_t, datetime_tz);
+CHECK_LITERAL(datetime_tz, type_bridge_byte_view_t, datetime);
+CHECK_LITERAL(duration, type_bridge_byte_view_t, string);
+#undef CHECK_LITERAL
+#endif
+
 #if UINTPTR_MAX == UINT64_MAX
 ABI_ASSERT(sizeof(type_bridge_migration_execution_options_v1_t) == 48u, "migration options size");
 ABI_ASSERT(ABI_ALIGNOF(type_bridge_migration_execution_options_v1_t) == 8u, "migration options alignment");

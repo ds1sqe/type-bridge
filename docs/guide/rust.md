@@ -93,12 +93,9 @@ Generated constructors require complete schema-valid input. For the reference
 workspace's `person` type:
 
 ```rust
-use models::{DisplayName, EmployeeId, Person, PersonCreate};
+use models::Person;
 
-let create = PersonCreate::try_new(
-    DisplayName::new("Ada Lovelace".to_owned())?,
-    EmployeeId::new("EMP-001".to_owned())?,
-)?;
+let create = Person::new().display_name("Ada Lovelace").employee_id("EMP-001");
 
 // put is idempotent by the generated key; retain its complete result.
 let result = db.entities::<Person>().put(create).await?;

@@ -179,6 +179,8 @@ enum RustNamingPolicyWire {
 
 #[derive(Deserialize, Serialize)]
 enum RustCreatePolicyWire {
+    #[serde(rename = "typebridge.rust.validated-create-input/v2")]
+    ModelNewV2,
     #[serde(rename = "typebridge.rust.validated-create-input/v1")]
     ValidatedInputV1,
 }
@@ -209,6 +211,15 @@ impl ProjectionConfigWire {
                 return Err(invalid(
                     "rust_naming_policy_requires_regeneration",
                     "this Rust package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
+            Self::Rust {
+                create_policy: RustCreatePolicyWire::ValidatedInputV1,
+                ..
+            } => {
+                return Err(invalid(
+                    "rust_create_policy_requires_regeneration",
+                    "this Rust package uses create policy v1; regenerate it with the current generator",
                 ));
             }
             Self::Rust {

@@ -492,16 +492,16 @@ fn interaction_robot_reply() -> GraphReply {
 }
 
 struct Constructed {
-    ada: PersonCreate,
-    dana: PersonCreate,
-    negative_robot: RobotCreate,
-    positive_robot: RobotCreate,
-    plain: PlainActivityCreate,
-    interaction_person: InteractionCreate,
-    interaction_robot: InteractionCreate,
-    interaction_absent: InteractionCreate,
-    link: NetworkLinkCreate,
-    container: ContainerCreate,
+    ada: EncodedCreate,
+    dana: EncodedCreate,
+    negative_robot: EncodedCreate,
+    positive_robot: EncodedCreate,
+    plain: EncodedCreate,
+    interaction_person: EncodedCreate,
+    interaction_robot: EncodedCreate,
+    interaction_absent: EncodedCreate,
+    link: EncodedCreate,
+    container: EncodedCreate,
 }
 
 fn person_create(
@@ -511,26 +511,27 @@ fn person_create(
     score: i64,
     foo_bar: Option<i64>,
     score_gte: Option<i64>,
-) -> Result<PersonCreate, ValidationError> {
-    PersonCreate::new(
-        aliases
-            .iter()
-            .map(|value| Aliases::new(*value))
-            .collect::<Result<Vec<_>, _>>()?,
-        foo_bar.map(FooBar::new).transpose()?,
-        Identifier::new(identifier)?,
-        Some(Nickname::new(nickname)?),
-        Score::new(score)?,
-        score_gte.map(ScoreGte::new).transpose()?,
-        ValBool::new(false)?,
-        ValConstrained::new(score)?,
-        ValDate::new(Date::try_new("2026-08-12")?)?,
-        ValDatetime::new(DateTime::try_new("2026-08-12T09:30:00")?)?,
-        ValDatetimeTz::new(DateTimeTz::try_new("2026-08-12T09:30:00Z")?)?,
-        ValDecimal::new(Decimal::try_new("38.5")?)?,
-        ValDouble::new(CanonicalDouble::try_from_bits(0x4043_0000_0000_0000)?)?,
-        ValDuration::new(Duration::try_new("PT38S")?)?,
-    )
+) -> Result<PersonNew, ValidationError> {
+    let mut input = Person::new()
+        .aliases(aliases.iter().copied())
+        .identifier(identifier)
+        .nickname(nickname)
+        .score(score)
+        .val_bool(false)
+        .val_constrained(score)
+        .val_date(Date::try_new("2026-08-12")?)
+        .val_datetime(DateTime::try_new("2026-08-12T09:30:00")?)
+        .val_datetime_tz(DateTimeTz::try_new("2026-08-12T09:30:00Z")?)
+        .val_decimal(Decimal::try_new("38.5")?)
+        .val_double(38.0)
+        .val_duration(Duration::try_new("PT38S")?);
+    if let Some(value) = foo_bar {
+        input = input.foo__bar(value);
+    }
+    if let Some(value) = score_gte {
+        input = input.score__gte(value);
+    }
+    input.build()
 }
 
 fn person_ref(identifier: &str) -> Result<PersonRef, ValidationError> {
@@ -547,48 +548,45 @@ fn constructed_observations() -> Result<Constructed, ValidationError> {
         Some(2),
     )?;
     let dana = person_create("data-dana", "Dana", &[], 41, None, None)?;
-    let negative_robot = RobotCreate::new(None, RobotId::new(-7)?, ValConstrained::new(38)?)?;
-    let positive_robot = RobotCreate::new(None, RobotId::new(7)?, ValConstrained::new(38)?)?;
-    let plain = PlainActivityCreate::new(person_ref("data-ada")?)?;
-    let interaction_person = InteractionCreate::new(
+    let negative_robot = Robot::new()
+        .robot_id(RobotId::new(-7)?)
+        .val_constrained(ValConstrained::new(38)?);
+    let positive_robot = Robot::new()
+        .robot_id(RobotId::new(7)?)
+        .val_constrained(ValConstrained::new(38)?);
+    let plain = PlainActivity::new(person_ref("data-ada")?);
+    let interaction_person = Interaction::new(
         Identifier::new("interaction-person")?,
-        None,
-        Some(InteractionActorRef::Person(person_ref("data-ada")?)),
         person_ref("data-ada")?,
-    )?;
-    let interaction_robot = InteractionCreate::new(
-        Identifier::new("interaction-robot")?,
-        None,
-        Some(InteractionActorRef::Robot(RobotRef::from_key(
+    )
+    .actor(InteractionActorRef::Person(person_ref("data-ada")?));
+    let interaction_robot = Interaction::new(Identifier::new("interaction-robot")?, person_ref("data-ada")?).actor(InteractionActorRef::Robot(RobotRef::from_key(
             RobotId::new(7)?,
-        )?)),
-        person_ref("data-ada")?,
-    )?;
-    let interaction_absent = InteractionCreate::new(
+        )?));
+    let interaction_absent = Interaction::new(
         Identifier::new("interaction-absent")?,
-        None,
-        None,
         person_ref("data-ada")?,
-    )?;
-    let link = NetworkLinkCreate::new(
+    );
+    let link = NetworkLink::new(
         Identifier::new("network-link-ordered")?,
-        None,
         person_ref("data-dana")?,
         person_ref("data-ada")?,
-        vec![person_ref("data-ada")?, person_ref("data-dana")?],
-    )?;
-    let container = ContainerCreate::new(vec![EventRef::from_iid(type_bridge::Iid::new("0x01").unwrap())?])?;
+    )
+    .participant(vec![person_ref("data-ada")?, person_ref("data-dana")?]);
+    let container = Container::new().item(vec![EventRef::from_iid(
+        type_bridge::Iid::new("0x01").unwrap(),
+    )?]);
     Ok(Constructed {
-        ada,
-        dana,
-        negative_robot,
-        positive_robot,
-        plain,
-        interaction_person,
-        interaction_robot,
-        interaction_absent,
-        link,
-        container,
+        ada: ada.into_encoded_create()?,
+        dana: dana.into_encoded_create()?,
+        negative_robot: negative_robot.into_encoded_create()?,
+        positive_robot: positive_robot.into_encoded_create()?,
+        plain: plain.into_encoded_create()?,
+        interaction_person: interaction_person.into_encoded_create()?,
+        interaction_robot: interaction_robot.into_encoded_create()?,
+        interaction_absent: interaction_absent.into_encoded_create()?,
+        link: link.into_encoded_create()?,
+        container: container.into_encoded_create()?,
     })
 }
 
@@ -635,7 +633,7 @@ fn foreign_construction_diagnostic(
     local: &InstalledRuntimeProjection,
     foreign: &InstalledRuntimeProjection,
 ) -> Result<SdkExecutionDiagnostic, Box<dyn std::error::Error>> {
-    let generated = foreign::CounterCreate::new(foreign::CounterValue::new(38)?)?;
+    let generated = foreign::Counter::new(foreign::CounterValue::new(38)?);
     let encoded = generated.into_encoded_create()?;
     let encoded_type: TypeId = from_canonical_json(encoded.type_id_json().as_bytes())?;
     let foreign_type: TypeId = from_canonical_json(foreign::Counter::TYPE_ID_JSON.as_bytes())?;
@@ -834,6 +832,15 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     )
     .await?
     .with_schema(SCHEMA)?;
+
+    let missing = database
+        .entities::<Robot>()
+        .insert(Robot::new().robot_id(7))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), Some("missing_required_member"));
+    assert_eq!(missing.path().unwrap(), ["val_constrained"]);
+    assert_eq!(*exchanges.lock().expect("exchange counter locks"), 0);
 
     macro_rules! hydrate_one {
         ($model:ty) => {{
@@ -1040,9 +1047,9 @@ fn constraint_observation(
     constructed: &Constructed,
 ) -> Result<ConstraintEvidence, Box<dyn std::error::Error>> {
     let validator = SCHEMA.generated_projection_validator()?;
-    let ada = constructed.ada.clone().into_encoded_create()?;
-    let plain = constructed.plain.clone().into_encoded_create()?;
-    let container = constructed.container.clone().into_encoded_create()?;
+    let ada = constructed.ada.clone();
+    let plain = constructed.plain.clone();
+    let container = constructed.container.clone();
     let mut families = BTreeSet::new();
 
     rejected(
@@ -1096,7 +1103,7 @@ fn constraint_observation(
         )),
         &["missing_required_role"],
     );
-    let event = EventCreate::new(person_ref("data-ada")?)?.into_encoded_create()?;
+    let event = Event::new(person_ref("data-ada")?).into_encoded_create()?;
     rejected(
         &mut families,
         "invalid_player_type",
@@ -1129,13 +1136,7 @@ fn constraint_observation(
     let player_duplicate = rejected(
         &mut families,
         "ordered_distinct_player",
-        NetworkLinkCreate::new(
-            Identifier::new("network-link-duplicate")?,
-            None,
-            person_ref("data-dana")?,
-            person_ref("data-ada")?,
-            vec![person_ref("data-ada")?, person_ref("data-ada")?],
-        ),
+        NetworkLink::new(Identifier::new("network-link-duplicate")?, person_ref("data-dana")?, person_ref("data-ada")?).participant(vec![person_ref("data-ada")?, person_ref("data-ada")?]).build(),
         &["ordered_distinct_duplicate"],
     );
     let scalar_duplicate = rejected(
@@ -1200,7 +1201,7 @@ fn constraint_observation(
         )),
         &["role_cardinality_violation"],
     );
-    let employment = EmploymentCreate::new(person_ref("data-ada")?)?.into_encoded_create()?;
+    let employment = Employment::new(person_ref("data-ada")?).into_encoded_create()?;
     rejected(
         &mut families,
         "role_constructibility",
@@ -1319,20 +1320,37 @@ fn constraint_observation(
     })
 }
 
-fn scalar_values_create(person: &PersonCreate) -> Value {
+fn field_values<'a>(value: &'a EncodedCreate, field: &str) -> &'a [EncodedScalar] {
+    &value
+        .fields()
+        .iter()
+        .find(|(token, _)| *token == field)
+        .expect("fixture field")
+        .1
+}
+
+fn role_players<'a>(value: &'a EncodedCreate, role: &str) -> &'a [EncodedReference] {
+    value
+        .roles()
+        .iter()
+        .find(|(token, _)| *token == role)
+        .map_or(&[], |(_, values)| values.as_slice())
+}
+
+fn scalar_values_create(person: &EncodedCreate) -> Value {
     json!({
-        "boolean": {"kind": "boolean", "value": person.val_bool().value()},
-        "date": {"kind": "date", "value": person.val_date().value().as_str()},
-        "datetime": {"kind": "datetime", "value": person.val_datetime().value().as_str()},
-        "datetime_tz": {"kind": "datetime_tz", "value": person.val_datetime_tz().value().as_str()},
-        "decimal": {"kind": "decimal", "value": person.val_decimal().value().as_str()},
+        "boolean": {"kind": "boolean", "value": field_values(person, Person::VAL_BOOL.owns_id_json())[0].as_boolean().unwrap()},
+        "date": {"kind": "date", "value": field_values(person, Person::VAL_DATE.owns_id_json())[0].as_date().unwrap().as_str()},
+        "datetime": {"kind": "datetime", "value": field_values(person, Person::VAL_DATETIME.owns_id_json())[0].as_datetime().unwrap().as_str()},
+        "datetime_tz": {"kind": "datetime_tz", "value": field_values(person, Person::VAL_DATETIME_TZ.owns_id_json())[0].as_datetime_tz().unwrap().as_str()},
+        "decimal": {"kind": "decimal", "value": field_values(person, Person::VAL_DECIMAL.owns_id_json())[0].as_decimal().unwrap().as_str()},
         "double": {
-            "bits": format!("{:016x}", person.val_double().value().to_bits()),
+            "bits": format!("{:016x}", field_values(person, Person::VAL_DOUBLE.owns_id_json())[0].as_double().unwrap().to_bits()),
             "kind": "double",
         },
-        "duration": {"kind": "duration", "value": person.val_duration().value().as_str()},
-        "long": {"kind": "long", "value": person.score().value().to_string()},
-        "string": {"kind": "string", "value": person.nickname().expect("fixture nickname").value()},
+        "duration": {"kind": "duration", "value": field_values(person, Person::VAL_DURATION.owns_id_json())[0].as_duration().unwrap().as_str()},
+        "long": {"kind": "long", "value": field_values(person, Person::SCORE.owns_id_json())[0].as_long().unwrap().to_string()},
+        "string": {"kind": "string", "value": field_values(person, Person::NICKNAME.owns_id_json())[0].as_string().unwrap()},
     })
 }
 
@@ -1391,11 +1409,12 @@ fn has_annotation(metadata: &Value, kind: &str) -> bool {
         })
 }
 
-fn person_key(reference: &PersonRef) -> &str {
-    reference
-        .identifier()
-        .expect("fixture PersonRef is key-backed")
-        .value()
+fn person_key(reference: &EncodedReference) -> &str {
+    assert_eq!(reference.type_id_json(), Person::TYPE_ID_JSON);
+    reference.keys()[0]
+        .1
+        .as_string()
+        .expect("fixture person key")
 }
 
 fn hydrated_person_key(player: &Person) -> &str {
@@ -1434,7 +1453,7 @@ fn build_report(
         Person::FOO__BAR.owns_id_json() != Person::SCORE__GTE.owns_id_json();
     let package_branded = RustTypeId::of::<PersonRef>() != RustTypeId::of::<foreign::PersonRef>()
         && RustTypeId::of::<Person>() != RustTypeId::of::<foreign::Person>()
-        && RustTypeId::of::<PersonCreate>() != RustTypeId::of::<foreign::PersonCreate>()
+        && RustTypeId::of::<PersonNew>() != RustTypeId::of::<foreign::PersonNew>()
         && SCHEMA.projection_fingerprint_json() != foreign::SCHEMA.projection_fingerprint_json();
     assert!(token_identities_distinct && package_branded);
 
@@ -1447,36 +1466,44 @@ fn build_report(
 
     let inherited_role: Value =
         serde_json::from_str(PlainActivity::PARTICIPANT.role_id_json())?;
-    let inherited_constructed = person_key(constructed.plain.participant()) == "data-ada";
+    let inherited_constructed = person_key(
+        &role_players(
+            &constructed.plain,
+            PlainActivity::PARTICIPANT.role_id_json(),
+        )[0],
+    ) == "data-ada";
     let inherited_hydrated = hydrated_person_key(hydrated.plain.participant()) == "data-ada";
     let role_identity_preserved =
         inherited_role == json!({"declaring_relation": "base-activity", "label": "participant"});
     assert!(inherited_constructed && inherited_hydrated && role_identity_preserved);
 
-    assert_eq!(*constructed.negative_robot.robot_id().value(), -7);
+    assert_eq!(
+        field_values(&constructed.negative_robot, Robot::ROBOT_ID.owns_id_json())[0]
+            .as_long()
+            .unwrap(),
+        -7
+    );
     assert_eq!(*hydrated.negative_robot.robot_id().value(), -7);
-    assert_eq!(*constructed.positive_robot.robot_id().value(), 7);
+    assert_eq!(
+        field_values(&constructed.positive_robot, Robot::ROBOT_ID.owns_id_json())[0]
+            .as_long()
+            .unwrap(),
+        7
+    );
     assert_eq!(*hydrated.positive_robot.robot_id().value(), 7);
 
-    let constructed_person_actor = match constructed
-        .interaction_person
-        .actor()
-        .expect("fixture actor is present")
-    {
-        InteractionActorRef::Person(reference) => person_key(reference),
-        InteractionActorRef::Robot(_) => panic!("person fixture changed actor variant"),
-    };
-    let constructed_robot_actor = match constructed
-        .interaction_robot
-        .actor()
-        .expect("fixture actor is present")
-    {
-        InteractionActorRef::Robot(reference) => *reference
-            .robot_id()
-            .expect("fixture RobotRef is key-backed")
-            .value(),
-        InteractionActorRef::Person(_) => panic!("robot fixture changed actor variant"),
-    };
+    let constructed_person_actor = person_key(
+        &role_players(
+            &constructed.interaction_person,
+            Interaction::ACTOR.role_id_json(),
+        )[0],
+    );
+    let robot_actor = &role_players(
+        &constructed.interaction_robot,
+        Interaction::ACTOR.role_id_json(),
+    )[0];
+    assert_eq!(robot_actor.type_id_json(), Robot::TYPE_ID_JSON);
+    let constructed_robot_actor = robot_actor.keys()[0].1.as_long().unwrap();
     let hydrated_person_actor = match hydrated
         .interaction_person
         .actor()
@@ -1501,22 +1528,29 @@ fn build_report(
     };
     assert_eq!(constructed_person_actor, hydrated_person_actor);
     assert_eq!(constructed_robot_actor, hydrated_robot_actor);
-    assert!(constructed.interaction_absent.actor().is_none());
+    assert!(
+        role_players(
+            &constructed.interaction_absent,
+            Interaction::ACTOR.role_id_json()
+        )
+        .is_empty()
+    );
     assert!(hydrated.interaction_absent.actor().is_none());
 
     let relation_player_constructed =
-        constructed.container.item().first().and_then(EventRef::iid).map(type_bridge::Iid::as_str) == Some("0x01");
+        role_players(&constructed.container, Container::ITEM.role_id_json())
+            .first()
+            .and_then(EncodedReference::iid)
+            == Some("0x01");
     let relation_player_hydrated = matches!(
         hydrated.container.item().first(),
         Some(ContainerItemPlayer::Event(reference)) if reference.iid().map(type_bridge::Iid::as_str) == Some("0x01")
     );
     assert!(relation_player_constructed && relation_player_hydrated);
 
-    let constructed_aliases = constructed
-        .ada
-        .aliases()
+    let constructed_aliases = field_values(&constructed.ada, Person::ALIASES.owns_id_json())
         .iter()
-        .map(|value| value.value().clone())
+        .map(|value| value.as_string().unwrap())
         .collect::<Vec<_>>();
     let hydrated_aliases = hydrated
         .ada
@@ -1524,9 +1558,7 @@ fn build_report(
         .iter()
         .map(|value| value.value().clone())
         .collect::<Vec<_>>();
-    let constructed_participants = constructed
-        .link
-        .participant()
+    let constructed_participants = role_players(&constructed.link, NetworkLink::PARTICIPANT.role_id_json())
         .iter()
         .map(person_key)
         .collect::<Vec<_>>();
@@ -1572,7 +1604,10 @@ fn build_report(
     // against the local installed package. A companion negative crate supplies
     // the additional compile-time nominal proof.
     assert_eq!(hydrated.foreign_ada.identifier().value(), "data-ada");
-    let local_construction = constructed.ada.identifier().value() == "data-ada";
+    let local_construction = field_values(&constructed.ada, Person::IDENTIFIER.owns_id_json())[0]
+        .as_string()
+        .unwrap()
+        == "data-ada";
     let local_hydration = hydrated.ada.identifier().value() == "data-ada";
     assert!(local_construction && local_hydration);
 
@@ -1600,21 +1635,21 @@ fn build_report(
             "absent": {
                 "relation_ref": hydrated.interaction_absent.identifier().value(),
                 "role_present": hydrated.interaction_absent.actor().is_some(),
-                "round_trip_exact": constructed.interaction_absent.identifier().value()
+                "round_trip_exact": field_values(&constructed.interaction_absent, Interaction::IDENTIFIER.owns_id_json())[0].as_string().unwrap()
                     == hydrated.interaction_absent.identifier().value(),
             },
             "integer_keys": [
                 {
                     "model": robot_model,
-                    "round_trip_exact": constructed.negative_robot.robot_id().value()
-                        == hydrated.negative_robot.robot_id().value(),
+                    "round_trip_exact": field_values(&constructed.negative_robot, Robot::ROBOT_ID.owns_id_json())[0].as_long().unwrap()
+                        == *hydrated.negative_robot.robot_id().value(),
                     "sign": "negative",
                     "value": hydrated.negative_robot.robot_id().value().to_string(),
                 },
                 {
                     "model": robot_model,
-                    "round_trip_exact": constructed.positive_robot.robot_id().value()
-                        == hydrated.positive_robot.robot_id().value(),
+                    "round_trip_exact": field_values(&constructed.positive_robot, Robot::ROBOT_ID.owns_id_json())[0].as_long().unwrap()
+                        == *hydrated.positive_robot.robot_id().value(),
                     "sign": "positive",
                     "value": hydrated.positive_robot.robot_id().value().to_string(),
                 },
@@ -1783,7 +1818,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Projected repository root must be absolute".into());
     }
     let constructed = constructed_observations()?;
-    assert_eq!(constructed.dana.identifier().value(), "data-dana");
+    assert_eq!(
+        field_values(&constructed.dana, Person::IDENTIFIER.owns_id_json())[0]
+            .as_string()
+            .unwrap(),
+        "data-dana"
+    );
     let hydrated = hydrated_observations(&root).await?;
     let report = build_report(&root, &constructed, &hydrated)?;
     publish_report(&output_path()?, &report)

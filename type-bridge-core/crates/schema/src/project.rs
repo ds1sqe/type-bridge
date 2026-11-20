@@ -388,7 +388,7 @@ impl<'a> ProjectionNamer<'a> {
         model_name: &TargetIdentifier,
     ) -> Result<Option<TargetIdentifier>, SchemaDiagnostics> {
         if self.target == BindingTarget::Rust {
-            rust_identifier(format!("{}Create", model_name.as_str())).map(Some)
+            rust_identifier(format!("{}New", model_name.as_str())).map(Some)
         } else if self.target == BindingTarget::C {
             c_identifier(format!("{}_create", model_name.as_str())).map(Some)
         } else {
@@ -1567,7 +1567,7 @@ fn project_with_known_stems(
         .map_err(no_source)?;
         let create_target_name = if create_enabled {
             if target == BindingTarget::Rust
-                && config.rust_create_policy() != Some(RustCreatePolicy::ValidatedInputV1)
+                && config.rust_create_policy() != Some(RustCreatePolicy::ModelNewV2)
             {
                 return Err(projection_error(
                     "unsupported_rust_create_policy",

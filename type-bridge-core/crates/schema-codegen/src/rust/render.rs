@@ -1,3 +1,4 @@
+mod new_input;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -137,7 +138,16 @@ fn render_declaration(projection: &RuntimeProjection) -> Result<String, Diagnost
         let create = projected_model
             .create()
             .target_name()
-            .map(|name| format!("crate::create::{}", name.as_str()))
+            .map(|name| {
+                if projected_model.create().roles().is_empty() {
+                    format!("crate::create::{}", name.as_str())
+                } else {
+                    format!(
+                        "crate::create::{}<type_bridge::plan::recording::ManagerInput>",
+                        name.as_str()
+                    )
+                }
+            })
             .unwrap_or_else(|| "runtime::UnconstructibleCreate".to_owned());
         let _ = writeln!(output, "impl runtime::sealed::Sealed for {name} {{}}");
         let _ = writeln!(
@@ -346,6 +356,7 @@ fn collect_optional_entries(entries: &str) -> String {
 fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str("use crate::read::*;\n#[allow(unused_imports)]\nuse crate::reference::*;\nuse crate::runtime::*;\n#[allow(unused_imports)]\nuse crate::structs::*;\n\n");
+    output.push_str("#[allow(unused_imports)]\nuse type_bridge::plan::recording;\n");
     for id in projection.emission().model_shells() {
         let model = model(projection, id)?;
         if !model.create().enabled() || model.declaration().is_abstract() {
@@ -360,6 +371,14 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
         for union_code in extra_unions {
             output.push_str(&union_code);
         }
+        let checked_name;
+        let name = if id.kind() == TypeKind::Attribute {
+            name
+        } else {
+            checked_name = format!("__TbChecked{name}");
+            new_input::render(&mut output, projection, model, &members, &checked_name)?;
+            &checked_name
+        };
         let _ = writeln!(output, "impl sealed::Sealed for {name} {{}}");
         let validation_checks = render_create_validation_checks(model)?;
         render_record(
@@ -628,6 +647,15 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             let _ = writeln!(
                 output,
                 "#[derive(Clone, Debug, PartialEq)]\npub struct {name} {{\n  value: {scalar_t},\n}}\n\nimpl {name} {{\n  pub fn new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    let value = value.into();\n{canonical_check}{checks}    Ok(Self {{ value }})\n  }}\n\n  pub fn try_new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    Self::new(value)\n  }}\n\n  #[must_use]\n  pub fn value(&self) -> &{scalar_t} {{\n    &self.value\n  }}\n}}\n\nimpl IntoEncodedScalar for {name} {{\n  fn into_encoded_scalar(&self) -> EncodedScalar {{\n    self.value.clone().into_encoded_scalar()\n  }}\n}}\n"
+            );
+            let (domain, raw) = if value_type == ValueTypeTag::Double {
+                ("f64", "value.value.get()")
+            } else {
+                (scalar_t, "value.value")
+            };
+            let _ = writeln!(
+                output,
+                "impl<M: type_bridge::plan::recording::WriteMode> From<{name}> for type_bridge::plan::recording::FieldInput<{domain}, M, M> where Self: From<{domain}> {{ fn from(value: {name}) -> Self {{ Self::from({raw}) }} }}"
             );
             let domain_marker = match value_type {
                 ValueTypeTag::String => Some("TextValued"),
@@ -2013,9 +2041,14 @@ fn render_record(
     validation_checks: &str,
     validate_projected_create: bool,
 ) {
+    let visibility = if name.starts_with("__TbChecked") {
+        ""
+    } else {
+        "pub "
+    };
     let _ = writeln!(
         output,
-        "#[derive(Clone, Debug, PartialEq)]\npub struct {name} {{"
+        "#[derive(Clone, Debug, PartialEq)]\n{visibility}struct {name} {{"
     );
     for member in members {
         let _ = writeln!(output, "  {}: {},", member.name, member.stored_type());
@@ -2666,10 +2699,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
             format!("complete model {id:?}"),
         )?;
         if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
-            for suffix in ["Handle", "Set", "Match"]
-                .into_iter()
-                .chain(crate::supports_scalar_plan_writes(model).then_some("Insert"))
-            {
+            for suffix in ["Handle", "Set", "Match"] {
                 reserve_rust_name(
                     &mut reservations,
                     "root",
@@ -2710,12 +2740,6 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if id.kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
-                reserve_rust_name(
-                    &mut reservations,
-                    "root",
-                    &format!("{model_name}Values"),
-                    format!("plan bulk values for {id:?}"),
-                )?;
                 for name in ["insert_many", "put_many"] {
                     reserve_rust_name(
                         &mut reservations,

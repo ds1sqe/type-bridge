@@ -1,5 +1,8 @@
 //! Typed handles over the shared plan recorder.
 
+mod input;
+pub use input::{FieldInput, LiteralInput, ManagerInput, RecordingInput, RoleInput, WriteMode};
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -180,6 +183,16 @@ pub struct Recording<S: Schema> {
 }
 
 impl<S: Schema> Recording<S> {
+    #[doc(hidden)]
+    pub fn missing_required_member(&mut self, field: &'static str) {
+        self.inner.borrow_mut().error.get_or_insert_with(|| {
+            crate::entity_codec::map_validation_error(
+                crate::__codegen::ValidationError::new(field, "missing_required_member"),
+                ModelValidationPhase::Input,
+            )
+        });
+    }
+
     /// Create a recorder with immutable caller-selected limits.
     #[must_use]
     pub fn new(limits: QueryLimits) -> Self {
@@ -489,7 +502,19 @@ impl<M: ThingModel> Created<M> {
         M: RoleTokenCompatible<Owner, Accepted>,
         Owner: RelationModel<Schema = M::Schema>,
     {
-        let reference = player.player_reference();
+        self.player_reference(recording, role, player.player_reference());
+    }
+
+    #[doc(hidden)]
+    pub fn player_reference<Owner, Accepted>(
+        &self,
+        recording: &mut Recording<M::Schema>,
+        role: RoleToken<Owner, Accepted>,
+        reference: Result<PlayerReference>,
+    ) where
+        M: RoleTokenCompatible<Owner, Accepted>,
+        Owner: RelationModel<Schema = M::Schema>,
+    {
         let mut inner = recording.inner.borrow_mut();
         let Some(player) = inner.check(reference) else {
             return;

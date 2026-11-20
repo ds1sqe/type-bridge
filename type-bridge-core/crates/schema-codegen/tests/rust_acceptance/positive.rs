@@ -60,9 +60,9 @@ impl type_bridge::LifecycleHook for GeneratedLifecycleHook {
 async fn generated_manager_mutation_parity_compiles(
     database: &type_bridge::Database<AppSchema>,
     person_iid: type_bridge::Iid,
-    person_input: PersonCreate,
+    person_input: PersonNew,
     employment_iid: type_bridge::Iid,
-    employment_input: EmploymentCreate,
+    employment_input: EmploymentNew<type_bridge::plan::recording::ManagerInput>,
 ) -> type_bridge::Result<()> {
     let mut people = database.entities::<Person>();
     people.add_hook(std::sync::Arc::new(GeneratedLifecycleHook));
@@ -337,42 +337,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let v_duration = ValDuration::new(Duration::try_new("P1D")?)?;
     let v_constrained = ValConstrained::new(50i64)?;
 
-    let person_create = PersonCreate::new(
-        vec![alias.clone(), alias.clone()],
-        None,
-        identifier.clone(),
-        Some(nickname),
-        score.clone(),
-        None,
-        v_bool.clone(),
-        v_constrained.clone(),
-        v_date.clone(),
-        v_datetime.clone(),
-        v_datetimetz.clone(),
-        v_decimal.clone(),
-        v_double.clone(),
-        v_duration.clone(),
-    )?;
-    assert_eq!(person_create.aliases().len(), 2);
+    let incomplete = Robot::new().robot_id(7);
+    let error = incomplete.build().unwrap_err();
+    assert_eq!(
+        (error.code(), error.field()),
+        ("missing_required_member", "val_constrained")
+    );
+    let error = Plan::build(|p| Robot::insert(p, Robot::new().robot_id(7)))
+        .err()
+        .expect("missing required input rejected before execution");
+    assert!(error.to_string().contains("missing_required_member"));
+    let person_create = Person::new()
+        .aliases(vec![alias.clone(), alias.clone()])
+        .identifier(identifier.clone())
+        .nickname(nickname)
+        .score(score.clone())
+        .val_bool(v_bool.clone())
+        .val_constrained(v_constrained.clone())
+        .val_date(v_date.clone())
+        .val_datetime(v_datetime.clone())
+        .val_datetime_tz(v_datetimetz.clone())
+        .val_decimal(v_decimal.clone())
+        .val_double(v_double.clone())
+        .val_duration(v_duration.clone());
+
 
     // Exercise independent field and role evidence checks on pristine generated materializers.
     use type_bridge::__codegen::{
         DecodedCreate, IntoEncodedCreate, MaterializeCreate, ValidationPath,
     };
     let encoded = person_create.clone().into_encoded_create()?;
+    let raw = Person::new()
+        .aliases(["engineer", "engineer"])
+        .identifier("person-1")
+        .nickname("Ada")
+        .score(42)
+        .val_bool(true)
+        .val_constrained(50)
+        .val_date(Date::try_new("2026-07-28")?)
+        .val_datetime(DateTime::try_new("2026-07-28T03:55:00")?)
+        .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z")?)
+        .val_decimal(Decimal::try_new("123.45")?)
+        .val_double(3.14)
+        .val_duration(Duration::try_new("P1D")?);
+    assert_eq!(
+        SCHEMA.encode_create(raw)?,
+        SCHEMA.encode_create(person_create.clone())?
+    );
     let fields: Vec<_> = encoded
         .fields()
         .iter()
         .map(|(token, values)| ((*token).to_owned(), values.clone()))
         .collect();
     let valid = DecodedCreate::new(Person::TYPE_ID_JSON.to_owned(), fields.clone(), vec![]);
-    let materialized = PersonCreate::materialize_create(&valid, &ValidationPath::root())?;
-    assert_eq!(materialized.identifier().value(), "person-1");
+    let materialized = PersonNew::materialize_create(&valid, &ValidationPath::root())?;
+    assert_eq!(materialized.into_encoded_create()?, encoded);
     let mut duplicates = fields.clone();
     duplicates.push(fields[0].clone());
     let duplicate = DecodedCreate::new(Person::TYPE_ID_JSON.to_owned(), duplicates, vec![]);
     assert_eq!(
-        PersonCreate::materialize_create(&duplicate, &ValidationPath::root())
+        PersonNew::materialize_create(&duplicate, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "duplicate_scalar_evidence"
@@ -381,7 +405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     unexpected.push(("unexpected".to_owned(), vec![]));
     let unexpected = DecodedCreate::new(Person::TYPE_ID_JSON.to_owned(), unexpected, vec![]);
     assert_eq!(
-        PersonCreate::materialize_create(&unexpected, &ValidationPath::root())
+        PersonNew::materialize_create(&unexpected, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "unexpected_field_evidence"
@@ -393,7 +417,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![(role.clone(), vec![]), (role.clone(), vec![])],
     );
     assert_eq!(
-        ContainerCreate::materialize_create(&duplicate, &ValidationPath::root())
+        ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(&duplicate, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "duplicate_role_evidence"
@@ -404,7 +428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![("unexpected".to_owned(), vec![])],
     );
     assert_eq!(
-        ContainerCreate::materialize_create(&unexpected, &ValidationPath::root())
+        ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(&unexpected, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "unexpected_role_evidence"
@@ -414,16 +438,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
         vec![(role, vec![])],
     );
-    ContainerCreate::materialize_create(&valid, &ValidationPath::root())?;
+    ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(
+        &valid,
+        &ValidationPath::root(),
+    )?;
 
     let person_create_bytes = SCHEMA.encode_create(person_create.clone())?;
-    let decoded_person_create: PersonCreate = SCHEMA.decode_create(&person_create_bytes)?;
-    assert_eq!(decoded_person_create.identifier().value(), "person-1");
-    assert_eq!(decoded_person_create.aliases().len(), 2);
-    assert!(decoded_person_create.nickname().is_some());
+    let decoded_person_create: PersonNew = SCHEMA.decode_create(&person_create_bytes)?;
+    assert_eq!(
+        SCHEMA.encode_create(decoded_person_create)?,
+        person_create_bytes
+    );
     assert!(
         SCHEMA
-            .decode_create::<CounterCreate>(&person_create_bytes)
+            .decode_create::<CounterNew>(&person_create_bytes)
             .is_err()
     );
 
@@ -525,23 +553,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(event.iid().as_str(), "0xa113");
 
     let event_reference = EventRef::from_iid(type_bridge::Iid::new("0xa114")?)?;
-    let container = ContainerCreate::new(vec![event_reference])?;
-    assert_eq!(container.item().len(), 1);
-
-    let employment = EmploymentCreate::new(person_ref)?;
+    let container = Container::new().item(vec![event_reference]);
     assert_eq!(
-        employment.employee().identifier().unwrap().value(),
-        "person-1"
+        container.clone().into_encoded_create()?.roles()[0].1.len(),
+        1
     );
 
-    let plain_activity = PlainActivityCreate::new(person.reference())?;
+    let employment = Employment::new(person_ref);
+    let plain_activity = PlainActivity::new(person.reference());
+    for encoded in [
+        employment.clone().into_encoded_create()?,
+        plain_activity.clone().into_encoded_create()?,
+    ] {
+        assert_eq!(
+            encoded.roles()[0].1[0].keys()[0].1.as_string(),
+            Some("person-1")
+        );
+    }
+    let counter = Counter::new(1);
     assert_eq!(
-        plain_activity.participant().identifier().unwrap().value(),
-        "person-1"
+        counter.clone().into_encoded_create()?.fields()[0].1[0].as_long(),
+        Some(1)
     );
-
-    let counter = CounterCreate::new(CounterValue::new(1)?)?;
-    assert_eq!(counter.counter_value().value(), &1);
 
     let emp_row = HydratedRow::new(
         Employment::TYPE_ID_JSON,
@@ -596,7 +629,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ]
     );
     let _: Score = SCHEMA.decode_attribute(&archive_records[0])?;
-    let _: PersonCreate = SCHEMA.decode_create(&archive_records[1])?;
+    let _: PersonNew = SCHEMA.decode_create(&archive_records[1])?;
     let _: PersonRef = SCHEMA.decode_reference(&archive_records[2])?;
     let _: Person = SCHEMA.decode_snapshot(&archive_records[3])?;
     let _: PlayerStats = SCHEMA.decode_struct(&archive_records[4])?;

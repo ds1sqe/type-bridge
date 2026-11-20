@@ -25,18 +25,14 @@ use type_bridge::{
     QuerySession, RowsOptions, TlsPolicy, aggregate,
 };
 use type_bridge_generated_schema::{
-    Actor, ActorType, Aliases, AppSchema, CanonicalDouble, Container, ContainerCreate,
-    ContainerType, Contractor, ContractorCode, ContractorCreate, Counter, CounterCreate,
-    CounterType, CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee,
-    EmployeeCreate, EmployeeFamily, EmployeeType, Employment, EmploymentCreate, EmploymentType,
-    Event, EventCreate, EventType, FooBar, Identifier, IntegerCall, IntegerInput, Interaction,
-    InteractionActorPlayer, InteractionActorRef, InteractionCreate, InteractionType, Manager,
-    ManagerCreate, ManagerNote, ManagerType, Membership, MembershipCreate, MembershipFamily,
-    MembershipMemberPlayer, MembershipMemberRef, MembershipType, NetworkLink, NetworkLinkCreate,
-    NetworkLinkType, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person,
-    PersonCreate, PersonRef, PersonType, PlainActivity, PlainActivityCreate, PlainActivityType,
-    Rank, Robot, RobotCreate, RobotId, RobotType, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score,
-    ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble,
+    Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter,
+    CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily,
+    Employment, Event, FooBar, Identifier, IntegerCall, IntegerInput, Interaction,
+    InteractionActorPlayer, InteractionActorRef, Manager, ManagerNote, Membership,
+    MembershipFamily, MembershipMemberPlayer, MembershipMemberRef, NetworkLink, Nickname,
+    PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonNew, PersonRef,
+    PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte,
+    ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble,
     ValDuration, integer_input, plays_event_container_item, qualifying_score,
 };
 
@@ -535,57 +531,37 @@ fn sdk_aliases(fields: &Value) -> Vec<String> {
         .collect()
 }
 
-fn sdk_person_create(fields: &Value, nickname: &str) -> PersonCreate {
-    PersonCreate::try_new(
-        sdk_aliases(fields)
-            .into_iter()
-            .map(|value| Aliases::new(value).expect("sdk alias is valid"))
-            .collect(),
-        Some(FooBar::new(sdk_field_long(fields, "foo__bar")).expect("sdk foo__bar is valid")),
-        Identifier::new(sdk_field_string(fields, "identifier", "string"))
-            .expect("sdk identifier is valid"),
-        Some(Nickname::new(nickname.to_owned()).expect("sdk nickname is valid")),
-        Score::new(sdk_field_long(fields, "score")).expect("sdk score is valid"),
-        Some(ScoreGte::new(sdk_field_long(fields, "score__gte")).expect("sdk score__gte is valid")),
-        ValBool::new(
+fn sdk_person_fields(fields: &Value) -> PersonNew {
+    Person::new()
+        .aliases(sdk_aliases(fields))
+        .identifier(sdk_field_string(fields, "identifier", "string"))
+        .score(sdk_field_long(fields, "score"))
+        .score__gte(sdk_field_long(fields, "score__gte"))
+        .val_bool(
             sdk_typed_field(fields, "val_bool", "boolean")["value"]
                 .as_bool()
-                .expect("sdk boolean value is valid"),
+                .unwrap(),
         )
-        .expect("sdk val_bool is valid"),
-        ValConstrained::new(sdk_field_long(fields, "val_constrained"))
-            .expect("sdk val_constrained is valid"),
-        ValDate::new(
-            Date::try_new(sdk_field_string(fields, "val_date", "date")).expect("sdk date is valid"),
+        .val_constrained(sdk_field_long(fields, "val_constrained"))
+        .val_date(Date::try_new(sdk_field_string(fields, "val_date", "date")).unwrap())
+        .val_datetime(
+            DateTime::try_new(sdk_field_string(fields, "val_datetime", "datetime")).unwrap(),
         )
-        .expect("sdk val_date is valid"),
-        ValDatetime::new(
-            DateTime::try_new(sdk_field_string(fields, "val_datetime", "datetime"))
-                .expect("sdk datetime is valid"),
-        )
-        .expect("sdk val_datetime is valid"),
-        ValDatetimeTz::new(
+        .val_datetime_tz(
             DateTimeTz::try_new(sdk_field_string(fields, "val_datetime_tz", "datetime_tz"))
-                .expect("sdk datetime-tz is valid"),
+                .unwrap(),
         )
-        .expect("sdk val_datetime_tz is valid"),
-        ValDecimal::new(
-            Decimal::try_new(sdk_field_string(fields, "val_decimal", "decimal"))
-                .expect("sdk decimal is valid"),
+        .val_decimal(Decimal::try_new(sdk_field_string(fields, "val_decimal", "decimal")).unwrap())
+        .val_double(sdk_field_double(fields, "val_double"))
+        .val_duration(
+            Duration::try_new(sdk_field_string(fields, "val_duration", "duration")).unwrap(),
         )
-        .expect("sdk val_decimal is valid"),
-        ValDouble::new(
-            CanonicalDouble::try_new(sdk_field_double(fields, "val_double"))
-                .expect("sdk double is valid"),
-        )
-        .expect("sdk val_double is valid"),
-        ValDuration::new(
-            Duration::try_new(sdk_field_string(fields, "val_duration", "duration"))
-                .expect("sdk duration is valid"),
-        )
-        .expect("sdk val_duration is valid"),
-    )
-    .expect("sdk PersonCreate is valid")
+}
+
+fn sdk_person_create(fields: &Value, nickname: &str) -> PersonNew {
+    sdk_person_fields(fields)
+        .foo__bar(sdk_field_long(fields, "foo__bar"))
+        .nickname(nickname)
 }
 
 fn assert_sdk_person(person: &Person, fields: &Value, nickname: &str) {
@@ -1067,70 +1043,17 @@ fn sdk_queries_provider_proofs() -> BTreeMap<SdkQueriesObservationKey, Value> {
         .collect()
 }
 
-fn sdk_queries_person_create(record: &Value) -> PersonCreate {
+fn sdk_queries_person_create(record: &Value) -> PersonNew {
     let fields = &record["fields"];
-    let nickname = fields.get("nickname").map(|value| {
+    let mut input = sdk_person_fields(fields);
+    if let Some(value) = fields.get("nickname") {
         assert_eq!(
             sdk_string(&value["kind"], "queries nickname kind"),
             "string"
         );
-        Nickname::new(sdk_string(&value["value"], "queries nickname value").to_owned())
-            .expect("queries nickname is valid")
-    });
-    PersonCreate::try_new(
-        sdk_aliases(fields)
-            .into_iter()
-            .map(|value| Aliases::new(value).expect("queries alias is valid"))
-            .collect(),
-        None,
-        Identifier::new(sdk_field_string(fields, "identifier", "string"))
-            .expect("queries person identifier is valid"),
-        nickname,
-        Score::new(sdk_field_long(fields, "score")).expect("queries score is valid"),
-        Some(
-            ScoreGte::new(sdk_field_long(fields, "score__gte"))
-                .expect("queries score__gte is valid"),
-        ),
-        ValBool::new(
-            sdk_typed_field(fields, "val_bool", "boolean")["value"]
-                .as_bool()
-                .expect("queries boolean is valid"),
-        )
-        .expect("queries val_bool is valid"),
-        ValConstrained::new(sdk_field_long(fields, "val_constrained"))
-            .expect("queries val_constrained is valid"),
-        ValDate::new(
-            Date::try_new(sdk_field_string(fields, "val_date", "date"))
-                .expect("queries date is valid"),
-        )
-        .expect("queries val_date is valid"),
-        ValDatetime::new(
-            DateTime::try_new(sdk_field_string(fields, "val_datetime", "datetime"))
-                .expect("queries datetime is valid"),
-        )
-        .expect("queries val_datetime is valid"),
-        ValDatetimeTz::new(
-            DateTimeTz::try_new(sdk_field_string(fields, "val_datetime_tz", "datetime_tz"))
-                .expect("queries datetime-tz is valid"),
-        )
-        .expect("queries val_datetime_tz is valid"),
-        ValDecimal::new(
-            Decimal::try_new(sdk_field_string(fields, "val_decimal", "decimal"))
-                .expect("queries decimal is valid"),
-        )
-        .expect("queries val_decimal is valid"),
-        ValDouble::new(
-            CanonicalDouble::try_new(sdk_field_double(fields, "val_double"))
-                .expect("queries double is valid"),
-        )
-        .expect("queries val_double is valid"),
-        ValDuration::new(
-            Duration::try_new(sdk_field_string(fields, "val_duration", "duration"))
-                .expect("queries duration is valid"),
-        )
-        .expect("queries val_duration is valid"),
-    )
-    .expect("queries PersonCreate is valid")
+        input = input.nickname(sdk_string(&value["value"], "queries nickname value"));
+    }
+    input
 }
 
 fn sdk_queries_assert_person(person: &Person, record: &Value) {
@@ -2613,15 +2536,10 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let employee = one_written(
         db.entities::<Employee>()
             .insert(
-                EmployeeCreate::try_new(
-                    Identifier::new(sdk_field_string(employee_fields, "identifier", "string"))
-                        .expect("queries employee identifier"),
-                    PartyName::new(sdk_field_string(employee_fields, "party_name", "string"))
-                        .expect("queries employee party name"),
-                    Rank::new(sdk_field_long(employee_fields, "rank"))
-                        .expect("queries employee rank"),
-                )
-                .expect("queries employee create"),
+                Employee::new().identifier(Identifier::new(sdk_field_string(employee_fields, "identifier", "string"))
+                        .expect("queries employee identifier")).party_name(PartyName::new(sdk_field_string(employee_fields, "party_name", "string"))
+                        .expect("queries employee party name")).rank(Rank::new(sdk_field_long(employee_fields, "rank"))
+                        .expect("queries employee rank")),
             )
             .await
             .expect("queries employee insert"),
@@ -2630,17 +2548,11 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let manager = one_written(
         db.entities::<Manager>()
             .insert(
-                ManagerCreate::try_new(
-                    Identifier::new(sdk_field_string(manager_fields, "identifier", "string"))
-                        .expect("queries manager identifier"),
-                    ManagerNote::new(sdk_field_string(manager_fields, "manager_note", "string"))
-                        .expect("queries manager note"),
-                    PartyName::new(sdk_field_string(manager_fields, "party_name", "string"))
-                        .expect("queries manager party name"),
-                    Rank::new(sdk_field_long(manager_fields, "rank"))
-                        .expect("queries manager rank"),
-                )
-                .expect("queries manager create"),
+                Manager::new().identifier(Identifier::new(sdk_field_string(manager_fields, "identifier", "string"))
+                        .expect("queries manager identifier")).manager_note(ManagerNote::new(sdk_field_string(manager_fields, "manager_note", "string"))
+                        .expect("queries manager note")).party_name(PartyName::new(sdk_field_string(manager_fields, "party_name", "string"))
+                        .expect("queries manager party name")).rank(Rank::new(sdk_field_long(manager_fields, "rank"))
+                        .expect("queries manager rank")),
             )
             .await
             .expect("queries manager insert"),
@@ -2649,8 +2561,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let membership = one_written(
         db.relations::<Membership>()
             .insert(
-                MembershipCreate::new(MembershipMemberRef::Person(people[0].reference()))
-                    .expect("queries membership create"),
+                Membership::new(MembershipMemberRef::Person(people[0].reference())),
             )
             .await
             .expect("queries membership insert"),
@@ -2665,18 +2576,11 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let network = one_written(
         db.relations::<NetworkLink>()
             .insert(
-                NetworkLinkCreate::new(
-                    Identifier::new(sdk_field_string(network_fields, "identifier", "string"))
-                        .expect("queries network identifier"),
-                    Some(
+                NetworkLink::new(Identifier::new(sdk_field_string(network_fields, "identifier", "string"))
+                        .expect("queries network identifier"), people[1].reference(), people[0].reference()).nickname(
                         Nickname::new(sdk_field_string(network_fields, "nickname", "string"))
                             .expect("queries network nickname"),
-                    ),
-                    people[1].reference(),
-                    people[0].reference(),
-                    vec![people[0].reference(), people[1].reference()],
-                )
-                .expect("queries network create"),
+                    ).participant(vec![people[0].reference(), people[1].reference()]),
             )
             .await
             .expect("queries network insert"),
@@ -3235,26 +3139,24 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
         .expect("val_duration is valid");
     let v_constrained = ValConstrained::new(50i64).expect("val_constrained is valid");
 
-    let person_create = PersonCreate::try_new(
-        vec![
+    let person_create = Person::new()
+        .aliases(vec![
             Aliases::new("f2b03-public-alpha".to_owned()).expect("alias is valid"),
             Aliases::new("f2b03-public-beta".to_owned()).expect("alias is valid"),
-        ],
-        Some(FooBar::new(7).expect("foo__bar is valid")),
-        Identifier::new("p-100".to_owned()).expect("identifier is valid"),
-        Some(Nickname::new("al".to_owned()).expect("nickname is valid")),
-        score,
-        Some(ScoreGte::new(8).expect("score__gte is valid")),
-        v_bool,
-        v_constrained,
-        v_date,
-        v_datetime,
-        v_datetimetz,
-        v_decimal,
-        v_double,
-        v_duration,
-    )
-    .expect("PersonCreate is valid");
+        ])
+        .foo__bar(FooBar::new(7).expect("foo__bar is valid"))
+        .identifier(Identifier::new("p-100".to_owned()).expect("identifier is valid"))
+        .nickname(Nickname::new("al".to_owned()).expect("nickname is valid"))
+        .score(score)
+        .score__gte(ScoreGte::new(8).expect("score__gte is valid"))
+        .val_bool(v_bool)
+        .val_constrained(v_constrained)
+        .val_date(v_date)
+        .val_datetime(v_datetime)
+        .val_datetime_tz(v_datetimetz)
+        .val_decimal(v_decimal)
+        .val_double(v_double)
+        .val_duration(v_duration);
 
     let person = one_written(
         db.entities::<Person>()
@@ -3419,24 +3321,32 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
         person.iid().as_str()
     );
 
-    let replaced = PersonCreate::try_new(
-        vec![Aliases::new("f2b03-public-gamma".to_owned()).expect("alias")],
-        None,
-        Identifier::new("p-100".to_owned()).expect("identifier"),
-        None,
-        Score::new(43).expect("score"),
-        None,
-        ValBool::new(false).expect("bool"),
-        ValConstrained::new(51).expect("constrained"),
-        ValDate::new(Date::try_new("2026-07-29").expect("date")).expect("date"),
-        ValDatetime::new(DateTime::try_new("2026-07-29T03:55:00").expect("datetime"))
-            .expect("datetime"),
-        ValDatetimeTz::new(DateTimeTz::try_new("2026-07-29T03:55:00Z").expect("tz")).expect("tz"),
-        ValDecimal::new(Decimal::try_new("124.45").expect("decimal")).expect("decimal"),
-        ValDouble::new(CanonicalDouble::try_new(4.14).expect("double")).expect("double"),
-        ValDuration::new(Duration::try_new("P2D").expect("duration")).expect("duration"),
-    )
-    .expect("replacement");
+    let replaced = Person::new()
+        .aliases(vec![
+            Aliases::new("f2b03-public-gamma".to_owned()).expect("alias"),
+        ])
+        .identifier(Identifier::new("p-100".to_owned()).expect("identifier"))
+        .score(Score::new(43).expect("score"))
+        .val_bool(ValBool::new(false).expect("bool"))
+        .val_constrained(ValConstrained::new(51).expect("constrained"))
+        .val_date(ValDate::new(Date::try_new("2026-07-29").expect("date")).expect("date"))
+        .val_datetime(
+            ValDatetime::new(DateTime::try_new("2026-07-29T03:55:00").expect("datetime"))
+                .expect("datetime"),
+        )
+        .val_datetime_tz(
+            ValDatetimeTz::new(DateTimeTz::try_new("2026-07-29T03:55:00Z").expect("tz"))
+                .expect("tz"),
+        )
+        .val_decimal(
+            ValDecimal::new(Decimal::try_new("124.45").expect("decimal")).expect("decimal"),
+        )
+        .val_double(
+            ValDouble::new(CanonicalDouble::try_new(4.14).expect("double")).expect("double"),
+        )
+        .val_duration(
+            ValDuration::new(Duration::try_new("P2D").expect("duration")).expect("duration"),
+        );
     let put = one_written(db.entities::<Person>().put(replaced).await.expect("put"));
     assert_eq!(put.iid().as_str(), iid);
     assert_person(
@@ -3467,43 +3377,11 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
     let batch_people = db
         .entities::<Person>()
         .insert_many(vec![
-            PersonCreate::try_new(
-                vec![Aliases::new("f2b03-public-batch-a").unwrap()],
-                None,
-                Identifier::new("p-101").unwrap(),
-                None,
-                Score::new(60).unwrap(),
-                None,
-                ValBool::new(true).unwrap(),
-                ValConstrained::new(60).unwrap(),
-                ValDate::new(Date::try_new("2026-08-01").unwrap()).unwrap(),
-                ValDatetime::new(DateTime::try_new("2026-08-01T03:55:00").unwrap()).unwrap(),
-                ValDatetimeTz::new(DateTimeTz::try_new("2026-08-01T03:55:00Z").unwrap()).unwrap(),
-                ValDecimal::new(Decimal::try_new("126.45").unwrap()).unwrap(),
-                ValDouble::new(CanonicalDouble::try_new(6.14).unwrap()).unwrap(),
-                ValDuration::new(Duration::try_new("P4D").unwrap()).unwrap(),
-            )
-            .unwrap(),
-            PersonCreate::try_new(
-                vec![
+            Person::new().aliases(vec![Aliases::new("f2b03-public-batch-a").unwrap()]).identifier(Identifier::new("p-101").unwrap()).score(Score::new(60).unwrap()).val_bool(ValBool::new(true).unwrap()).val_constrained(ValConstrained::new(60).unwrap()).val_date(ValDate::new(Date::try_new("2026-08-01").unwrap()).unwrap()).val_datetime(ValDatetime::new(DateTime::try_new("2026-08-01T03:55:00").unwrap()).unwrap()).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-08-01T03:55:00Z").unwrap()).unwrap()).val_decimal(ValDecimal::new(Decimal::try_new("126.45").unwrap()).unwrap()).val_double(ValDouble::new(CanonicalDouble::try_new(6.14).unwrap()).unwrap()).val_duration(ValDuration::new(Duration::try_new("P4D").unwrap()).unwrap()),
+            Person::new().aliases(vec![
                     Aliases::new("f2b03-public-batch-b").unwrap(),
                     Aliases::new("f2b03-public-batch-b2").unwrap(),
-                ],
-                None,
-                Identifier::new("p-102").unwrap(),
-                None,
-                Score::new(61).unwrap(),
-                None,
-                ValBool::new(false).unwrap(),
-                ValConstrained::new(61).unwrap(),
-                ValDate::new(Date::try_new("2026-08-02").unwrap()).unwrap(),
-                ValDatetime::new(DateTime::try_new("2026-08-02T03:55:00").unwrap()).unwrap(),
-                ValDatetimeTz::new(DateTimeTz::try_new("2026-08-02T03:55:00Z").unwrap()).unwrap(),
-                ValDecimal::new(Decimal::try_new("127.45").unwrap()).unwrap(),
-                ValDouble::new(CanonicalDouble::try_new(7.14).unwrap()).unwrap(),
-                ValDuration::new(Duration::try_new("P5D").unwrap()).unwrap(),
-            )
-            .unwrap(),
+                ]).identifier(Identifier::new("p-102").unwrap()).score(Score::new(61).unwrap()).val_bool(ValBool::new(false).unwrap()).val_constrained(ValConstrained::new(61).unwrap()).val_date(ValDate::new(Date::try_new("2026-08-02").unwrap()).unwrap()).val_datetime(ValDatetime::new(DateTime::try_new("2026-08-02T03:55:00").unwrap()).unwrap()).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-08-02T03:55:00Z").unwrap()).unwrap()).val_decimal(ValDecimal::new(Decimal::try_new("127.45").unwrap()).unwrap()).val_double(ValDouble::new(CanonicalDouble::try_new(7.14).unwrap()).unwrap()).val_duration(ValDuration::new(Duration::try_new("P5D").unwrap()).unwrap()),
         ])
         .await
         .expect("person insert_many")
@@ -3538,27 +3416,11 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
     let updated = one_written(
         db.entities::<Person>()
             .update(&type_bridge::Iid::new(&iid).unwrap(),
-                PersonCreate::try_new(
-                    vec![Aliases::new("f2b03-public-delta".to_owned()).expect("alias")],
-                    None,
-                    Identifier::new("p-100".to_owned()).expect("identifier"),
-                    None,
-                    Score::new(44).expect("score"),
-                    None,
-                    ValBool::new(true).expect("bool"),
-                    ValConstrained::new(52).expect("constrained"),
-                    ValDate::new(Date::try_new("2026-07-30").expect("date")).expect("date"),
-                    ValDatetime::new(DateTime::try_new("2026-07-30T03:55:00").expect("datetime"))
-                        .expect("datetime"),
-                    ValDatetimeTz::new(DateTimeTz::try_new("2026-07-30T03:55:00Z").expect("tz"))
-                        .expect("tz"),
-                    ValDecimal::new(Decimal::try_new("125.45").expect("decimal")).expect("decimal"),
-                    ValDouble::new(CanonicalDouble::try_new(5.14).expect("double"))
-                        .expect("double"),
-                    ValDuration::new(Duration::try_new("P3D").expect("duration"))
-                        .expect("duration"),
-                )
-                .expect("update input"),
+                Person::new().aliases(vec![Aliases::new("f2b03-public-delta".to_owned()).expect("alias")]).identifier(Identifier::new("p-100".to_owned()).expect("identifier")).score(Score::new(44).expect("score")).val_bool(ValBool::new(true).expect("bool")).val_constrained(ValConstrained::new(52).expect("constrained")).val_date(ValDate::new(Date::try_new("2026-07-30").expect("date")).expect("date")).val_datetime(ValDatetime::new(DateTime::try_new("2026-07-30T03:55:00").expect("datetime"))
+                        .expect("datetime")).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-07-30T03:55:00Z").expect("tz"))
+                        .expect("tz")).val_decimal(ValDecimal::new(Decimal::try_new("125.45").expect("decimal")).expect("decimal")).val_double(ValDouble::new(CanonicalDouble::try_new(5.14).expect("double"))
+                        .expect("double")).val_duration(ValDuration::new(Duration::try_new("P3D").expect("duration"))
+                        .expect("duration")),
             )
             .await
             .expect("update"),
@@ -3676,12 +3538,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let employee = one_written(
         db.entities::<Employee>()
             .insert(
-                EmployeeCreate::try_new(
-                    Identifier::new("emp-1").unwrap(),
-                    PartyName::new("employee").unwrap(),
-                    Rank::new(1).unwrap(),
-                )
-                .unwrap(),
+                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee").unwrap()).rank(Rank::new(1).unwrap()),
             )
             .await
             .expect("employee insert"),
@@ -3694,12 +3551,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let employee_put = one_written(
         db.entities::<Employee>()
             .put(
-                EmployeeCreate::try_new(
-                    Identifier::new("emp-1").unwrap(),
-                    PartyName::new("employee-put").unwrap(),
-                    Rank::new(3).unwrap(),
-                )
-                .unwrap(),
+                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-put").unwrap()).rank(Rank::new(3).unwrap()),
             )
             .await
             .expect("employee put"),
@@ -3711,18 +3563,8 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let put_many = db
         .entities::<Employee>()
         .put_many(vec![
-            EmployeeCreate::try_new(
-                Identifier::new("emp-1").unwrap(),
-                PartyName::new("employee-batch-existing").unwrap(),
-                Rank::new(4).unwrap(),
-            )
-            .unwrap(),
-            EmployeeCreate::try_new(
-                Identifier::new("emp-2").unwrap(),
-                PartyName::new("employee-batch-new").unwrap(),
-                Rank::new(5).unwrap(),
-            )
-            .unwrap(),
+            Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-batch-existing").unwrap()).rank(Rank::new(4).unwrap()),
+            Employee::new().identifier(Identifier::new("emp-2").unwrap()).party_name(PartyName::new("employee-batch-new").unwrap()).rank(Rank::new(5).unwrap()),
         ])
         .await
         .expect("employee put_many")
@@ -3740,12 +3582,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let employee_updated = one_written(
         db.entities::<Employee>()
             .update(&type_bridge::Iid::new(&employee_iid).unwrap(),
-                EmployeeCreate::try_new(
-                    Identifier::new("emp-1").unwrap(),
-                    PartyName::new("employee-updated").unwrap(),
-                    Rank::new(6).unwrap(),
-                )
-                .unwrap(),
+                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-updated").unwrap()).rank(Rank::new(6).unwrap()),
             )
             .await
             .expect("employee update"),
@@ -3792,13 +3629,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let manager = one_written(
         db.entities::<Manager>()
             .insert(
-                ManagerCreate::try_new(
-                    Identifier::new("mgr-1").unwrap(),
-                    ManagerNote::new("lead").unwrap(),
-                    PartyName::new("manager").unwrap(),
-                    Rank::new(2).unwrap(),
-                )
-                .unwrap(),
+                Manager::new().identifier(Identifier::new("mgr-1").unwrap()).manager_note(ManagerNote::new("lead").unwrap()).party_name(PartyName::new("manager").unwrap()).rank(Rank::new(2).unwrap()),
             )
             .await
             .expect("manager insert"),
@@ -3807,12 +3638,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     let contractor = one_written(
         db.entities::<Contractor>()
             .insert(
-                ContractorCreate::try_new(
-                    ContractorCode::new("ctr-1").unwrap(),
-                    Identifier::new("ctr-1").unwrap(),
-                    PartyName::new("contractor").unwrap(),
-                )
-                .unwrap(),
+                Contractor::new().contractor_code(ContractorCode::new("ctr-1").unwrap()).identifier(Identifier::new("ctr-1").unwrap()).party_name(PartyName::new("contractor").unwrap()),
             )
             .await
             .expect("contractor insert"),
@@ -4255,14 +4081,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_link = one_written(
             db.relations::<NetworkLink>()
                 .insert(
-                    NetworkLinkCreate::new(
-                        Identifier::new("link-keyed").expect("network key"),
-                        Some(Nickname::new("initial").expect("network nickname")),
-                        worker_b.reference(),
-                        worker_a.reference(),
-                        vec![worker_a.reference(), worker_b.reference()],
-                    )
-                    .expect("keyed network create"),
+                    NetworkLink::new(Identifier::new("link-keyed").expect("network key"), worker_b.reference(), worker_a.reference()).nickname(Nickname::new("initial").expect("network nickname")).participant(vec![worker_a.reference(), worker_b.reference()]),
                 )
                 .await
                 .expect("keyed network insert"),
@@ -4278,14 +4097,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_put = one_written(
             db.relations::<NetworkLink>()
                 .put(
-                    NetworkLinkCreate::new(
-                        Identifier::new("link-keyed").expect("network key"),
-                        Some(Nickname::new("put-replaced").expect("network nickname")),
-                        worker_c.reference(),
-                        worker_a.reference(),
-                        vec![worker_a.reference(), worker_c.reference()],
-                    )
-                    .expect("keyed network put create"),
+                    NetworkLink::new(Identifier::new("link-keyed").expect("network key"), worker_c.reference(), worker_a.reference()).nickname(Nickname::new("put-replaced").expect("network nickname")).participant(vec![worker_a.reference(), worker_c.reference()]),
                 )
                 .await
                 .expect("keyed network put hit"),
@@ -4301,16 +4113,9 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let put_new = one_written(
             db.relations::<NetworkLink>()
                 .put(
-                    NetworkLinkCreate::new(
-                        Identifier::new("link-put-new").expect("new network key"),
-                        Some(Nickname::new("new").expect("network nickname")),
-                        PersonRef::from_key(Identifier::new("p-203").expect("destination key"))
-                            .expect("destination key reference"),
-                        PersonRef::from_key(Identifier::new("p-201").expect("origin key"))
-                            .expect("origin key reference"),
-                        vec![worker_b.reference(), worker_d.reference()],
-                    )
-                    .expect("new keyed network create"),
+                    NetworkLink::new(Identifier::new("link-put-new").expect("new network key"), PersonRef::from_key(Identifier::new("p-203").expect("destination key"))
+                            .expect("destination key reference"), PersonRef::from_key(Identifier::new("p-201").expect("origin key"))
+                            .expect("origin key reference")).nickname(Nickname::new("new").expect("network nickname")).participant(vec![worker_b.reference(), worker_d.reference()]),
                 )
                 .await
                 .expect("keyed network put miss"),
@@ -4321,14 +4126,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             db.relations::<NetworkLink>()
                 .update(
                     &type_bridge::Iid::new(&put_new_iid).unwrap(),
-                    NetworkLinkCreate::new(
-                        Identifier::new("link-put-new").expect("new network key"),
-                        None,
-                        worker_d.reference(),
-                        worker_c.reference(),
-                        vec![worker_c.reference(), worker_d.reference()],
-                    )
-                    .expect("network update input"),
+                    NetworkLink::new(Identifier::new("link-put-new").expect("new network key"), worker_d.reference(), worker_c.reference()).participant(vec![worker_c.reference(), worker_d.reference()]),
                 )
                 .await
                 .expect("network update replaces attributes and roles"),
@@ -4347,22 +4145,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_batch = db
             .relations::<NetworkLink>()
             .put_many(vec![
-                NetworkLinkCreate::new(
-                    Identifier::new("link-keyed").expect("existing batch network key"),
-                    Some(Nickname::new("batch-replaced").expect("batch network nickname")),
-                    worker_d.reference(),
-                    worker_a.reference(),
-                    vec![worker_a.reference(), worker_d.reference()],
-                )
-                .expect("existing batch network create"),
-                NetworkLinkCreate::new(
-                    Identifier::new("link-batch-new").expect("new batch network key"),
-                    None,
-                    worker_c.reference(),
-                    worker_b.reference(),
-                    vec![worker_b.reference(), worker_c.reference()],
-                )
-                .expect("new batch network create"),
+                NetworkLink::new(Identifier::new("link-keyed").expect("existing batch network key"), worker_d.reference(), worker_a.reference()).nickname(Nickname::new("batch-replaced").expect("batch network nickname")).participant(vec![worker_a.reference(), worker_d.reference()]),
+                NetworkLink::new(Identifier::new("link-batch-new").expect("new batch network key"), worker_c.reference(), worker_b.reference()).participant(vec![worker_b.reference(), worker_c.reference()]),
             ])
             .await
             .expect("network relation put_many")
@@ -4403,14 +4187,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             let link = one_written(
                 db.relations::<NetworkLink>()
                     .insert(
-                        NetworkLinkCreate::new(
-                            Identifier::new(identifier).expect("graph link key"),
-                            None,
-                            destination.reference(),
-                            origin.reference(),
-                            vec![origin.reference(), destination.reference()],
-                        )
-                        .expect("graph link create"),
+                        NetworkLink::new(Identifier::new(identifier).expect("graph link key"), destination.reference(), origin.reference()).participant(vec![origin.reference(), destination.reference()]),
                     )
                     .await
                     .expect("graph link insert"),
@@ -4515,7 +4292,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let employment_one = one_written(
             db.relations::<Employment>()
                 .insert(
-                    EmploymentCreate::new(worker_a.reference()).expect("employment create by iid"),
+                    Employment::new(worker_a.reference()),
                 )
                 .await
                 .expect("employment insert by IID reference"),
@@ -4544,7 +4321,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let employment_batch = db
             .relations::<Employment>()
             .insert_many(vec![
-                EmploymentCreate::new(key_reference).expect("employment create by key"),
+                Employment::new(key_reference),
             ])
             .await
             .expect("employment insert_many by typed key reference")
@@ -4557,8 +4334,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             db.relations::<Employment>()
                 .update(
                     &type_bridge::Iid::new(&employment_one_iid).unwrap(),
-                    EmploymentCreate::new(worker_c.reference())
-                        .expect("employment replacement create"),
+                    Employment::new(worker_c.reference()),
                 )
                 .await
                 .expect("employment update replaces the active player set"),
@@ -4567,7 +4343,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
 
         let employment_put = one_written(
             db.relations::<Employment>()
-                .put(EmploymentCreate::new(worker_a.reference()).expect("employment put create"))
+                .put(Employment::new(worker_a.reference()))
                 .await
                 .expect("employment put without a usable key inserts"),
         );
@@ -5147,14 +4923,14 @@ async fn generated_relation_query_and_remote_lifecycle() {
 
         let event = one_written(
             db.relations::<Event>()
-                .insert(EventCreate::new(worker_a.reference()).expect("event create"))
+                .insert(Event::new(worker_a.reference()))
                 .await
                 .expect("event insert"),
         );
         let event_iid = event.iid().as_str().to_owned();
         let container = one_written(
             db.relations::<Container>()
-                .insert(ContainerCreate::new(vec![event.reference()]).expect("container create"))
+                .insert(Container::new().item(vec![event.reference()]))
                 .await
                 .expect("container insert with a relation player"),
         );
@@ -5387,7 +5163,7 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
     ];
     let employment = one_written(
         db.relations::<Employment>()
-            .insert(EmploymentCreate::new(workers[0].reference()).expect("one-program employment"))
+            .insert(Employment::new(workers[0].reference()))
             .await
             .expect("one-program employment insert"),
     );
@@ -5593,17 +5369,10 @@ async fn manager_program(
         connection.relations::<NetworkLink>(),
         NetworkLink::IDENTIFIER,
         "network-link",
-        |key: &str, version: &str| NetworkLinkCreate::new(
-            Identifier::new(format!("manager-link-{key}")).unwrap(),
-            Some(Nickname::new(version.to_owned()).unwrap()),
-            PersonRef::from_key(workers[1].identifier().clone()).unwrap(),
-            PersonRef::from_key(workers[0].identifier().clone()).unwrap(),
-            vec![
+        |key: &str, version: &str| NetworkLink::new(Identifier::new(format!("manager-link-{key}")).unwrap(), PersonRef::from_key(workers[1].identifier().clone()).unwrap(), PersonRef::from_key(workers[0].identifier().clone()).unwrap()).nickname(Nickname::new(version.to_owned()).unwrap()).participant(vec![
                 PersonRef::from_key(workers[0].identifier().clone()).unwrap(),
                 PersonRef::from_key(workers[1].identifier().clone()).unwrap()
-            ],
-        )
-        .unwrap(),
+            ]),
         |link: &NetworkLink| {
             assert_eq!(link.participant().len(), 2);
             link.nickname().unwrap().value().clone()
@@ -5803,12 +5572,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
             ]
             .into_iter()
             .map(|(robot_id, nickname)| {
-                RobotCreate::new(
-                    Some(Nickname::new(nickname).expect("robot nickname")),
-                    RobotId::new(robot_id).expect("integer robot key"),
-                    ValConstrained::new(20).expect("robot constrained value"),
-                )
-                .expect("robot create")
+                Robot::new().nickname(Nickname::new(nickname).expect("robot nickname")).robot_id(RobotId::new(robot_id).expect("integer robot key")).val_constrained(ValConstrained::new(20).expect("robot constrained value"))
             })
             .collect(),
         )
@@ -5824,8 +5588,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     let robot_membership = one_written(
         db.relations::<Membership>()
             .insert(
-                MembershipCreate::new(MembershipMemberRef::Robot(negative_robot.reference()))
-                    .expect("robot membership create"),
+                Membership::new(MembershipMemberRef::Robot(negative_robot.reference())),
             )
             .await
             .expect("robot membership insert"),
@@ -5840,13 +5603,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     let person_interaction = one_written(
         db.relations::<Interaction>()
             .insert(
-                InteractionCreate::new(
-                    Identifier::new("parity-interaction-person").expect("interaction key"),
-                    Some(Nickname::new("drop-person").expect("interaction nickname")),
-                    Some(InteractionActorRef::Person(person_actor.reference())),
-                    target.reference(),
-                )
-                .expect("person interaction create"),
+                Interaction::new(Identifier::new("parity-interaction-person").expect("interaction key"), target.reference()).nickname(Nickname::new("drop-person").expect("interaction nickname")).actor(InteractionActorRef::Person(person_actor.reference())),
             )
             .await
             .expect("person interaction insert"),
@@ -5854,13 +5611,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     let robot_interaction = one_written(
         db.relations::<Interaction>()
             .insert(
-                InteractionCreate::new(
-                    Identifier::new("parity-interaction-robot").expect("interaction key"),
-                    Some(Nickname::new("keep-robot").expect("interaction nickname")),
-                    Some(InteractionActorRef::Robot(negative_robot.reference())),
-                    target.reference(),
-                )
-                .expect("robot interaction create"),
+                Interaction::new(Identifier::new("parity-interaction-robot").expect("interaction key"), target.reference()).nickname(Nickname::new("keep-robot").expect("interaction nickname")).actor(InteractionActorRef::Robot(negative_robot.reference())),
             )
             .await
             .expect("robot interaction insert"),
@@ -6076,8 +5827,7 @@ async fn generated_plain_inherited_abstract_role_parity() {
     let activity = one_written(
         db.relations::<PlainActivity>()
             .insert(
-                PlainActivityCreate::new(person.reference())
-                    .expect("plain-inherited abstract role create input"),
+                PlainActivity::new(person.reference()),
             )
             .await
             .expect("plain activity insert"),
@@ -6146,8 +5896,7 @@ async fn generated_unkeyed_entity_iid_lifecycle_and_singular_query() {
     let counter = one_written(
         db.entities::<Counter>()
             .insert(
-                CounterCreate::new(CounterValue::new(42).expect("counter value"))
-                    .expect("counter create input"),
+                Counter::new(42),
             )
             .await
             .expect("counter insert"),
@@ -6184,7 +5933,7 @@ async fn generated_unkeyed_entity_iid_lifecycle_and_singular_query() {
         assert_eq!(queried.iid().as_str(), counter.iid().as_str());
         let duplicate = one_written(
             db.entities::<Counter>()
-                .insert(CounterCreate::new(CounterValue::new(42).unwrap()).unwrap())
+                .insert(Counter::new(42))
                 .await
                 .expect("second keyless counter"),
         );
@@ -6386,8 +6135,8 @@ async fn generated_lifecycle_hooks_and_atomic_mutation_batches() {
     let employment = db
         .relations::<Employment>()
         .insert_many(vec![
-            EmploymentCreate::new(updated[0].reference()).expect("first employment create"),
-            EmploymentCreate::new(updated[1].reference()).expect("second employment create"),
+            Employment::new(updated[0].reference()),
+            Employment::new(updated[1].reference()),
         ])
         .await
         .expect("hook parity employment insert batch")
@@ -6408,13 +6157,11 @@ async fn generated_lifecycle_hooks_and_atomic_mutation_batches() {
         .update_many(typed_update_inputs(vec![
             (
                 first_employment_iid.clone(),
-                EmploymentCreate::new(updated[1].reference())
-                    .expect("first employment replacement"),
+                Employment::new(updated[1].reference()),
             ),
             (
                 second_employment_iid.clone(),
-                EmploymentCreate::new(updated[0].reference())
-                    .expect("second employment replacement"),
+                Employment::new(updated[0].reference()),
             ),
         ]))
         .await
@@ -6484,8 +6231,7 @@ async fn generated_write_transaction_commit_rollback_and_drop() {
     let committed_employment = one_written(
         tx.relations::<Employment>()
             .insert(
-                EmploymentCreate::new(committed_worker.reference())
-                    .expect("transaction employment create"),
+                Employment::new(committed_worker.reference()),
             )
             .await
             .expect("transaction employment insert"),
@@ -6595,7 +6341,7 @@ async fn sdk_serialization_live() {
     let employment = one_written(
         db.relations::<Employment>()
             .insert(
-                EmploymentCreate::new(person.reference()).expect("Serialization employment input"),
+                Employment::new(person.reference()),
             )
             .await
             .expect("Serialization live employment insert"),
@@ -6684,8 +6430,7 @@ async fn sdk_serialization_live() {
     let detached_error = db
         .relations::<Employment>()
         .insert(
-            EmploymentCreate::new(detached.reference())
-                .expect("Serialization detached employment input is structurally valid"),
+            Employment::new(detached.reference()),
         )
         .await
         .expect_err("Serialization detached snapshot cannot authorize mutation");
@@ -6712,7 +6457,7 @@ async fn sdk_serialization_live() {
     let rebound_employment = one_written(
         db.relations::<Employment>()
             .update(employment.iid(),
-                EmploymentCreate::new(rebound.reference()).expect("Serialization rebound input"),
+                Employment::new(rebound.reference()),
             )
             .await
             .expect("Serialization rebound mutation succeeds"),
@@ -6780,8 +6525,8 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     model_plan_mark("insert");
     let values = manager
         .insert_many(vec![
-            CounterCreate::new(CounterValue::new(1).unwrap()).unwrap(),
-            CounterCreate::new(CounterValue::new(2).unwrap()).unwrap(),
+            Counter::new(1),
+            Counter::new(2),
         ])
         .await
         .unwrap()
@@ -6813,7 +6558,7 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     let updated = one_written(
         manager
             .update(&type_bridge::Iid::new(&ids[0]).unwrap(),
-                CounterCreate::new(CounterValue::new(11).unwrap()).unwrap(),
+                Counter::new(11),
             )
             .await
             .unwrap(),
@@ -6838,11 +6583,11 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
         .update_many(typed_update_inputs(vec![
             (
                 ids[0].clone(),
-                CounterCreate::new(CounterValue::new(11).unwrap()).unwrap(),
+                Counter::new(11),
             ),
             (
                 ids[1].clone(),
-                CounterCreate::new(CounterValue::new(2).unwrap()).unwrap(),
+                Counter::new(2),
             ),
         ]))
         .await
@@ -6862,8 +6607,8 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     assert_eq!(manager.count().await.unwrap(), before);
     let returned = manager
         .insert_many(vec![
-            CounterCreate::new(CounterValue::new(1).unwrap()).unwrap(),
-            CounterCreate::new(CounterValue::new(2).unwrap()).unwrap(),
+            Counter::new(1),
+            Counter::new(2),
         ])
         .await
         .unwrap()
@@ -6892,27 +6637,26 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
 
 async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     let person = |nonempty, identifier: &str| {
-        PersonCreate::try_new(
-            if nonempty {
+        Person::new()
+            .aliases(if nonempty {
                 vec![Aliases::new("unsupported").unwrap()]
             } else {
                 vec![]
-            },
-            None,
-            Identifier::new(identifier).unwrap(),
-            None,
-            Score::new(30).unwrap(),
-            None,
-            ValBool::new(true).unwrap(),
-            ValConstrained::new(30).unwrap(),
-            ValDate::new(Date::try_new("2026-08-14").unwrap()).unwrap(),
-            ValDatetime::new(DateTime::try_new("2026-08-14T09:30:00").unwrap()).unwrap(),
-            ValDatetimeTz::new(DateTimeTz::try_new("2026-08-14T09:30:00Z").unwrap()).unwrap(),
-            ValDecimal::new(Decimal::try_new("30.5").unwrap()).unwrap(),
-            ValDouble::new(CanonicalDouble::try_new(30.5).unwrap()).unwrap(),
-            ValDuration::new(Duration::try_new("PT30S").unwrap()).unwrap(),
-        )
-        .unwrap()
+            })
+            .identifier(Identifier::new(identifier).unwrap())
+            .score(Score::new(30).unwrap())
+            .val_bool(ValBool::new(true).unwrap())
+            .val_constrained(ValConstrained::new(30).unwrap())
+            .val_date(ValDate::new(Date::try_new("2026-08-14").unwrap()).unwrap())
+            .val_datetime(
+                ValDatetime::new(DateTime::try_new("2026-08-14T09:30:00").unwrap()).unwrap(),
+            )
+            .val_datetime_tz(
+                ValDatetimeTz::new(DateTimeTz::try_new("2026-08-14T09:30:00Z").unwrap()).unwrap(),
+            )
+            .val_decimal(ValDecimal::new(Decimal::try_new("30.5").unwrap()).unwrap())
+            .val_double(ValDouble::new(CanonicalDouble::try_new(30.5).unwrap()).unwrap())
+            .val_duration(ValDuration::new(Duration::try_new("PT30S").unwrap()).unwrap())
     };
     let people = db.entities::<Person>();
     model_plan_mark("ordered_distinct_collections.entity_insert");
@@ -6950,18 +6694,16 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     model_plan_mark("");
     let links = db.relations::<NetworkLink>();
     let link_input = |nonempty| {
-        NetworkLinkCreate::new(
+        NetworkLink::new(
             Identifier::new("data-link-forward").unwrap(),
-            None,
             ada.reference(),
             ada.reference(),
-            if nonempty {
+        )
+        .participant(if nonempty {
                 vec![ada.reference()]
             } else {
                 vec![]
-            },
-        )
-        .unwrap()
+        })
     };
     model_plan_mark("ordered_distinct_collections.role_insert");
     let link = one_written(links.insert(link_input(false)).await.unwrap());
@@ -7018,14 +6760,11 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     model_plan_identity("data-dana", put_people[1].iid().as_str());
     people.delete(put_people[1].iid()).await.unwrap();
     let batch_input = |identifier: &str| {
-        NetworkLinkCreate::new(
+        NetworkLink::new(
             Identifier::new(identifier).unwrap(),
-            None,
             ada.reference(),
             ada.reference(),
-            vec![],
         )
-        .unwrap()
     };
     model_plan_mark("relation_batch_insert_put.put");
     let put_links = links
@@ -7285,10 +7024,8 @@ async fn sdk_models_data_model_runtime_live() {
     let batch_counters = db
         .entities::<Counter>()
         .insert_many(vec![
-            CounterCreate::new(CounterValue::new(1).expect("left counter value"))
-                .expect("left counter input"),
-            CounterCreate::new(CounterValue::new(2).expect("right counter value"))
-                .expect("right counter input"),
+            Counter::new(1),
+            Counter::new(2),
         ])
         .await
         .expect("counter update batch seed").into_items();
@@ -7299,13 +7036,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 batch_left_iid.clone(),
-                CounterCreate::new(CounterValue::new(11).expect("left replacement"))
-                    .expect("left replacement input"),
+                Counter::new(11),
             ),
             (
                 batch_right_iid.clone(),
-                CounterCreate::new(CounterValue::new(22).expect("right replacement"))
-                    .expect("right replacement input"),
+                Counter::new(22),
             ),
         ]))
         .await
@@ -7319,13 +7054,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 batch_left_iid.clone(),
-                CounterCreate::new(CounterValue::new(31).expect("duplicate replacement"))
-                    .expect("duplicate replacement input"),
+                Counter::new(31),
             ),
             (
                 batch_left_iid.clone(),
-                CounterCreate::new(CounterValue::new(32).expect("duplicate replacement"))
-                    .expect("duplicate replacement input"),
+                Counter::new(32),
             ),
         ]))
         .await
@@ -7423,10 +7156,8 @@ async fn sdk_models_data_model_runtime_live() {
     let inserted = db
         .entities::<Counter>()
         .insert_many(vec![
-            CounterCreate::new(CounterValue::new(1).expect("left counter value"))
-                .expect("left counter input"),
-            CounterCreate::new(CounterValue::new(2).expect("right counter value"))
-                .expect("right counter input"),
+            Counter::new(1),
+            Counter::new(2),
         ])
         .await
         .expect("Models counter batch insert").into_items();
@@ -7449,8 +7180,7 @@ async fn sdk_models_data_model_runtime_live() {
     let updated = one_written(db
         .entities::<Counter>()
         .update(&type_bridge::Iid::new(&left_iid).unwrap(),
-            CounterCreate::new(CounterValue::new(11).expect("updated counter value"))
-                .expect("updated counter input"),
+            Counter::new(11),
         )
         .await
         .expect("counter update"));
@@ -7544,12 +7274,7 @@ async fn sdk_models_data_model_runtime_live() {
     let robot = one_written(db
         .entities::<Robot>()
         .insert(
-            RobotCreate::new(
-                None,
-                RobotId::new(-7).expect("robot key"),
-                ValConstrained::new(20).expect("robot value"),
-            )
-            .expect("robot input"),
+            Robot::new().robot_id(RobotId::new(-7).expect("robot key")).val_constrained(ValConstrained::new(20).expect("robot value")),
         )
         .await
         .expect("Models membership robot"));
@@ -7565,14 +7290,7 @@ async fn sdk_models_data_model_runtime_live() {
         } else {
             (people[0].reference(), people[1].reference())
         };
-        NetworkLinkCreate::new(
-            Identifier::new(identifier).expect("network-link key"),
-            None,
-            destination,
-            origin,
-            Vec::new(),
-        )
-        .expect("network-link input")
+        NetworkLink::new(Identifier::new(identifier).expect("network-link key"), destination, origin)
     };
     let empty_networks = db
         .relations::<NetworkLink>()
@@ -7707,10 +7425,8 @@ async fn sdk_models_data_model_runtime_live() {
     let memberships = db
         .relations::<Membership>()
         .insert_many(vec![
-            MembershipCreate::new(MembershipMemberRef::Person(people[0].reference()))
-                .expect("Ada membership input"),
-            MembershipCreate::new(MembershipMemberRef::Robot(robot.reference()))
-                .expect("robot membership input"),
+            Membership::new(MembershipMemberRef::Person(people[0].reference())),
+            Membership::new(MembershipMemberRef::Robot(robot.reference())),
         ])
         .await
         .expect("Models membership insert").into_items();
@@ -7721,13 +7437,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 membership_ada_iid.clone(),
-                MembershipCreate::new(MembershipMemberRef::Person(people[1].reference()))
-                    .expect("Dana membership replacement"),
+                Membership::new(MembershipMemberRef::Person(people[1].reference())),
             ),
             (
                 membership_robot_iid.clone(),
-                MembershipCreate::new(MembershipMemberRef::Person(people[0].reference()))
-                    .expect("Ada membership replacement"),
+                Membership::new(MembershipMemberRef::Person(people[0].reference())),
             ),
         ]))
         .await
@@ -7744,13 +7458,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 membership_ada_iid.clone(),
-                MembershipCreate::new(MembershipMemberRef::Person(people[0].reference()))
-                    .expect("duplicate membership replacement"),
+                Membership::new(MembershipMemberRef::Person(people[0].reference())),
             ),
             (
                 membership_ada_iid.clone(),
-                MembershipCreate::new(MembershipMemberRef::Person(people[1].reference()))
-                    .expect("duplicate membership replacement"),
+                Membership::new(MembershipMemberRef::Person(people[1].reference())),
             ),
         ]))
         .await
@@ -7834,10 +7546,8 @@ async fn sdk_models_data_model_runtime_live() {
     let memberships = db
         .relations::<Membership>()
         .insert_many(vec![
-            MembershipCreate::new(MembershipMemberRef::Person(people[0].reference()))
-                .expect("Ada lifecycle membership input"),
-            MembershipCreate::new(MembershipMemberRef::Robot(robot.reference()))
-                .expect("robot lifecycle membership input"),
+            Membership::new(MembershipMemberRef::Person(people[0].reference())),
+            Membership::new(MembershipMemberRef::Robot(robot.reference())),
         ])
         .await
         .expect("Models lifecycle membership insert").into_items();
@@ -7864,8 +7574,7 @@ async fn sdk_models_data_model_runtime_live() {
     let updated_membership = one_written(db
         .relations::<Membership>()
         .update(&type_bridge::Iid::new(&membership_ada_iid).unwrap(),
-            MembershipCreate::new(MembershipMemberRef::Person(people[1].reference()))
-                .expect("Dana membership input"),
+            Membership::new(MembershipMemberRef::Person(people[1].reference())),
         )
         .await
         .expect("membership update"));
@@ -8395,7 +8104,7 @@ async fn sdk_models_data_model_runtime_live() {
     println!("generated Models Rust live supplement: passed");
 }
 
-fn relation_person_input(identifier: &str, alias: &str) -> PersonCreate {
+fn relation_person_input(identifier: &str, alias: &str) -> PersonNew {
     ownership_edge_person_input(identifier, &[alias], None)
 }
 
@@ -8403,39 +8112,23 @@ fn ownership_edge_person_input(
     identifier: &str,
     aliases: &[&str],
     nickname: Option<&str>,
-) -> PersonCreate {
-    PersonCreate::try_new(
-        aliases
-            .iter()
-            .map(|alias| Aliases::new((*alias).to_owned()).expect("relation lifecycle alias"))
-            .collect(),
-        None,
-        Identifier::new(identifier.to_owned()).expect("relation lifecycle identifier"),
-        nickname.map(|value| {
-            Nickname::new(value.to_owned()).expect("relation lifecycle optional nickname")
-        }),
-        Score::new(70).expect("relation lifecycle score"),
-        None,
-        ValBool::new(true).expect("relation lifecycle bool"),
-        ValConstrained::new(55).expect("relation lifecycle constrained"),
-        ValDate::new(Date::try_new("2026-08-03").expect("relation lifecycle date"))
-            .expect("relation lifecycle date value"),
-        ValDatetime::new(
-            DateTime::try_new("2026-08-03T03:55:00").expect("relation lifecycle datetime"),
-        )
-        .expect("relation lifecycle datetime value"),
-        ValDatetimeTz::new(
-            DateTimeTz::try_new("2026-08-03T03:55:00Z").expect("relation lifecycle tz"),
-        )
-        .expect("relation lifecycle tz value"),
-        ValDecimal::new(Decimal::try_new("128.45").expect("relation lifecycle decimal"))
-            .expect("relation lifecycle decimal value"),
-        ValDouble::new(CanonicalDouble::try_new(8.14).expect("relation lifecycle double"))
-            .expect("relation lifecycle double value"),
-        ValDuration::new(Duration::try_new("P6D").expect("relation lifecycle duration"))
-            .expect("relation lifecycle duration value"),
-    )
-    .expect("relation lifecycle person input")
+) -> PersonNew {
+    let mut input = Person::new()
+        .aliases(aliases.iter().copied())
+        .identifier(identifier)
+        .score(70)
+        .val_bool(true)
+        .val_constrained(55)
+        .val_date(Date::try_new("2026-08-03").unwrap())
+        .val_datetime(DateTime::try_new("2026-08-03T03:55:00").unwrap())
+        .val_datetime_tz(DateTimeTz::try_new("2026-08-03T03:55:00Z").unwrap())
+        .val_decimal(Decimal::try_new("128.45").unwrap())
+        .val_double(8.14)
+        .val_duration(Duration::try_new("P6D").unwrap());
+    if let Some(nickname) = nickname {
+        input = input.nickname(nickname);
+    }
+    input
 }
 
 fn typed_iids(iids: &[String]) -> Vec<type_bridge::Iid> {
@@ -8449,16 +8142,24 @@ fn typed_update_inputs<T>(inputs: Vec<(String, T)>) -> Vec<(type_bridge::Iid, T)
 #[tokio::test]
 async fn temporal_values_survive_hydration_and_replacement_updates() {
     let db = database().await;
-    let create = PersonCreate::try_new(
-        vec![], None, Identifier::new("temporal-fidelity").unwrap(), None,
-        Score::new(1).unwrap(), None, ValBool::new(true).unwrap(),
-        ValConstrained::new(40).unwrap(), ValDate::new(Date::try_new("-0001-01-01").unwrap()).unwrap(),
-        ValDatetime::new(DateTime::try_new("2024-01-01T00:00:00.123456789").unwrap()).unwrap(),
-        ValDatetimeTz::new(DateTimeTz::try_new("2024-01-01T00:00:00.123456789[Asia/Seoul]").unwrap()).unwrap(),
-        ValDecimal::new(Decimal::try_new("0.0000001").unwrap()).unwrap(),
-        ValDouble::new(CanonicalDouble::try_new(3.5).unwrap()).unwrap(),
-        ValDuration::new(Duration::try_new("P1M").unwrap()).unwrap(),
-    ).unwrap();
+    let create = Person::new()
+        .identifier(Identifier::new("temporal-fidelity").unwrap())
+        .score(Score::new(1).unwrap())
+        .val_bool(ValBool::new(true).unwrap())
+        .val_constrained(ValConstrained::new(40).unwrap())
+        .val_date(ValDate::new(Date::try_new("-0001-01-01").unwrap()).unwrap())
+        .val_datetime(
+            ValDatetime::new(DateTime::try_new("2024-01-01T00:00:00.123456789").unwrap()).unwrap(),
+        )
+        .val_datetime_tz(
+            ValDatetimeTz::new(
+                DateTimeTz::try_new("2024-01-01T00:00:00.123456789[Asia/Seoul]").unwrap(),
+            )
+            .unwrap(),
+        )
+        .val_decimal(ValDecimal::new(Decimal::try_new("0.0000001").unwrap()).unwrap())
+        .val_double(ValDouble::new(CanonicalDouble::try_new(3.5).unwrap()).unwrap())
+        .val_duration(ValDuration::new(Duration::try_new("P1M").unwrap()).unwrap());
     let inserted = one_written(db.entities::<Person>().insert(create).await.unwrap());
     let stored = db.entities::<Person>().get_by_iid(inserted.iid()).await.unwrap().unwrap();
     let assert_temporal = |person: &Person| {
@@ -8468,13 +8169,27 @@ async fn temporal_values_survive_hydration_and_replacement_updates() {
         assert_eq!(person.val_duration().value().as_str(), "P1M");
     };
     assert_temporal(&stored);
-    let replacement = PersonCreate::try_new(
-        stored.aliases().to_vec(), stored.foo__bar().cloned(), stored.identifier().clone(),
-        stored.nickname().cloned(), Score::new(2).unwrap(), stored.score__gte().cloned(),
-        stored.val_bool().clone(), stored.val_constrained().clone(), stored.val_date().clone(),
-        stored.val_datetime().clone(), stored.val_datetime_tz().clone(), stored.val_decimal().clone(),
-        stored.val_double().clone(), stored.val_duration().clone(),
-    ).unwrap();
+    let mut replacement = Person::new()
+        .aliases(stored.aliases().to_vec())
+        .identifier(stored.identifier().clone())
+        .score(2)
+        .val_bool(stored.val_bool().clone())
+        .val_constrained(stored.val_constrained().clone())
+        .val_date(stored.val_date().clone())
+        .val_datetime(stored.val_datetime().clone())
+        .val_datetime_tz(stored.val_datetime_tz().clone())
+        .val_decimal(stored.val_decimal().clone())
+        .val_double(stored.val_double().clone())
+        .val_duration(stored.val_duration().clone());
+    if let Some(value) = stored.foo__bar() {
+        replacement = replacement.foo__bar(value.clone());
+    }
+    if let Some(value) = stored.nickname() {
+        replacement = replacement.nickname(value.clone());
+    }
+    if let Some(value) = stored.score__gte() {
+        replacement = replacement.score__gte(value.clone());
+    }
     let updated = one_written(db.entities::<Person>().update(stored.iid(), replacement).await.unwrap());
     assert_temporal(&updated);
     let reread = db.entities::<Person>().get_by_iid(stored.iid()).await.unwrap().unwrap();

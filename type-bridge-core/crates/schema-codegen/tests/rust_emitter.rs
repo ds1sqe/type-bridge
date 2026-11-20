@@ -124,7 +124,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
     ] {
         assert!(create.contains(evidence));
     }
-    assert!(create.contains("pub struct ContainerCreate"));
+    assert!(create.contains("pub struct ContainerNew"));
     assert!(create.contains("pub fn try_new"));
     let read = String::from_utf8(first.get("src/read.rs").unwrap().to_vec()).unwrap();
     assert!(read.contains("impl QueryValued for Identifier { type Domain = String; }"));

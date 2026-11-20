@@ -125,7 +125,7 @@ fn rust_projected_live_producer_is_bounded_and_expectation_independent() {
     assert!(PRODUCER.contains("TxType::Schema"));
     assert_eq!(PRODUCER.matches("execute_raw(").count(), 1);
     assert!(!PRODUCER.contains("Aliases::new"));
-    assert!(!PRODUCER.contains("NetworkLinkCreate"));
+    assert!(!PRODUCER.contains("NetworkLink::new"));
 }
 
 #[test]

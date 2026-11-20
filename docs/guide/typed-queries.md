@@ -476,9 +476,7 @@ continues to measure affected rows.
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        Purchase::insert(p, PurchaseInsert {
-            order_id: Argument::from("O1").into(), buyer: Some(&buyer), item: Some(&item),
-        })
+        Purchase::insert(p, Purchase::new().order_id("O1").buyer(&buyer).item(&item))
     })?;
     let pending = tx.stage(&order)?; // Pending<Vec<Purchase>>
     tx.commit().await?;
@@ -690,7 +688,7 @@ arguments; optional fields may be omitted.
 
     ```rust
     let inserted: Plan<Vec<Item>> = Plan::build(|p| {
-        Item::insert_many(p, [ItemValues { item_id: Some("I2".into()), price: Some(3), stock: None }])
+        Item::insert_many(p, [Item::new().item_id("I2").price(3)])
     })?;
     let pending = tx.stage(&inserted)?; // Pending<Vec<Item>>
     tx.commit().await?;

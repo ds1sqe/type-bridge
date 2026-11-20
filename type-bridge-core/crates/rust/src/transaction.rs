@@ -286,7 +286,8 @@ where
 
     /// Inserts one exact entity in the open transaction and returns its
     /// complete freshly hydrated model without committing.
-    pub async fn insert(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_entity_authority(
             M::TYPE_ID_JSON,
@@ -309,7 +310,8 @@ where
     /// Applies the exact key-or-insert put rule in the open transaction,
     /// including complete replacement of non-key ownership for an existing
     /// exact row, without committing.
-    pub async fn put(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_entity_authority(
             M::TYPE_ID_JSON,
@@ -366,7 +368,12 @@ where
     }
 
     /// Redirect to `filter()?.iid(iid)?.update(input)` for the exact model scope.
-    pub async fn update(&self, iid: &crate::Iid, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn update(
+        &self,
+        iid: &crate::Iid,
+        input: impl Into<M::Create>,
+    ) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         self.filter()?.iid(iid)?.update(input).await
     }
 
@@ -537,7 +544,8 @@ where
     /// Inserts one exact relation with its complete active role players in the
     /// open transaction and returns its complete freshly hydrated model
     /// without committing.
-    pub async fn insert(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
@@ -560,7 +568,8 @@ where
     /// Applies the exact key-or-insert put rule in the open transaction,
     /// including complete replacement of non-key ownership and active role
     /// players for an existing exact row, without committing.
-    pub async fn put(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
@@ -617,7 +626,12 @@ where
     }
 
     /// Redirect to `filter()?.iid(iid)?.update(input)` for the exact model scope.
-    pub async fn update(&self, iid: &crate::Iid, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn update(
+        &self,
+        iid: &crate::Iid,
+        input: impl Into<M::Create>,
+    ) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         self.filter()?.iid(iid)?.update(input).await
     }
 

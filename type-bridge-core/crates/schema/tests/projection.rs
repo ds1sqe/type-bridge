@@ -287,6 +287,20 @@ entities:
                 error.code().as_str(),
                 "rust_naming_policy_requires_regeneration"
             );
+            let legacy = std::str::from_utf8(&projection_bytes).unwrap().replace(
+                "typebridge.rust.validated-create-input/v2",
+                "typebridge.rust.validated-create-input/v1",
+            );
+            let error = decode_runtime_projection_verified(
+                legacy.as_bytes(),
+                &semantic_bytes,
+                &binding_bytes,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "rust_create_policy_requires_regeneration"
+            );
         }
         if projected.target() == BindingTarget::C {
             let old = std::str::from_utf8(&projection_bytes)
@@ -1022,7 +1036,7 @@ functions:
     assert_eq!(model.target_name().as_str(), "Container");
     assert_eq!(
         model.create().target_name().unwrap().as_str(),
-        "ContainerCreate"
+        "ContainerNew"
     );
     assert_eq!(
         model.reference_read().target_name().unwrap().as_str(),
@@ -1127,7 +1141,7 @@ fn rust_projection_rejects_global_derived_name_collisions() {
         r#"format: typebridge.schema/v2
 entities:
   person: {}
-  person-create: {}
+  person-new: {}
 "#,
     )])
     .unwrap();

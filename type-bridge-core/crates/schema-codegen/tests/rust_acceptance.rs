@@ -377,6 +377,15 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         "negative generated consumer unexpectedly compiled"
     );
     let stderr = String::from_utf8_lossy(&negative_output.stderr);
+    for line in NEGATIVE
+        .lines()
+        .filter(|line| line.contains("let _ = Person::new()."))
+    {
+        assert!(
+            stderr.contains(line.trim()),
+            "missing raw write domain rejection for {line}: {stderr}"
+        );
+    }
     for probe in parity.iter().filter(|probe| probe["accept"] == false) {
         let expression = probe["rust"].as_str().unwrap();
         assert!(
@@ -502,7 +511,7 @@ fn main() {}"#,
         (
             "entities-exact-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonCreate) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -538,7 +547,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonCreate) {
+fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -574,7 +583,7 @@ fn main() {}"#,
         (
             "relations-exact-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentCreate) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -610,7 +619,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentCreate) {
+fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -628,7 +637,7 @@ fn main() {}"#,
         (
             "entities-exact-update-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonCreate) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update("0x10", input);
 }
 fn main() {}"#,
@@ -646,7 +655,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonCreate) {
+fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update("0x10", input);
 }
 fn main() {}"#,
@@ -664,7 +673,7 @@ fn main() {}"#,
         (
             "relations-exact-update-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentCreate) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update("0x10", input);
 }
 fn main() {}"#,
@@ -682,7 +691,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentCreate) {
+fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update("0x10", input);
 }
 fn main() {}"#,
@@ -1288,7 +1297,7 @@ fn generated_external_manager_contract_compiles_exact_matrix() {
         &consumer,
         "manager-consumer",
         r#"
-use generated::{AppSchema, Contract, ContractCreate, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, PersonCreate, Placement, Root, RootChild, RootFamily};
+use generated::{AppSchema, Contract, ContractNew, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, PersonNew, Placement, Root, RootChild, RootFamily};
 use type_bridge::{Database, EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction, WriteResult, BatchWriteResult};
 use type_bridge::value::Text;
 fn target_factories(connection: &type_bridge::Connection<AppSchema>, proxy: &type_bridge::ProxyDatabase<AppSchema>) {
@@ -1299,7 +1308,7 @@ fn target_factories(connection: &type_bridge::Connection<AppSchema>, proxy: &typ
     let _: EntitySubtypeManager<'_, AppSchema, Party> = connection.entities::<Party>().subtypes();
     let _: RelationSubtypeManager<'_, AppSchema, Employment> = connection.relations::<Employment>().subtypes();
 }
-async fn positive(db: &Database<AppSchema>, create: PersonCreate) {
+async fn positive(db: &Database<AppSchema>, create: PersonNew) {
     let exact = db.entities::<Person>();
     let _: EntityManager<'_, AppSchema, Person> = exact;
     let _: WriteResult<Person> = exact.insert(create.clone()).await.unwrap();
@@ -1335,7 +1344,7 @@ async fn positive(db: &Database<AppSchema>, create: PersonCreate) {
 
 fn narrow(value: PartyFamily) { match value { PartyFamily::Person(person) => { let _ = person.name(); let _ = person.person_only(); }, PartyFamily::Company(company) => { let _ = company.name(); let _ = company.company_only(); } } }
 
-async fn relation_positive(db: &Database<AppSchema>, create: ContractCreate) {
+async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::plan::recording::ManagerInput>) {
     let exact = db.relations::<Contract>();
     let _: RelationManager<'_, AppSchema, Contract> = exact;
     let _: WriteResult<Contract> = exact.insert(create.clone()).await.unwrap();
@@ -1360,7 +1369,7 @@ async fn relation_positive(db: &Database<AppSchema>, create: ContractCreate) {
     let _: u64 = family.count().await.unwrap();
 }
 
-async fn transaction_positive(db: &Database<AppSchema>, create: PersonCreate, relation_create: ContractCreate) {
+async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::plan::recording::ManagerInput>) {
     let tx: WriteTransaction<'_, AppSchema> = db.write().await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().insert(create.clone()).await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().put(create.clone()).await.unwrap();
@@ -1556,8 +1565,8 @@ plays:
         ),
         (
             "wrong-create",
-            "use generated::{AppSchema, Person, OutsiderCreate}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderCreate) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
-            "mismatched types",
+            "use generated::{AppSchema, Person, OutsiderNew}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderNew) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
+            "From<OutsiderNew>",
         ),
         (
             "relation-entity",
@@ -1770,8 +1779,13 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         "Contract",
         "Placement",
     ] {
+        let mode = if matches!(name, "Placement" | "Contract") {
+            "<type_bridge::plan::recording::ManagerInput>"
+        } else {
+            ""
+        };
         let expected = format!(
-            "impl CompleteModel for {name} {{ type Create = crate::create::{name}Create; fn iid(&self) -> &str {{ self.iid().as_str() }} }}"
+            "impl CompleteModel for {name} {{ type Create = crate::create::{name}New{mode}; fn iid(&self) -> &str {{ self.iid().as_str() }} }}"
         );
         assert_eq!(complete_line(&declarations, name), expected);
     }
@@ -2401,10 +2415,10 @@ fn complete_model_cannot_be_passed_to_relation_create() {
     .unwrap();
 
     let neg_source = r#"
-use generated::{EmploymentCreate, Person};
+use generated::{Employment, Person};
 
 fn pass_complete_model_to_relation_create(person: Person) {
-    let _ = EmploymentCreate::new(person);
+    let _ = Employment::new(person).build();
 }
 
 fn main() {}
@@ -2903,7 +2917,7 @@ entities:
     let inherited_token_line = tokens_rs
         .lines()
         .find(|line| {
-            line.contains("pub const inherited_score")
+            line.contains("pub const INHERITED_SCORE")
                 && line.contains("\\\"label\\\":\\\"child_owner\\\"")
         })
         .unwrap();
@@ -3024,39 +3038,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Owns-edge @range differs for the same attribute under two owners.
     let score_30 = SharedScore::new(30i64)?;
-    assert_eq!(*AlphaOwnerCreate::new(score_30.clone())?.shared_score().value(), 30);
-    let err = BetaOwnerCreate::new(score_30.clone()).unwrap_err();
+    assert!(AlphaOwner::new(score_30.clone()).build().is_ok());
+    let err = BetaOwner::new(score_30.clone()).build().unwrap_err();
     assert_eq!((err.code(), err.field()), ("range_violation", "shared_score"));
-    assert!(BetaOwnerCreate::new(SharedScore::new(75i64)?).is_ok());
-    assert!(AlphaOwnerCreate::new(SharedScore::new(75i64)?).is_err());
+    assert!(BetaOwner::new(SharedScore::new(75i64)?).build().is_ok());
+    assert!(AlphaOwner::new(SharedScore::new(75i64)?).build().is_err());
 
     // True inherited owns edge: child_owner does not redeclare inherited_score.
     assert!(ChildOwner::INHERITED_SCORE.owns_id_json().contains("base_owner"));
     assert!(ChildOwner::INHERITED_SCORE.metadata_json().contains("child_owner"));
     let inherited = InheritedScore::new(25i64)?;
-    let encoded = ChildOwnerCreate::new(inherited.clone())?.into_encoded_create()?;
+    let encoded = ChildOwner::new(inherited.clone()).into_encoded_create()?;
     assert!(encoded.fields()[0].0.contains("base_owner"));
-    let err = ChildOwnerCreate::new(InheritedScore::new(7i64)?).unwrap_err();
+    let err = ChildOwner::new(InheritedScore::new(7i64)?).build().unwrap_err();
     assert_eq!((err.code(), err.field()), ("range_violation", "inherited_score"));
 
     // Owns-edge @regex preserves a dynamic sequence index.
     let edge_ok = EdgeText::new("edge-good")?;
     let edge_bad = EdgeText::new("bad")?;
-    assert!(EdgeRegexOwnerCreate::new(vec![edge_ok.clone()]).is_ok());
-    let err = EdgeRegexOwnerCreate::new(vec![edge_ok.clone(), edge_bad.clone()]).unwrap_err();
+    assert!(EdgeRegexOwner::new(vec![edge_ok.clone()]).build().is_ok());
+    let err = EdgeRegexOwner::new(vec![edge_ok.clone(), edge_bad.clone()]).build().unwrap_err();
     assert_eq!((err.code(), err.field()), ("regex_violation", "edge_text[1]"));
 
     // Owns-edge @values.
-    assert!(EdgeValuesOwnerCreate::new(EdgeChoice::new(7i64)?).is_ok());
-    let err = EdgeValuesOwnerCreate::new(EdgeChoice::new(8i64)?).unwrap_err();
+    assert!(EdgeValuesOwner::new(EdgeChoice::new(7i64)?).build().is_ok());
+    let err = EdgeValuesOwner::new(EdgeChoice::new(8i64)?).build().unwrap_err();
     assert_eq!((err.code(), err.field()), ("values_violation", "edge_choice"));
 
     // UTC semantic ordering: spelling sorts below 04:00Z, instant is 05:30Z and in range.
     let timezone = TimezoneValue::new(DateTimeTz::try_new(
         "2026-07-28T01:30:00-04:00",
     )?)?;
-    assert!(TimezoneOwnerCreate::new(Some(timezone.clone())).is_ok());
-    assert!(TimezoneOwnerCreate::new(None).is_ok());
+    assert!(TimezoneOwner::new().timezone_value(timezone.clone()).build().is_ok());
+    assert!(TimezoneOwner::new().build().is_ok());
 
     // Checked scalar wrappers make invalid representations fail on generated attribute paths.
     assert_eq!(scalar_double(f64::NAN).unwrap_err().code(), "noncanonical_double");
@@ -3482,9 +3496,9 @@ use type_bridge::__codegen::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = Path::new("xxx")?;
-    let encoded = PersonCreate::new(path)?.into_encoded_create()?;
+    let encoded = Person::new(path).into_encoded_create()?;
     assert_eq!(encoded.fields().len(), 1);
-    let error = PersonCreate::new(Path::new("not-x")?).unwrap_err();
+    let error = Person::new(Path::new("not-x")?).build().unwrap_err();
     assert_eq!((error.code(), error.field()), ("regex_violation", "path"));
 
     let player = Player::new("player-key")?;
@@ -3902,10 +3916,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let holder: ReferenceHolder = materialize_model_for_test(&row)?;
     assert_eq!(holder.participant().len(), 1);
 
-    let _single = SingleLinkCreate::new(OneKeyRef::from_iid(type_bridge::Iid::new("0xa111")?)?)?;
-    let _mixed = MixedLinkCreate::new(MixedLinkParticipantRef::NoKey(
+    let _single = SingleLink::new(OneKeyRef::from_iid(type_bridge::Iid::new("0xa111")?)?);
+    let _mixed = MixedLink::new(MixedLinkParticipantRef::NoKey(
         NoKeyRef::from_iid(type_bridge::Iid::new("0xa112")?)?,
-    ))?;
+    ));
 
     println!("06B ERROR missing_reference_identity participant[0]");
     println!("06B ERROR invalid_iid participant[0].iid");
@@ -4456,7 +4470,7 @@ fn generated_rust_projected_parity_producer() {
     assert!(
         stderr.contains("mismatched types")
             && stderr.contains("type_bridge_generated_schema_foreign")
-            && stderr.contains("type_bridge_generated_schema::PersonRef")
+            && stderr.contains("RoleInput<PersonRef")
             && stderr.contains("type_bridge_generated_schema::Person"),
         "foreign nominal-fence diagnostics were incomplete:\n{stderr}"
     );

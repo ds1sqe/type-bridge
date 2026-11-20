@@ -894,6 +894,7 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "token",
     "type_id_json",
     "new",
+    "build",
     "deleted",
     "subtypes",
     "where_",
@@ -1386,11 +1387,9 @@ pub enum RustNamingPolicy {
 /// The generated Rust construction surface committed by the projection fingerprint.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum RustCreatePolicy {
-    /// Emit a public `{Model}Create` input with private fields, checked `try_new`,
-    /// and manager insertion that consumes the validated input. Abstract or
-    /// otherwise nonconstructible models expose no create input.
-    #[serde(rename = "typebridge.rust.validated-create-input/v1")]
-    ValidatedInputV1,
+    /// Generate one mode-typed write input for each constructible model.
+    #[serde(rename = "typebridge.rust.validated-create-input/v2")]
+    ModelNewV2,
 }
 
 /// The exact label-to-C-name transformation consumed by the C emitter.
@@ -1539,7 +1538,7 @@ impl ProjectionConfig {
         Self::Rust {
             naming_policy: RustNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
-            create_policy: RustCreatePolicy::ValidatedInputV1,
+            create_policy: RustCreatePolicy::ModelNewV2,
         }
     }
 

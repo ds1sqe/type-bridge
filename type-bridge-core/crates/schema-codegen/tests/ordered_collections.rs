@@ -278,7 +278,7 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     let python_runtime = std::str::from_utf8(python_package.get("_runtime.py").unwrap()).unwrap();
     assert!(python_models.contains("\\\"collection_mode\\\":\\\"ordered_list\\\""));
     assert!(python_models.contains("\\\"kind\\\":\\\"distinct\\\""));
-    assert!(python_stub.contains("Sequence[Tag]"));
+    assert!(python_stub.contains("Sequence[Tag | str]"));
     assert!(python_stub.contains("tuple[Tag, ...]"));
     assert!(python_runtime.contains("class _ProjectedField:"));
     assert_eq!(
@@ -2400,29 +2400,29 @@ use type_bridge::__codegen::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let first = Tag::new("first")?;
     let second = Tag::new("second")?;
-    let person = PersonCreate::new(vec![first.clone(), second.clone()])?;
+    use type_bridge::__codegen::IntoEncodedCreate;
+    let person = Person::new().tag(vec![first.clone(), second.clone()]).into_encoded_create()?;
     assert_eq!(
-        person.tag().iter().map(|value| value.value().as_str()).collect::<Vec<_>>(),
+        person.fields()[0].1.iter().map(|value| value.as_string().unwrap()).collect::<Vec<_>>(),
         ["first", "second"],
     );
 
-    let error = PersonCreate::new(vec![first.clone(), first.clone()]).unwrap_err();
+    let error = Person::new().tag(vec![first.clone(), first.clone()]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
     assert_eq!(error.field(), "type.tag[1]");
 
     let first_player = PersonRef::from_iid(type_bridge::Iid::new("0xa")?)?;
     let second_player = PersonRef::from_iid(type_bridge::Iid::new("0xb")?)?;
-    let membership = MembershipCreate::new(vec![first_player.clone(), second_player])?;
+    let membership = Membership::new().participant(vec![first_player.clone(), second_player]).into_encoded_create()?;
     assert_eq!(
-        membership
-            .participant()
+        membership.roles()[0].1
             .iter()
-            .map(|reference| reference.iid().map(type_bridge::Iid::as_str))
+            .map(|reference| reference.iid())
             .collect::<Vec<_>>(),
         [Some("0xa"), Some("0xb")],
     );
     let error =
-        MembershipCreate::new(vec![first_player.clone(), first_player]).unwrap_err();
+        Membership::new().participant(vec![first_player.clone(), first_player]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
     assert_eq!(error.field(), "type.participant[1].type");
 
@@ -2511,8 +2511,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let accepted_membership: Membership = materialize_model_for_test(&accepted_role_row)?;
     assert_eq!(
-        accepted_membership
-            .participant()
+        accepted_membership.participant()
             .iter()
             .map(|person| person.iid().as_str())
             .collect::<Vec<_>>(),
@@ -2615,7 +2614,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(
         foreign_consumer.join("src/main.rs"),
         r#"fn foreign_package_value(player: schema_b::PersonRef) {
-    let _ = schema_a::MembershipCreate::new(vec![player]);
+    let _ = schema_a::Membership::new().participant(vec![player]).build();
 }
 
 fn main() {}
@@ -2640,14 +2639,9 @@ fn main() {}
     assert!(!output.status.success(), "foreign ordered package compiled");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("mismatched types")
-            && stderr.contains("actually distinct types")
-            && stderr.contains(
-                "`PersonRef` is defined in crate `type_bridge_generated_schema_foreign`"
-            )
-            && stderr.contains(
-                "`type_bridge_generated_schema::PersonRef` is defined in crate `type_bridge_generated_schema`"
-            ),
+        stderr.contains("From<type_bridge_generated_schema_foreign::PersonRef>")
+            && stderr.contains("RoleInput<PersonRef, MembershipBaseParticipantPlayer")
+            && stderr.contains("type_bridge_generated_schema::MembershipNew"),
         "foreign package rejection did not preserve nominal identities:\n{stderr}",
     );
 }

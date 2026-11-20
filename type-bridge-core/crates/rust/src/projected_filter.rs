@@ -349,7 +349,8 @@ where
 
     /// Replace every match and return its freshly hydrated model.
     /// Field filters emit one hook event with no IID; IID filters emit one per input.
-    pub async fn update(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn update(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         self.core.update::<M>(ModelKind::Entity, input).await
     }
 
@@ -448,7 +449,8 @@ where
 
     /// Replace every match and return its freshly hydrated model.
     /// Field filters emit one hook event with no IID; IID filters emit one per input.
-    pub async fn update(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn update(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         self.core.update::<M>(ModelKind::Relation, input).await
     }
 

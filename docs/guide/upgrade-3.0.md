@@ -84,6 +84,34 @@ such as `token` receives the reported escape `TOKEN_` alongside the model's
 `TOKEN` constant. When opening old projection evidence reports
 `rust_naming_policy_requires_regeneration`, regenerate the Rust package.
 
+Rust create policy `typebridge.rust.validated-create-input/v2` generates a
+single write input for each concrete model. In a schema with required
+`item_id` and `price`, replace `ItemValues { item_id: "I1".into(), price: 3, stock: Some(2) }`
+with `Item::new("I1", 3).stock(2)`. The same value works in manager, recording
+and bulk inserts.
+Required arguments follow projection order. When required scalar fields
+share a domain, use named setters for the required members. Omitting one
+reports `missing_required_member` at its field before execution. Regenerate
+old create-policy evidence on `rust_create_policy_requires_regeneration`.
+
+| Rust write input contains | Inferred mode | Consumer |
+| --- | --- | --- |
+| Literal fields | Literal | Manager, recording, bulk recording |
+| Recorded value, expression or player handle | Recording | Recording |
+| Owned role player reference | Manager | Manager |
+
+| Schema type | Rust write input |
+| --- | --- |
+| string | `String` or `&str` |
+| integer | `i64` |
+| double | Finite `f64` |
+| decimal | `models::Decimal` or `type_bridge::value::Decimal` |
+| boolean | `bool` |
+| date | `models::Date` |
+| datetime | `models::DateTime` |
+| datetime-tz | `models::DateTimeTz` |
+| duration | `models::Duration` or `type_bridge::value::Duration`, including durations with months |
+
 The C recording API uses typed operands. A string view carries a pointer and
 byte length. Temporal and decimal literal constructors take the canonical
 text as a view.

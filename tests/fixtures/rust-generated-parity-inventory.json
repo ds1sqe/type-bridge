@@ -370,7 +370,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
-          "anchors": ["bounded_reachability_compiles", "NetworkLinkType::origin", "NetworkLinkType::destination"]
+          "anchors": ["bounded_reachability_compiles", "NetworkLink::ORIGIN", "NetworkLink::DESTINATION"]
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",

@@ -1358,7 +1358,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_plain_inherited_abstract_role_parity",
-                "plain-inherited abstract role create input",
+                "PlainActivity::new(person.reference())",
                 "plain-inherited abstract role predicate"
               ]
             }
@@ -1408,7 +1408,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_unkeyed_entity_iid_lifecycle_and_singular_query",
-                "CounterCreate::new(CounterValue::new(42)",
+                "Counter::new(42)",
                 "singular keyless counter result",
                 "bounded-many keyless counter uses IID ordering"
               ]

@@ -118,7 +118,7 @@ fn reachability_endpoint_roles_are_static(
 }
 
 fn required_create_inputs_are_static() {
-    let _ = EventCreate::try_new();
+    let _ = Event::new();
 }
 
 fn function_call_domain_is_static(
@@ -131,4 +131,16 @@ fn function_call_domain_is_static(
 
 fn main() {
     let _ = type_bridge::ProjectedManagerComparison::Gte;
+}
+
+fn raw_write_domain_mismatches() {
+    let _ = Person::new().identifier(false);
+    let _ = Person::new().score("42");
+    let _ = Person::new().val_bool(1_i64);
+    let _ = Person::new().val_double(false);
+    let _ = Person::new().val_decimal(1_i64);
+    let _ = Person::new().val_date(false);
+    let _ = Person::new().val_datetime(false);
+    let _ = Person::new().val_datetime_tz(false);
+    let _ = Person::new().val_duration(1_i64);
 }

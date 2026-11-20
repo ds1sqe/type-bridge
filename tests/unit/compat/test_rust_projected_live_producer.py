@@ -64,7 +64,7 @@ def test_live_data_uses_only_generated_crud_and_omits_ordered_persistence() -> N
     assert "TxType::Schema" in source
     assert "type_bridge_orm::_" not in source
     assert "Aliases::new" not in source
-    assert "NetworkLinkCreate" not in source
+    assert "NetworkLink::new" not in source
     assert "aliases" not in source.casefold()
     assert "participant[]" not in source
 

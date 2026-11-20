@@ -3,9 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use type_bridge::{MigrationPlan, MigrationPreview, MigrationTransaction};
-use type_bridge_generated_schema::{
-    AppSchema, Gender, Person, PersonCreate, SCHEMA, open_migration_catalog,
-};
+use type_bridge_generated_schema::{AppSchema, Person, SCHEMA, open_migration_catalog};
 static CANCEL: Mutex<Option<type_bridge::MigrationCancellation>> = Mutex::new(None);
 static FAIL: AtomicBool = AtomicBool::new(true);
 static ESCAPED: Mutex<Option<MigrationTransaction<AppSchema>>> = Mutex::new(None);
@@ -27,8 +25,7 @@ async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> 
         manager
             .update(
                 person.iid(),
-                PersonCreate::new(Some(Gender::try_new(gender).unwrap()), person.ssn().clone())
-                    .unwrap(),
+                Person::new(person.ssn().clone()).gender(gender),
             )
             .await?;
     }

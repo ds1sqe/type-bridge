@@ -202,8 +202,13 @@ fn main() {
         let buyer = Account::matching(p, "A1").where_(Account::BALANCE.ge(item.price()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        Purchase::insert(p, PurchaseInsert { order_id: "O1".into(), buyer: &buyer, item: &item })
+        Purchase::insert(p, Purchase::new("O1", &buyer, &item))
     }).unwrap();
+    let copied: Plan<Vec<Item>> = Plan::build(|p| {
+        let source = Item::matching(p, "I1");
+        Item::insert(p, Item::new("I2", source.price()).stock(source.stock() - 1_i64))
+    }).unwrap();
+    assert!(!copied.canonical_bytes().unwrap().is_empty());
     let strings: Plan<i64> = Plan::build(|p| {
         let item = Item::matching(p, "I1").where_(Item::ITEM_ID.contains("I")).where_(Item::ITEM_ID.starts_with("I"));
         let text = item.item_id();
@@ -243,8 +248,8 @@ fn main() {
         p.returning((item.stock(), item.item_id()))
     }).unwrap();
     let bulk: Plan<Vec<Item>> = Plan::build(|p| Item::insert_many(p, [
-        ItemValues { item_id: "I1".into(), price: 3, stock: None },
-        ItemValues { item_id: "I2".into(), price: 4, stock: Some(2) },
+        Item::new("I1", 3),
+        Item::new("I2", 4).stock(2),
     ])).unwrap();
     assert!(bulk.writes());
     assert_eq!(bulk.canonical_bytes().unwrap_err().code(), Some("plan_batch_split"));
@@ -292,11 +297,23 @@ fn main() {
     );
     for (source, expected) in [
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::insert(p, PurchaseInsert { buyer: &buyer, item: &item }) }).unwrap(); }"#,
-            "missing field `order_id`",
+            "use models::*; use type_bridge::plan::recording::RecordingInput; fn recording_to_manager(input: ItemNew<RecordingInput>, db: &type_bridge::Database<AppSchema>) { drop(db.entities::<Item>().insert(input)); } fn main() {}",
+            "RecordingInput",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::insert(p, PurchaseInsert { order_id: "O1".into(), buyer: &item, item: &item }) }).unwrap(); }"#,
+            "use models::*; use type_bridge::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::insert(p,input); } fn main() {}",
+            "ManagerInput",
+        ),
+        (
+            "use models::*; use type_bridge::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::insert_many(p,[input]); } fn main() {}",
+            "LiteralInput",
+        ),
+        (
+            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::insert(p, Purchase::new(&buyer, &item)) }).unwrap(); }"#,
+            "3 arguments",
+        ),
+        (
+            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
             "RolePlayerBinding",
         ),
         (

@@ -374,65 +374,36 @@ fn live<T, E: fmt::Display>(result: Result<T, E>, context: &'static str) -> Prod
     result.map_err(|error| ProducerError::caused("live_operation_failed", context, error))
 }
 
-fn person_create(fixture: PersonFixture<'_>) -> ProducerResult<PersonCreate> {
-    generated(
-        PersonCreate::new(
-            Vec::new(),
-            Some(generated(FooBar::new(fixture.foo_bar), "person foo__bar")?),
-            generated(Identifier::new(fixture.identifier), "person identifier")?,
-            fixture
-                .nickname
-                .map(|value| generated(Nickname::new(value), "person nickname"))
-                .transpose()?,
-            generated(Score::new(fixture.score), "person score")?,
-            Some(generated(
-                ScoreGte::new(fixture.score_gte),
-                "person score__gte",
-            )?),
-            generated(ValBool::new(fixture.val_bool), "person val_bool")?,
-            generated(ValConstrained::new(fixture.score), "person val_constrained")?,
-            generated(
-                ValDate::new(generated(Date::try_new(fixture.date), "person date")?),
-                "person val_date",
-            )?,
-            generated(
-                ValDatetime::new(generated(
-                    DateTime::try_new(fixture.datetime),
-                    "person datetime",
-                )?),
-                "person val_datetime",
-            )?,
-            generated(
-                ValDatetimeTz::new(generated(
-                    DateTimeTz::try_new(fixture.datetime_tz),
-                    "person timezone-aware datetime",
-                )?),
-                "person val_datetime_tz",
-            )?,
-            generated(
-                ValDecimal::new(generated(
-                    Decimal::try_new(fixture.decimal),
-                    "person decimal",
-                )?),
-                "person val_decimal",
-            )?,
-            generated(
-                ValDouble::new(generated(
-                    CanonicalDouble::try_from_bits(fixture.double_bits),
-                    "person double",
-                )?),
-                "person val_double",
-            )?,
-            generated(
-                ValDuration::new(generated(
-                    Duration::try_new(fixture.duration),
-                    "person duration",
-                )?),
-                "person val_duration",
-            )?,
-        ),
-        "person create",
-    )
+fn person_create(fixture: PersonFixture<'_>) -> ProducerResult<PersonNew> {
+    let mut row = Person::new()
+        .identifier(fixture.identifier)
+        .foo__bar(fixture.foo_bar)
+        .score(fixture.score)
+        .score__gte(fixture.score_gte)
+        .val_bool(fixture.val_bool)
+        .val_constrained(fixture.score)
+        .val_date(generated(Date::try_new(fixture.date), "person date")?)
+        .val_datetime(generated(
+            DateTime::try_new(fixture.datetime),
+            "person datetime",
+        )?)
+        .val_datetime_tz(generated(
+            DateTimeTz::try_new(fixture.datetime_tz),
+            "person datetime_tz",
+        )?)
+        .val_decimal(generated(
+            Decimal::try_new(fixture.decimal),
+            "person decimal",
+        )?)
+        .val_duration(generated(
+            Duration::try_new(fixture.duration),
+            "person duration",
+        )?)
+        .val_double(f64::from_bits(fixture.double_bits));
+    if let Some(nickname) = fixture.nickname {
+        row = row.nickname(nickname);
+    }
+    generated(row.build(), "person create")
 }
 
 fn require_hydrated_person_key(
@@ -580,11 +551,7 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .entities::<Robot>()
             .insert(generated(
-                RobotCreate::new(
-                    None,
-                    generated(RobotId::new(7), "positive robot key")?,
-                    generated(ValConstrained::new(12), "positive robot constrained value")?,
-                ),
+                Robot::new().robot_id(generated(RobotId::new(7), "positive robot key")?).val_constrained(generated(ValConstrained::new(12), "positive robot constrained value")?).build(),
                 "positive robot create",
             )?)
             .await,
@@ -594,11 +561,7 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .entities::<Robot>()
             .insert(generated(
-                RobotCreate::new(
-                    None,
-                    generated(RobotId::new(-7), "negative robot key")?,
-                    generated(ValConstrained::new(13), "negative robot constrained value")?,
-                ),
+                Robot::new().robot_id(generated(RobotId::new(-7), "negative robot key")?).val_constrained(generated(ValConstrained::new(13), "negative robot constrained value")?).build(),
                 "negative robot create",
             )?)
             .await,
@@ -609,15 +572,10 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<Interaction>()
             .insert(generated(
-                InteractionCreate::new(
-                    generated(
+                Interaction::new(generated(
                         Identifier::new("data-interaction-robot"),
                         "robot interaction identifier",
-                    )?,
-                    None,
-                    Some(InteractionActorRef::Robot(positive_robot.reference())),
-                    ada.reference(),
-                ),
+                    )?, ada.reference()).actor(InteractionActorRef::Robot(positive_robot.reference())).build(),
                 "robot interaction create",
             )?)
             .await,
@@ -627,15 +585,10 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<Interaction>()
             .insert(generated(
-                InteractionCreate::new(
-                    generated(
+                Interaction::new(generated(
                         Identifier::new("data-interaction-absent"),
                         "absent interaction identifier",
-                    )?,
-                    None,
-                    None,
-                    dana.reference(),
-                ),
+                    )?, dana.reference()).build(),
                 "absent interaction create",
             )?)
             .await,
@@ -645,15 +598,10 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<Interaction>()
             .insert(generated(
-                InteractionCreate::new(
-                    generated(
+                Interaction::new(generated(
                         Identifier::new("data-interaction-person"),
                         "person interaction identifier",
-                    )?,
-                    None,
-                    Some(InteractionActorRef::Person(ada.reference())),
-                    dana.reference(),
-                ),
+                    )?, dana.reference()).actor(InteractionActorRef::Person(ada.reference())).build(),
                 "person interaction create",
             )?)
             .await,
@@ -663,7 +611,7 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<PlainActivity>()
             .insert(generated(
-                PlainActivityCreate::new(ada.reference()),
+                PlainActivity::new(ada.reference()).build(),
                 "plain activity create",
             )?)
             .await,
@@ -673,7 +621,7 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<Event>()
             .insert(generated(
-                EventCreate::new(ada.reference()),
+                Event::new(ada.reference()).build(),
                 "event create",
             )?)
             .await,
@@ -683,7 +631,7 @@ async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> Produce
         database
             .relations::<Container>()
             .insert(generated(
-                ContainerCreate::new(vec![event.reference()]),
+                Container::new().item(vec![event.reference()]).build(),
                 "container create",
             )?)
             .await,

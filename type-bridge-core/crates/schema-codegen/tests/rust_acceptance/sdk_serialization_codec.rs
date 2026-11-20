@@ -101,22 +101,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let val_datetime_tz = ValDatetimeTz::new(DateTimeTz::try_new("2026-08-22T12:34:56Z")?)?;
     let val_duration = ValDuration::new(Duration::try_new("P1D")?)?;
     let val_constrained = ValConstrained::new(50)?;
-    let person_create_value = PersonCreate::new(
-        Vec::<Aliases>::new(),
-        None,
-        identifier.clone(),
-        None,
-        score.clone(),
-        Some(ScoreGte::new(7)?),
-        val_bool.clone(),
-        val_constrained.clone(),
-        val_date.clone(),
-        val_datetime.clone(),
-        val_datetime_tz.clone(),
-        val_decimal.clone(),
-        val_double.clone(),
-        val_duration.clone(),
-    )?;
+    let person_create_value = Person::new()
+        .aliases(Vec::<Aliases>::new())
+        .identifier(identifier.clone())
+        .score(score.clone())
+        .score__gte(ScoreGte::new(7)?)
+        .val_bool(val_bool.clone())
+        .val_constrained(val_constrained.clone())
+        .val_date(val_date.clone())
+        .val_datetime(val_datetime.clone())
+        .val_datetime_tz(val_datetime_tz.clone())
+        .val_decimal(val_decimal.clone())
+        .val_double(val_double.clone())
+        .val_duration(val_duration.clone());
     let person_create = SCHEMA.encode_create(person_create_value)?;
 
     let identifier_scalar = identifier.value().into_encoded_scalar();
@@ -175,17 +172,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let person_snapshot = SCHEMA.encode_snapshot(person.clone())?;
 
     let robot_ref = generated::RobotRef::from_key(RobotId::new(9_007_199_254_740_993_i64)?)?;
-    let membership = SCHEMA.encode_create(MembershipCreate::new(MembershipMemberRef::Robot(
+    let membership = SCHEMA.encode_create(Membership::new(MembershipMemberRef::Robot(
         robot_ref.clone(),
-    ))?)?;
-    let interaction = SCHEMA.encode_create(InteractionCreate::new(
-        Identifier::new("interaction-v5")?,
-        Some(Nickname::new("Ada")?),
-        Some(InteractionActorRef::Robot(robot_ref)),
-        PersonRef::from_key(identifier.clone())?,
-    )?)?;
+    )))?;
+    let interaction = SCHEMA.encode_create(
+        Interaction::new(
+            Identifier::new("interaction-v5")?,
+            PersonRef::from_key(identifier.clone())?,
+        )
+        .nickname(Nickname::new("Ada")?)
+        .actor(InteractionActorRef::Robot(robot_ref)),
+    )?;
     let event_ref = EventRef::from_iid(type_bridge::Iid::new("0x700")?)?;
-    let container = SCHEMA.encode_create(ContainerCreate::new(vec![event_ref.clone()])?)?;
+    let container = SCHEMA.encode_create(Container::new().item(vec![event_ref.clone()]))?;
 
     let player = HydratedPlayer::from_complete_row(person_row);
     let employment_row = HydratedRow::new(
@@ -214,11 +213,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(decoded, records);
     let _: RobotId = SCHEMA.decode_attribute(&decoded[0])?;
     let _: PlayerStats = SCHEMA.decode_struct(&decoded[1])?;
-    let _: PersonCreate = SCHEMA.decode_create(&decoded[2])?;
+    let _: PersonNew = SCHEMA.decode_create(&decoded[2])?;
     let detached_person: Person = SCHEMA.decode_snapshot(&decoded[3])?;
-    let _: MembershipCreate = SCHEMA.decode_create(&decoded[4])?;
-    let _: InteractionCreate = SCHEMA.decode_create(&decoded[5])?;
-    let _: ContainerCreate = SCHEMA.decode_create(&decoded[6])?;
+    let _: MembershipNew<type_bridge::plan::recording::ManagerInput> =
+        SCHEMA.decode_create(&decoded[4])?;
+    let _: InteractionNew<type_bridge::plan::recording::ManagerInput> =
+        SCHEMA.decode_create(&decoded[5])?;
+    let _: ContainerNew<type_bridge::plan::recording::ManagerInput> =
+        SCHEMA.decode_create(&decoded[6])?;
     let detached_employment: Employment = SCHEMA.decode_snapshot(&decoded[7])?;
     let _: EventRef = SCHEMA.decode_reference(&decoded[8])?;
     assert_eq!(SCHEMA.encode_snapshot(detached_person)?, decoded[3]);

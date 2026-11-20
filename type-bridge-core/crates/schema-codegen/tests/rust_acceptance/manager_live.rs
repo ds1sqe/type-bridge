@@ -382,72 +382,36 @@ fn person_input(journey: &Value, reference: &str) -> ProducerResult<PersonInput>
     })
 }
 
-fn person_create(input: &PersonInput) -> ProducerResult<PersonCreate> {
-    generated(
-        PersonCreate::new(
-            Vec::new(),
-            Some(generated(FooBar::new(input.foo_bar), "person foo__bar")?),
-            generated(
-                Identifier::new(input.identifier.clone()),
-                "person identifier",
-            )?,
-            input
-                .nickname
-                .as_ref()
-                .map(|value| generated(Nickname::new(value.clone()), "person nickname"))
-                .transpose()?,
-            generated(Score::new(input.score), "person score")?,
-            Some(generated(
-                ScoreGte::new(input.score_gte),
-                "person score__gte",
-            )?),
-            generated(ValBool::new(input.val_bool), "person val_bool")?,
-            generated(
-                ValConstrained::new(input.val_constrained),
-                "person val_constrained",
-            )?,
-            generated(
-                ValDate::new(generated(Date::try_new(&input.val_date), "person date")?),
-                "person val_date",
-            )?,
-            generated(
-                ValDatetime::new(generated(
-                    DateTime::try_new(&input.val_datetime),
-                    "person datetime",
-                )?),
-                "person val_datetime",
-            )?,
-            generated(
-                ValDatetimeTz::new(generated(
-                    DateTimeTz::try_new(&input.val_datetime_tz),
-                    "person datetime_tz",
-                )?),
-                "person val_datetime_tz",
-            )?,
-            generated(
-                ValDecimal::new(generated(
-                    Decimal::try_new(&input.val_decimal),
-                    "person decimal",
-                )?),
-                "person val_decimal",
-            )?,
-            generated(
-                ValDouble::new(generated(
-                    CanonicalDouble::try_from_bits(input.val_double_bits),
-                    "person double",
-                )?),
-                "person val_double",
-            )?,
-            generated(
-                ValDuration::new(generated(
-                    Duration::try_new(&input.val_duration),
-                    "person duration",
-                )?),
-                "person val_duration",
-            )?,
-        ),
-        "person create",
-    )
+fn person_create(input: &PersonInput) -> ProducerResult<PersonNew> {
+    let mut row = Person::new()
+        .identifier(input.identifier.as_str())
+        .foo__bar(input.foo_bar)
+        .score(input.score)
+        .score__gte(input.score_gte)
+        .val_bool(input.val_bool)
+        .val_constrained(input.val_constrained)
+        .val_date(generated(Date::try_new(&input.val_date), "person date")?)
+        .val_datetime(generated(
+            DateTime::try_new(&input.val_datetime),
+            "person datetime",
+        )?)
+        .val_datetime_tz(generated(
+            DateTimeTz::try_new(&input.val_datetime_tz),
+            "person datetime_tz",
+        )?)
+        .val_decimal(generated(
+            Decimal::try_new(&input.val_decimal),
+            "person decimal",
+        )?)
+        .val_duration(generated(
+            Duration::try_new(&input.val_duration),
+            "person duration",
+        )?)
+        .val_double(f64::from_bits(input.val_double_bits));
+    if let Some(nickname) = input.nickname.as_deref() {
+        row = row.nickname(nickname);
+    }
+    generated(row.build(), "person create")
 }
 
 fn person_keys(values: &[Person]) -> ProducerResult<Vec<String>> {

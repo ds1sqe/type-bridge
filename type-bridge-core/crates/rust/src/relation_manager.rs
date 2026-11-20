@@ -109,7 +109,8 @@ where
     /// Inserts one exact relation with its complete active role players and returns the
     /// complete freshly hydrated model. Errors may be input/schema validation,
     /// database/transaction/close, or model hydration errors.
-    pub async fn insert(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         if !self.hooks.has_hooks() {
             return self
                 .projected_write(input, CrudOperation::Insert, None)
@@ -145,7 +146,8 @@ where
     /// For an existing exact row, the supplied create value completely replaces non-key
     /// ownership and the complete effective active-role player set while preserving the
     /// exact IID and keys. It returns a complete freshly hydrated model.
-    pub async fn put(&self, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         if !self.hooks.has_hooks() {
             return self.projected_write(input, CrudOperation::Put, None).await;
         }
@@ -197,7 +199,12 @@ where
         self.write_many_with_hooks(inputs, CrudOperation::Put).await
     }
     /// Redirect to `filter()?.iid(iid)?.update(input)` for the exact model scope.
-    pub async fn update(&self, iid: &crate::Iid, input: M::Create) -> Result<WriteResult<M>> {
+    pub async fn update(
+        &self,
+        iid: &crate::Iid,
+        input: impl Into<M::Create>,
+    ) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into();
         self.filter()?.iid(iid)?.update(input).await
     }
 

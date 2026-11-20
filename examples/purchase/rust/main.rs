@@ -11,7 +11,6 @@
 
 use models::{Account, AppSchema, Doctor, Item, Plan, Purchase};
 use serde_json::{Map, Value as Json, json};
-use type_bridge::plan::recording::Argument;
 use type_bridge::plan::{FetchRole, PlanBuilder, Recording};
 use type_bridge::staged::{PlanAnswer, Transaction, TransactionKind, TransactionOptions};
 use type_bridge::{
@@ -68,15 +67,11 @@ fn purchase() -> Result<Built> {
             .account_id("A1".to_owned())
             .handle();
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
-        item.set(&mut p).stock(item.stock() - 1_i64);
-        buyer.set(&mut p).balance(buyer.balance() - item.price());
+        item.set().stock(item.stock() - 1_i64);
+        buyer.set().balance(buyer.balance() - item.price());
         Purchase::insert(
             &mut p,
-            models::PurchaseInsert {
-                order_id: Argument::from("O1").into(),
-                buyer: Some(&buyer),
-                item: Some(&item),
-            },
+            Purchase::new().order_id("O1").buyer(&buyer).item(&item),
         );
     }
     p.build(&models::SCHEMA)
@@ -87,7 +82,7 @@ fn purchase() -> Result<Built> {
 fn touch() -> Result<Built> {
     let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     let doctor = Doctor::matching_by(&mut p).handle();
-    doctor.set(&mut p).on_call(doctor.on_call());
+    doctor.set().on_call(doctor.on_call());
     drop(doctor);
     p.build(&models::SCHEMA)
 }
@@ -273,10 +268,7 @@ fn seed_doctor() -> Result<Built> {
     let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     Doctor::insert(
         &mut p,
-        models::DoctorInsert {
-            name: Argument::from("D1").into(),
-            on_call: Some(true.into()),
-        },
+        Doctor::new().name("D1").on_call(true),
     );
     p.build(&models::SCHEMA)
 }
@@ -286,10 +278,7 @@ fn duplicate_doctor() -> Result<Built> {
     let mut p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     Doctor::insert(
         &mut p,
-        models::DoctorInsert {
-            name: Argument::from("D1").into(),
-            on_call: Some(false.into()),
-        },
+        Doctor::new().name("D1").on_call(false),
     );
     p.build(&models::SCHEMA)
 }

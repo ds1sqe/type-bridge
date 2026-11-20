@@ -181,10 +181,7 @@ fn account(key: &str, balance: i64) -> Result<Plan<Vec<Account>>> {
     Ok(Plan::build(|p| {
         Account::insert(
             p,
-            AccountInsert {
-                account_id: key.into(),
-                balance: Some(balance.into()),
-            },
+            Account::new(key).balance(balance),
         )
     })?)
 }
@@ -192,11 +189,7 @@ fn item(key: &str, price: i64, stock: i64) -> Result<Plan<Vec<Item>>> {
     Ok(Plan::build(|p| {
         Item::insert(
             p,
-            ItemInsert {
-                price: Some(price.into()),
-                sku: key.into(),
-                stock: Some(stock.into()),
-            },
+            Item::new(key).price(price).stock(stock),
         )
     })?)
 }
@@ -209,12 +202,7 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
         buyer.set().balance(buyer.balance() - item.price());
         OrderLine::insert(
             p,
-            OrderLineInsert {
-                order_id: Some("O1".into()),
-                quantity: Some(1_i64.into()),
-                buyer: Some(&buyer),
-                item: Some(&item),
-            },
+            OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item),
         )
     })?)
 }
@@ -224,14 +212,10 @@ const PURCHASE_CALL: &str = r#"Plan::build(|p| {
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
     buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::insert(p, OrderLineInsert { order_id:Some("O1".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
+    OrderLine::insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
 })"#;
-fn item_create(stock: i64) -> Result<ItemCreate> {
-    Ok(ItemCreate::new(
-        Some(Price::try_new(3)?),
-        Sku::try_new("M1")?,
-        Some(Stock::try_new(stock)?),
-    )?)
+fn item_create(stock: i64) -> ItemNew {
+    Item::new("M1").price(3).stock(stock)
 }
 async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<()> {
     let mut tx = db.transaction(Default::default());
@@ -240,19 +224,13 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let report: Plan<Vec<Report>> = Plan::build(|p| {
         Report::insert(
             p,
-            ReportInsert {
-                doc_id: "R1".into(),
-                status: "archived".into(),
-            },
+            Report::new().doc_id("R1").status("archived"),
         )
     })?;
     let memo: Plan<Vec<Memo>> = Plan::build(|p| {
         Memo::insert(
             p,
-            MemoInsert {
-                doc_id: "M1".into(),
-                status: "archived".into(),
-            },
+            Memo::new().doc_id("M1").status("archived"),
         )
     })?;
     tx.stage(&report)?;
@@ -294,14 +272,10 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let batch = Plan::build(|p| {
         Item::insert_many(
             p,
-            (0..10_000).map(|n| ItemValues {
-                price: Some(3),
-                sku: format!("B{n}"),
-                stock: Some(10),
-            }),
+            (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10)),
         )
     })?;
-    let items = show(db, capture, "bulk_insert", r#"Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| ItemValues { price:Some(3), sku:format!("B{n}"), stock:Some(10) })))"#, batch, 3, true).await?;
+    let items = show(db, capture, "bulk_insert", r#"Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))"#, batch, 3, true).await?;
     assert_eq!(items.len(), 10_000);
     assert!(
         items
@@ -314,8 +288,8 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let made = manager(
         capture,
         "insert",
-        "db.entities::<Item>().insert(item_create(5)?).await?",
-        async { Ok(item_manager.insert(item_create(5)?).await?.into_items()) },
+        "db.entities::<Item>().insert(item_create(5)).await?",
+        async { Ok(item_manager.insert(item_create(5)).await?.into_items()) },
         1,
     )
     .await?;
@@ -323,8 +297,8 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     manager(
         capture,
         "put",
-        "db.entities::<Item>().put(item_create(6)?).await?",
-        async { Ok(item_manager.put(item_create(6)?).await?.into_items()) },
+        "db.entities::<Item>().put(item_create(6)).await?",
+        async { Ok(item_manager.put(item_create(6)).await?.into_items()) },
         1,
     )
     .await?;
@@ -341,12 +315,12 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     manager(
         capture,
         "update",
-        "db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)?).await?",
+        "db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)).await?",
         async {
             Ok(item_manager
                 .filter()?
                 .iid(iid)?
-                .update(item_create(8)?)
+                .update(item_create(8))
                 .await?
                 .into_items())
         },
@@ -361,14 +335,9 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
             let lines = ["L1", "L2"]
                 .into_iter()
                 .map(|key| {
-                    OrderLineCreate::new(
-                        Some(OrderId::try_new(key)?),
-                        Some(Quantity::try_new(1)?),
-                        Some(bought[0].buyer().unwrap().reference()),
-                        Some(bought[0].item().unwrap().reference()),
-                    )
+                    OrderLine::new().order_id(key).quantity(1).buyer(bought[0].buyer().unwrap().reference()).item(bought[0].item().unwrap().reference())
                 })
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+                .collect::<Vec<_>>();
             Ok(db
                 .relations::<OrderLine>()
                 .insert_many(lines)
@@ -395,12 +364,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         let item = Item::matching(p, "I2");
         OrderLine::insert(
             p,
-            OrderLineInsert {
-                order_id: Some("O2".into()),
-                quantity: Some(1_i64.into()),
-                buyer: Some(&buyer),
-                item: Some(&item),
-            },
+            OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item),
         )
     })?;
     emit(
@@ -411,7 +375,7 @@ let new_item = item("I2", 4, 3)?;
 let new_order = Plan::build(|p| {
     let buyer = Account::matching(p, "A2");
     let item = Item::matching(p, "I2");
-    OrderLine::insert(p, OrderLineInsert { order_id:Some("O2".into()), quantity:Some(1_i64.into()), buyer:Some(&buyer), item:Some(&item) })
+    OrderLine::insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
 })?;
 let mut tx = db.transaction(Default::default());
 let account_pending = tx.stage(&new_account)?;
