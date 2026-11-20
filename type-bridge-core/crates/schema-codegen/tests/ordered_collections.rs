@@ -2639,7 +2639,7 @@ fn main() {}
     assert!(!output.status.success(), "foreign ordered package compiled");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("From<type_bridge_generated_schema_foreign::PersonRef>")
+        stderr.contains("type_bridge_generated_schema_foreign::PersonRef")
             && stderr.contains("RoleInput<PersonRef, MembershipBaseParticipantPlayer")
             && stderr.contains("type_bridge_generated_schema::MembershipNew"),
         "foreign package rejection did not preserve nominal identities:\n{stderr}",

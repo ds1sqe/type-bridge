@@ -1676,4 +1676,6 @@ impl<S: Schema, M: ThingModel<Schema = S>> NewThing<'_, S, M> {
 mod tests;
 
 /// Typed values and handles used by generated authoring helpers.
-pub use recording::{Condition, Expr, Handle, Recording, Value};
+pub use recording::{
+    Condition, Expr, Handle, LiteralInput, ManagerInput, Recording, RecordingInput, Value,
+};

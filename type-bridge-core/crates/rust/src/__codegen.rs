@@ -299,6 +299,10 @@ macro_rules! canonical_scalar {
                 Ok(Self(s))
             }
 
+            pub(crate) fn into_string(self) -> String {
+                self.0
+            }
+
             /// Return the canonical scalar spelling.
             #[must_use]
             pub fn as_str(&self) -> &str {
@@ -306,18 +310,6 @@ macro_rules! canonical_scalar {
             }
         }
     };
-}
-
-impl From<crate::value::Decimal> for Decimal {
-    fn from(value: crate::value::Decimal) -> Self {
-        Self(value.into_string())
-    }
-}
-
-impl From<crate::value::Duration> for Duration {
-    fn from(value: crate::value::Duration) -> Self {
-        Self(value.into_string())
-    }
 }
 
 canonical_scalar!(
@@ -381,6 +373,10 @@ impl std::fmt::Debug for DateTimeTz {
 }
 
 impl DateTimeTz {
+    pub(crate) fn into_string(self) -> String {
+        self.spelling
+    }
+
     /// Validate and wrap a canonical timezone-aware scalar spelling.
     ///
     /// # Errors

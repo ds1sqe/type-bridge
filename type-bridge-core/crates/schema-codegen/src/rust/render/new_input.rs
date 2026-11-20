@@ -57,12 +57,25 @@ pub(super) fn render(
         });
     }
     let mut required_domains = BTreeSet::new();
-    let named = slots.iter().any(|s| {
-        s.member.required
-            && s.member.container == ProjectedContainer::Scalar
-            && s.players.is_none()
-            && !required_domains.insert(s.domain.as_str())
-    });
+    let mut required_players = BTreeSet::new();
+    let overlapping_roles =
+        roles
+            .iter()
+            .zip(model.create().roles().values())
+            .any(|(member, role)| {
+                member.required
+                    && role
+                        .players()
+                        .iter()
+                        .any(|player| !required_players.insert(player.id()))
+            });
+    let named = overlapping_roles
+        || slots.iter().any(|s| {
+            s.member.required
+                && s.member.container == ProjectedContainer::Scalar
+                && s.players.is_none()
+                && !required_domains.insert(s.domain.as_str())
+        });
     writeln!(
         output,
         "pub struct {name}<M: recording::WriteMode = recording::LiteralInput> {{"
@@ -118,22 +131,22 @@ pub(super) fn render(
         writeln!(output, "__mode:std::marker::PhantomData }} }} }}").unwrap();
     }
     writeln!(output, "impl<M: recording::WriteMode> {name}<M> {{").unwrap();
-    writeln!(output, "pub fn build(self) -> Result<Self,ValidationError> where Self: Clone + IntoEncodedCreate {{ self.clone().into_encoded_create()?; Ok(self) }}").unwrap();
+    writeln!(output, "pub fn build(self) -> Result<Self,ValidationError> where Self: Clone + IntoEncodedCreate {{ IntoEncodedCreate::into_encoded_create(Clone::clone(&self))?; Ok(self) }}").unwrap();
     for s in &slots {
         let field = &s.member.name;
         let input = s.input_type("M", "N");
         let sequence = s.member.container == ProjectedContainer::Sequence;
         let param = if sequence {
-            format!("impl IntoIterator<Item=impl Into<{input}>>")
+            format!("impl IntoIterator<Item=impl recording::WriteInputFor<{input}>>")
         } else {
-            format!("impl Into<{input}>")
+            format!("impl recording::WriteInputFor<{input}>")
         };
         let assign = if sequence {
-            "Some(value.into_iter().map(|v| v.into().0).collect())"
+            "Some(value.into_iter().map(|v| recording::WriteInputFor::into_write_input(v).0).collect())"
         } else {
-            "Some(value.into().0)"
+            "Some(recording::WriteInputFor::into_write_input(value).0)"
         };
-        writeln!(output,"pub fn {field}<N:recording::WriteMode>(self,value:{param})->{name}<N> where Self:Into<{name}<N>> {{ let mut next=self.into(); next.{field}={assign}; next }}").unwrap();
+        writeln!(output,"pub fn {field}<N:recording::WriteMode>(self,value:{param})->{name}<N> where Self:Into<{name}<N>> {{ let mut next=Into::into(self); next.{field}={assign}; next }}").unwrap();
     }
     writeln!(output, "}}").unwrap();
     let required: Vec<_> = slots
@@ -152,9 +165,9 @@ pub(super) fn render(
         let input = s.input_type(&before, &after);
         let field = &s.member.name;
         params.push(if s.member.container == ProjectedContainer::Sequence {
-            format!("{field}:impl IntoIterator<Item=impl Into<{input}>>")
+            format!("{field}:impl IntoIterator<Item=impl recording::WriteInputFor<{input}>>")
         } else {
-            format!("{field}:impl Into<{input}>")
+            format!("{field}:impl recording::WriteInputFor<{input}>")
         });
         write!(body, ".{field}({field})").unwrap();
         before = after;
@@ -169,7 +182,17 @@ pub(super) fn render(
     } else {
         format!("where {}", bounds.join(", "))
     };
-    writeln!(output,"impl {owner} {{ #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
+    let order = required
+        .iter()
+        .map(|slot| slot.member.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let doc = if order.is_empty() {
+        "Construct with no positional parameters.".to_owned()
+    } else {
+        format!("Positional parameters in order: {order}.")
+    };
+    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
     for s in &slots {
         writeln!(output, "{}: Default::default(),", s.member.name).unwrap();
     }
@@ -182,7 +205,7 @@ pub(super) fn render(
         "LiteralInput"
     };
     if mode == "ManagerInput" {
-        writeln!(output,"impl sealed::Sealed for {name} {{}} impl IntoEncodedCreate for {name} {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{ {name}::<recording::ManagerInput>::from(self).into_encoded_create() }} }}").unwrap();
+        writeln!(output,"impl sealed::Sealed for {name} {{}} impl IntoEncodedCreate for {name} {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{ IntoEncodedCreate::into_encoded_create(<{name}<recording::ManagerInput> as From<Self>>::from(self)) }} }}").unwrap();
     }
     writeln!(output,"impl sealed::Sealed for {name}<recording::{mode}> {{}}\nimpl IntoEncodedCreate for {name}<recording::{mode}> {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{").unwrap();
     let mut arguments = Vec::new();

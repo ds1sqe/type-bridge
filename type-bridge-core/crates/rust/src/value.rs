@@ -82,22 +82,33 @@ impl Double {
 macro_rules! grammar_literal {
     ($(#[$doc:meta])* $name:ident, $inner:ident) => {
         $(#[$doc])*
-        #[derive(Clone, Debug, PartialEq, Eq)]
-        pub struct $name(String);
+        #[derive(Clone, PartialEq, Eq)]
+        pub struct $name($inner);
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.debug_tuple(stringify!($name)).field(&self.as_str()).finish()
+            }
+        }
 
         impl $name {
             /// Validate one canonical literal of this domain.
             pub fn new(value: impl AsRef<str>) -> Result<Self, ValidationError> {
                 let validated = $inner::try_new(value.as_ref())?;
-                Ok(Self(validated.as_str().to_owned()))
+                Ok(Self(validated))
             }
             /// Return the canonical literal text.
             #[must_use]
             pub fn as_str(&self) -> &str {
-                &self.0
+                self.0.as_str()
             }
             pub(crate) fn into_string(self) -> String {
-                self.0
+                self.0.into_string()
+            }
+        }
+        impl From<$name> for $inner {
+            fn from(value: $name) -> Self {
+                value.0
             }
         }
     };

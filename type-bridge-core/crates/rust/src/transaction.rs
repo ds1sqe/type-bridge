@@ -1,6 +1,7 @@
 #![deny(missing_docs)]
 //! Client-owned write transactions and their borrowing exact managers.
 
+use crate::plan::recording::WriteInputFor;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -286,8 +287,8 @@ where
 
     /// Inserts one exact entity in the open transaction and returns its
     /// complete freshly hydrated model without committing.
-    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn insert(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_entity_authority(
             M::TYPE_ID_JSON,
@@ -310,8 +311,8 @@ where
     /// Applies the exact key-or-insert put rule in the open transaction,
     /// including complete replacement of non-key ownership for an existing
     /// exact row, without committing.
-    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn put(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_entity_authority(
             M::TYPE_ID_JSON,
@@ -335,8 +336,15 @@ where
     /// complete freshly hydrated models or one error, without committing.
     /// A batch failure after mutation dispatch makes the
     /// transaction rollback-only; a pre-dispatch failure leaves it active.
-    pub async fn insert_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn insert_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         self.write_many(inputs, false).await
     }
 
@@ -344,8 +352,15 @@ where
     /// returning complete freshly hydrated models or one error, without
     /// committing. A batch failure after mutation dispatch makes
     /// the transaction rollback-only; a pre-dispatch failure leaves it active.
-    pub async fn put_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn put_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         self.write_many(inputs, true).await
     }
 
@@ -371,9 +386,9 @@ where
     pub async fn update(
         &self,
         iid: &crate::Iid,
-        input: impl Into<M::Create>,
+        input: impl WriteInputFor<M::Create>,
     ) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+        let input: M::Create = input.into_write_input();
         self.filter()?.iid(iid)?.update(input).await
     }
 
@@ -544,8 +559,8 @@ where
     /// Inserts one exact relation with its complete active role players in the
     /// open transaction and returns its complete freshly hydrated model
     /// without committing.
-    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn insert(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
@@ -568,8 +583,8 @@ where
     /// Applies the exact key-or-insert put rule in the open transaction,
     /// including complete replacement of non-key ownership and active role
     /// players for an existing exact row, without committing.
-    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn put(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         let installed = installed_schema(self.db)?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
@@ -593,8 +608,15 @@ where
     /// complete freshly hydrated models or one error, without committing.
     /// A batch failure after mutation dispatch makes the
     /// transaction rollback-only; a pre-dispatch failure leaves it active.
-    pub async fn insert_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn insert_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         self.write_many(inputs, false).await
     }
 
@@ -602,8 +624,15 @@ where
     /// returning complete freshly hydrated models or one error, without
     /// committing. A batch failure after mutation dispatch makes
     /// the transaction rollback-only; a pre-dispatch failure leaves it active.
-    pub async fn put_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn put_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         self.write_many(inputs, true).await
     }
 
@@ -629,9 +658,9 @@ where
     pub async fn update(
         &self,
         iid: &crate::Iid,
-        input: impl Into<M::Create>,
+        input: impl WriteInputFor<M::Create>,
     ) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+        let input: M::Create = input.into_write_input();
         self.filter()?.iid(iid)?.update(input).await
     }
 

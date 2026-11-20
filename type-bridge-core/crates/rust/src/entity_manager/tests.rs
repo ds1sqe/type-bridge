@@ -1318,7 +1318,7 @@ async fn public_empty_batches_perform_no_provider_operations() {
     );
     assert!(
         db.entities::<Record>()
-            .insert_many(Vec::new())
+            .insert_many(Vec::<RecordCreate>::new())
             .await
             .unwrap()
             .items()
@@ -1326,7 +1326,7 @@ async fn public_empty_batches_perform_no_provider_operations() {
     );
     assert!(
         db.entities::<Record>()
-            .put_many(Vec::new())
+            .put_many(Vec::<RecordCreate>::new())
             .await
             .unwrap()
             .items()

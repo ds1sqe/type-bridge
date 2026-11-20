@@ -567,11 +567,7 @@ fn constructed_observations() -> Result<Constructed, ValidationError> {
         Identifier::new("interaction-absent")?,
         person_ref("data-ada")?,
     );
-    let link = NetworkLink::new(
-        Identifier::new("network-link-ordered")?,
-        person_ref("data-dana")?,
-        person_ref("data-ada")?,
-    )
+    let link = NetworkLink::new().identifier(Identifier::new("network-link-ordered")?).destination(person_ref("data-dana")?).origin(person_ref("data-ada")?)
     .participant(vec![person_ref("data-ada")?, person_ref("data-dana")?]);
     let container = Container::new().item(vec![EventRef::from_iid(
         type_bridge::Iid::new("0x01").unwrap(),
@@ -1136,7 +1132,7 @@ fn constraint_observation(
     let player_duplicate = rejected(
         &mut families,
         "ordered_distinct_player",
-        NetworkLink::new(Identifier::new("network-link-duplicate")?, person_ref("data-dana")?, person_ref("data-ada")?).participant(vec![person_ref("data-ada")?, person_ref("data-ada")?]).build(),
+        NetworkLink::new().identifier(Identifier::new("network-link-duplicate")?).destination(person_ref("data-dana")?).origin(person_ref("data-ada")?).participant(vec![person_ref("data-ada")?, person_ref("data-ada")?]).build(),
         &["ordered_distinct_duplicate"],
     );
     let scalar_duplicate = rejected(

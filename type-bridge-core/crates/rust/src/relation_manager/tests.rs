@@ -576,7 +576,7 @@ async fn public_relation_preflight_failures_are_zero_io() {
     assert_eq!(state.lock().unwrap().events.as_slice(), &[] as &[Event]);
     assert!(
         db.relations::<Assignment>()
-            .insert_many(vec![])
+            .insert_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap()
             .items()
@@ -584,7 +584,7 @@ async fn public_relation_preflight_failures_are_zero_io() {
     );
     assert!(
         db.relations::<Assignment>()
-            .put_many(vec![])
+            .put_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap()
             .items()

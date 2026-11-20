@@ -319,7 +319,7 @@ impl<'a> ProjectionNamer<'a> {
                     target: BindingTarget::Rust,
                     owner: owner.as_str().to_owned(),
                     label: label.to_owned(),
-                    projected: name.to_ascii_uppercase(),
+                    projected: name.clone(),
                 });
             }
             rust_identifier(name)

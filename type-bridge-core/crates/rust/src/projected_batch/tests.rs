@@ -967,7 +967,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
         assert!(
             database
                 .entities::<Person>()
-                .insert_many(vec![])
+                .insert_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
                 .await
                 .unwrap()
                 .items()
@@ -976,7 +976,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
         assert!(
             database
                 .entities::<Person>()
-                .put_many(vec![])
+                .put_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
                 .await
                 .unwrap()
                 .items()
@@ -999,7 +999,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
         assert!(
             database
                 .relations::<Assignment>()
-                .insert_many(vec![])
+                .insert_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
                 .await
                 .unwrap()
                 .items()
@@ -1008,7 +1008,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
         assert!(
             database
                 .relations::<Assignment>()
-                .put_many(vec![])
+                .put_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
                 .await
                 .unwrap()
                 .items()
@@ -1030,7 +1030,9 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             .unwrap();
         let authority = database
             .entities::<WrongPerson>()
-            .insert_many(vec![])
+            .insert_many(Vec::<
+                <WrongPerson as crate::__codegen::CompleteModel>::Create,
+            >::new())
             .await
             .unwrap_err();
         assert_eq!(authority.code(), Some("wrong_model_kind"));
@@ -1043,12 +1045,12 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
         let transaction = database.write().await.unwrap();
         transaction
             .entities::<Person>()
-            .insert_many(vec![])
+            .insert_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap();
         transaction
             .entities::<Person>()
-            .put_many(vec![])
+            .put_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap();
         transaction
@@ -1063,12 +1065,12 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             .unwrap();
         transaction
             .relations::<Assignment>()
-            .insert_many(vec![])
+            .insert_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap();
         transaction
             .relations::<Assignment>()
-            .put_many(vec![])
+            .put_many(Vec::<<Assignment as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap();
         transaction
@@ -1083,7 +1085,9 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             .unwrap();
         let authority = transaction
             .entities::<WrongPerson>()
-            .insert_many(vec![])
+            .insert_many(Vec::<
+                <WrongPerson as crate::__codegen::CompleteModel>::Create,
+            >::new())
             .await
             .unwrap_err();
         assert_eq!(authority.code(), Some("wrong_model_kind"));
@@ -1382,7 +1386,7 @@ async fn rust_v1_handler_public_commit_uses_shared_classified_terminal() {
     assert!(
         transaction
             .entities::<Person>()
-            .insert_many(vec![])
+            .insert_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
             .await
             .unwrap()
             .items()

@@ -1863,3 +1863,28 @@ fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
         }
     }
 }
+
+#[test]
+fn rust_rejects_coincident_field_and_role_names() {
+    let source = "format: typebridge.schema/v2\nattributes:\n  x: {value: string}\nrelations:\n  shared: { owns: [x], relates: [x] }\n";
+    let docs =
+        SchemaDocumentSet::parse([(DocumentId::new("shared.yaml").unwrap(), source)]).unwrap();
+    let declared = normalize_documents(&docs).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+    )
+    .unwrap();
+    let error = project(
+        &resolved,
+        BindingTarget::Rust,
+        &ProjectionConfig::rust(),
+        &[ProjectionHandler::rust_v1()],
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("projection_name_collision"),
+        "{error}"
+    );
+}

@@ -27,9 +27,9 @@ use type_bridge::{
 use type_bridge_generated_schema::{
     Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter,
     CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily,
-    Employment, Event, FooBar, Identifier, IntegerCall, IntegerInput, Interaction,
+    Employment, EmploymentNew, Event, FooBar, Identifier, IntegerCall, IntegerInput, Interaction,
     InteractionActorPlayer, InteractionActorRef, Manager, ManagerNote, Membership,
-    MembershipFamily, MembershipMemberPlayer, MembershipMemberRef, NetworkLink, Nickname,
+    MembershipFamily, MembershipMemberPlayer, MembershipMemberRef, NetworkLink, NetworkLinkNew, Nickname,
     PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonNew, PersonRef,
     PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte,
     ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble,
@@ -2576,8 +2576,8 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let network = one_written(
         db.relations::<NetworkLink>()
             .insert(
-                NetworkLink::new(Identifier::new(sdk_field_string(network_fields, "identifier", "string"))
-                        .expect("queries network identifier"), people[1].reference(), people[0].reference()).nickname(
+                NetworkLink::new().identifier(Identifier::new(sdk_field_string(network_fields, "identifier", "string"))
+                        .expect("queries network identifier")).destination(people[1].reference()).origin(people[0].reference()).nickname(
                         Nickname::new(sdk_field_string(network_fields, "nickname", "string"))
                             .expect("queries network nickname"),
                     ).participant(vec![people[0].reference(), people[1].reference()]),
@@ -3093,7 +3093,7 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
         .expect("person baseline count");
     assert!(
         db.entities::<Person>()
-            .insert_many(Vec::new())
+            .insert_many(Vec::<PersonNew>::new())
             .await
             .expect("empty person insert batch")
             .into_items()
@@ -3101,7 +3101,7 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
     );
     assert!(
         db.entities::<Person>()
-            .put_many(Vec::new())
+            .put_many(Vec::<PersonNew>::new())
             .await
             .expect("empty person put batch")
             .into_items()
@@ -4008,7 +4008,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .expect("network-link baseline count");
         assert!(
             db.relations::<Employment>()
-                .insert_many(Vec::new())
+                .insert_many(Vec::<EmploymentNew>::new())
                 .await
                 .expect("empty relation insert batch")
                 .into_items()
@@ -4016,7 +4016,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         );
         assert!(
             db.relations::<Employment>()
-                .put_many(Vec::new())
+                .put_many(Vec::<EmploymentNew>::new())
                 .await
                 .expect("empty relation put batch")
                 .into_items()
@@ -4081,7 +4081,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_link = one_written(
             db.relations::<NetworkLink>()
                 .insert(
-                    NetworkLink::new(Identifier::new("link-keyed").expect("network key"), worker_b.reference(), worker_a.reference()).nickname(Nickname::new("initial").expect("network nickname")).participant(vec![worker_a.reference(), worker_b.reference()]),
+                    NetworkLink::new().identifier(Identifier::new("link-keyed").expect("network key")).destination(worker_b.reference()).origin(worker_a.reference()).nickname(Nickname::new("initial").expect("network nickname")).participant(vec![worker_a.reference(), worker_b.reference()]),
                 )
                 .await
                 .expect("keyed network insert"),
@@ -4097,7 +4097,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_put = one_written(
             db.relations::<NetworkLink>()
                 .put(
-                    NetworkLink::new(Identifier::new("link-keyed").expect("network key"), worker_c.reference(), worker_a.reference()).nickname(Nickname::new("put-replaced").expect("network nickname")).participant(vec![worker_a.reference(), worker_c.reference()]),
+                    NetworkLink::new().identifier(Identifier::new("link-keyed").expect("network key")).destination(worker_c.reference()).origin(worker_a.reference()).nickname(Nickname::new("put-replaced").expect("network nickname")).participant(vec![worker_a.reference(), worker_c.reference()]),
                 )
                 .await
                 .expect("keyed network put hit"),
@@ -4113,8 +4113,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let put_new = one_written(
             db.relations::<NetworkLink>()
                 .put(
-                    NetworkLink::new(Identifier::new("link-put-new").expect("new network key"), PersonRef::from_key(Identifier::new("p-203").expect("destination key"))
-                            .expect("destination key reference"), PersonRef::from_key(Identifier::new("p-201").expect("origin key"))
+                    NetworkLink::new().identifier(Identifier::new("link-put-new").expect("new network key")).destination(PersonRef::from_key(Identifier::new("p-203").expect("destination key"))
+                            .expect("destination key reference")).origin(PersonRef::from_key(Identifier::new("p-201").expect("origin key"))
                             .expect("origin key reference")).nickname(Nickname::new("new").expect("network nickname")).participant(vec![worker_b.reference(), worker_d.reference()]),
                 )
                 .await
@@ -4126,7 +4126,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             db.relations::<NetworkLink>()
                 .update(
                     &type_bridge::Iid::new(&put_new_iid).unwrap(),
-                    NetworkLink::new(Identifier::new("link-put-new").expect("new network key"), worker_d.reference(), worker_c.reference()).participant(vec![worker_c.reference(), worker_d.reference()]),
+                    NetworkLink::new().identifier(Identifier::new("link-put-new").expect("new network key")).destination(worker_d.reference()).origin(worker_c.reference()).participant(vec![worker_c.reference(), worker_d.reference()]),
                 )
                 .await
                 .expect("network update replaces attributes and roles"),
@@ -4145,8 +4145,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let keyed_batch = db
             .relations::<NetworkLink>()
             .put_many(vec![
-                NetworkLink::new(Identifier::new("link-keyed").expect("existing batch network key"), worker_d.reference(), worker_a.reference()).nickname(Nickname::new("batch-replaced").expect("batch network nickname")).participant(vec![worker_a.reference(), worker_d.reference()]),
-                NetworkLink::new(Identifier::new("link-batch-new").expect("new batch network key"), worker_c.reference(), worker_b.reference()).participant(vec![worker_b.reference(), worker_c.reference()]),
+                NetworkLink::new().identifier(Identifier::new("link-keyed").expect("existing batch network key")).destination(worker_d.reference()).origin(worker_a.reference()).nickname(Nickname::new("batch-replaced").expect("batch network nickname")).participant(vec![worker_a.reference(), worker_d.reference()]),
+                NetworkLink::new().identifier(Identifier::new("link-batch-new").expect("new batch network key")).destination(worker_c.reference()).origin(worker_b.reference()).participant(vec![worker_b.reference(), worker_c.reference()]),
             ])
             .await
             .expect("network relation put_many")
@@ -4187,7 +4187,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             let link = one_written(
                 db.relations::<NetworkLink>()
                     .insert(
-                        NetworkLink::new(Identifier::new(identifier).expect("graph link key"), destination.reference(), origin.reference()).participant(vec![origin.reference(), destination.reference()]),
+                        NetworkLink::new().identifier(Identifier::new(identifier).expect("graph link key")).destination(destination.reference()).origin(origin.reference()).participant(vec![origin.reference(), destination.reference()]),
                     )
                     .await
                     .expect("graph link insert"),
@@ -5271,7 +5271,7 @@ async fn manager_program(
     let before_empty = exchanges.map_or(0, |counter| counter.load(Ordering::SeqCst));
     let empty = connection
         .relations::<Membership>()
-        .put_many(vec![])
+        .put_many(Vec::<<Membership as type_bridge::__codegen::CompleteModel>::Create>::new())
         .await
         .unwrap();
     assert_eq!(empty.count(), 0);
@@ -5369,7 +5369,7 @@ async fn manager_program(
         connection.relations::<NetworkLink>(),
         NetworkLink::IDENTIFIER,
         "network-link",
-        |key: &str, version: &str| NetworkLink::new(Identifier::new(format!("manager-link-{key}")).unwrap(), PersonRef::from_key(workers[1].identifier().clone()).unwrap(), PersonRef::from_key(workers[0].identifier().clone()).unwrap()).nickname(Nickname::new(version.to_owned()).unwrap()).participant(vec![
+        |key: &str, version: &str| NetworkLink::new().identifier(Identifier::new(format!("manager-link-{key}")).unwrap()).destination(PersonRef::from_key(workers[1].identifier().clone()).unwrap()).origin(PersonRef::from_key(workers[0].identifier().clone()).unwrap()).nickname(Nickname::new(version.to_owned()).unwrap()).participant(vec![
                 PersonRef::from_key(workers[0].identifier().clone()).unwrap(),
                 PersonRef::from_key(workers[1].identifier().clone()).unwrap()
             ]),
@@ -6694,11 +6694,7 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     model_plan_mark("");
     let links = db.relations::<NetworkLink>();
     let link_input = |nonempty| {
-        NetworkLink::new(
-            Identifier::new("data-link-forward").unwrap(),
-            ada.reference(),
-            ada.reference(),
-        )
+        NetworkLink::new().identifier(Identifier::new("data-link-forward").unwrap()).destination(ada.reference()).origin(ada.reference())
         .participant(if nonempty {
                 vec![ada.reference()]
             } else {
@@ -6760,11 +6756,7 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     model_plan_identity("data-dana", put_people[1].iid().as_str());
     people.delete(put_people[1].iid()).await.unwrap();
     let batch_input = |identifier: &str| {
-        NetworkLink::new(
-            Identifier::new(identifier).unwrap(),
-            ada.reference(),
-            ada.reference(),
-        )
+        NetworkLink::new().identifier(Identifier::new(identifier).unwrap()).destination(ada.reference()).origin(ada.reference())
     };
     model_plan_mark("relation_batch_insert_put.put");
     let put_links = links
@@ -6882,7 +6874,7 @@ async fn sdk_models_data_model_runtime_live() {
     let person_baseline = db.entities::<Person>().count().await.expect("person count");
     let empty_people = db
         .entities::<Person>()
-        .insert_many(Vec::new())
+        .insert_many(Vec::<PersonNew>::new())
         .await
         .expect("empty entity insert batch").into_items();
     assert!(empty_people.is_empty());
@@ -7290,11 +7282,11 @@ async fn sdk_models_data_model_runtime_live() {
         } else {
             (people[0].reference(), people[1].reference())
         };
-        NetworkLink::new(Identifier::new(identifier).expect("network-link key"), destination, origin)
+        NetworkLink::new().identifier(Identifier::new(identifier).expect("network-link key")).destination(destination).origin(origin)
     };
     let empty_networks = db
         .relations::<NetworkLink>()
-        .insert_many(Vec::new())
+        .insert_many(Vec::<NetworkLinkNew>::new())
         .await
         .expect("empty relation insert batch").into_items();
     let inserted_networks = db

@@ -1651,13 +1651,13 @@ mod tests {
                 }
                 assert!(
                     manager
-                        .insert_many(vec![])
+                        .insert_many(Vec::<<$model as crate::__codegen::CompleteModel>::Create>::new())
                         .await
                         .unwrap()
                         .items()
                         .is_empty()
                 );
-                assert!(manager.put_many(vec![]).await.unwrap().items().is_empty());
+                assert!(manager.put_many(Vec::<<$model as crate::__codegen::CompleteModel>::Create>::new()).await.unwrap().items().is_empty());
                 assert!(
                     manager
                         .update_many(vec![])

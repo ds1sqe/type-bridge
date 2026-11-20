@@ -10,6 +10,22 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// A value admitted by the consumer's inferred write mode.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is incompatible with the write input `{T}`",
+    note = "Use literal scalars in any mode, bound expressions and handles in recording mode, and concrete role players in manager mode."
+)]
+pub trait WriteInputFor<T> {
+    /// Convert an input after the consumer's mode has been inferred.
+    fn into_write_input(self) -> T;
+}
+#[diagnostic::do_not_recommend]
+impl<T, U: Into<T>> WriteInputFor<T> for U {
+    fn into_write_input(self) -> T {
+        self.into()
+    }
+}
+
 /// A generated write input's statically admitted scalar and role arguments.
 pub trait WriteMode: sealed::Sealed {
     /// The representation of an owned attribute input.
@@ -104,6 +120,9 @@ macro_rules! literal_conversion {
     };
 }
 literal_conversion!(&str, String);
+literal_conversion!(crate::value::Date, crate::__codegen::Date);
+literal_conversion!(crate::value::DateTime, crate::__codegen::DateTime);
+literal_conversion!(crate::value::DateTimeTz, crate::__codegen::DateTimeTz);
 literal_conversion!(crate::value::Decimal, crate::__codegen::Decimal);
 literal_conversion!(crate::value::Duration, crate::__codegen::Duration);
 

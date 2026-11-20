@@ -171,6 +171,9 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
     let generated = RustEmitter::new()
         .emit(&projection, &support::authority(source))
         .unwrap();
+    let create = std::str::from_utf8(generated.get("src/create.rs").unwrap()).unwrap();
+    assert!(create.contains("Positional parameters in order: order_id, buyer, item."));
+    assert!(create.contains("Positional parameters in order: item_id, price."));
     let helpers = std::str::from_utf8(generated.get("src/plan.rs").unwrap()).unwrap();
     for method in ["insert_many", "put_many"] {
         let (row_mapping, metadata) = helpers
@@ -297,12 +300,20 @@ fn main() {
     );
     for (source, expected) in [
         (
+            r#"use models::*; fn main() { let mut leaked = None; let _: Plan<i64> = Plan::build(|p| { leaked = Some(Item::matching(p,"key")); p.count() }).unwrap(); leaked.unwrap().delete(); }"#,
+            "escapes",
+        ),
+        (
+            r#"use models::*; fn mixed(role: AccountRef) { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p,"key"); let _ = Purchase::new(item.item_id(),role,&item); p.count() }).unwrap(); } fn main() {}"#,
+            "manager mode",
+        ),
+        (
             "use models::*; use type_bridge::plan::recording::RecordingInput; fn recording_to_manager(input: ItemNew<RecordingInput>, db: &type_bridge::Database<AppSchema>) { drop(db.entities::<Item>().insert(input)); } fn main() {}",
-            "RecordingInput",
+            "concrete role players in manager mode",
         ),
         (
             "use models::*; use type_bridge::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::insert(p,input); } fn main() {}",
-            "ManagerInput",
+            "bound expressions and handles in recording mode",
         ),
         (
             "use models::*; use type_bridge::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::insert_many(p,[input]); } fn main() {}",
@@ -314,7 +325,7 @@ fn main() {
         ),
         (
             r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
-            "RolePlayerBinding",
+            "PurchaseBuyerPlayer",
         ),
         (
             r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().eq(buyer.balance())); p.count() }).unwrap(); }"#,
@@ -345,4 +356,55 @@ fn main() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn generated_builder_setters_preserve_reserved_methods_and_name_overlapping_roles() {
+    let source = include_str!("acceptance/schema-rust-builder-names.yaml");
+    let projection = support::rust_projection(source, "builder-names.yaml");
+    let package = RustEmitter::new()
+        .emit(&projection, &support::authority(source))
+        .unwrap();
+    let stage = Stage::new();
+    write_package(&package, &stage.path().join("generated"));
+    let consumer = stage.path().join("consumer");
+    let manifest = consumer.join("Cargo.toml");
+    let positive = r#"use models::*;
+fn main() {
+    HelperNames::new().into_("a").from_("b").clone_("c").into_encoded_create_("d").build().unwrap();
+    let _: Plan<Vec<Transfer>> = Plan::build(|p| {
+        let sender = Account::matching(p);
+        let receiver = Account::matching(p);
+        Transfer::insert(p, Transfer::new().sender(&sender).receiver(&receiver))
+    }).unwrap();
+}"#;
+    write_consumer(&consumer, positive);
+    let check = || {
+        cargo_with_env(
+            &[
+                "check",
+                "--quiet",
+                "--manifest-path",
+                manifest.to_str().unwrap(),
+            ],
+            &[],
+        )
+    };
+    let output = check();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::write(
+        consumer.join("src/main.rs"),
+        positive.replace(
+            "Transfer::new().sender(&sender).receiver(&receiver)",
+            "Transfer::new(&sender, &receiver)",
+        ),
+    )
+    .unwrap();
+    let output = check();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("0 arguments"));
 }

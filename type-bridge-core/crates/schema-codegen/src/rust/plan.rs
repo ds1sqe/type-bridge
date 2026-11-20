@@ -262,7 +262,7 @@ fn creates(
     for (method, put) in [("insert", false), ("put", true)] {
         let _ = writeln!(
             output,
-            "pub fn {method}(p: &recording::Recording<AppSchema>, values: impl Into<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = values.into(); let created = p.create::<Self>({put});"
+            "pub fn {method}(p: &recording::Recording<AppSchema>, values: impl recording::WriteInputFor<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = recording::WriteInputFor::into_write_input(values); let created = p.create::<Self>({put});"
         );
         if model.create().fields().is_empty() && model.create().roles().is_empty() {
             output.push_str("let _ = values;\n");

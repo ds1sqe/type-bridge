@@ -1,5 +1,6 @@
 #![deny(missing_docs)]
 
+use crate::plan::recording::WriteInputFor;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -195,8 +196,8 @@ where
 
     /// Inserts one exact entity and returns its complete freshly hydrated model. Errors may
     /// be input/schema validation, database/transaction/close, or model hydration errors.
-    pub async fn insert(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn insert(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         if !self.hooks.has_hooks() {
             return self
                 .projected_write(input, CrudOperation::Insert, None)
@@ -232,8 +233,8 @@ where
     /// existing exact row, the supplied create value completely replaces non-key ownership:
     /// omitted optional values and empty multivalue collections remove prior ownership. It
     /// never reuses a subtype instance, and returns a complete freshly hydrated model.
-    pub async fn put(&self, input: impl Into<M::Create>) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+    pub async fn put(&self, input: impl WriteInputFor<M::Create>) -> Result<WriteResult<M>> {
+        let input: M::Create = input.into_write_input();
         if !self.hooks.has_hooks() {
             return self.projected_write(input, CrudOperation::Put, None).await;
         }
@@ -265,8 +266,15 @@ where
     }
     /// Inserts each item and returns complete freshly hydrated models in input order, or one
     /// error for the whole call with no partial result vector.
-    pub async fn insert_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn insert_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         if !self.hooks.has_hooks() {
             return self.write_many(inputs, false).await;
         }
@@ -276,8 +284,15 @@ where
     /// Applies the per-item [`Self::put`] key-or-insert rule, including complete replacement of
     /// non-key ownership for existing exact rows, returning complete freshly hydrated models
     /// in input order, or one error for the whole call with no partial vector.
-    pub async fn put_many(&self, inputs: Vec<M::Create>) -> Result<crate::BatchWriteResult<M>> {
+    pub async fn put_many(
+        &self,
+        inputs: Vec<impl WriteInputFor<M::Create>>,
+    ) -> Result<crate::BatchWriteResult<M>> {
         validate_binding_row_count(inputs.len())?;
+        let inputs = inputs
+            .into_iter()
+            .map(WriteInputFor::into_write_input)
+            .collect();
         if !self.hooks.has_hooks() {
             return self.write_many(inputs, true).await;
         }
@@ -287,9 +302,9 @@ where
     pub async fn update(
         &self,
         iid: &crate::Iid,
-        input: impl Into<M::Create>,
+        input: impl WriteInputFor<M::Create>,
     ) -> Result<WriteResult<M>> {
-        let input: M::Create = input.into();
+        let input: M::Create = input.into_write_input();
         self.filter()?.iid(iid)?.update(input).await
     }
 

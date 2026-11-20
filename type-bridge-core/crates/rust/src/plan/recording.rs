@@ -1,7 +1,9 @@
 //! Typed handles over the shared plan recorder.
 
 mod input;
-pub use input::{FieldInput, LiteralInput, ManagerInput, RecordingInput, RoleInput, WriteMode};
+pub use input::{
+    FieldInput, LiteralInput, ManagerInput, RecordingInput, RoleInput, WriteInputFor, WriteMode,
+};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -904,7 +906,7 @@ macro_rules! checked_arguments {
         }
     )+};
 }
-checked_arguments!(Decimal, Duration);
+checked_arguments!(Date, DateTime, DateTimeTz, Decimal, Duration);
 
 /// A comparison between values owned by a recording.
 pub struct Condition {

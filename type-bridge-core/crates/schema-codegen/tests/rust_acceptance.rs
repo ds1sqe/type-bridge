@@ -1344,7 +1344,12 @@ async fn positive(db: &Database<AppSchema>, create: PersonNew) {
 
 fn narrow(value: PartyFamily) { match value { PartyFamily::Person(person) => { let _ = person.name(); let _ = person.person_only(); }, PartyFamily::Company(company) => { let _ = company.name(); let _ = company.company_only(); } } }
 
-async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::plan::recording::ManagerInput>) {
+async fn convertible_relation_batch(db: &Database<AppSchema>, literal: ContractNew) {
+    let _ = db.relations::<Contract>().insert_many(vec![literal.clone()]).await;
+    let _ = db.write().await.unwrap().relations::<Contract>().put_many(vec![literal]).await;
+}
+
+async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::plan::ManagerInput>) {
     let exact = db.relations::<Contract>();
     let _: RelationManager<'_, AppSchema, Contract> = exact;
     let _: WriteResult<Contract> = exact.insert(create.clone()).await.unwrap();
@@ -1369,7 +1374,7 @@ async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_br
     let _: u64 = family.count().await.unwrap();
 }
 
-async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::plan::recording::ManagerInput>) {
+async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::plan::ManagerInput>) {
     let tx: WriteTransaction<'_, AppSchema> = db.write().await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().insert(create.clone()).await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().put(create.clone()).await.unwrap();
@@ -1566,7 +1571,7 @@ plays:
         (
             "wrong-create",
             "use generated::{AppSchema, Person, OutsiderNew}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderNew) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
-            "From<OutsiderNew>",
+            "OutsiderNew` is incompatible with the write input",
         ),
         (
             "relation-entity",
@@ -1780,7 +1785,7 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         "Placement",
     ] {
         let mode = if matches!(name, "Placement" | "Contract") {
-            "<type_bridge::plan::recording::ManagerInput>"
+            "<type_bridge::plan::ManagerInput>"
         } else {
             ""
         };
@@ -3334,18 +3339,6 @@ entities:
       materialize: { card: 1 }
 "#,
             ["complete materializer", "complete field"],
-        ),
-        (
-            "create codec versus member",
-            r#"format: typebridge.schema/v2
-attributes:
-  into-encoded-create: { value: string }
-entities:
-  person:
-    owns:
-      into-encoded-create: { card: 1 }
-"#,
-            ["create codec", "create member `into_encoded_create`"],
         ),
         (
             "feature-gated helper versus function",

@@ -62,7 +62,7 @@ async fn generated_manager_mutation_parity_compiles(
     person_iid: type_bridge::Iid,
     person_input: PersonNew,
     employment_iid: type_bridge::Iid,
-    employment_input: EmploymentNew<type_bridge::plan::recording::ManagerInput>,
+    employment_input: EmploymentNew<type_bridge::plan::ManagerInput>,
 ) -> type_bridge::Result<()> {
     let mut people = database.entities::<Person>();
     people.add_hook(std::sync::Arc::new(GeneratedLifecycleHook));
@@ -374,9 +374,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .score(42)
         .val_bool(true)
         .val_constrained(50)
-        .val_date(Date::try_new("2026-07-28")?)
-        .val_datetime(DateTime::try_new("2026-07-28T03:55:00")?)
-        .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z")?)
+        .val_date(type_bridge::value::Date::new("2026-07-28")?)
+        .val_datetime(type_bridge::value::DateTime::new("2026-07-28T03:55:00")?)
+        .val_datetime_tz(type_bridge::value::DateTimeTz::new("2026-07-28T03:55:00Z")?)
         .val_decimal(Decimal::try_new("123.45")?)
         .val_double(3.14)
         .val_duration(Duration::try_new("P1D")?);
@@ -417,7 +417,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![(role.clone(), vec![]), (role.clone(), vec![])],
     );
     assert_eq!(
-        ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(&duplicate, &ValidationPath::root())
+        ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(&duplicate, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "duplicate_role_evidence"
@@ -428,7 +428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![("unexpected".to_owned(), vec![])],
     );
     assert_eq!(
-        ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(&unexpected, &ValidationPath::root())
+        ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(&unexpected, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "unexpected_role_evidence"
@@ -438,7 +438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
         vec![(role, vec![])],
     );
-    ContainerNew::<type_bridge::plan::recording::ManagerInput>::materialize_create(
+    ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(
         &valid,
         &ValidationPath::root(),
     )?;

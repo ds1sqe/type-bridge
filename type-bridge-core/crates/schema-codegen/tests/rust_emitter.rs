@@ -277,17 +277,12 @@ fn read_imports_token_unions_only_when_used() {
 
 #[test]
 fn plan_helper_names_follow_existing_collision_refusal() {
-    for source in [
-        "format: typebridge.schema/v2\nattributes:\n  matching: { value: string }\nentities:\n  item:\n    owns: { matching: {} }\n",
-        "format: typebridge.schema/v2\nattributes:\n  handle: { value: string }\nentities:\n  item:\n    owns: { handle: {} }\n",
-        "format: typebridge.schema/v2\nentities:\n  item: {}\n  item-handle: {}\n",
-    ] {
-        let projection = support::rust_projection(source, "plan-name.yaml");
-        let error = RustEmitter::new()
-            .emit(&projection, &support::authority(source))
-            .unwrap_err();
-        assert!(error.to_string().contains("rust_emitter_name_collision"));
-    }
+    let source = "format: typebridge.schema/v2\nentities:\n  item: {}\n  item-handle: {}\n";
+    let projection = support::rust_projection(source, "plan-name.yaml");
+    let error = RustEmitter::new()
+        .emit(&projection, &support::authority(source))
+        .unwrap_err();
+    assert!(error.to_string().contains("rust_emitter_name_collision"));
 }
 
 #[test]
@@ -325,7 +320,7 @@ fn model_token_collision_is_reported_and_emits_the_reported_constant() {
     assert!(
         escapes
             .iter()
-            .any(|e| e.owner == "Item" && e.label == "token" && e.projected == "TOKEN_")
+            .any(|e| e.owner == "Item" && e.label == "token" && e.projected == "token_")
     );
     let package = emitter
         .emit(&projection, &support::authority(source))

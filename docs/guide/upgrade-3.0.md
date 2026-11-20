@@ -40,31 +40,30 @@ at the end includes every 3.0 Breaking entry and its replacement.
 Python callers can replace `Item(sku=Sku("M1"), stock=Stock(5))` with
 `Item(sku="M1", stock=5)`. Each write constructs the schema's attribute
 wrapper and applies its validation. Reading `item.sku.value` still returns
-the string. Elements of repeated fields accept the same inputs individually.
+the string. Elements of repeated fields accept the same inputs individually. Pass a list or tuple for repeated text or temporal values.
 
-| Schema type | Python write input |
-| --- | --- |
-| string | `str` |
-| integer | Signed 64-bit `int` |
-| double | Finite `float` |
-| decimal | `decimal.Decimal` |
-| boolean | `bool` |
-| date | `datetime.date` or canonical date text |
-| datetime | Naive `datetime.datetime` or canonical datetime text |
-| datetime-tz | Aware `datetime.datetime` or canonical timezone-aware text |
-| duration | `datetime.timedelta` or canonical duration text |
+| Schema type | Python write input | Rejected examples |
+| --- | --- | --- |
+| string | `str` | `bytes`, non-string values |
+| integer | Signed 64-bit `int` | `bool`, floats, out-of-range integers |
+| double | Finite `float` or exactly representable `int` | `bool`, NaN, infinity, `2**53 + 1` |
+| decimal | `decimal.Decimal` within the schema domain | Floats, noncanonical or out-of-range values |
+| boolean | `bool` | Integers, including `0` and `1` |
+| date | `datetime.date` or canonical date text | `datetime.datetime`, invalid date text |
+| datetime | Naive `datetime.datetime` or canonical datetime text | Aware datetimes, invalid datetime text |
+| datetime-tz | Aware `datetime.datetime` or canonical timezone-aware text | Naive datetimes, missing or invalid timezones |
+| duration | `datetime.timedelta` or canonical duration text | Integers, invalid duration text |
 
-Python's type system admits a boolean where an integer is expected and
-cannot distinguish aware from naive datetime objects. Generated writes
-check these cases at runtime. Use canonical duration text to supply months,
-which a Python timedelta cannot represent.
+Python's type checker admits some values that generated writes check at
+runtime, including a datetime in a date field and a boolean in a numeric
+field. A raw-value rejection identifies the model, field, received type
+and accepted types. Canonical duration text can supply months.
 
 TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) })`
 with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
 attribute wrappers. The low-level Node interface also accepts tagged values;
 its `long(5n)` factory constructs an integer `AttributeValue`. C recording
-uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates keep their existing signatures in
-11.5. Raw predicate operands are covered by 11.6.
+uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates retain their existing operand types.
 
 | Schema type | TypeScript write input |
 | --- | --- |
@@ -78,10 +77,16 @@ uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates k
 | datetime-tz | `Date` or canonical timezone-aware text |
 | duration | Canonical duration `string` |
 
+Python and TypeScript packages reserve generated API names under
+`typebridge.python/v2` and `typebridge.typescript/v2`. Regenerate v1
+packages when opening their evidence reports
+`python_naming_policy_requires_regeneration` or
+`typescript_naming_policy_requires_regeneration`.
+
 Rust naming policy `typebridge.rust/v2` places field and role constants on
 the model. Replace `ItemType::stock` with `Item::STOCK`. A reserved member
-such as `token` receives the reported escape `TOKEN_` alongside the model's
-`TOKEN` constant. When opening old projection evidence reports
+such as `token` uses the reported method name `token_` and the field token
+`TOKEN_` alongside the model's `TOKEN` constant. When opening old projection evidence reports
 `rust_naming_policy_requires_regeneration`, regenerate the Rust package.
 
 Rust create policy `typebridge.rust.validated-create-input/v2` generates a
@@ -89,10 +94,18 @@ single write input for each concrete model. In a schema with required
 `item_id` and `price`, replace `ItemValues { item_id: "I1".into(), price: 3, stock: Some(2) }`
 with `Item::new("I1", 3).stock(2)`. The same value works in manager, recording
 and bulk inserts.
-Required arguments follow projection order. When required scalar fields
-share a domain, use named setters for the required members. Omitting one
+Each generated `new` documents its positional arguments. Required fields
+follow schema owns order, followed by required roles in ascending role ID
+order. When required scalar fields share a domain or required roles admit
+the same player, use the zero-argument constructor and named setters. Omitting one
 reports `missing_required_member` at its field before execution. Regenerate
 old create-policy evidence on `rust_create_policy_requires_regeneration`.
+
+A matched handle borrows its recorder. Using an outer handle inside a
+nested `Plan::build` records the operation in the outer plan. Linking or
+creating a relation with a player from another recorder produces
+`plan_context_missing`. For explicit write-input signatures, import
+`LiteralInput`, `ManagerInput`, or `RecordingInput` from `type_bridge::plan`.
 
 | Rust write input contains | Inferred mode | Consumer |
 | --- | --- | --- |
@@ -107,9 +120,9 @@ old create-policy evidence on `rust_create_policy_requires_regeneration`.
 | double | Finite `f64` |
 | decimal | `models::Decimal` or `type_bridge::value::Decimal` |
 | boolean | `bool` |
-| date | `models::Date` |
-| datetime | `models::DateTime` |
-| datetime-tz | `models::DateTimeTz` |
+| date | `models::Date` or `type_bridge::value::Date` |
+| datetime | `models::DateTime` or `type_bridge::value::DateTime` |
+| datetime-tz | `models::DateTimeTz` or `type_bridge::value::DateTimeTz` |
 | duration | `models::Duration` or `type_bridge::value::Duration`, including durations with months |
 
 The C recording API uses typed operands. A string view carries a pointer and

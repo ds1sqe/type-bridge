@@ -143,7 +143,7 @@ fn render_declaration(projection: &RuntimeProjection) -> Result<String, Diagnost
                     format!("crate::create::{}", name.as_str())
                 } else {
                     format!(
-                        "crate::create::{}<type_bridge::plan::recording::ManagerInput>",
+                        "crate::create::{}<type_bridge::plan::ManagerInput>",
                         name.as_str()
                     )
                 }
@@ -2762,14 +2762,6 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                     &format!("{model_name}Link"),
                     format!("plan role updates for {id:?}"),
                 )?;
-                for name in ["link", "unlink"] {
-                    reserve_rust_name(
-                        &mut reservations,
-                        &format!("{model_name}Handle"),
-                        name,
-                        format!("plan role updates for {id:?}"),
-                    )?;
-                }
                 reserve_rust_name(
                     &mut reservations,
                     &format!("{model_name}Link"),
