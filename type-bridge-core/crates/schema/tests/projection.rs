@@ -743,6 +743,34 @@ fn c_projection_accepts_each_create_role_and_combined_ceiling_then_rejects_one_m
 }
 
 #[test]
+fn c_override_owns_its_name_and_helper_family_before_automatic_models() {
+    let id = |label| TypeId::new(TypeKind::Entity, label).unwrap();
+    let config = ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap())
+        .with_type_name_override(id("zulu"), "acme_item")
+        .unwrap();
+    let projection = projection_for(
+        "format: typebridge.schema/v2\nentities:\n  item: {}\n  item-match: {}\n  zulu: {}\n",
+        BindingTarget::C,
+        config,
+        ProjectionHandler::c_v1(),
+    );
+    assert_eq!(
+        projection.models()[&id("zulu")].target_name().as_str(),
+        "acme_item"
+    );
+    assert_eq!(
+        projection.models()[&id("item")].target_name().as_str(),
+        "acme_item_2"
+    );
+    assert_eq!(
+        projection.models()[&id("item-match")]
+            .target_name()
+            .as_str(),
+        "acme_item_match_2"
+    );
+}
+
+#[test]
 fn c_projection_collision_checks_global_and_local_namespaces() {
     for labels in [["order-line", "order_line"], ["order_line", "order-line"]] {
         let source = format!(

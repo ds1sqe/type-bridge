@@ -989,6 +989,21 @@ pub fn project_with_member_escapes(
     if let Some(descriptor_name) = namer.c_schema_package_identifier()? {
         names.insert("root", descriptor_name, "runtime:c-schema-package-open")?;
     }
+    if target == BindingTarget::C {
+        for item in config.type_name_overrides() {
+            let chosen = names.c_model(item.type_id(), item.name().clone())?;
+            if chosen != *item.name() {
+                return Err(projection_error(
+                    "projection_name_collision",
+                    format!(
+                        "explicit C name `{}` for `{}` conflicts with a reserved C symbol",
+                        item.name().as_str(),
+                        item.type_id().label().as_str()
+                    ),
+                ));
+            }
+        }
+    }
     let mut models = BTreeMap::new();
     let mut playing_facts = BTreeMap::new();
 
