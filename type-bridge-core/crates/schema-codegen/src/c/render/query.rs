@@ -365,58 +365,7 @@ pub(super) fn function_names(
     ordered: bool,
 ) -> Result<BTreeSet<String>, Diagnostic> {
     let mut names = BTreeSet::new();
-    for suffix in [
-        "query_session_open",
-        "query_session_open_with_limits",
-        "query_session_close",
-        "query_predicate_and",
-        "query_predicate_or",
-        "query_predicate_not",
-        "query_predicate_close",
-        "query_order_close",
-        "query_where",
-        "query_match",
-        "query_allow_cross_join",
-        "query_close",
-        "query_one",
-        "query_first",
-        "query_rows",
-        "query_page_by",
-        "query_count_by",
-        "query_exists_by",
-        "query_rows_terminal_close",
-        "query_first_terminal_close",
-        "query_page_terminal_close",
-        "query_count_terminal_close",
-        "query_exists_terminal_close",
-        "database_query_execute_rows",
-        "database_query_execute_first",
-        "database_query_execute_page",
-        "database_query_execute_count",
-        "database_query_execute_exists",
-        "read_transaction_query_execute_rows",
-        "read_transaction_query_execute_first",
-        "read_transaction_query_execute_page",
-        "read_transaction_query_execute_count",
-        "read_transaction_query_execute_exists",
-        "proxy_query_execute_rows",
-        "proxy_query_execute_first",
-        "proxy_query_execute_page",
-        "proxy_query_execute_count",
-        "proxy_query_execute_exists",
-        "query_rows_result_ref",
-        "query_page_result_ref",
-        "query_result_row_count",
-        "query_page_metadata",
-        "query_count_result_value",
-        "query_exists_result_value",
-        "query_rows_result_close",
-        "query_page_result_close",
-        "query_count_result_close",
-        "query_exists_result_close",
-        "query_remote_context_open",
-        "query_remote_context_close",
-    ] {
+    for suffix in type_bridge_contract::projection::C_QUERY_PACKAGE_FUNCTIONS {
         names.insert(package_name(prefix, suffix)?);
     }
     for domain in field_domains(projection)? {
@@ -446,39 +395,12 @@ pub(super) fn function_names(
         names.insert(package_name(prefix, &format!("query_named_{arity}"))?);
     }
     for model in query_models(projection) {
-        for (mode, _) in QUERY_MODES {
-            let binding = model_name(model, &format!("query_{mode}_binding"))?;
-            for suffix in ["open", "ref", "root", "iid", "iid_in", "close"] {
-                names.insert(generated_symbol(&binding, suffix)?);
-            }
-            for (kind, _) in SELECTION_KINDS {
-                let selection = model_name(model, &format!("query_{mode}_{kind}_selection"))?;
-                for suffix in ["open", "ref", "close"] {
-                    names.insert(generated_symbol(&selection, suffix)?);
-                }
-            }
-            let result_base = model_name(model, &format!("query_{mode}"))?;
-            for kind in ["one", "collect"] {
-                let view = slot_view_name(model, mode, kind)?;
-                for source in ["rows", "page"] {
-                    names.insert(generated_symbol(&view, source)?);
-                }
-            }
-            for suffix in ["one_at", "collect_count", "collect_at"] {
-                names.insert(generated_symbol(&result_base, suffix)?);
-            }
+        for (parent, child) in type_bridge_contract::projection::c_query_accessor_suffixes() {
+            names.insert(generated_symbol(&model_name(model, &parent)?, child)?);
         }
         for field in model.query_tokens().fields().values() {
             let base = field_base(model, prefix, field)?;
-            for suffix in [
-                "from_exact",
-                "from_subtypes",
-                "ref",
-                "compare_value",
-                "presence",
-                "order",
-                "close",
-            ] {
+            for suffix in type_bridge_contract::projection::C_FIELD_QUERY_ACCESSORS {
                 names.insert(generated_symbol(&base, suffix)?);
             }
             names.insert(generated_symbol(
@@ -491,7 +413,7 @@ pub(super) fn function_names(
         }
         for role in model.query_tokens().roles().values() {
             let base = role_base(model, prefix, role)?;
-            for suffix in ["from_exact", "from_subtypes", "ref", "close"] {
+            for suffix in type_bridge_contract::projection::C_ROLE_QUERY_ACCESSORS {
                 names.insert(generated_symbol(&base, suffix)?);
             }
             if !role.accepted_players().is_empty() {

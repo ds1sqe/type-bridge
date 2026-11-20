@@ -213,7 +213,7 @@ fn readable_fields_and_helper_members_remain_distinct() {
 }
 
 #[test]
-fn plan_helpers_refuse_real_type_override_collisions() {
+fn plan_helpers_yield_to_explicit_model_names() {
     use type_bridge_contract::id::{TypeId, TypeKind};
     let source = "format: typebridge.schema/v2\nattributes:\n  stock: {value: integer}\nentities:\n  item: {}\n  other:\n    owns:\n      stock: {card: 1}\n";
     let config = ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap())
@@ -222,14 +222,10 @@ fn plan_helpers_refuse_real_type_override_collisions() {
             "acme_other_plan_stock",
         )
         .unwrap();
-    let error = match package(source, config) {
-        Err(error) => error,
-        Ok(_) => panic!("actual C symbol collision must refuse"),
-    };
-    assert_eq!(
-        error.code().as_str(),
-        "c_emitter_generated_symbol_collision"
-    );
+    let generated = package(source, config).unwrap();
+    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    assert!(header.contains("acme_other_plan_stock_model"));
+    assert!(header.contains("acme_other_plan_stock_2("));
 }
 
 #[test]
@@ -438,14 +434,10 @@ fn root_and_player_view_names_participate_in_the_clash_check() {
                 format!("acme_item_{suffix}"),
             )
             .unwrap();
-        let error = match package(source, config) {
-            Err(error) => error,
-            Ok(_) => panic!("view type collision must refuse"),
-        };
-        assert_eq!(
-            error.code().as_str(),
-            "c_emitter_generated_symbol_collision"
-        );
+        let generated = package(source, config).unwrap();
+        let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+        assert!(header.contains(&format!("acme_item_{suffix}_model")));
+        assert!(header.contains(&format!("acme_item_2_{suffix}")));
     }
 }
 

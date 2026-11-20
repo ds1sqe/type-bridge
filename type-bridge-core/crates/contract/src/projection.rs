@@ -180,6 +180,349 @@ pub const C_PLAN_TERMINAL_SUFFIXES: &[&str] = &[
     "result_free",
 ];
 
+const C_GENERATED_SYMBOL_DOMAIN: &str = "typebridge.generator.c-symbol";
+const C_GENERATED_SYMBOL_CANONICALIZATION: &str = "typebridge.c-generated-symbol/v2";
+
+/// Bound a generated C helper identifier identically in allocation and emission.
+#[doc(hidden)]
+pub fn c_bounded_helper_name(unbounded: &str) -> Result<String, Diagnostic> {
+    if unbounded.len() <= MAX_TARGET_IDENTIFIER_BYTES {
+        TargetIdentifier::c(unbounded)?;
+        return Ok(unbounded.to_owned());
+    }
+    let digest = Fingerprint::compute(
+        FingerprintDomain::new(C_GENERATED_SYMBOL_DOMAIN)?,
+        CanonicalizationVersion::new(C_GENERATED_SYMBOL_CANONICALIZATION)?,
+        None,
+        unbounded.as_bytes(),
+    )
+    .digest()
+    .to_hex();
+    let mut stem_bytes = MAX_TARGET_IDENTIFIER_BYTES - digest.len() - 1;
+    while unbounded.as_bytes().get(stem_bytes - 1) == Some(&b'_') {
+        stem_bytes -= 1;
+    }
+    let bounded = format!("{}_{}", &unbounded[..stem_bytes], digest);
+    TargetIdentifier::c(bounded.clone())?;
+    Ok(bounded)
+}
+
+/// Query package functions reserved ahead of schema declarations.
+#[doc(hidden)]
+pub const C_QUERY_PACKAGE_FUNCTIONS: &[&str] = &[
+    "query_session_open",
+    "query_session_open_with_limits",
+    "query_session_close",
+    "query_predicate_and",
+    "query_predicate_or",
+    "query_predicate_not",
+    "query_predicate_close",
+    "query_order_close",
+    "query_where",
+    "query_match",
+    "query_allow_cross_join",
+    "query_close",
+    "query_one",
+    "query_first",
+    "query_rows",
+    "query_page_by",
+    "query_count_by",
+    "query_exists_by",
+    "query_rows_terminal_close",
+    "query_first_terminal_close",
+    "query_page_terminal_close",
+    "query_count_terminal_close",
+    "query_exists_terminal_close",
+    "database_query_execute_rows",
+    "database_query_execute_first",
+    "database_query_execute_page",
+    "database_query_execute_count",
+    "database_query_execute_exists",
+    "read_transaction_query_execute_rows",
+    "read_transaction_query_execute_first",
+    "read_transaction_query_execute_page",
+    "read_transaction_query_execute_count",
+    "read_transaction_query_execute_exists",
+    "proxy_query_execute_rows",
+    "proxy_query_execute_first",
+    "proxy_query_execute_page",
+    "proxy_query_execute_count",
+    "proxy_query_execute_exists",
+    "query_rows_result_ref",
+    "query_page_result_ref",
+    "query_result_row_count",
+    "query_page_metadata",
+    "query_count_result_value",
+    "query_exists_result_value",
+    "query_rows_result_close",
+    "query_page_result_close",
+    "query_count_result_close",
+    "query_exists_result_close",
+    "query_remote_context_open",
+    "query_remote_context_close",
+];
+
+/// Validate the boundary between an automatic C package prefix and a root.
+#[doc(hidden)]
+pub fn c_automatic_root(prefix: &str, root: &str) -> Result<String, Diagnostic> {
+    if !root.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        return Err(invalid_projection(
+            "invalid_c_automatic_root",
+            "an automatically allocated C root must start with an ASCII letter",
+        ));
+    }
+    Ok(format!("{prefix}_{root}"))
+}
+
+/// Model-owned plan names selected by the schema's writable shape.
+#[doc(hidden)]
+pub const C_PLAN_INSERT_SUFFIXES: &[&str] = &[
+    "insert",
+    "put",
+    "insert_t",
+    "plan_create_handle",
+    "plan_create_handle_checked",
+];
+#[doc(hidden)]
+pub const C_PLAN_VALUES_SUFFIXES: &[&str] =
+    &["insert_many", "put_many", "values_t", "plan_bind_rows"];
+#[doc(hidden)]
+pub const C_PLAN_ROLE_SUFFIXES: &[&str] = &["link_t", "unlink_t", "link", "unlink"];
+
+/// Ordered C batch function suffixes used by declarations and definitions.
+#[doc(hidden)]
+pub fn c_batch_function_suffixes(operation: &str, has_thing_result: bool) -> Vec<String> {
+    let mut suffixes = vec![
+        format!("{operation}_batch_builder_open"),
+        format!("{operation}_batch_builder_add"),
+        format!("{operation}_batch_builder_finish"),
+        format!("{operation}_batch_builder_close"),
+        format!("{operation}_batch_close"),
+        format!("database_{operation}_batch_execute"),
+        format!("write_transaction_{operation}_batch_execute"),
+        format!("proxy_connection_{operation}_batch_execute"),
+        format!("{operation}_batch_result_count"),
+    ];
+    if has_thing_result {
+        suffixes.push(format!("{operation}_batch_result_thing_at"));
+        suffixes.push(format!("{operation}_batch_result_item"));
+    }
+    suffixes.push(format!("{operation}_batch_result_close"));
+    suffixes
+}
+
+/// Nominal C types for a single batch operation.
+#[doc(hidden)]
+pub fn c_batch_type_suffixes(operation: &str) -> [String; 3] {
+    [
+        format!("{operation}_batch_builder"),
+        format!("{operation}_batch"),
+        format!("{operation}_batch_result"),
+    ]
+}
+
+/// C model CRUD helpers, in declaration order.
+#[doc(hidden)]
+pub fn c_crud_suffixes() -> Vec<String> {
+    let mut suffixes = Vec::new();
+    for scope in ["database", "read_transaction", "write_transaction"] {
+        if scope != "read_transaction" {
+            suffixes.extend(["insert", "put"].map(|op| format!("{scope}_{op}")));
+        }
+        suffixes.push(format!("{scope}_get_by_iid"));
+        if scope != "read_transaction" {
+            suffixes.extend(["update", "delete_by_iid"].map(|op| format!("{scope}_{op}")));
+        }
+        suffixes.push(format!("{scope}_count"));
+    }
+    suffixes
+}
+
+/// Accessors emitted for a model's projected query field.
+#[doc(hidden)]
+pub const C_FIELD_QUERY_ACCESSORS: &[&str] = &[
+    "from_exact",
+    "from_subtypes",
+    "ref",
+    "compare_value",
+    "presence",
+    "order",
+    "close",
+];
+
+/// Accessors emitted for a model's projected query role.
+#[doc(hidden)]
+pub const C_ROLE_QUERY_ACCESSORS: &[&str] = &["from_exact", "from_subtypes", "ref", "close"];
+
+/// Query binding, selection and result accessors for a model.
+#[doc(hidden)]
+pub fn c_query_accessor_suffixes() -> Vec<(String, &'static str)> {
+    let mut suffixes = Vec::new();
+    for mode in ["exact", "subtypes"] {
+        for op in ["open", "ref", "root", "iid", "iid_in", "close"] {
+            suffixes.push((format!("query_{mode}_binding"), op));
+        }
+        for kind in ["one", "collect"] {
+            for op in ["open", "ref", "close"] {
+                suffixes.push((format!("query_{mode}_{kind}_selection"), op));
+            }
+            for source in ["rows", "page"] {
+                suffixes.push((format!("query_{mode}_{kind}_result_slot_v1_t"), source));
+            }
+        }
+        for op in ["one_at", "collect_count", "collect_at"] {
+            suffixes.push((format!("query_{mode}"), op));
+        }
+    }
+    suffixes
+}
+
+/// Functions exposed on a C model's manager.
+#[doc(hidden)]
+pub fn c_manager_suffixes(constructible: bool) -> Vec<String> {
+    let mut suffixes = [
+        "open",
+        "close",
+        "filter_root",
+        "filter_ref",
+        "filter_close",
+        "filter_iid",
+        "filter_iids",
+        "database_all",
+        "database_first",
+        "database_count",
+        "database_exists",
+        "read_transaction_all",
+        "read_transaction_first",
+        "read_transaction_count",
+        "read_transaction_exists",
+        "write_transaction_all",
+        "write_transaction_first",
+        "write_transaction_count",
+        "write_transaction_exists",
+        "proxy_connection_all",
+        "proxy_connection_first",
+        "proxy_connection_count",
+        "proxy_connection_exists",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if constructible {
+        for scope in ["database", "write_transaction", "proxy_connection"] {
+            for operation in [
+                "insert",
+                "put",
+                "update",
+                "delete",
+                "delete_returning",
+                "delete_many_returning",
+            ] {
+                suffixes.push(format!("{scope}_{operation}"));
+            }
+        }
+    }
+    suffixes
+}
+
+/// Fixed model families reserved before automatic names are allocated.
+/// Conditional plan operations reserve their names across schema revisions.
+#[doc(hidden)]
+pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
+    let groups: &[&[&str]] = match kind {
+        TypeKind::Attribute => &[&[
+            "open",
+            "value",
+            "close",
+            "canonical_encode",
+            "canonical_decode",
+        ]],
+        TypeKind::Entity | TypeKind::Relation => &[
+            C_PLAN_HANDLE_SUFFIXES,
+            C_PLAN_TERMINAL_SUFFIXES,
+            C_PLAN_INSERT_SUFFIXES,
+            C_PLAN_VALUES_SUFFIXES,
+            &[
+                "iid",
+                "reference",
+                "close",
+                "ref",
+                "ref_from_iid",
+                "ref_iid",
+                "ref_from_key",
+                "ref_close",
+                "create",
+                "create_open",
+                "create_close",
+                "create_args_v1_t",
+                "create_members_v1",
+                "canonical_encode",
+                "canonical_decode",
+                "manager",
+                "manager_filter",
+                "manager_all_result",
+                "manager_filter_ref_v1_t",
+                "query_exact_binding",
+                "query_subtypes_binding",
+                "query_exact_one_selection",
+                "query_exact_collect_selection",
+                "query_subtypes_one_selection",
+                "query_subtypes_collect_selection",
+                "query_subtypes_result",
+                "query_subtypes_result_kind_t",
+                "query_exact_one_result_slot_v1_t",
+                "query_exact_collect_result_slot_v1_t",
+                "query_subtypes_one_result_slot_v1_t",
+                "query_subtypes_collect_result_slot_v1_t",
+                "plan_exact_view_t",
+                "plan_view_t",
+                "plan_player_view_t",
+                "plan_player_exact_view_t",
+                "result_at",
+                "rows_model_at",
+            ],
+        ],
+        _ => &[],
+    };
+    groups
+        .iter()
+        .flat_map(|group| group.iter().copied())
+        .chain(
+            C_PLAN_ROLE_SUFFIXES
+                .iter()
+                .copied()
+                .chain(["query_reachable_endpoint_v1_t"])
+                .filter(move |_| kind == TypeKind::Relation),
+        )
+        .map(str::to_owned)
+        .chain(
+            matches!(kind, TypeKind::Entity | TypeKind::Relation)
+                .then(|| {
+                    let mut suffixes = c_crud_suffixes();
+                    suffixes.extend(
+                        c_query_accessor_suffixes()
+                            .into_iter()
+                            .map(|(parent, child)| format!("{parent}_{child}")),
+                    );
+                    suffixes.extend(
+                        c_manager_suffixes(true)
+                            .into_iter()
+                            .map(|suffix| format!("manager_{suffix}")),
+                    );
+                    suffixes.extend(
+                        ["count", "at", "close"].map(|op| format!("manager_all_result_{op}")),
+                    );
+                    for operation in ["insert", "put", "update", "delete", "delete_returning"] {
+                        suffixes.extend(c_batch_type_suffixes(operation));
+                        suffixes
+                            .extend(c_batch_function_suffixes(operation, operation != "delete"));
+                    }
+                    suffixes
+                })
+                .into_iter()
+                .flatten(),
+        )
+}
+
 /// Keywords requiring escapes in bare C/C++ authoring struct members.
 #[doc(hidden)]
 pub const C_AUTHORING_MEMBER_RESERVED_NAMES: &[&str] = &[

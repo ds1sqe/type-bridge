@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::id::TypeKind;
+use type_bridge_contract::projection::c_bounded_helper_name as bounded_generated_identifier;
 use type_bridge_contract::projection::{
     ModelProjection, ProjectedContainer, ProjectedTokenIdentity, ProjectedTokenKind,
     ProjectedTypeRef, RoleTokenProjection, RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR,
@@ -32,9 +32,6 @@ const C_RUNTIME_HEADER_MACRO_IDENTIFIER_COUNT: usize = 358;
 // Reserve space above that measured count while keeping the complete macro
 // inventory within the C minimum of 4095.
 const C_SUPPORTED_IMPLEMENTATION_MACRO_RESERVE: usize = 2_048;
-const C_GENERATED_SYMBOL_DOMAIN: &str = "typebridge.generator.c-symbol";
-const C_GENERATED_SYMBOL_CANONICALIZATION: &str = "typebridge.c-generated-symbol/v2";
-
 pub(super) fn render(
     projection: &RuntimeProjection,
     authority: &EmbeddedAuthority,
@@ -615,7 +612,26 @@ impl<'a> CProjection<'a> {
                     notices.push(type_bridge_schema::MemberEscape {
                         target: type_bridge_contract::projection::BindingTarget::C,
                         owner: prefix.to_owned(),
-                        label: format!("{identity:?}"),
+                        label: match &identity {
+                            ProjectedTokenIdentity::Model(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Function(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Struct(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Attribute(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Field { owner, field } => format!(
+                                "{}.{}",
+                                owner.label().as_str(),
+                                field.attribute().label().as_str()
+                            ),
+                            ProjectedTokenIdentity::Role { owner, role } => {
+                                format!("{}.{}", owner.label().as_str(), role.label().as_str())
+                            }
+                            _ => {
+                                return Err(invalid(
+                                    "c_emitter_unsupported_token_kind",
+                                    "unknown projected token identity",
+                                ));
+                            }
+                        },
                         projected: name.clone(),
                     });
                 }
@@ -719,27 +735,6 @@ const fn lexical_attribute_abi(open_function: &'static str) -> AttributeAbi {
         output_type: "type_bridge_byte_view_t",
         value_function: "type_bridge_projected_value_text",
     }
-}
-
-fn bounded_generated_identifier(unbounded: &str) -> Result<String, Diagnostic> {
-    if TargetIdentifier::c(unbounded).is_ok() {
-        return Ok(unbounded.to_owned());
-    }
-    let digest = Fingerprint::compute(
-        FingerprintDomain::new(C_GENERATED_SYMBOL_DOMAIN)?,
-        CanonicalizationVersion::new(C_GENERATED_SYMBOL_CANONICALIZATION)?,
-        None,
-        unbounded.as_bytes(),
-    )
-    .digest()
-    .to_hex();
-    let mut stem_bytes = C_MAX_TARGET_IDENTIFIER_BYTES - digest.len() - 1;
-    while unbounded.as_bytes().get(stem_bytes - 1) == Some(&b'_') {
-        stem_bytes -= 1;
-    }
-    let bounded = format!("{}_{}", &unbounded[..stem_bytes], digest);
-    TargetIdentifier::c(bounded.clone())?;
-    Ok(bounded)
 }
 
 fn generated_symbol(base: &str, suffix: &str) -> Result<String, Diagnostic> {
@@ -1918,26 +1913,10 @@ fn entity_crud_symbols(model: &ModelProjection) -> Result<Vec<String>, Diagnosti
     if model.create().target_name().is_none() {
         return Ok(Vec::new());
     }
-    let mut symbols = Vec::new();
-    for scope in ["database", "read_transaction", "write_transaction"] {
-        if scope != "read_transaction" && model.create().target_name().is_some() {
-            for operation in ["insert", "put"] {
-                symbols.push(entity_crud_symbol(model, &format!("{scope}_{operation}"))?);
-            }
-        }
-        symbols.push(entity_crud_symbol(model, &format!("{scope}_get_by_iid"))?);
-        if scope != "read_transaction" && model.create().target_name().is_some() {
-            symbols.push(entity_crud_symbol(model, &format!("{scope}_update"))?);
-        }
-        if scope != "read_transaction" {
-            symbols.push(entity_crud_symbol(
-                model,
-                &format!("{scope}_delete_by_iid"),
-            )?);
-        }
-        symbols.push(entity_crud_symbol(model, &format!("{scope}_count"))?);
-    }
-    Ok(symbols)
+    type_bridge_contract::projection::c_crud_suffixes()
+        .iter()
+        .map(|suffix| entity_crud_symbol(model, suffix))
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -2020,10 +1999,12 @@ fn successor_batch_type_names(
     operation: SuccessorBatchOperation,
 ) -> Result<[String; 3], Diagnostic> {
     let target = model.target_name().as_str();
+    let [builder, batch, result] =
+        type_bridge_contract::projection::c_batch_type_suffixes(operation.name);
     Ok([
-        generated_symbol(target, &format!("{}_batch_builder", operation.name))?,
-        generated_symbol(target, &format!("{}_batch", operation.name))?,
-        generated_symbol(target, &format!("{}_batch_result", operation.name))?,
+        generated_symbol(target, &builder)?,
+        generated_symbol(target, &batch)?,
+        generated_symbol(target, &result)?,
     ])
 }
 
@@ -2032,39 +2013,13 @@ fn successor_batch_function_names(
     operation: SuccessorBatchOperation,
 ) -> Result<Vec<String>, Diagnostic> {
     let target = model.target_name().as_str();
-    let operation_name = operation.name;
-    let mut symbols = vec![
-        generated_symbol(target, &format!("{operation_name}_batch_builder_open"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_add"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_finish"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_close"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_close"))?,
-        generated_symbol(target, &format!("database_{operation_name}_batch_execute"))?,
-        generated_symbol(
-            target,
-            &format!("write_transaction_{operation_name}_batch_execute"),
-        )?,
-        generated_symbol(
-            target,
-            &format!("proxy_connection_{operation_name}_batch_execute"),
-        )?,
-        generated_symbol(target, &format!("{operation_name}_batch_result_count"))?,
-    ];
-    if operation.has_thing_result {
-        symbols.push(generated_symbol(
-            target,
-            &format!("{operation_name}_batch_result_thing_at"),
-        )?);
-        symbols.push(generated_symbol(
-            target,
-            &format!("{operation_name}_batch_result_item"),
-        )?);
-    }
-    symbols.push(generated_symbol(
-        target,
-        &format!("{operation_name}_batch_result_close"),
-    )?);
-    Ok(symbols)
+    type_bridge_contract::projection::c_batch_function_suffixes(
+        operation.name,
+        operation.has_thing_result,
+    )
+    .iter()
+    .map(|suffix| generated_symbol(target, suffix))
+    .collect()
 }
 
 fn render_successor_model_api(

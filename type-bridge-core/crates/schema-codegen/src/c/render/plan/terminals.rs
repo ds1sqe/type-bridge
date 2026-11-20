@@ -9,16 +9,6 @@ pub(super) fn symbols(projection: &RuntimeProjection) -> Result<Vec<String>, Dia
         for &suffix in type_bridge_contract::projection::C_PLAN_TERMINAL_SUFFIXES {
             symbols.push(name(model, suffix)?);
         }
-        if has_values(model) {
-            for suffix in ["insert_many", "put_many"] {
-                symbols.push(name(model, suffix)?);
-            }
-        }
-        if has_insert(model) {
-            for suffix in ["insert", "put"] {
-                symbols.push(name(model, suffix)?);
-            }
-        }
     }
     Ok(symbols)
 }

@@ -82,46 +82,10 @@ pub(super) fn function_names(
     let mut names = BTreeSet::new();
     for model in query_models(projection) {
         let manager = manager_name(model)?;
-        for suffix in [
-            "open",
-            "close",
-            "filter_root",
-            "filter_ref",
-            "filter_close",
-            "filter_iid",
-            "filter_iids",
-            "database_all",
-            "database_first",
-            "database_count",
-            "database_exists",
-            "read_transaction_all",
-            "read_transaction_first",
-            "read_transaction_count",
-            "read_transaction_exists",
-            "write_transaction_all",
-            "write_transaction_first",
-            "write_transaction_count",
-            "write_transaction_exists",
-            "proxy_connection_all",
-            "proxy_connection_first",
-            "proxy_connection_count",
-            "proxy_connection_exists",
-        ] {
-            names.insert(generated_symbol(&manager, suffix)?);
-        }
-        if model.create().target_name().is_some() {
-            for scope in ["database", "write_transaction", "proxy_connection"] {
-                for operation in [
-                    "insert",
-                    "put",
-                    "update",
-                    "delete",
-                    "delete_returning",
-                    "delete_many_returning",
-                ] {
-                    names.insert(generated_symbol(&manager, &format!("{scope}_{operation}"))?);
-                }
-            }
+        for suffix in type_bridge_contract::projection::c_manager_suffixes(
+            model.create().target_name().is_some(),
+        ) {
+            names.insert(generated_symbol(&manager, &suffix)?);
         }
         let result = result_name(model)?;
         for suffix in ["count", "at", "close"] {

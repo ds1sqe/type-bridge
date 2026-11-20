@@ -261,7 +261,7 @@ fn schema_generate_emits_all_configured_projections_deterministically() {
             output_root.display(),
         );
         let projected_name = if target == "c" {
-            "tb_gen_hsmoke_uv1_employee"
+            "tb_gen_1smoke_2v1_employee"
         } else {
             "Employee"
         };
@@ -283,7 +283,7 @@ fn schema_generate_emits_all_configured_projections_deterministically() {
         snapshots.insert(target, files);
     }
     assert!(
-        root.join("generated/c/include/tb_gen_hsmoke_uv1/models.h")
+        root.join("generated/c/include/tb_gen_1smoke_2v1/models.h")
             .is_file(),
         "C output path did not use the exact app-label-derived symbol prefix",
     );
@@ -702,13 +702,16 @@ fn c_generation_reports_projection_and_token_collisions() {
         "  order_line: {}\n  order-line: {}",
     ] {
         fs::write(root.join("schema/model.yaml"), format!(
-            "format: typebridge.schema/v2\nattributes:\n  code: {{value: string}}\n  item-code: {{value: string}}\nentities:\n  item: {{}}\n  item-model: {{}}\n  item-match: {{}}\n  item-query-exact-binding: {{}}\n  item-plan-view-t: {{}}\n  item-where: {{}}\n  line: {{owns: [item-code]}}\n  line-item: {{owns: [code]}}\n{declarations}\n"
+            "format: typebridge.schema/v2\nattributes:\n  code: {{value: string}}\n  item-code: {{value: string}}\nentities:\n  item: {{}}\n  item-model: {{}}\n  item-match: {{}}\n  item-insert: {{}}\n  item-manager: {{}}\n  item-insert-batch-builder: {{}}\n  item-query-exact-binding: {{}}\n  item-plan-view-t: {{}}\n  item-where: {{}}\n  line: {{owns: [item-code]}}\n  line-item: {{owns: [code]}}\n{declarations}\n"
         )).unwrap();
         let output = run_cli(root, &["schema", "generate"]);
         assert_success(&output, "C collision generation");
         let messages = String::from_utf8(output.stderr).unwrap();
         for name in [
             "tb_shop_item_match_2",
+            "tb_shop_item_insert_2",
+            "tb_shop_item_manager_2",
+            "tb_shop_item_insert_batch_builder_2",
             "tb_shop_item_query_exact_binding_2",
             "tb_shop_item_plan_view_t_2",
             "tb_shop_item_where_2",

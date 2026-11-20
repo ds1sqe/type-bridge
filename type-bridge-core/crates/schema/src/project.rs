@@ -213,7 +213,10 @@ impl<'a> ProjectionNamer<'a> {
         if type_bridge_contract::projection::C_PUBLIC_QUERY_TYPE_SUFFIXES.contains(&name.as_str()) {
             name.push_str("zk");
         }
-        c_identifier(format!("{}_{}", self.c_symbol_prefix(), name))
+        c_identifier(
+            type_bridge_contract::projection::c_automatic_root(self.c_symbol_prefix(), &name)
+                .map_err(no_source)?,
+        )
     }
 
     fn c_member_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
@@ -221,7 +224,10 @@ impl<'a> ProjectionNamer<'a> {
         if C_MODEL_MEMBER_RESERVED_NAMES.contains(&name.as_str()) {
             name.push_str("zk");
         }
-        c_identifier(format!("{}_{}", self.c_symbol_prefix(), name))
+        c_identifier(
+            type_bridge_contract::projection::c_automatic_root(self.c_symbol_prefix(), &name)
+                .map_err(no_source)?,
+        )
     }
 
     fn class_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
@@ -476,45 +482,16 @@ impl NameRegistry {
         id: &TypeId,
         base: TargetIdentifier,
     ) -> Result<TargetIdentifier, SchemaDiagnostics> {
-        use type_bridge_contract::projection::{C_PLAN_HANDLE_SUFFIXES, C_PLAN_TERMINAL_SUFFIXES};
-        let additional: &[&str] = match id.kind() {
-            TypeKind::Attribute => &["open", "value", "close"],
-            TypeKind::Entity | TypeKind::Relation => &[
-                "iid",
-                "reference",
-                "close",
-                "query_exact_binding",
-                "query_subtypes_binding",
-                "query_exact_one_selection",
-                "query_exact_collect_selection",
-                "query_subtypes_one_selection",
-                "query_subtypes_collect_selection",
-                "query_subtypes_result",
-                "query_subtypes_result_kind_t",
-                "plan_exact_view_t",
-                "plan_view_t",
-                "plan_player_view_t",
-                "plan_player_exact_view_t",
-                "result_at",
-                "rows_model_at",
-            ],
-            _ => &[],
-        };
         let mut name = base.clone();
         for index in 2_u32.. {
             let mut family = vec![name.as_str().to_owned()];
-            let suffixes = additional.iter().copied().chain(
-                [C_PLAN_HANDLE_SUFFIXES, C_PLAN_TERMINAL_SUFFIXES]
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|_| matches!(id.kind(), TypeKind::Entity | TypeKind::Relation)),
-            );
-            for suffix in suffixes {
+            for suffix in type_bridge_contract::projection::c_model_suffixes(id.kind()) {
                 family.push(
-                    c_identifier(format!("{}_{suffix}", name.as_str()))?
-                        .as_str()
-                        .to_owned(),
+                    type_bridge_contract::projection::c_bounded_helper_name(&format!(
+                        "{}_{suffix}",
+                        name.as_str()
+                    ))
+                    .map_err(no_source)?,
                 );
             }
             if family.iter().all(|symbol| {
@@ -547,6 +524,7 @@ impl NameRegistry {
         namer: &ProjectionNamer<'_>,
         owner: &TargetIdentifier,
         namespace: &str,
+        role: bool,
         fields: impl Iterator<Item = (&'a str, bool, bool)>,
     ) -> Result<BTreeMap<&'a str, TargetIdentifier>, SchemaDiagnostics> {
         let mut fields: Vec<_> = fields.collect();
@@ -574,6 +552,20 @@ impl NameRegistry {
                     format!("{}_{raw}", owner.as_str()),
                     format!("{}_plan_{raw}", owner.as_str()),
                 ];
+                let (query_kind, accessors) = if role {
+                    (
+                        "role",
+                        type_bridge_contract::projection::C_ROLE_QUERY_ACCESSORS,
+                    )
+                } else {
+                    (
+                        "field",
+                        type_bridge_contract::projection::C_FIELD_QUERY_ACCESSORS,
+                    )
+                };
+                let query = format!("{}_{raw}_query_{query_kind}", owner.as_str());
+                family.extend(accessors.iter().map(|suffix| format!("{query}_{suffix}")));
+                family.push(query);
                 if matches!(raw, "kind" | "deleted") {
                     family.push(format!("{}_{raw}zk", owner.as_str()));
                 }
@@ -990,6 +982,26 @@ pub fn project_with_member_escapes(
         names.insert("root", descriptor_name, "runtime:c-schema-package-open")?;
     }
     if target == BindingTarget::C {
+        let package_roots = type_bridge_contract::projection::C_PUBLIC_QUERY_TYPE_SUFFIXES
+            .into_iter()
+            .chain(
+                type_bridge_contract::projection::C_QUERY_PACKAGE_FUNCTIONS
+                    .iter()
+                    .copied(),
+            )
+            .chain([
+                "plan_open",
+                "plan_view_layout_digest",
+                "migration_catalog_open",
+                "generated_alias_input_v1",
+                "generated_alias_preflight_v1",
+            ]);
+        for root in package_roots {
+            names.c_surface_symbols.insert(
+                type_bridge_contract::projection::c_automatic_root(namer.c_symbol_prefix(), root)
+                    .map_err(no_source)?,
+            );
+        }
         for item in config.type_name_overrides() {
             let chosen = names.c_model(item.type_id(), item.name().clone())?;
             if chosen != *item.name() {
@@ -1047,6 +1059,7 @@ pub fn project_with_member_escapes(
                 &namer,
                 &target_name,
                 &format!("model:{id:?}"),
+                false,
                 resolved_type.owns().values().map(|owns| {
                     (
                         owns.id().attribute().label().as_str(),
@@ -1137,6 +1150,7 @@ pub fn project_with_member_escapes(
                 &namer,
                 &target_name,
                 &format!("model:{id:?}"),
+                true,
                 resolved_type
                     .relates()
                     .iter()

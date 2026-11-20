@@ -138,13 +138,14 @@ pub(super) fn symbols(
             symbols.push(name(model, suffix)?);
         }
         if has_values(model) {
-            symbols.push(name(model, "values_t")?);
-            symbols.push(name(model, "plan_bind_rows")?);
+            for suffix in type_bridge_contract::projection::C_PLAN_VALUES_SUFFIXES {
+                symbols.push(name(model, suffix)?);
+            }
         }
         if has_insert(model) {
-            symbols.push(name(model, "insert_t")?);
-            symbols.push(name(model, "plan_create_handle")?);
-            symbols.push(name(model, "plan_create_handle_checked")?);
+            for suffix in type_bridge_contract::projection::C_PLAN_INSERT_SUFFIXES {
+                symbols.push(name(model, suffix)?);
+            }
         }
         for field in model.query_tokens().fields().values() {
             symbols.push(name(

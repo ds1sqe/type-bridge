@@ -57,7 +57,7 @@ pub(super) fn symbols(
 ) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
-        for suffix in ["link_t", "unlink_t", "link", "unlink"] {
+        for &suffix in type_bridge_contract::projection::C_PLAN_ROLE_SUFFIXES {
             symbols.push(name(model, suffix)?);
         }
         for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
