@@ -40,7 +40,7 @@ pub(crate) fn entity_insert(
         .iter()
         .map(|(field, value)| Ok((field.clone(), draft.value(value.clone())?)))
         .collect::<Result<Vec<_>, Diagnostic>>()?;
-    draft.finish(
+    draft.finish_caller_write(
         authority,
         vec![
             Stage::Insert {
@@ -100,6 +100,7 @@ pub(crate) fn update(
             UpdateSelection::Iid(_) => {
                 for (field, expected) in update.keys {
                     let value = draft.bind("key_guard")?;
+                    draft.mark_literal_comparison(value, "reference_key")?;
                     patterns.push(
                         QueryPattern::Has {
                             owner: thing,
@@ -224,7 +225,7 @@ pub(crate) fn update(
         thing,
         update.document_roles,
     )));
-    draft.finish(authority, pipeline, operation, no_columns())
+    draft.finish_caller_write(authority, pipeline, operation, no_columns())
 }
 
 fn mismatch_pattern(
@@ -235,6 +236,7 @@ fn mismatch_pattern(
     let mut branches = Vec::new();
     for (field, expected) in keys {
         let value = draft.bind("key_value")?;
+        draft.mark_literal_comparison(value, "reference_key")?;
         branches.push(vec![
             QueryPattern::Has {
                 owner: thing,

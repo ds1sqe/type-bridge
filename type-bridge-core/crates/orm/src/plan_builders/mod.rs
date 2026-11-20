@@ -44,7 +44,9 @@ pub(crate) struct PlanDraft {
     row: Vec<Option<CanonicalValue>>,
     slot_limit: usize,
     literal_root_positions: Vec<(usize, bool)>,
-    literal_player_bindings: std::collections::BTreeSet<BindingId>,
+    literal_assignments: Vec<BindingId>,
+    literal_iid_bindings: std::collections::BTreeMap<BindingId, bool>,
+    literal_comparisons: std::collections::BTreeMap<BindingId, QueryVariable>,
 }
 
 impl PlanDraft {
@@ -61,7 +63,9 @@ impl PlanDraft {
             row: Vec::new(),
             slot_limit,
             literal_root_positions: Vec::new(),
-            literal_player_bindings: std::collections::BTreeSet::new(),
+            literal_assignments: Vec::new(),
+            literal_iid_bindings: std::collections::BTreeMap::new(),
+            literal_comparisons: std::collections::BTreeMap::new(),
         }
     }
 
@@ -94,6 +98,34 @@ impl PlanDraft {
             binding,
             iid: iid.to_owned(),
         });
+    }
+
+    pub(crate) fn mark_iid_binding(&mut self, binding: BindingId, player: bool) {
+        self.literal_iid_bindings
+            .entry(binding)
+            .and_modify(|is_player| *is_player |= player)
+            .or_insert(player);
+    }
+
+    pub(crate) fn mark_literal_comparison(
+        &mut self,
+        binding: BindingId,
+        role: &str,
+    ) -> Result<(), Diagnostic> {
+        if self.transport == ValueTransport::Literal {
+            self.mark_bound_literal_comparison(binding, role)?;
+        }
+        Ok(())
+    }
+
+    fn mark_bound_literal_comparison(
+        &mut self,
+        binding: BindingId,
+        role: &str,
+    ) -> Result<(), Diagnostic> {
+        self.literal_comparisons
+            .insert(binding, QueryVariable::new(role)?);
+        Ok(())
     }
 
     /// Declare the next binding. Names are `<stem><ordinal>`, so they never
@@ -207,6 +239,22 @@ impl PlanDraft {
         self.finish_rows(authority, pipeline, operation, output, given_rows)
     }
 
+    /// Complete a helper whose write-field operands are entirely caller supplied.
+    fn finish_caller_write(
+        self,
+        authority: &PlanAuthority,
+        pipeline: Vec<Stage>,
+        operation: Operation,
+        output: QueryOutput,
+    ) -> Result<BuiltPlan, Diagnostic> {
+        let transport = self.transport;
+        let mut built = self.finish(authority, pipeline, operation, output)?;
+        if transport == ValueTransport::Literal {
+            built.plan.mark_write_fields();
+        }
+        Ok(built)
+    }
+
     pub(crate) fn finish_rows(
         self,
         authority: &PlanAuthority,
@@ -229,6 +277,9 @@ impl PlanDraft {
             authority.declared(),
             authority.query_limits(),
         )?;
+        for binding in self.literal_assignments {
+            plan.mark_write_assignment(binding);
+        }
         for (position, probe) in self.literal_root_positions {
             if probe {
                 plan.mark_probe_iid_parameter(0, position)?;
@@ -236,23 +287,11 @@ impl PlanDraft {
                 plan.mark_root_iid_parameter(0, position)?;
             }
         }
-        if !self.literal_player_bindings.is_empty() {
-            let mut positions = Vec::new();
-            for (stage, node) in plan.pipeline().iter().enumerate() {
-                if let Stage::Match { patterns } = node {
-                    for (position, pattern) in patterns.iter().enumerate() {
-                        if let type_bridge_contract::query_plan::Pattern::Iid { binding, .. } =
-                            pattern
-                            && self.literal_player_bindings.contains(binding)
-                        {
-                            positions.push((stage, position));
-                        }
-                    }
-                }
-            }
-            for (stage, position) in positions {
-                plan.mark_player_iid_parameter(stage, position)?;
-            }
+        for (binding, name) in self.literal_comparisons {
+            plan.mark_comparison_parameter(binding, name);
+        }
+        for (binding, player) in self.literal_iid_bindings {
+            plan.mark_manager_iids(binding, player);
         }
         Ok(BuiltPlan {
             plan,
@@ -298,6 +337,8 @@ impl BuiltPlan {
 
 #[cfg(test)]
 mod tests {
+    use super::{BuiltPlan, ValueTransport};
+    use type_bridge_contract::diagnostic::Diagnostic;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::schema::OwnsFactId;
@@ -305,7 +346,6 @@ mod tests {
     use type_bridge_contract::value::{CanonicalString, CanonicalValue};
     use type_bridge_core_lib::__internal as tql;
 
-    use super::ValueTransport;
     use super::authority::PlanAuthority;
     use super::insert::relation_insert;
     use super::put::{KeyedPut, keyed_entity_put};
@@ -1576,13 +1616,31 @@ mod tests {
         transport: ValueTransport,
         order: &str,
     ) -> Result<(String, Option<Vec<String>>), type_bridge_contract::diagnostic::Diagnostic> {
+        let plan = purchase_plan(transport, order)?;
+        let staged = crate::query_plan_exec::staged_query(plan.local(), true)?;
+        let inspection = staged
+            .redacted_typeql
+            .as_deref()
+            .expect("player IID parameter");
+        assert!(inspection.contains("$player3 iid {player_iid_0}"));
+        assert!(!inspection.contains("0x1e00000000000000000001"));
+        assert!(staged.value_bearing_inputs.contains("player_iid_0"));
+        let lowered = lower(plan.local()).unwrap();
+        let (query, given) = (lowered.query, lowered.given);
+        Ok((
+            tql::render(&query).unwrap(),
+            given.map(|given| given.variables),
+        ))
+    }
+
+    fn purchase_plan(transport: ValueTransport, order: &str) -> Result<BuiltPlan, Diagnostic> {
         let account = TypeId::new(TypeKind::Entity, "account").unwrap();
         let item = TypeId::new(TypeKind::Entity, "item").unwrap();
         let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
         let key = AttributeId::new("account-id").unwrap();
         let accounts = [account];
         let items = [item];
-        let plan = relation_insert(
+        relation_insert(
             &authority(),
             transport,
             &purchase,
@@ -1610,21 +1668,62 @@ mod tests {
                 ),
             ],
             Vec::new(),
-        )?;
-        let staged = crate::query_plan_exec::staged_query(plan.local(), true)?;
-        let inspection = staged
-            .redacted_typeql
-            .as_deref()
-            .expect("player IID parameter");
-        assert!(inspection.contains("$player3 iid {player_iid_0}"));
-        assert!(!inspection.contains("0x1e00000000000000000001"));
-        assert!(staged.value_bearing_inputs.contains("player_iid_0"));
-        let lowered = lower(plan.local()).unwrap();
-        let (query, given) = (lowered.query, lowered.given);
-        Ok((
-            tql::render(&query).unwrap(),
-            given.map(|given| given.variables),
-        ))
+        )
+    }
+
+    #[test]
+    fn literal_scalar_write_preserves_the_small_input_budget() {
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.input_bytes = 1;
+        let authority = authority().with_query_limits(std::sync::Arc::new(limits));
+        let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
+        let field = OwnsFactId::new(doctor.clone(), AttributeId::new("name").unwrap()).unwrap();
+        let marker = "private-marker".repeat(40);
+        let built = super::write::entity_insert(
+            &authority,
+            ValueTransport::Literal,
+            &doctor,
+            &[(field, text(&marker))],
+        )
+        .unwrap();
+        let plan = built.local();
+        assert!(plan.inputs().is_empty() && plan.given_rows().is_none());
+        let query = crate::query_plan_exec::staged_query(plan, false).unwrap();
+        assert!(query.typeql.contains(&marker));
+        let display = query.redacted_typeql.unwrap();
+        assert!(display.contains("{write_value_0}"));
+        assert!(!display.contains(&marker));
+    }
+
+    #[test]
+    fn caller_write_fields_and_reference_keys_keep_their_transport_and_shape() {
+        for transport in [ValueTransport::Given, ValueTransport::Literal] {
+            let mut shapes = Vec::new();
+            let mut exact = Vec::new();
+            for marker in ["first-private-order", "second-private-order"] {
+                let built = purchase_plan(transport, marker).unwrap();
+                let plan = built.local();
+                shapes.push(plan.shape_fingerprint().unwrap());
+                exact.push(plan.fingerprint().unwrap());
+                let staged = crate::query_plan_exec::staged_query(plan, true).unwrap();
+                let display = staged.redacted_typeql.unwrap();
+                assert!(!display.contains(marker) && !display.contains("A1"));
+                if transport == ValueTransport::Literal {
+                    assert!(staged.rows.is_none());
+                    assert!(staged.typeql.contains(marker));
+                    assert!(
+                        display.contains("{reference_key_0}")
+                            && display.contains("{write_value_0}"),
+                        "{display}"
+                    );
+                } else {
+                    assert!(staged.rows.is_some());
+                    assert!(!staged.typeql.contains(marker));
+                }
+            }
+            assert_eq!(shapes[0], shapes[1]);
+            assert_ne!(exact[0], exact[1]);
+        }
     }
 
     #[test]

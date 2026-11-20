@@ -48,11 +48,15 @@ impl ProjectedManagerFilter {
         use type_bridge_contract::query_plan::{QueryOperand, QueryPattern};
         for predicate in self.predicates.iter() {
             match predicate {
-                ProjectedManagerPredicate::Iid(iid) => patterns.push(Pattern::Iid {
-                    binding: root,
-                    iid: iid.as_str().to_owned(),
-                }),
+                ProjectedManagerPredicate::Iid(iid) => {
+                    draft.mark_iid_binding(root, false);
+                    patterns.push(Pattern::Iid {
+                        binding: root,
+                        iid: iid.as_str().to_owned(),
+                    });
+                }
                 ProjectedManagerPredicate::Iids(iids) => {
+                    draft.mark_iid_binding(root, false);
                     if let [iid] = iids.as_ref() {
                         patterns.push(Pattern::Iid {
                             binding: root,
@@ -67,6 +71,7 @@ impl ProjectedManagerFilter {
                 }
                 ProjectedManagerPredicate::Field(field) => {
                     let attribute = draft.bind("field")?;
+                    draft.mark_literal_comparison(attribute, "filter_value")?;
                     patterns.push(
                         QueryPattern::Has {
                             owner: root,

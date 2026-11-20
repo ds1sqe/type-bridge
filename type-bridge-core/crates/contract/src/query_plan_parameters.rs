@@ -1,0 +1,472 @@
+//! Value provenance for inspection of generated and remotely received plans.
+//! Executable canonical bytes never include this metadata.
+
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ParameterPosition {
+    Assignment {
+        stage: usize,
+        pattern: usize,
+    },
+    NestedIid {
+        stage: usize,
+        binding: BindingId,
+        occurrence: usize,
+    },
+    Comparison {
+        stage: usize,
+        binding: BindingId,
+        occurrence: usize,
+    },
+    Iid {
+        stage: usize,
+        pattern: usize,
+    },
+    Field {
+        stage: usize,
+        thing: usize,
+        field: usize,
+    },
+}
+
+impl QueryPlan {
+    pub(crate) fn enable_remote_inspection(&mut self) {
+        self.remote_inspection = true;
+    }
+
+    /// Whether the receiving server must conceal every bindable literal.
+    #[doc(hidden)]
+    pub const fn remote_inspection(&self) -> bool {
+        self.remote_inspection
+    }
+
+    /// Mark a validated manager root IID for local inspection.
+    #[doc(hidden)]
+    pub fn mark_root_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+    ) -> Result<(), Diagnostic> {
+        self.mark_iid_parameter(stage, pattern, "root_iid")
+    }
+
+    /// Mark the caller's IID in an identity guard.
+    #[doc(hidden)]
+    pub fn mark_probe_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+    ) -> Result<(), Diagnostic> {
+        self.mark_iid_parameter(stage, pattern, "probe_iid")
+    }
+
+    fn mark_iid_parameter(
+        &mut self,
+        stage: usize,
+        pattern: usize,
+        role: &str,
+    ) -> Result<(), Diagnostic> {
+        if !matches!(self.pipeline.get(stage), Some(Stage::Match { patterns }) if matches!(patterns.get(pattern), Some(Pattern::Iid { .. })))
+            || self.root_iid_parameter(stage, pattern).is_some()
+        {
+            return Err(failure(
+                DiagnosticCategory::InvalidContract,
+                "query_plan_literal_parameter",
+                "IID parameter must identify a distinct IID pattern",
+            ));
+        }
+        let ordinal = self
+            .literal_parameters
+            .values()
+            .filter(|name| name.starts_with(role))
+            .count();
+        self.literal_parameters.insert(
+            ParameterPosition::Iid { stage, pattern },
+            format!("{role}_{ordinal}"),
+        );
+        Ok(())
+    }
+
+    /// Return the durable inspection name for a marked literal IID.
+    #[doc(hidden)]
+    pub fn root_iid_parameter(&self, stage: usize, pattern: usize) -> Option<&str> {
+        self.literal_parameters
+            .get(&ParameterPosition::Iid { stage, pattern })
+            .map(String::as_str)
+    }
+
+    /// Record identity literals under the lexical match scopes of a generated
+    /// root or player. The binding is allocated exclusively by that helper.
+    #[doc(hidden)]
+    pub fn mark_manager_iids(&mut self, binding: BindingId, player: bool) {
+        let role = if player { "player_iid" } else { "root_iid" };
+        let mut ordinal = self
+            .literal_parameters
+            .values()
+            .filter(|name| name.starts_with(role))
+            .count();
+        for (stage, node) in self.pipeline.iter().enumerate() {
+            if let Stage::Match { patterns } = node {
+                let mut occurrence = 0;
+                for (pattern, entry) in patterns.iter().enumerate() {
+                    match entry {
+                        Pattern::Iid { binding: owner, .. } if *owner == binding => {
+                            let position = ParameterPosition::Iid { stage, pattern };
+                            if let std::collections::btree_map::Entry::Vacant(slot) =
+                                self.literal_parameters.entry(position)
+                            {
+                                slot.insert(format!("{role}_{ordinal}"));
+                                ordinal += 1;
+                            }
+                        }
+                        Pattern::Read(read) => {
+                            for _ in 0..count_parameter_reads(read, binding, false) {
+                                let position = ParameterPosition::NestedIid {
+                                    stage,
+                                    binding,
+                                    occurrence,
+                                };
+                                self.literal_parameters
+                                    .insert(position, format!("{role}_{ordinal}"));
+                                occurrence += 1;
+                                ordinal += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Return the inspection name of a scoped literal identity constraint.
+    #[doc(hidden)]
+    pub fn nested_iid_parameter(
+        &self,
+        stage: usize,
+        binding: BindingId,
+        occurrence: usize,
+    ) -> Option<&str> {
+        self.literal_parameters
+            .get(&ParameterPosition::NestedIid {
+                stage,
+                binding,
+                occurrence,
+            })
+            .map(String::as_str)
+    }
+
+    /// Identify caller comparisons on a helper-owned attribute, including
+    /// repeated occurrences in disjoint alternatives of a compact guard.
+    #[doc(hidden)]
+    pub fn mark_comparison_parameter(&mut self, binding: BindingId, role: QueryVariable) {
+        let role = role.as_str();
+        let mut ordinal = self
+            .literal_parameters
+            .values()
+            .filter(|name| name.starts_with(role))
+            .count();
+        for (stage, node) in self.pipeline.iter().enumerate() {
+            if let Stage::Match { patterns } = node {
+                let count: usize = patterns
+                    .iter()
+                    .map(|p| match p {
+                        Pattern::Read(read) => count_parameter_reads(read, binding, true),
+                        _ => 0,
+                    })
+                    .sum();
+                for occurrence in 0..count {
+                    self.literal_parameters.insert(
+                        ParameterPosition::Comparison {
+                            stage,
+                            binding,
+                            occurrence,
+                        },
+                        format!("{role}_{ordinal}"),
+                    );
+                    ordinal += 1;
+                }
+            }
+        }
+    }
+
+    /// Inspection parameter at a scoped literal comparison.
+    #[doc(hidden)]
+    pub fn comparison_parameter(
+        &self,
+        stage: usize,
+        binding: BindingId,
+        occurrence: usize,
+    ) -> Option<&str> {
+        self.literal_parameters
+            .get(&ParameterPosition::Comparison {
+                stage,
+                binding,
+                occurrence,
+            })
+            .map(String::as_str)
+    }
+
+    /// Record a caller scalar retained by a generated write assignment.
+    #[doc(hidden)]
+    pub fn mark_write_assignment(&mut self, binding: BindingId) {
+        let ordinal = self
+            .literal_parameters
+            .values()
+            .filter(|name| name.starts_with("write_value_"))
+            .count();
+        for (stage, node) in self.pipeline.iter().enumerate() {
+            if let Stage::Match { patterns } = node
+                && let Some(pattern) = patterns.iter().position(|p| matches!(p, Pattern::Let { binding: owner, expr: Expr::Operand(QueryOperand::Literal {..}) } if *owner == binding))
+            {
+                self.literal_parameters.insert(ParameterPosition::Assignment { stage, pattern }, format!("write_value_{ordinal}"));
+                break;
+            }
+        }
+    }
+
+    /// Parameter for a helper-owned literal assignment at this match position.
+    #[doc(hidden)]
+    pub fn assignment_parameter(&self, stage: usize, pattern: usize) -> Option<&str> {
+        self.literal_parameters
+            .get(&ParameterPosition::Assignment { stage, pattern })
+            .map(String::as_str)
+    }
+
+    /// Mark the fields of a manager-generated write whose literal field
+    /// operands all originate in caller-supplied attributes.
+    #[doc(hidden)]
+    pub fn mark_write_fields(&mut self) {
+        let mut ordinal = self
+            .literal_parameters
+            .values()
+            .filter(|name| name.starts_with("write_value_"))
+            .count();
+        let mut record = |stage, thing, field, operand: &QueryOperand| {
+            if matches!(operand, QueryOperand::Literal { .. }) {
+                let position = ParameterPosition::Field {
+                    stage,
+                    thing,
+                    field,
+                };
+                self.literal_parameters
+                    .insert(position, format!("write_value_{ordinal}"));
+                ordinal += 1;
+            }
+        };
+        for (stage, node) in self.pipeline.iter().enumerate() {
+            match node {
+                Stage::Insert { things } | Stage::Put { things, .. } => {
+                    for (thing, item) in things.iter().enumerate() {
+                        for (field, (_, operand)) in item.fields.iter().enumerate() {
+                            record(stage, thing, field, operand);
+                        }
+                    }
+                }
+                Stage::Update { sets } => {
+                    for (field, item) in sets.iter().enumerate() {
+                        if let Set::Field { operand, .. } = item {
+                            record(stage, 0, field, operand);
+                        }
+                    }
+                }
+                Stage::Attach { items } => {
+                    for (field, item) in items.iter().enumerate() {
+                        if let AttachItem::Has { operand, .. } = item {
+                            record(stage, 0, field, operand);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Inspection name for a caller value at the exact write-field position.
+    #[doc(hidden)]
+    pub fn write_field_parameter(&self, stage: usize, thing: usize, field: usize) -> Option<&str> {
+        self.literal_parameters
+            .get(&ParameterPosition::Field {
+                stage,
+                thing,
+                field,
+            })
+            .map(String::as_str)
+    }
+
+    /// Value-free structural serialization shared by explanations and their fingerprints.
+    #[doc(hidden)]
+    pub fn inspection_shape_bytes(&self) -> Result<Vec<u8>, Diagnostic> {
+        let mut shape = self.clone();
+        shape.given_rows = None;
+        let mut has_write_fields = false;
+        for position in self.literal_parameters.keys() {
+            match *position {
+                ParameterPosition::Iid { stage, pattern } => {
+                    if let Stage::Match { patterns } = &mut shape.pipeline[stage]
+                        && let Pattern::Iid { iid, .. } = &mut patterns[pattern]
+                    {
+                        iid.clear();
+                    }
+                }
+                ParameterPosition::Assignment { .. }
+                | ParameterPosition::NestedIid { .. }
+                | ParameterPosition::Field { .. }
+                | ParameterPosition::Comparison { .. } => has_write_fields = true,
+            }
+        }
+        if has_write_fields || self.remote_inspection {
+            let mut structure = crate::codec::json_value(&shape)?;
+            for position in self.literal_parameters.keys() {
+                if let ParameterPosition::Assignment { stage, pattern } = *position {
+                    conceal_literal_values(
+                        &mut structure["pipeline"][stage]["patterns"][pattern]["expr"]["value"],
+                    );
+                }
+                if let ParameterPosition::Field {
+                    stage,
+                    thing,
+                    field,
+                } = *position
+                {
+                    let node = &mut structure["pipeline"][stage];
+                    let operand = match &shape.pipeline[stage] {
+                        Stage::Attach { .. } => &mut node["items"][field]["operand"],
+                        Stage::Update { .. } => &mut node["sets"][field]["operand"],
+                        _ => &mut node["things"][thing]["fields"][field][1],
+                    };
+                    conceal_literal_values(operand);
+                }
+            }
+            if let Some(stages) = structure["pipeline"].as_array_mut() {
+                for (stage, value) in stages.iter_mut().enumerate() {
+                    let mut counts = BTreeMap::new();
+                    if let Some(patterns) = value.get_mut("patterns") {
+                        conceal_local_reads(patterns, stage, &self.literal_parameters, &mut counts);
+                    }
+                }
+            }
+            if self.remote_inspection {
+                conceal_literal_values(&mut structure);
+            }
+            to_canonical_json_with_limits(&structure, self.limits.codec)
+        } else {
+            shape.canonical_bytes()
+        }
+    }
+
+    /// Fingerprint the structural program for diagnostics in a separate domain.
+    pub fn shape_fingerprint(&self) -> Result<Fingerprint, Diagnostic> {
+        let bytes = self.inspection_shape_bytes()?;
+        Ok(Fingerprint::compute(
+            FingerprintDomain::new(QUERY_PLAN_SHAPE_FINGERPRINT_DOMAIN)?,
+            CanonicalizationVersion::new(QUERY_PLAN_CANONICALIZATION)?,
+            None,
+            &bytes,
+        ))
+    }
+}
+
+fn count_parameter_reads(pattern: &QueryPattern, binding: BindingId, comparison: bool) -> usize {
+    match pattern {
+        QueryPattern::Iid {
+            binding: owner,
+            iid: QueryOperand::Literal { .. },
+        } => usize::from(!comparison && *owner == binding),
+        QueryPattern::Value {
+            left: QueryOperand::Binding { binding: owner },
+            right: QueryOperand::Literal { .. },
+            ..
+        } => usize::from(comparison && *owner == binding),
+        QueryPattern::Or { branches } => branches
+            .iter()
+            .flatten()
+            .map(|p| count_parameter_reads(p, binding, comparison))
+            .sum(),
+        QueryPattern::Try { patterns } | QueryPattern::Not { patterns } => patterns
+            .iter()
+            .map(|p| count_parameter_reads(p, binding, comparison))
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn conceal_local_reads(
+    node: &mut serde_json::Value,
+    stage: usize,
+    parameters: &BTreeMap<ParameterPosition, String>,
+    counts: &mut BTreeMap<(BindingId, bool), usize>,
+) {
+    match node {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                conceal_local_reads(item, stage, parameters, counts);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            let location = match fields.get("kind").and_then(serde_json::Value::as_str) {
+                Some("iid") => fields.get("binding").map(|id| (id, "iid", false)),
+                Some("value") => fields
+                    .get("left")
+                    .and_then(|left| left.get("binding"))
+                    .map(|id| (id, "right", true)),
+                _ => None,
+            };
+            if let Some((id, key, comparison)) = location
+                && let Some(id) = id.as_u64().and_then(|id| u16::try_from(id).ok())
+                && let Ok(binding) = BindingId::new(id)
+                && let Some(literal) = fields.get_mut(key)
+                && literal.get("kind").and_then(serde_json::Value::as_str) == Some("literal")
+            {
+                let count = counts.entry((binding, comparison)).or_default();
+                let occurrence = *count;
+                *count += 1;
+                let position = if comparison {
+                    ParameterPosition::Comparison {
+                        stage,
+                        binding,
+                        occurrence,
+                    }
+                } else {
+                    ParameterPosition::NestedIid {
+                        stage,
+                        binding,
+                        occurrence,
+                    }
+                };
+                if parameters.contains_key(&position) {
+                    conceal_literal_values(literal);
+                }
+            }
+            for key in ["patterns", "branches"] {
+                if let Some(children) = fields.get_mut(key) {
+                    conceal_local_reads(children, stage, parameters, counts);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// The shape is built from the validated canonical vocabulary, which uses
+// the same operand encoding in function bodies, nested predicates and writes.
+fn conceal_literal_values(node: &mut serde_json::Value) {
+    match node {
+        serde_json::Value::Object(fields) => {
+            if fields.get("kind").and_then(serde_json::Value::as_str) == Some("literal")
+                && let Some(value) = fields.get_mut("value")
+                && let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str)
+            {
+                *value = serde_json::Value::String(kind.to_owned());
+                return;
+            }
+            if let Some(serde_json::Value::String(iid)) = fields.get_mut("iid") {
+                iid.clear();
+            }
+            fields.values_mut().for_each(conceal_literal_values);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(conceal_literal_values),
+        _ => {}
+    }
+}

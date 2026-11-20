@@ -314,6 +314,9 @@ impl ManagerPlans {
             } => {
                 let (attribute, has) = self.field_pattern(draft, thing, type_id, attr_name)?;
                 let right = draft.value(canonical(value)?).map_err(diagnostic)?;
+                draft
+                    .mark_literal_comparison(attribute, "filter_value")
+                    .map_err(diagnostic)?;
                 let comparator = match operator {
                     DynamicComparisonOp::Eq => ValueComparator::Equal,
                     DynamicComparisonOp::Neq => ValueComparator::NotEqual,
@@ -342,6 +345,7 @@ impl ManagerPlans {
                         "Manager IID filters require a canonical IID",
                     ));
                 }
+                draft.mark_iid_binding(thing, false);
                 vec![QueryPattern::Iid {
                     binding: thing,
                     iid: QueryOperand::Literal {
@@ -397,6 +401,7 @@ impl ManagerPlans {
                     )
                 })?;
                 let player = draft.bind("player").map_err(diagnostic)?;
+                draft.mark_iid_binding(player, true);
                 let mut branches = Vec::new();
                 for candidate in accepted.accepted_players() {
                     let mut branch = vec![
@@ -768,7 +773,7 @@ impl ManagerPlans {
             )));
         }
         draft
-            .finish(
+            .finish_caller_write(
                 self.authority()?,
                 pipeline,
                 Operation::Write {
@@ -1229,6 +1234,9 @@ impl ManagerPlans {
                 {
                     let (field, has) =
                         self.field_pattern(&mut draft, root, &type_id, &attribute.attr_name)?;
+                    draft
+                        .mark_literal_comparison(field, "reference_key")
+                        .map_err(diagnostic)?;
                     patterns.push(has.into());
                     patterns.push(
                         QueryPattern::Value {
@@ -1262,6 +1270,9 @@ impl ManagerPlans {
             if !keys.contains(field.attribute().label().as_str()) {
                 cleared.insert(field.clone());
                 let binding = draft.bind("replacement").map_err(diagnostic)?;
+                if self.transport == ValueTransport::Literal {
+                    draft.literal_assignments.push(binding);
+                }
                 patterns.push(Pattern::Let {
                     binding,
                     expr: Expr::Operand(draft.value(value).map_err(diagnostic)?),
@@ -1829,11 +1840,13 @@ impl ManagerPlans {
             let CanonicalValue::String(value) = value else {
                 unreachable!("validated IID");
             };
+            draft.mark_iid_binding(root, false);
             patterns.push(Pattern::Iid {
                 binding: root,
                 iid: value.as_str().to_owned(),
             });
         } else {
+            draft.mark_iid_binding(root, false);
             patterns.push(
                 QueryPattern::Or {
                     branches: values
@@ -2494,6 +2507,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn two_literal_iid_branches_fit_one_binding_and_no_transport_bytes() {
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.bindings = 1;
+        limits.structural.selected_slots = 1;
+        limits.structural.input_bytes = 1;
+        let plans = read_fixture().with_query_limits(Some(&Arc::new(limits)));
+        let mut shapes = Vec::new();
+        let mut exact = Vec::new();
+        for ids in [["0xdead", "0xbeef"], ["0xabcd", "0xfedc"]] {
+            let filters = [DynamicExpr::Or {
+                exprs: ids
+                    .iter()
+                    .map(|iid| DynamicExpr::Iid {
+                        iid: iid.to_string(),
+                    })
+                    .collect(),
+            }];
+            let built = plans
+                .delete_matching("person", ManagerSelection::Filter(&filters), true, false)
+                .unwrap();
+            let plan = built.local();
+            assert_eq!(plan.bindings().len(), 1);
+            assert!(plan.inputs().is_empty());
+            let query = crate::query_plan_exec::staged_query(plan, true).unwrap();
+            assert!(query.rows.is_none());
+            let display = query.redacted_typeql.unwrap();
+            assert_eq!(
+                display
+                    .replace("{root_iid_0}", ids[0])
+                    .replace("{root_iid_1}", ids[1]),
+                query.typeql
+            );
+            let template = String::from_utf8(plan.inspection_shape_bytes().unwrap()).unwrap();
+            for iid in ids {
+                assert!(!display.contains(iid));
+                assert!(!template.contains(iid));
+            }
+            shapes.push(plan.shape_fingerprint().unwrap());
+            exact.push(plan.fingerprint().unwrap());
+        }
+        assert_eq!(shapes[0], shapes[1]);
+        assert_ne!(exact[0], exact[1]);
     }
 
     #[test]

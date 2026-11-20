@@ -1128,6 +1128,7 @@ fn lower_inner(
         }
     }
     let literal_policy = LiteralComparisonPolicy {
+        stage: std::cell::Cell::new(0),
         inputs,
         inlined_inputs: Default::default(),
         // Execution has already charged the real literals before redaction.
@@ -1182,7 +1183,7 @@ fn lower_inner(
                 }
             }
             Stage::Insert { things } => {
-                stages.push(tql::insert(scope.things(things, false)?));
+                stages.push(tql::insert(scope.things(index, things, false)?));
                 scope
                     .visible
                     .extend(things.iter().map(|thing| thing.binding));
@@ -1193,14 +1194,15 @@ fn lower_inner(
                 things,
                 include_subtypes,
             } => {
-                stages.push(tql::put(scope.things(things, !include_subtypes)?));
+                stages.push(tql::put(scope.things(index, things, !include_subtypes)?));
                 scope
                     .visible
                     .extend(things.iter().map(|thing| thing.binding));
             }
             Stage::Update { sets } => stages.push(tql::update(
                 sets.iter()
-                    .map(|set| scope.set(set))
+                    .enumerate()
+                    .map(|(field, set)| scope.set(index, field, set))
                     .collect::<Result<_, _>>()?,
             )),
             Stage::Delete { items } => scope.delete(index, items, &mut stages)?,
@@ -1280,7 +1282,8 @@ fn lower_inner(
             Stage::Attach { items } => stages.push(tql::insert(
                 items
                     .iter()
-                    .map(|item| scope.attach(item))
+                    .enumerate()
+                    .map(|(field, item)| scope.attach(index, field, item))
                     .collect::<Result<_, _>>()?,
             )),
             _ => {
@@ -1819,12 +1822,17 @@ fn snapshot_iid_inputs(plan: &QueryPlan) -> Vec<SnapshotIidInput<'_>> {
 
 pub(crate) struct LiteralComparisonPolicy<'a> {
     inputs: &'a [InputColumn],
+    pub(crate) stage: std::cell::Cell<usize>,
     pub(crate) remaining: std::cell::Cell<usize>,
     pub(crate) redact_inputs: bool,
     inlined_inputs: std::cell::RefCell<BTreeSet<String>>,
 }
 
 impl LiteralComparisonPolicy<'_> {
+    pub(crate) fn record_literal(&self, name: &str) {
+        self.inlined_inputs.borrow_mut().insert(name.to_owned());
+    }
+
     pub(crate) fn record_input(&self, column: type_bridge_contract::query_plan::InputColumnId) {
         self.inlined_inputs.borrow_mut().insert(
             self.inputs[usize::from(column.get())]
@@ -2079,6 +2087,7 @@ impl Scope<'_> {
         stage: usize,
         patterns: &[Pattern],
     ) -> Result<Vec<tql::Pattern>, Diagnostic> {
+        self.literal_policy.stage.set(stage);
         let reads: Vec<QueryPattern> = patterns
             .iter()
             .filter_map(|pattern| match pattern {
@@ -2130,13 +2139,19 @@ impl Scope<'_> {
                 }
             }
         }
-        for pattern in patterns {
+        for (position, pattern) in patterns.iter().enumerate() {
             if let Pattern::Let { binding, expr } = pattern {
-                output.push(ast(tql::let_value(
-                    &[self.name(*binding)?],
-                    self.expr(expr)?,
-                    false,
-                ))?);
+                let value = if let Some(name) = self.plan.assignment_parameter(stage, position) {
+                    self.literal_policy.record_literal(name);
+                    if self.literal_policy.redact_inputs {
+                        ast(tql::literal_placeholder(name))?
+                    } else {
+                        self.expr(expr)?
+                    }
+                } else {
+                    self.expr(expr)?
+                };
+                output.push(ast(tql::let_value(&[self.name(*binding)?], value, false))?);
             }
         }
         Ok(output)
@@ -2183,10 +2198,23 @@ impl Scope<'_> {
     /// new `$v isa A` and rejects it (WCP1) when `$v` is already bound.
     fn has(
         &self,
+        position: (usize, usize, usize),
         attribute: &AttributeId,
         operand: &QueryOperand,
     ) -> Result<tql::Constraint, Diagnostic> {
         let label = attribute.label().as_str();
+        if let Some(name) = self
+            .plan
+            .write_field_parameter(position.0, position.1, position.2)
+        {
+            self.literal_policy
+                .inlined_inputs
+                .borrow_mut()
+                .insert(name.to_owned());
+            if self.literal_policy.redact_inputs {
+                return ast(tql::has(label, ast(tql::literal_placeholder(name))?));
+            }
+        }
         let value = self.operand(operand)?;
         if !matches!(operand, QueryOperand::Literal { .. }) {
             ast(tql::has_comparison(label, "==", value))
@@ -2195,10 +2223,16 @@ impl Scope<'_> {
         }
     }
 
-    fn things(&self, things: &[InsertThing], exact: bool) -> Result<Vec<tql::Pattern>, Diagnostic> {
+    fn things(
+        &self,
+        stage: usize,
+        things: &[InsertThing],
+        exact: bool,
+    ) -> Result<Vec<tql::Pattern>, Diagnostic> {
         things
             .iter()
-            .map(|thing| {
+            .enumerate()
+            .map(|(thing_index, thing)| {
                 let mut constraints = vec![ast(tql::isa(thing.type_id.label().as_str(), exact))?];
                 if !thing.players.is_empty() {
                     constraints.push(ast(tql::links(
@@ -2209,15 +2243,24 @@ impl Scope<'_> {
                             .collect::<Result<Vec<_>, Diagnostic>>()?,
                     ))?);
                 }
-                for (field, operand) in &thing.fields {
-                    constraints.push(self.has(field.attribute(), operand)?);
+                for (field_index, (field, operand)) in thing.fields.iter().enumerate() {
+                    constraints.push(self.has(
+                        (stage, thing_index, field_index),
+                        field.attribute(),
+                        operand,
+                    )?);
                 }
                 ast(tql::thing(self.name(thing.binding)?, constraints))
             })
             .collect()
     }
 
-    fn attach(&self, item: &AttachItem) -> Result<tql::Pattern, Diagnostic> {
+    fn attach(
+        &self,
+        stage: usize,
+        field_index: usize,
+        item: &AttachItem,
+    ) -> Result<tql::Pattern, Diagnostic> {
         let (pattern, optional) = match item {
             AttachItem::Has {
                 owner,
@@ -2227,7 +2270,7 @@ impl Scope<'_> {
             } => (
                 ast(tql::thing(
                     self.name(*owner)?,
-                    vec![self.has(field.attribute(), operand)?],
+                    vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
                 ))?,
                 *optional,
             ),
@@ -2261,7 +2304,7 @@ impl Scope<'_> {
         })
     }
 
-    fn set(&self, set: &Set) -> Result<tql::Pattern, Diagnostic> {
+    fn set(&self, stage: usize, field_index: usize, set: &Set) -> Result<tql::Pattern, Diagnostic> {
         match set {
             Set::Field {
                 owner,
@@ -2269,7 +2312,7 @@ impl Scope<'_> {
                 operand,
             } => ast(tql::thing(
                 self.name(*owner)?,
-                vec![self.has(field.attribute(), operand)?],
+                vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
             )),
             Set::Link {
                 relation,
@@ -2822,6 +2865,7 @@ mod tests {
         use type_bridge_contract::migration_assertion::ValueComparator;
         let plan = race::string_read(ValueComparator::Like, &["secret"]);
         let policy = LiteralComparisonPolicy {
+            stage: std::cell::Cell::new(0),
             inputs: plan.inputs(),
             inlined_inputs: Default::default(),
             remaining: std::cell::Cell::new(2),

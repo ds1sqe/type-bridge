@@ -4263,12 +4263,10 @@ plays:
             let bound = expected
                 .iter()
                 .map(|statement| {
-                    ["0x20", "0x21", "0x22"]
-                        .iter()
-                        .enumerate()
-                        .fold(statement.clone(), |text, (index, iid)| {
-                            text.replace(&format!("{{root_iid_{index}}}"), iid)
-                        })
+                    statement.replace(
+                        "$root0 iid {root_iids};",
+                        "{ $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; };",
+                    )
                 })
                 .collect::<Vec<_>>();
             assert_eq!(bound, state.statements);

@@ -598,14 +598,9 @@ pub struct PlanSpec {
     pub functions: Vec<LocalFunction>,
 }
 
-/// Location and inspection name of a caller-supplied literal root IID.
-#[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RootIidParameter {
-    stage: usize,
-    pattern: usize,
-    name: String,
-}
+#[path = "query_plan_parameters.rs"]
+mod parameters;
+use parameters::ParameterPosition;
 
 /// A trusted canonical staged plan. Decoding always rebuilds through validation.
 #[derive(Clone, Eq, PartialEq, Serialize)]
@@ -638,7 +633,7 @@ pub struct QueryPlan {
     #[serde(skip)]
     single_row_put: bool,
     #[serde(skip)]
-    root_iid_parameters: Vec<RootIidParameter>,
+    literal_parameters: BTreeMap<ParameterPosition, String>,
     #[serde(skip)]
     remote_inspection: bool,
 }
@@ -656,83 +651,6 @@ impl std::fmt::Debug for QueryPlan {
 }
 
 impl QueryPlan {
-    pub(crate) fn enable_remote_inspection(&mut self) {
-        self.remote_inspection = true;
-    }
-
-    /// Whether the receiving server must conceal every bindable literal.
-    #[doc(hidden)]
-    pub const fn remote_inspection(&self) -> bool {
-        self.remote_inspection
-    }
-
-    /// Mark a validated manager root IID for local inspection.
-    #[doc(hidden)]
-    pub fn mark_root_iid_parameter(
-        &mut self,
-        stage: usize,
-        pattern: usize,
-    ) -> Result<(), Diagnostic> {
-        self.mark_iid_parameter(stage, pattern, "root_iid")
-    }
-
-    /// Mark the caller's IID in an identity guard.
-    #[doc(hidden)]
-    pub fn mark_probe_iid_parameter(
-        &mut self,
-        stage: usize,
-        pattern: usize,
-    ) -> Result<(), Diagnostic> {
-        self.mark_iid_parameter(stage, pattern, "probe_iid")
-    }
-
-    /// Mark an IID used to resolve a role player for local inspection.
-    #[doc(hidden)]
-    pub fn mark_player_iid_parameter(
-        &mut self,
-        stage: usize,
-        pattern: usize,
-    ) -> Result<(), Diagnostic> {
-        self.mark_iid_parameter(stage, pattern, "player_iid")
-    }
-
-    fn mark_iid_parameter(
-        &mut self,
-        stage: usize,
-        pattern: usize,
-        role: &str,
-    ) -> Result<(), Diagnostic> {
-        if !matches!(self.pipeline.get(stage), Some(Stage::Match { patterns }) if matches!(patterns.get(pattern), Some(Pattern::Iid { .. })))
-            || self.root_iid_parameter(stage, pattern).is_some()
-        {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_plan_literal_parameter",
-                "IID parameter must identify a distinct IID pattern",
-            ));
-        }
-        let ordinal = self
-            .root_iid_parameters
-            .iter()
-            .filter(|p| p.name.starts_with(role))
-            .count();
-        self.root_iid_parameters.push(RootIidParameter {
-            stage,
-            pattern,
-            name: format!("{role}_{ordinal}"),
-        });
-        Ok(())
-    }
-
-    /// Return the durable inspection name for a marked literal IID.
-    #[doc(hidden)]
-    pub fn root_iid_parameter(&self, stage: usize, pattern: usize) -> Option<&str> {
-        self.root_iid_parameters
-            .iter()
-            .find(|p| p.stage == stage && p.pattern == pattern)
-            .map(|p| p.name.as_str())
-    }
-
     /// Schema-derived possible types observed for a binding across the pipeline.
     pub fn binding_types(&self, binding: BindingId) -> Option<&BTreeSet<TypeId>> {
         self.binding_types.get(&binding)
@@ -1019,7 +937,7 @@ impl QueryPlan {
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
-            root_iid_parameters: Vec::new(),
+            literal_parameters: BTreeMap::new(),
             remote_inspection: false,
         };
         plan.canonical_bytes()?;
@@ -1155,8 +1073,8 @@ impl QueryPlan {
         let mut rebuilt = Self::new_with_limits(spec, schema, self.limits)?;
         rebuilt.remote_inspection = self.remote_inspection;
         rebuilt
-            .root_iid_parameters
-            .clone_from(&self.root_iid_parameters);
+            .literal_parameters
+            .clone_from(&self.literal_parameters);
         Ok(rebuilt)
     }
     fn spec(&self) -> PlanSpec {
@@ -1199,58 +1117,6 @@ impl QueryPlan {
             None,
             &self.canonical_bytes()?,
         )))
-    }
-
-    /// Fingerprint the canonical program without `given_rows` for diagnostics.
-    ///
-    /// This separate domain never identifies an invocation or authenticates a request.
-    pub fn shape_fingerprint(&self) -> Result<Fingerprint, Diagnostic> {
-        let mut shape = self.clone();
-        shape.given_rows = None;
-        for parameter in &self.root_iid_parameters {
-            if let Stage::Match { patterns } = &mut shape.pipeline[parameter.stage]
-                && let Pattern::Iid { iid, .. } = &mut patterns[parameter.pattern]
-            {
-                // An empty IID cannot be authored. Its shorter encoding also keeps
-                // shape inspection within the admitted plan byte ceiling.
-                iid.clear();
-            }
-        }
-        let bytes = if self.remote_inspection {
-            let mut structure = crate::codec::json_value(&shape)?;
-            conceal_literal_values(&mut structure);
-            to_canonical_json_with_limits(&structure, self.limits.codec)?
-        } else {
-            shape.canonical_bytes()?
-        };
-        Ok(Fingerprint::compute(
-            FingerprintDomain::new(QUERY_PLAN_SHAPE_FINGERPRINT_DOMAIN)?,
-            CanonicalizationVersion::new(QUERY_PLAN_CANONICALIZATION)?,
-            None,
-            &bytes,
-        ))
-    }
-}
-
-// The shape is built from the validated canonical vocabulary, which uses
-// the same operand encoding in function bodies, nested predicates and writes.
-fn conceal_literal_values(node: &mut serde_json::Value) {
-    match node {
-        serde_json::Value::Object(fields) => {
-            if fields.get("kind").and_then(serde_json::Value::as_str) == Some("literal")
-                && let Some(value) = fields.get_mut("value")
-                && let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str)
-            {
-                *value = serde_json::Value::String(kind.to_owned());
-                return;
-            }
-            if let Some(serde_json::Value::String(iid)) = fields.get_mut("iid") {
-                iid.clear();
-            }
-            fields.values_mut().for_each(conceal_literal_values);
-        }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(conceal_literal_values),
-        _ => {}
     }
 }
 

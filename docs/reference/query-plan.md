@@ -1149,8 +1149,8 @@ The name also appears in `inlined_inputs`. Changing its value preserves
 the inspection shape fingerprint.
 
 Returning deletion by a list of distinct, canonical lowercase IIDs uses the
-same literal membership predicate in capture and delete. Inspection names
-the IIDs `{root_iid_0}`, `{root_iid_1}`, and so on in input order.
+same literal membership predicate in capture and delete. Inspection uses `{root_iids}` for the whole membership predicate. Narrow
+branch-width ceilings group the literal alternatives inside the same statement.
 A query that observes an ordinal or another input column keeps its row
 correlation. Bound role-player IID predicates inside negation stay inside
 their original branch when lowered.
@@ -1175,25 +1175,15 @@ rendered statements and value-free input sizes. `statement_kinds` identifies eac
 physical read/write in that list. Its snapshot capture precedes
 its mutation.
 
-A bound or physical-provider step also reports `inlined_inputs`: names of Given
-inputs whose values execution embeds in wire TypeQL. The explanation and TRACE
-retain the renderer's value-free placeholders for those names. Static text
-without inlined inputs equals the wire text exactly; with inlined inputs,
-equality is to the renderer's redacted wire text. Recording tests separately
-check actual wire text through the shared renderer and redacted text through
-explanation/TRACE. The names do not enter the program shape fingerprint. This
-metadata and redaction rule also apply when more IID inputs are inlined.
-Values held only in Given cells are omitted. Embedded literal operands are
-printed and enter the fingerprint, including caller-derived operands produced
-by manager builders. Today these include selected/diagnostic target IIDs,
-role-player and reference-probe IIDs, and concrete reference keys. A
-registry-backed dynamic entity or relation manager uses `ValueTransport::Literal`
-when its database provider lacks Given support: its filter comparisons and
-write values then become embedded operands too. They are not listed in
-`inlined_inputs`, which describes Given cells only. This behavior already
-exists in `PlanExplanation` and provider `type_bridge.io` TRACE; the new program
-description preserves it. Consequently a caller-derived literal can appear in
-explanation/TRACE and change both plan and program shape fingerprints.
+A bound or physical-provider step lists the names of inlined Given columns and
+local caller parameters in `inlined_inputs`. Explanation and provider TRACE
+display a placeholder at the typed position where execution emits each value.
+A comparison or write value supplied through Given stays in its original cell.
+A literal-transport comparison, write field or reference key uses a local
+parameter. A fixed root, probe or player IID uses a local parameter on either
+transport. Changing any of these caller values preserves the inspection
+fingerprint. Authored constants remain visible in client-side explanations.
+The signed request carries the exact values required for execution.
 
 A split typed-model or manager read can include a `deferred_program` step
 whose `template.kind` is `iid_hydration`. Its `source_plan` and

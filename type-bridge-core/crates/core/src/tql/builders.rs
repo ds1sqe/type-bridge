@@ -84,6 +84,19 @@ pub fn string(value: &str) -> Result<Expr, TqlError> {
     literal_source(&serde_json::to_string(value).map_err(|_| TqlError::InvalidLiteral)?)
 }
 
+/// A named display-only scalar at a checked literal operand position.
+pub fn literal_placeholder(name: &str) -> Result<Expr, TqlError> {
+    variable(name)?;
+    Ok(Expr {
+        inner: Expression::Value(value::Literal {
+            span: None,
+            inner: value::ValueLiteral::String(StringLiteral {
+                value: format!("{{{name}}}"),
+            }),
+        }),
+    })
+}
+
 pub fn literal(value: &CanonicalValue) -> Result<Expr, TqlError> {
     let source = match value {
         CanonicalValue::String(value) => {

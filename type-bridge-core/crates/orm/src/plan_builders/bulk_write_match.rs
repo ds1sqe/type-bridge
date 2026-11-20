@@ -427,6 +427,7 @@ fn predicate_probe(
     let root = draft.bind("root")?;
     let output_ordinal = draft.bind("ordinal")?;
     let field = draft.bind("field")?;
+    draft.mark_bound_literal_comparison(field, "filter_value")?;
     let wanted = draft.bind("wanted")?;
     let count = draft.bind("matched")?;
     // Duplicate unordered predicates remain existential, including when two
@@ -551,6 +552,8 @@ fn predicate_probe(
         if table_players && !row.players.is_empty() {
             let player = draft.bind("predicate_player")?;
             let key = draft.bind("predicate_key")?;
+            draft.mark_iid_binding(player, true);
+            draft.mark_bound_literal_comparison(key, "reference_key")?;
             let mut keyed = Vec::new();
             let mut identified = Vec::new();
             for (role, reference) in row.players {
@@ -671,6 +674,10 @@ fn predicate_probe(
             let key = matches!(reference.identity, ReferenceIdentity::Key { .. })
                 .then(|| draft.bind("player_key"))
                 .transpose()?;
+            draft.mark_iid_binding(player, true);
+            if let Some(key) = key {
+                draft.mark_bound_literal_comparison(key, "reference_key")?;
+            }
             let mut branches = Vec::with_capacity(reference.candidates.len());
             for candidate in reference.candidates {
                 let mut branch = vec![

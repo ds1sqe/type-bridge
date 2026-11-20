@@ -40,7 +40,7 @@ pub(crate) fn relation_insert(
         .iter()
         .map(|(field, value)| Ok((field.clone(), draft.value(value.clone())?)))
         .collect::<Result<Vec<_>, Diagnostic>>()?;
-    draft.finish(
+    draft.finish_caller_write(
         authority,
         vec![
             Stage::Match { patterns },

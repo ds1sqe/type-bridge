@@ -454,14 +454,14 @@ impl ExplainedStep {
         inspector.check(&template)?;
         let (read_statements, write_statements) = template.statement_counts();
         Ok(Self::ResultTemplate {
-            plan: serde_json::from_slice(&template.canonical_bytes()?).map_err(|_| {
+            plan: serde_json::from_slice(&plan.inspection_shape_bytes()?).map_err(|_| {
                 crate::plan_lowering::failure(
                     type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
                     "execution_program_template_encoding",
                     "trusted plan template could not be encoded",
                 )
             })?,
-            fingerprint: template.shape_fingerprint()?,
+            fingerprint: plan.shape_fingerprint()?,
             result_refs: vec![],
             given: TemplateGiven {
                 template_rows: plan.given_rows().map_or(0, |rows| rows.len()),
@@ -550,7 +550,7 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                     } else if let Some((plan, query)) = prepared {
                         steps.push(ExplainedStep::prepared(plan, query)?);
                     } else {
-                        let plan = serde_json::from_slice(&entry.plan().canonical_bytes()?)
+                        let plan = serde_json::from_slice(&entry.plan().inspection_shape_bytes()?)
                             .map_err(|_| {
                                 crate::plan_lowering::failure(
                                     type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,

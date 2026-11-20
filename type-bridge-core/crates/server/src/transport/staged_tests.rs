@@ -2104,6 +2104,13 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
         ("second-private-value", "remote-inspection-000002"),
     ] {
         let plan = insert_named(&fixture.declared, WriteReturns::Matched, vec![], marker);
+        let mut local = plan.clone();
+        local.mark_write_fields();
+        let mut tx = fixture.query.database.transaction(Default::default());
+        let pending = tx.stage_plan(&local).unwrap();
+        let error = tx.commit().with_subscriber(dispatch.clone()).await.unwrap_err();
+        let pending_error = pending.get().unwrap_err();
+        assert!(!format!("{error:?} {error} {pending_error:?} {pending_error}").contains(marker));
         let mut request = staged(&fixture, &[plan], nonce);
         let original = request.encode().unwrap();
         let outcome = direct(&fixture, &request)
@@ -2137,5 +2144,6 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
         "{events}"
     );
     assert!(events.contains("{value_0}"), "{events}");
+    assert!(events.contains("{write_value_0}"), "{events}");
     assert!(!events.contains("first-private-value") && !events.contains("second-private-value"));
 }

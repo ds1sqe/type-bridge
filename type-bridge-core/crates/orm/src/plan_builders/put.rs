@@ -85,7 +85,7 @@ pub(crate) fn keyless_put(
         }],
     });
     pipeline.push(Stage::Fetch(document));
-    draft.finish(
+    draft.finish_caller_write(
         authority,
         pipeline,
         Operation::Write {
@@ -463,7 +463,7 @@ fn keyed_put(
             relation.map_or_else(Vec::new, |relation| relation.document_roles),
         )));
     }
-    draft.finish(
+    draft.finish_caller_write(
         authority,
         pipeline,
         Operation::Write {

@@ -1208,3 +1208,13 @@ IIDs in provider statement traces, including requests sent by older
 clients. The staged wire format and exact request digests are unchanged.
 Older servers can log literal values even when a newer client's local
 explanation displays placeholders.
+
+### Returning writes matched by IID
+
+The provider statement-byte ceiling applies to each rendered literal-IID
+predicate. A deletion batch that exceeds it is halved before dispatch. Each
+capture and mutation counts toward the explicit statement budget. Requests
+that previously fit both tight ceilings with Given rows may now receive
+`statement_count_limit`. Raise the statement budget to admit the extra
+chunks. A single identity whose statement exceeds the byte ceiling gives
+`statement_size_limit`. Raise the statement-byte ceiling for that case.

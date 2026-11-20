@@ -634,6 +634,18 @@ player. A key-mismatch probe that restricts its root by IID uses
 root, probe and player IID literals retain their parameter names when the
 database supports Given rows.
 
+The transport-independent sidecar also covers nested manager IID predicates.
+A manager literal write field is named `write_value_N`, a field comparison
+`filter_value_N`, and a reference key `reference_key_N`. Each placeholder
+occupies its original typed operand position. Given columns and bound rows
+retain their original input budgets.
+
+Returning deletion admits ordered batches of at most 64 identities and
+uses the whole-predicate placeholder `{root_iids}`. A narrow boolean width
+groups alternatives in input order within a single statement. Rendered
+byte size can split a batch, in which case capture and mutation each count
+toward the statement budget for every resulting chunk.
+
 The staged transport applies these byte ceilings at different points.
 
 | Ceiling | What it measures |

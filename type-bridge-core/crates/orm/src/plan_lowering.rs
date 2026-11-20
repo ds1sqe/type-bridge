@@ -206,6 +206,10 @@ pub(crate) fn lower_scoped_patterns_with_values(
 
 #[derive(Default)]
 struct PatternScope {
+    comparison_counts:
+        std::collections::BTreeMap<type_bridge_contract::migration_assertion::BindingId, usize>,
+    literal_iids:
+        std::collections::BTreeMap<type_bridge_contract::migration_assertion::BindingId, usize>,
     negative_depth: usize,
     next_iid: usize,
 }
@@ -304,12 +308,50 @@ fn lower_scoped_patterns_inner(
 ) -> Result<Vec<tql::Pattern>, Diagnostic> {
     let mut output = Vec::new();
     for (pattern_index, pattern) in patterns.iter().enumerate() {
+        if let QueryPattern::Value {
+            comparator,
+            left: left @ QueryOperand::Binding { binding },
+            right: QueryOperand::Literal { .. },
+        } = pattern
+            && let Some(policy) = literal_policy
+        {
+            let count = scope.comparison_counts.entry(*binding).or_default();
+            let name = validated
+                .and_then(|plan| plan.comparison_parameter(policy.stage.get(), *binding, *count));
+            *count += 1;
+            if let Some(name) = name {
+                policy.record_literal(name);
+                if policy.redact_inputs {
+                    output.push(ast(tql::compare(
+                        lower_operand(inputs, bindings, left, row)?,
+                        render_comparator(*comparator),
+                        ast(tql::literal_placeholder(name))?,
+                    ))?);
+                    continue;
+                }
+            }
+        }
         match pattern {
             QueryPattern::Iid { binding, iid } => {
                 if let QueryOperand::Literal {
                     value: type_bridge_contract::value::CanonicalValue::String(iid),
                 } = iid
                 {
+                    let occurrence = scope.literal_iids.entry(*binding).or_default();
+                    let name = literal_policy.and_then(|policy| {
+                        validated?.nested_iid_parameter(policy.stage.get(), *binding, *occurrence)
+                    });
+                    *occurrence += 1;
+                    if let (Some(name), Some(policy)) = (name, literal_policy) {
+                        policy.record_literal(name);
+                        if policy.redact_inputs {
+                            output.push(ast(tql::thing(
+                                local_variable(bindings, *binding)?,
+                                vec![ast(tql::iid_placeholder(name))?],
+                            ))?);
+                            continue;
+                        }
+                    }
                     output.push(crate::iid_hydration::literal_anchor(
                         local_variable(bindings, *binding)?,
                         iid.as_str(),
