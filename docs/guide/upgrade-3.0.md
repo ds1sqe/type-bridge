@@ -1079,8 +1079,11 @@ identifiers portable across C17 and C++17.
 When names collide in a projection namespace, the first identity in canonical
 allocation order keeps the readable spelling. Later identities receive the
 first available numeric suffix starting at `_2`. Generation reports the
-assigned names. Schema declaration order does not choose the winner.
+assigned names. Adding a type earlier in the allocation order can rename an
+existing symbol. Rebuild callers when regeneration reports a new spelling.
 
-Use schema-named tokens such as `&tb_shop_item_model` and
+Replace the ordinal token for `item` (formerly
+`tb_shop_projected_model_token_N`, where `N` was its ordinal) with
+`tb_shop_item_model`. Use schema-named tokens such as `&tb_shop_item_model` and
 `&tb_shop_item_sku_field` in C runtime calls and static pointer initializers.
 Token kinds and numeric ordinals retain their layout in the runtime ABI.

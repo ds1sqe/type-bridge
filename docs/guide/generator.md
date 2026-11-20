@@ -73,14 +73,9 @@ generation reports the collision during `schema check`; rename the field.
 Model names that collide with runtime exports also append `_` (`Query_` in
 Python/TypeScript, `None_` in Rust, and `queryzk` after a C package prefix). Existing valid names keep their bytes.
 
-Collision checks still refuse names when target conversion or escaping makes
-them identical. These include keyword/helper escape pairs (`where`/`where_`,
-`value`/`value_`, `self`/`self_`, `class`/`class_`), punctuation normalization
-(`my-name`/`my_name`), case conversion (`Person`/`person`), and model names
-that overlap derived reference, family, or handle names. The exact collisions
-depend on the target: C-v1's reversible label encoding distinguishes punctuation
-and case. Use `type-names` for model-name conflicts; member conflicts require
-renaming the field.
+Python, TypeScript, and Rust can reject names that become identical after
+target conversion or keyword escaping. Use `type-names` for model-name
+conflicts in those targets or rename the conflicting field.
 
 C projects hyphens to underscores and preserves literal `z` and ordinary
 underscores. Bare C and C++ keyword members take a `zk` suffix, so `class`
