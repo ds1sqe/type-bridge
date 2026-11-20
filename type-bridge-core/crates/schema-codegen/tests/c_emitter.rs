@@ -2158,46 +2158,89 @@ fn rejects_runtime_symbol_namespace_before_c_emission() {
 }
 
 #[test]
+fn ordered_manager_and_field_reference_helpers_keep_distinct_schema_names() {
+    let source = r#"format: typebridge.schema/v2
+attributes:
+  ref-iid: {value: string}
+  tag: {value: string}
+entities:
+  account: {}
+  account-manager: {}
+  item:
+    owns:
+      ref-iid: {card: 1}
+      tag: {card: {min: 0, max: 3}, ordered: true}
+"#;
+    let authority = support::authority(source);
+    let schema = authority.resolved_schema();
+    let emitter = CEmitter::new();
+    let projection = project(
+        schema,
+        BindingTarget::C,
+        &ProjectionConfig::c(CSymbolPrefix::new("test").unwrap()),
+        &emitter.generator_handlers_for(schema),
+        &emitter.code_resources_for(schema).unwrap(),
+    )
+    .unwrap();
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let header = std::str::from_utf8(package.get("include/test/models.h").unwrap()).unwrap();
+    for symbol in [
+        "test_account_manager_2_model",
+        "test_account_manager_open",
+        "test_item_ref_iid_2_field",
+        "test_item_ref_iid(",
+    ] {
+        assert!(header.contains(symbol), "missing {symbol}");
+    }
+}
+
+#[test]
 fn emitted_symbols_belong_to_the_allocated_model_families() {
     let emitter = CEmitter::new();
-    let source = "format: typebridge.schema/v2\nattributes:\n  reading: {value: integer}\nentities:\n  sensor: {}\n";
-    let (projection, authority) = projected_source(source, &emitter.code_resources().unwrap());
-    let generated = emitter.emit(&projection, &authority).unwrap();
-    for (root, kind) in [
-        ("acme_reading", TypeKind::Attribute),
-        ("acme_sensor", TypeKind::Entity),
-    ] {
-        let mut allocated = type_bridge_contract::projection::c_model_suffixes(kind)
-            .map(|suffix| format!("{root}_{suffix}"))
-            .collect::<BTreeSet<_>>();
-        allocated.extend([root.to_owned(), format!("{root}_model")]);
-        if kind == TypeKind::Entity {
-            allocated.extend(
-                type_bridge_contract::projection::c_subtype_result_suffixes(
-                    root.strip_prefix("acme_").unwrap(),
-                )
-                .map(|suffix| format!("{root}_{suffix}")),
-            );
+    let mut missing = BTreeSet::new();
+    for source in [SOURCE, ORDERED_SUCCESSOR_SOURCE, SDK_MODELS_SOURCE] {
+        let authority = support::authority(source);
+        let schema = authority.resolved_schema();
+        let projection = project(
+            schema,
+            BindingTarget::C,
+            &ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
+            &emitter.generator_handlers_for(schema),
+            &emitter.code_resources_for(schema).unwrap(),
+        )
+        .unwrap();
+        let mut reserved = type_bridge_schema::c_reserved_symbols(
+            authority.resolved_schema(),
+            projection.config(),
+            projection.generator_handlers(),
+            projection.code_resources(),
+        )
+        .unwrap();
+        reserved.extend(emitter.allocated_token_symbols(&projection).unwrap());
+        let generated = emitter.emit(&projection, &authority).unwrap();
+        let prefix = format!("{}_", projection.config().c_symbol_prefix().unwrap());
+        for (path, content) in generated.files() {
+            if !(path.ends_with(".h") || path.ends_with(".c")) {
+                continue;
+            }
+            for name in std::str::from_utf8(content)
+                .unwrap()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            {
+                if name.strip_prefix(&prefix).is_some_and(|suffix| {
+                    !type_bridge_contract::projection::c_embedded_resource_suffix(suffix)
+                }) && !reserved.contains(name)
+                {
+                    missing.insert(name.to_owned());
+                }
+            }
         }
-        if kind == TypeKind::Attribute {
-            allocated.insert(format!("{root}_attribute"));
-        }
-        let prefix = format!("{root}_");
-        let mut emitted = BTreeSet::new();
-        for file in ["include/acme/models.h", "src/models.c"] {
-            let text = std::str::from_utf8(generated.get(file).unwrap()).unwrap();
-            emitted.extend(
-                text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                    .filter(|name| *name == root || name.starts_with(&prefix))
-                    .map(str::to_owned),
-            );
-        }
-        assert!(emitted.contains(root));
-        assert_eq!(
-            emitted.difference(&allocated).collect::<Vec<_>>(),
-            Vec::<&String>::new()
-        );
     }
+    assert!(
+        missing.is_empty(),
+        "unreserved C symbols:\n{}",
+        missing.into_iter().collect::<Vec<_>>().join("\n")
+    );
 }
 
 #[test]

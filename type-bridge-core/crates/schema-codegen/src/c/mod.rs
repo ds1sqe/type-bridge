@@ -76,6 +76,14 @@ impl CEmitter {
         Ok(resources)
     }
 
+    /// Inspect the actual token names allocated for an emitted projection.
+    pub fn allocated_token_symbols(
+        &self,
+        projection: &RuntimeProjection,
+    ) -> Result<std::collections::BTreeSet<String>, Diagnostic> {
+        render::allocated_token_symbols(projection)
+    }
+
     /// Emit one deterministic C source package bound to exact verified authority.
     pub fn emit(
         &self,

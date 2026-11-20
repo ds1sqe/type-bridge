@@ -423,10 +423,23 @@ impl<'a> ProjectionNamer<'a> {
 struct NameRegistry {
     c_escapes: Option<Vec<MemberEscape>>,
     c_surface_symbols: BTreeSet<String>,
+    c_boundary: Option<String>,
     names: BTreeMap<(String, String), String>,
 }
 
 impl NameRegistry {
+    fn c_symbol_available(&self, name: &str) -> bool {
+        !self.c_surface_symbols.contains(name)
+            && !self
+                .names
+                .contains_key(&("root".to_owned(), name.to_owned()))
+            && !self
+                .c_boundary
+                .as_deref()
+                .and_then(|prefix| name.strip_prefix(prefix))
+                .is_some_and(type_bridge_contract::projection::c_embedded_resource_suffix)
+    }
+
     // Schema signatures and constructor fields retain declaration order. Allocate
     // their public names in canonical label order before assembling those shapes.
     fn members<'a>(
@@ -450,6 +463,7 @@ impl NameRegistry {
         name: TargetIdentifier,
         label: &str,
         kind: &str,
+        suffixes: &[String],
     ) -> Result<TargetIdentifier, SchemaDiagnostics> {
         let identity = format!("{kind}:{label}");
         if self.c_escapes.is_none() {
@@ -457,11 +471,18 @@ impl NameRegistry {
         }
         let mut candidate = name.clone();
         for index in 2_u32.. {
-            if !self.c_surface_symbols.contains(candidate.as_str())
-                && !self
-                    .names
-                    .contains_key(&("root".to_owned(), candidate.as_str().to_owned()))
-            {
+            let mut family = vec![candidate.as_str().to_owned()];
+            for suffix in suffixes {
+                family.push(
+                    type_bridge_contract::projection::c_bounded_helper_name(&format!(
+                        "{}_{suffix}",
+                        candidate.as_str()
+                    ))
+                    .map_err(no_source)?,
+                );
+            }
+            if family.iter().all(|name| self.c_symbol_available(name)) {
+                self.c_surface_symbols.extend(family);
                 break;
             }
             candidate = c_identifier(format!("{}_{index}", name.as_str()))?;
@@ -482,6 +503,7 @@ impl NameRegistry {
         id: &TypeId,
         prefix: &str,
         base: TargetIdentifier,
+        descendants: &[&str],
     ) -> Result<TargetIdentifier, SchemaDiagnostics> {
         let mut name = base.clone();
         for index in 2_u32.. {
@@ -491,11 +513,19 @@ impl NameRegistry {
                 .strip_prefix(prefix)
                 .and_then(|suffix| suffix.strip_prefix('_'))
                 .unwrap_or(name.as_str());
-            let subtypes = type_bridge_contract::projection::c_subtype_result_suffixes(stem);
+            let subtypes = descendants
+                .iter()
+                .copied()
+                .chain([stem])
+                .flat_map(|descendant| {
+                    type_bridge_contract::projection::c_subtype_result_suffixes(descendant)
+                        .into_iter()
+                        .chain(["exact", "subtypes"].map(|mode| {
+                            format!("query_function_argument_v1_t_from_{descendant}_{mode}")
+                        }))
+                });
             for suffix in type_bridge_contract::projection::c_model_suffixes(id.kind()).chain(
-                subtypes
-                    .into_iter()
-                    .filter(|_| matches!(id.kind(), TypeKind::Entity | TypeKind::Relation)),
+                subtypes.filter(|_| matches!(id.kind(), TypeKind::Entity | TypeKind::Relation)),
             ) {
                 family.push(
                     type_bridge_contract::projection::c_bounded_helper_name(&format!(
@@ -505,12 +535,7 @@ impl NameRegistry {
                     .map_err(no_source)?,
                 );
             }
-            if family.iter().all(|symbol| {
-                !self.c_surface_symbols.contains(symbol)
-                    && !self
-                        .names
-                        .contains_key(&("root".to_owned(), symbol.clone()))
-            }) {
+            if family.iter().all(|name| self.c_symbol_available(name)) {
                 self.c_surface_symbols.extend(family);
                 break;
             }
@@ -535,7 +560,7 @@ impl NameRegistry {
         namer: &ProjectionNamer<'_>,
         owner: &TargetIdentifier,
         namespace: &str,
-        role: bool,
+        players: Option<&BTreeMap<&str, BTreeSet<&str>>>,
         fields: impl Iterator<Item = (&'a str, bool, bool)>,
     ) -> Result<BTreeMap<&'a str, TargetIdentifier>, SchemaDiagnostics> {
         let mut fields: Vec<_> = fields.collect();
@@ -563,7 +588,7 @@ impl NameRegistry {
                     format!("{}_{raw}", owner.as_str()),
                     format!("{}_plan_{raw}", owner.as_str()),
                 ];
-                let (query_kind, accessors) = if role {
+                let (query_kind, accessors) = if players.is_some() {
                     (
                         "role",
                         type_bridge_contract::projection::C_ROLE_QUERY_ACCESSORS,
@@ -576,6 +601,64 @@ impl NameRegistry {
                 };
                 let query = format!("{}_{raw}_query_{query_kind}", owner.as_str());
                 family.extend(accessors.iter().map(|suffix| format!("{query}_{suffix}")));
+                if let Some(players) = players {
+                    for player in &players[label] {
+                        for op in ["from", "as", "kind"] {
+                            family.push(format!("{}_{raw}_player_{op}_{player}", owner.as_str()));
+                        }
+                        for mode in ["exact", "subtypes"] {
+                            family.push(format!("{query}_player_{player}_{mode}"));
+                        }
+                        family.push(format!("{}_plan_{raw}_player_{player}", owner.as_str()));
+                    }
+                    family.extend(
+                        ["kind_t", "none", "t"]
+                            .map(|op| format!("{}_plan_{raw}_player_{op}", owner.as_str())),
+                    );
+
+                    family
+                        .extend(["player_binding_v1_t", "links"].map(|op| format!("{query}_{op}")));
+                    family.extend(
+                        ["kind", "kind_t", "kind_unknown", "close"]
+                            .map(|op| format!("{}_{raw}_player_{op}", owner.as_str())),
+                    );
+                    family.push(format!("{}_plan_{raw}_player_view_t", owner.as_str()));
+                    family.push(format!(
+                        "{}_query_reachable_endpoint_v1_t_from_{raw}",
+                        owner.as_str()
+                    ));
+                    family.push(format!("{}_create_role_{raw}_chunks_v1_t", owner.as_str()));
+                } else {
+                    family.extend(
+                        [
+                            "function_field",
+                            "reduction_group_slot_v1_t",
+                            "reduction_group_slot_v1_t_from",
+                            "reduction_group_slot_v1_t_from_result",
+                            "reduction_group_slot_v1_t_value",
+                        ]
+                        .map(|op| format!("{query}_{op}")),
+                    );
+                    family.extend(
+                        type_bridge_contract::projection::C_QUERY_SCALAR_SUFFIXES
+                            .iter()
+                            .map(|domain| format!("{query}_{domain}_field_ref")),
+                    );
+                    family.extend(
+                        type_bridge_contract::projection::C_QUERY_COMPARISONS
+                            .iter()
+                            .map(|op| format!("{}_manager_filter_{raw}_{op}", owner.as_str())),
+                    );
+                    for op in ["sum", "min", "max", "mean", "median", "std"] {
+                        family.extend(
+                            ["long", "double"]
+                                .map(|domain| format!("{query}_reduce_{op}_{domain}")),
+                        );
+                    }
+                    family.push(format!("{}_create_field_{raw}_chunks_v1_t", owner.as_str()));
+                    family.push(format!("{}_ref_from_{raw}", owner.as_str()));
+                    family.push(format!("{}_ref_{raw}_key", owner.as_str()));
+                }
                 family.push(query);
                 if matches!(raw, "kind" | "deleted") {
                     family.push(format!("{}_{raw}zk", owner.as_str()));
@@ -590,10 +673,7 @@ impl NameRegistry {
                 if optional {
                     family.push(format!("{}_has_{bare}", owner.as_str()));
                 }
-                if family
-                    .iter()
-                    .all(|symbol| !self.c_surface_symbols.contains(symbol))
-                {
+                if family.iter().all(|symbol| self.c_symbol_available(symbol)) {
                     self.c_surface_symbols.extend(family);
                     break;
                 }
@@ -942,6 +1022,100 @@ pub fn project_with_member_escapes(
     handlers: &[ProjectionHandler],
     resources: &[CodeResourceDigest],
 ) -> Result<(RuntimeProjection, Vec<MemberEscape>), SchemaDiagnostics> {
+    project_collecting_names(resolved, target, config, handlers, resources, None)
+}
+
+/// Return the global C identifier reservations made while allocating this projection.
+pub fn c_reserved_symbols(
+    resolved: &ResolvedSchema,
+    config: &ProjectionConfig,
+    handlers: &[ProjectionHandler],
+    resources: &[CodeResourceDigest],
+) -> Result<BTreeSet<String>, SchemaDiagnostics> {
+    let mut reserved = BTreeSet::new();
+    project_collecting_names(
+        resolved,
+        BindingTarget::C,
+        config,
+        handlers,
+        resources,
+        Some(&mut reserved),
+    )?;
+    Ok(reserved)
+}
+
+fn project_collecting_names(
+    resolved: &ResolvedSchema,
+    target: BindingTarget,
+    config: &ProjectionConfig,
+    handlers: &[ProjectionHandler],
+    resources: &[CodeResourceDigest],
+    reserved: Option<&mut BTreeSet<String>>,
+) -> Result<(RuntimeProjection, Vec<MemberEscape>), SchemaDiagnostics> {
+    let mut stems = BTreeMap::<TypeId, BTreeSet<String>>::new();
+    let prefix = config.c_symbol_prefix().map(|p| format!("{}_", p.as_str()));
+    // Player and subtype helpers use other models' public names. Seed their
+    // usual spellings so a second allocation is needed only if a model moved.
+    // Retain displaced spellings on retries so earlier reservations cannot disappear.
+    if let Some(prefix) = &prefix {
+        let namer = ProjectionNamer::new(target, config)?;
+        for id in resolved.types().keys() {
+            let name = if let Some(item) = config
+                .type_name_overrides()
+                .iter()
+                .find(|item| item.type_id() == id)
+            {
+                item.name().clone()
+            } else {
+                namer.class_identifier(id.label().as_str())?
+            };
+            let name = name.as_str();
+            stems
+                .entry(id.clone())
+                .or_default()
+                .insert(name.strip_prefix(prefix).unwrap_or(name).to_owned());
+        }
+    }
+    let mut reserved = reserved;
+    loop {
+        let (projection, escapes) = project_with_known_stems(
+            resolved,
+            target,
+            config,
+            handlers,
+            resources,
+            &stems,
+            reserved.as_deref_mut(),
+        )?;
+        let Some(prefix) = &prefix else {
+            return Ok((projection, escapes));
+        };
+        let mut changed = false;
+        for (id, model) in projection.models() {
+            let name = model.target_name().as_str();
+            changed |= stems
+                .entry(id.clone())
+                .or_default()
+                .insert(name.strip_prefix(prefix).unwrap_or(name).to_owned());
+        }
+        if !changed {
+            return Ok((projection, escapes));
+        }
+        if let Some(reserved) = reserved.as_deref_mut() {
+            reserved.clear();
+        }
+    }
+}
+
+fn project_with_known_stems(
+    resolved: &ResolvedSchema,
+    target: BindingTarget,
+    config: &ProjectionConfig,
+    handlers: &[ProjectionHandler],
+    resources: &[CodeResourceDigest],
+    stems: &BTreeMap<TypeId, BTreeSet<String>>,
+    reserved: Option<&mut BTreeSet<String>>,
+) -> Result<(RuntimeProjection, Vec<MemberEscape>), SchemaDiagnostics> {
     let mut escapes = Vec::new();
     if config.target() != target {
         return Err(projection_error(
@@ -987,11 +1161,19 @@ pub fn project_with_member_escapes(
     let namer = ProjectionNamer::new(target, config)?;
     let mut names = NameRegistry {
         c_escapes: (target == BindingTarget::C).then(Vec::new),
+        c_boundary: config.c_symbol_prefix().map(|prefix| format!("{prefix}_")),
         ..Default::default()
     };
     if let Some(descriptor_name) = namer.c_schema_package_identifier()? {
         names.insert("root", descriptor_name, "runtime:c-schema-package-open")?;
     }
+    let descendants = |id: &TypeId| {
+        resolved.types()[id]
+            .subtypes()
+            .iter()
+            .flat_map(|d| stems.get(d).into_iter().flatten().map(String::as_str))
+            .collect::<Vec<_>>()
+    };
     if target == BindingTarget::C {
         let package_roots = type_bridge_contract::projection::C_PUBLIC_QUERY_TYPE_SUFFIXES
             .into_iter()
@@ -1003,10 +1185,20 @@ pub fn project_with_member_escapes(
             .chain([
                 "plan_open",
                 "plan_view_layout_digest",
+                "schema_package_chunks_v1",
                 "migration_catalog_open",
                 "generated_alias_input_v1",
                 "generated_alias_preflight_v1",
             ]);
+        for suffix in type_bridge_contract::projection::c_package_query_suffixes() {
+            names.c_surface_symbols.insert(
+                type_bridge_contract::projection::c_automatic_root(
+                    namer.c_symbol_prefix(),
+                    &suffix,
+                )
+                .map_err(no_source)?,
+            );
+        }
         for root in package_roots {
             names.c_surface_symbols.insert(
                 type_bridge_contract::projection::c_automatic_root(namer.c_symbol_prefix(), root)
@@ -1014,8 +1206,12 @@ pub fn project_with_member_escapes(
             );
         }
         for item in config.type_name_overrides() {
-            let chosen =
-                names.c_model(item.type_id(), namer.c_symbol_prefix(), item.name().clone())?;
+            let chosen = names.c_model(
+                item.type_id(),
+                namer.c_symbol_prefix(),
+                item.name().clone(),
+                &descendants(item.type_id()),
+            )?;
             if chosen != *item.name() {
                 return Err(projection_error(
                     "projection_name_collision",
@@ -1042,6 +1238,7 @@ pub fn project_with_member_escapes(
                 id,
                 namer.c_symbol_prefix(),
                 namer.class_identifier(id.label().as_str())?,
+                &descendants(id),
             )?,
             None => namer.class_identifier(id.label().as_str())?,
         };
@@ -1073,7 +1270,7 @@ pub fn project_with_member_escapes(
                 &namer,
                 &target_name,
                 &format!("model:{id:?}"),
-                false,
+                None,
                 resolved_type.owns().values().map(|owns| {
                     (
                         owns.id().attribute().label().as_str(),
@@ -1160,11 +1357,30 @@ pub fn project_with_member_escapes(
         let mut read_roles = BTreeMap::new();
         let mut create_enabled = resolved_type.is_constructible() && !resolved_type.is_abstract();
         let c_role_names = if target == BindingTarget::C {
+            let players = resolved_type
+                .relates()
+                .keys()
+                .filter(|role| !replaced.contains(*role))
+                .map(|role| {
+                    let mut players = BTreeSet::new();
+                    for player in resolved.roles()[role].accepted_players() {
+                        for id in std::iter::once(player).chain(
+                            resolved.types()[player]
+                                .supertypes()
+                                .iter()
+                                .filter(|id| resolved.types()[*id].is_abstract()),
+                        ) {
+                            players.extend(stems.get(id).into_iter().flatten().map(String::as_str));
+                        }
+                    }
+                    (role.label().as_str(), players)
+                })
+                .collect();
             names.c_members(
                 &namer,
                 &target_name,
                 &format!("model:{id:?}"),
-                true,
+                Some(&players),
                 resolved_type
                     .relates()
                     .iter()
@@ -1412,7 +1628,6 @@ pub fn project_with_member_escapes(
     let mut structs = BTreeMap::new();
     for (id, structure) in resolved.structs() {
         let target_name = namer.class_identifier(id.label().as_str())?;
-        let target_name = names.root_declaration(target_name, id.label().as_str(), "struct")?;
         let mut fields = Vec::new();
         let member_names = names.members(
             &format!("struct:{id:?}"),
@@ -1422,6 +1637,17 @@ pub fn project_with_member_escapes(
                 .map(|member| member.name().as_str()),
             |label| namer.member_identifier(label),
         )?;
+        let suffixes = ["canonical_close", "canonical_decode", "canonical_encode"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(
+                member_names
+                    .values()
+                    .map(|name| format!("{}_member", name.as_str())),
+            )
+            .collect::<Vec<_>>();
+        let target_name =
+            names.root_declaration(target_name, id.label().as_str(), "struct", &suffixes)?;
         for field in structure.fields() {
             let target_field = member_names[field.name().as_str()].clone();
             fields.push(StructFieldProjection::new(
@@ -1440,7 +1666,12 @@ pub fn project_with_member_escapes(
     let mut functions = BTreeMap::new();
     for (id, function) in resolved.functions() {
         let target_name = namer.member_identifier(id.label().as_str())?;
-        let target_name = names.root_declaration(target_name, id.label().as_str(), "function")?;
+        let target_name = names.root_declaration(
+            target_name,
+            id.label().as_str(),
+            "function",
+            &type_bridge_contract::projection::c_function_suffixes(),
+        )?;
         let mut parameters = Vec::new();
         let member_names = names.members(
             &format!("function:{id:?}"),
@@ -1499,6 +1730,15 @@ pub fn project_with_member_escapes(
         emission,
     )
     .map(|projection| {
+        if let Some(reserved) = reserved {
+            reserved.extend(names.c_surface_symbols);
+            reserved.extend(
+                names
+                    .names
+                    .into_keys()
+                    .filter_map(|(namespace, name)| (namespace == "root").then_some(name)),
+            );
+        }
         escapes.extend(names.c_escapes.into_iter().flatten());
         (projection, escapes)
     })

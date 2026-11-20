@@ -542,6 +542,23 @@ impl std::ops::Deref for CProjection<'_> {
     }
 }
 
+pub(super) fn allocated_token_symbols(
+    schema: &RuntimeProjection,
+) -> Result<BTreeSet<String>, Diagnostic> {
+    let prefix = schema.config().c_symbol_prefix().ok_or_else(|| {
+        invalid(
+            "missing_c_symbol_prefix",
+            "C token allocation requires a C projection",
+        )
+    })?;
+    let (allocation, _) = CProjection::new(
+        schema,
+        prefix.as_str(),
+        projection_uses_ordered_collections(schema),
+    )?;
+    Ok(allocation.token_names.into_values().collect())
+}
+
 impl<'a> CProjection<'a> {
     fn new(
         schema: &'a RuntimeProjection,

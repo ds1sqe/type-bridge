@@ -262,6 +262,173 @@ pub const C_QUERY_PACKAGE_FUNCTIONS: &[&str] = &[
     "query_remote_context_close",
 ];
 
+/// The seven embedded byte resources have package-owned chunk tables and indexed arrays.
+#[doc(hidden)]
+pub fn c_embedded_resource_suffix(suffix: &str) -> bool {
+    [
+        "schema_authority_json",
+        "declared_schema_json",
+        "runtime_projection_json",
+        "semantic_fingerprint_json",
+        "binding_fingerprint_json",
+        "managed_scope",
+        "semantic_profile",
+    ]
+    .iter()
+    .any(|base| {
+        let Some(rest) = suffix.strip_prefix(base) else {
+            return false;
+        };
+        rest == "_chunks"
+            || rest.strip_prefix("_chunk_").is_some_and(|index| {
+                index == "0"
+                    || (!index.is_empty()
+                        && !index.starts_with('0')
+                        && index.bytes().all(|b| b.is_ascii_digit()))
+            })
+    })
+}
+
+/// Schema-function helper names derived from its projected root.
+#[doc(hidden)]
+pub fn c_function_suffixes() -> Vec<String> {
+    let mut suffixes = [
+        "query_argument_members_v1",
+        "query_arguments_v1_t",
+        "query_call",
+        "query_open",
+        "query_close",
+        "query_call_open",
+        "query_call_ref",
+        "query_call_close",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for cmp in C_QUERY_COMPARISONS {
+        suffixes.extend(
+            ["call", "field", "value"].map(|operand| format!("query_call_{cmp}_{operand}")),
+        );
+    }
+    suffixes
+}
+
+/// Package-scoped C names independent of model and member labels.
+#[doc(hidden)]
+pub fn c_package_query_suffixes() -> Vec<String> {
+    let mut names = vec![];
+    for name in [
+        "binding_group_ref_v1_t",
+        "binding_ref_v1_t",
+        "field_group_ref_v1_t",
+        "field_ref_v1_t",
+        "role_ref_v1_t",
+        "root_v1_t",
+        "row_result_ref_v1_t",
+        "selection_ref_v1_t",
+        "reduce",
+        "reduce_field",
+        "reduce_fields",
+        "reduce_grouped",
+        "reducer_count",
+        "reducer_ref_v1_t",
+        "reduction_group_field_count",
+        "reduction_group_kind",
+        "reduction_result_ref_v1_t",
+        "reduction_result_row_count",
+        "remote_context",
+    ] {
+        names.push(format!("query_{name}"));
+    }
+    for family in [
+        "rows",
+        "first",
+        "page",
+        "count",
+        "exists",
+        "reduction",
+        "field_reduction",
+        "field_tuple_reduction",
+    ] {
+        names.push(format!("query_remote_prepare_{family}"));
+        for suffix in [
+            "claim",
+            "claim_close",
+            "claim_decode",
+            "pending",
+            "pending_claim",
+            "pending_close",
+            "pending_request_bytes",
+            "pending_response_snapshot_limit",
+        ] {
+            names.push(format!("query_{family}_remote_{suffix}"));
+        }
+    }
+    for family in ["reduction", "field_reduction", "field_tuple_reduction"] {
+        for suffix in [
+            "terminal",
+            "terminal_close",
+            "result",
+            "result_close",
+            "result_ref",
+        ] {
+            names.push(format!("query_{family}_{suffix}"));
+        }
+        for scope in ["database", "read_transaction", "proxy"] {
+            names.push(format!("{scope}_query_execute_{family}"));
+        }
+    }
+    for kind in ["count", "long", "double"] {
+        for suffix in [
+            "slot",
+            "slot_v1_t",
+            "metadata",
+            if kind == "double" { "bits" } else { "value" },
+        ] {
+            names.push(format!("query_reduced_{kind}_{suffix}"));
+        }
+    }
+    for domain in C_QUERY_SCALAR_SUFFIXES {
+        names.push(format!("query_{domain}_field_compare_field"));
+        names.push(format!("query_{domain}_field_ref_v1_t"));
+        for suffix in [
+            "input",
+            "input_close",
+            "argument_from_call",
+            "argument_from_input",
+            "argument_v1_t",
+            "call_v1_t",
+            "field_v1_t",
+        ] {
+            names.push(format!("query_function_{domain}_{suffix}"));
+        }
+        for cmp in C_QUERY_COMPARISONS {
+            names.push(format!("query_function_{domain}_field_{cmp}_call"));
+        }
+    }
+    for arity in 1..=16 {
+        names.push(format!("query_named_{arity}"));
+        names.push(format!("query_positional_{arity}"));
+    }
+    names
+}
+
+/// Scalar domain suffixes in the C query facade.
+#[doc(hidden)]
+pub const C_QUERY_SCALAR_SUFFIXES: &[&str] = &[
+    "string",
+    "integer",
+    "double",
+    "boolean",
+    "date",
+    "datetime",
+    "datetime_tz",
+    "decimal",
+    "duration",
+];
+/// Comparison suffixes in the C query facade.
+#[doc(hidden)]
+pub const C_QUERY_COMPARISONS: &[&str] = &["eq", "ne", "lt", "le", "gt", "ge"];
+
 /// Validate the boundary between an automatic C package prefix and a root.
 #[doc(hidden)]
 pub fn c_automatic_root(prefix: &str, root: &str) -> Result<String, Diagnostic> {
@@ -439,6 +606,7 @@ pub fn c_subtype_result_suffixes(member: &str) -> [String; 2] {
 pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
     let groups: &[&[&str]] = match kind {
         TypeKind::Attribute => &[&[
+            "query_function_input_open",
             "type",
             "create",
             "open",
@@ -461,6 +629,12 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "ref_from_iid",
                 "ref_iid",
                 "ref_from_key",
+                "query_function_argument_v1_t",
+                "query_reachable",
+                "ref_canonical_encode",
+                "ref_canonical_decode",
+                "create_canonical_encode",
+                "create_canonical_decode",
                 "ref_close",
                 "create",
                 "create_open",
