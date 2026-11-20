@@ -132,7 +132,15 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check Rust workspace formatting
+        working-directory: type-bridge-core
+        run: cargo fmt --all -- --check
+
+      - name: Check standalone rule-wire formatting
+        working-directory: type-bridge-core
+        run: cargo fmt --manifest-path crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml -- --check
 
       - name: Initialize MSVC and require clang-cl for every Windows C evidence step
         if: runner.os == 'Windows'
