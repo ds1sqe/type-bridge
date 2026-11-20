@@ -1999,10 +1999,10 @@ impl Scope<'_> {
                         ast(tql::var(&input.input))?,
                     ))?);
                 } else {
-                    output.push(ast(tql::thing(
+                    output.push(crate::iid_hydration::literal_anchor(
                         self.name(*binding)?,
-                        vec![ast(tql::iid(iid))?],
-                    ))?);
+                        iid,
+                    )?);
                 }
             }
         }

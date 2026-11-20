@@ -25,6 +25,11 @@ pub(crate) fn template(plan: &QueryPlan) -> Result<String, Diagnostic> {
     Ok(format!("{{{INPUT_NAME}}}\n{base}"))
 }
 
+/// Build a checked literal identity constraint for a bound thing variable.
+pub(crate) fn literal_anchor(variable: &str, iid: &str) -> Result<tql::Pattern, Diagnostic> {
+    ast(tql::thing(variable, vec![ast(tql::iid(iid))?]))
+}
+
 /// Render an IID-fed fetch and its structural trace from the same template.
 pub(crate) fn render(
     plan: &QueryPlan,
@@ -40,10 +45,7 @@ pub(crate) fn render(
     let variable = local_variable(plan.bindings(), document.thing)?;
     let mut branches = Vec::with_capacity(iids.len());
     for iid in iids {
-        branches.push(vec![ast(tql::thing(
-            variable,
-            vec![ast(tql::iid(iid.as_str()))?],
-        ))?]);
+        branches.push(vec![literal_anchor(variable, iid.as_str())?]);
     }
     let predicate = match branches.len() {
         0 => {

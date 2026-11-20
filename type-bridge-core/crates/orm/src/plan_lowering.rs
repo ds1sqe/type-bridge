@@ -236,10 +236,8 @@ fn lower_input_iids(
         if !seen.insert(iid.as_str()) {
             continue;
         }
-        let literal = ast(tql::thing(
-            local_variable(bindings, binding)?,
-            vec![ast(tql::iid(iid.as_str()))?],
-        ))?;
+        let literal =
+            crate::iid_hydration::literal_anchor(local_variable(bindings, binding)?, iid.as_str())?;
         if rows.len() == 1 {
             return Ok(literal);
         }
@@ -289,10 +287,10 @@ fn lower_scoped_patterns_inner(
                     value: type_bridge_contract::value::CanonicalValue::String(iid),
                 } = iid
                 {
-                    output.push(ast(tql::thing(
+                    output.push(crate::iid_hydration::literal_anchor(
                         local_variable(bindings, *binding)?,
-                        vec![ast(tql::iid(iid.as_str()))?],
-                    ))?);
+                        iid.as_str(),
+                    )?);
                 } else if scope.negative_depth == 0
                     && !literal_policy.is_some_and(|policy| policy.redact_inputs)
                     && let QueryOperand::Input { column } = iid
