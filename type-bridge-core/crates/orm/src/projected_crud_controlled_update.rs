@@ -1637,6 +1637,7 @@ mod tests {
             MatchMode, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
             ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal, QueryTarget,
         };
+        use tracing::instrument::WithSubscriber;
         use type_bridge_contract::id::Iid;
         for iid_first in [false, true] {
             let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
@@ -1652,7 +1653,7 @@ mod tests {
             let expressions = [crate::_dynamic::DynamicExpr::Compare {
                 attr_name: "item-key".into(),
                 operator: crate::_dynamic::DynamicComparisonOp::Eq,
-                value: AttributeValue::String("key".into()),
+                value: AttributeValue::String("private-filter-marker".into()),
             }];
             let (events, dispatch) = crate::debug::capture_events();
             let mut filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
@@ -1683,10 +1684,15 @@ mod tests {
             .unwrap();
             assert!(events.lock().unwrap().is_empty());
             assert!(transport.seen.lock().unwrap().is_empty());
+            let description = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+            assert!(
+                !description.contains("0x20") && !description.contains("private-filter-marker")
+            );
             if iid_first {
                 assert!(
                     executor
                         .first_on_target(target, &filter, control())
+                        .with_subscriber(dispatch.clone())
                         .await
                         .unwrap()
                         .is_some()
@@ -1695,12 +1701,15 @@ mod tests {
                 assert_eq!(
                     executor
                         .compatibility_all_on_target(target, &model, &expressions, control())
+                        .with_subscriber(dispatch.clone())
                         .await
                         .unwrap()
                         .len(),
                     1
                 );
             }
+            let trace = format!("{:?}", events.lock().unwrap());
+            assert!(!trace.contains("private-filter-marker") && !trace.contains("0x20"));
             let requests = transport.seen.lock().unwrap();
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].plans().len(), explanation.steps.len());
@@ -2199,6 +2208,7 @@ mod tests {
 
     #[tokio::test]
     async fn proxy_insert_and_keyed_put_prove_invocation_start_references_before_writes() {
+        use tracing::instrument::WithSubscriber;
         for operation in [
             ProjectedBatchOperation::Insert,
             ProjectedBatchOperation::Put,
@@ -2280,6 +2290,7 @@ mod tests {
                     "static write explanation exposed a caller key"
                 );
             }
+            let (events, dispatch) = crate::debug::capture_events();
             let result = ProjectedBatchExecutor::new(&installed)
                 .execute_on_target_mapped(
                     crate::QueryTarget::Proxy(&proxy),
@@ -2291,7 +2302,10 @@ mod tests {
                     None,
                     |result| Ok(Some(result)),
                 )
+                .with_subscriber(dispatch)
                 .await;
+            let trace = format!("{:?}", events.lock().unwrap());
+            assert!(!trace.contains("prior-key") && !trace.contains("second-key"));
             let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
                 panic!("signed refusal")
             };
