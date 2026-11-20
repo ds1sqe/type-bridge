@@ -1416,16 +1416,40 @@ pub(crate) fn staged_query_inner(
         .canonical()
         .with_failure_context(failure_context(plan));
     staged.fingerprint = fingerprint;
-    if plan.remote_inspection() {
-        staged.redacted_typeql = Some(remote_statement_display(query)?);
-    }
+    let display = |query: tql::Query| {
+        if plan.remote_inspection() {
+            remote_statement_display(query)
+        } else if plan.retains_authored_literals() {
+            ast(tql::render(&query))
+        } else {
+            ast(tql::render_remote_inspection(query))
+        }
+    };
+    let inspected = if !plan.remote_inspection()
+        && !value_bearing_inputs.is_empty()
+        && (plan.known_inspection() || !plan.has_literal_parameters())
+    {
+        if inline_inputs {
+            Some(lower_inner(plan, true, true)?)
+        } else {
+            Some(lower_redacted(plan)?)
+        }
+    } else {
+        None
+    };
+    let separately_lowered = inspected.is_some();
+    let (display_query, display_snapshot) = inspected.map_or((query, None), |redacted| {
+        (redacted.query, redacted.snapshot)
+    });
+    staged.redacted_typeql = Some(display(display_query)?);
     if let Some(snapshot) = snapshot {
         let snapshot_text = ast(tql::render(&snapshot))?;
-        if plan.remote_inspection() {
-            staged.redacted_snapshot = Some(remote_statement_display(snapshot)?);
-        }
-        let snapshot = snapshot_text;
-        if snapshot.len() > plan.limits().codec.max_bytes {
+        staged.redacted_snapshot = Some(match display_snapshot {
+            Some(redacted) => display(redacted)?,
+            None if separately_lowered => ast(tql::render_remote_inspection(snapshot))?,
+            None => display(snapshot)?,
+        });
+        if snapshot_text.len() > plan.limits().codec.max_bytes {
             return Err(plan.limits().annotate(failure(
                 DiagnosticCategory::ResourceLimit,
                 "query_plan_lowered_typeql_byte_limit",
@@ -1433,24 +1457,12 @@ pub(crate) fn staged_query_inner(
             )));
         }
         staged.snapshot = Some(Box::new((
-            snapshot,
+            snapshot_text,
             source
                 .cloned()
                 .unwrap_or_else(|| PlanSource::Owned(std::sync::Arc::new(plan.clone()))),
             snapshot_value_bearing_inputs,
         )));
-    }
-    if !plan.remote_inspection() && !value_bearing_inputs.is_empty() {
-        let redacted = if inline_inputs {
-            lower_inner(plan, true, true)?
-        } else {
-            lower_redacted(plan)?
-        };
-        staged.redacted_typeql = Some(ast(tql::render(&redacted.query))?);
-        staged.redacted_snapshot = redacted
-            .snapshot
-            .map(|query| ast(tql::render(&query)))
-            .transpose()?;
     }
     staged.value_bearing_inputs = value_bearing_inputs;
     if let Some(rows) = given {

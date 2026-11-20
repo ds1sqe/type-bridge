@@ -638,26 +638,50 @@ pub struct QueryPlan {
     literal_parameters: BTreeMap<ParameterPosition, String>,
     #[serde(skip)]
     remote_inspection: bool,
+    #[serde(skip)]
+    inspection_domains: Option<Box<parameters::InspectionDomains>>,
 }
 
 impl PartialEq for QueryPlan {
     fn eq(&self, other: &Self) -> bool {
-        self.bindings == other.bindings
-            && self.format == other.format
-            && self.functions == other.functions
-            && self.inputs == other.inputs
-            && self.given_rows == other.given_rows
-            && self.operation == other.operation
-            && self.limits == other.limits
-            && self.managed_semantics == other.managed_semantics
-            && self.output == other.output
-            && self.pipeline == other.pipeline
-            && self.required_capabilities == other.required_capabilities
-            && self.fetch_document_shape == other.fetch_document_shape
-            && self.binding_types == other.binding_types
-            && self.scalar_types == other.scalar_types
-            && self.standalone_scalar_entity == other.standalone_scalar_entity
-            && self.single_row_put == other.single_row_put
+        let Self {
+            bindings,
+            format,
+            functions,
+            inputs,
+            given_rows,
+            operation,
+            limits,
+            managed_semantics,
+            output,
+            pipeline,
+            required_capabilities,
+            fetch_document_shape,
+            binding_types,
+            scalar_types,
+            standalone_scalar_entity,
+            single_row_put,
+            literal_parameters: _,
+            remote_inspection: _,
+            inspection_domains: _,
+            predicate_nodes: _,
+        } = self;
+        bindings == &other.bindings
+            && format == &other.format
+            && functions == &other.functions
+            && inputs == &other.inputs
+            && given_rows == &other.given_rows
+            && operation == &other.operation
+            && limits == &other.limits
+            && managed_semantics == &other.managed_semantics
+            && output == &other.output
+            && pipeline == &other.pipeline
+            && required_capabilities == &other.required_capabilities
+            && fetch_document_shape == &other.fetch_document_shape
+            && binding_types == &other.binding_types
+            && scalar_types == &other.scalar_types
+            && standalone_scalar_entity == &other.standalone_scalar_entity
+            && single_row_put == &other.single_row_put
     }
 }
 
@@ -969,6 +993,7 @@ impl QueryPlan {
             single_row_put,
             literal_parameters: BTreeMap::new(),
             remote_inspection: false,
+            inspection_domains: None,
         };
         plan.canonical_bytes()?;
         Ok(plan)
@@ -1106,6 +1131,16 @@ impl QueryPlan {
         let mut rebuilt = self.rebuild_keeping_parameters(spec, schema)?;
         if let Some((stage, indices)) = first_match_copy {
             rebuilt.remap_first_match_parameters(self, stage, indices);
+        } else if rebuilt.pipeline.len() == self.pipeline.len() + 1
+            && let Some(index) = rebuilt
+                .pipeline
+                .iter()
+                .zip(&self.pipeline)
+                .position(|(new, old)| new != old)
+            && matches!(rebuilt.pipeline[index], Stage::Select { .. })
+            && rebuilt.pipeline[index + 1..] == self.pipeline[index..]
+        {
+            rebuilt.shift_parameter_stages(index);
         }
         Ok(rebuilt)
     }
@@ -1120,8 +1155,14 @@ impl QueryPlan {
     }
     pub(crate) fn inherit_inspection(&mut self, source: &Self) {
         self.remote_inspection = source.remote_inspection;
+        self.inspection_domains
+            .clone_from(&source.inspection_domains);
         self.literal_parameters
             .clone_from(&source.literal_parameters);
+        if let Some(seal) = &mut self.inspection_domains {
+            seal.authored_literals &=
+                self.pipeline == source.pipeline && self.functions == source.functions;
+        }
     }
     fn spec(&self) -> PlanSpec {
         PlanSpec {

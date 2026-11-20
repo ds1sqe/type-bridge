@@ -167,7 +167,9 @@ impl Prepare {
                             HasValue::Variable(_) => {}
                         },
                         Constraint::Iid(value) => {
-                            if let Some(name) = self.placeholder("iid") {
+                            if !value.iid.starts_with('{')
+                                && let Some(name) = self.placeholder("iid")
+                            {
                                 value.iid = name;
                             }
                         }
@@ -212,6 +214,11 @@ impl Prepare {
     }
 
     fn literal(&mut self, literal: &mut Literal) {
+        // The inspection builder emits a bare brace token. A provider string
+        // retains its lexical quotes, including a string containing braces.
+        if matches!(&literal.inner, ValueLiteral::String(s) if s.value.starts_with('{')) {
+            return;
+        }
         if let Some(value) = self.placeholder("value") {
             literal.inner = ValueLiteral::String(typeql::value::StringLiteral { value });
         } else if let ValueLiteral::DateTimeTz(value) = &mut literal.inner {

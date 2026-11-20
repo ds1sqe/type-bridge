@@ -2808,7 +2808,7 @@ impl RuntimeTransaction {
                     limits,
                     ScalarJsonEncoding::Canonical,
                     &mut consumer,
-                    Some(statement_display.unwrap_or(typeql)),
+                    Some(statement_display.unwrap_or("<redacted statement>")),
                 )
                 .await
             }
@@ -2819,7 +2819,7 @@ impl RuntimeTransaction {
                     limits,
                     ScalarJsonEncoding::Canonical,
                     &mut consumer,
-                    Some(statement_display.unwrap_or(typeql)),
+                    Some(statement_display.unwrap_or("<redacted statement>")),
                 )
                 .await
             }

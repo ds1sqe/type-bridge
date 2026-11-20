@@ -1358,10 +1358,19 @@ mod tests {
             assert_eq!(explanation, &crate::plan_explain::explain(plan).unwrap());
             let query = staged_query(plan, true).unwrap();
             let mut statements = Vec::new();
-            if let Some(snapshot) = query.snapshot {
-                statements.push(snapshot.0);
+            for wire in query
+                .snapshot
+                .into_iter()
+                .map(|snapshot| snapshot.0)
+                .chain(std::iter::once(query.typeql))
+            {
+                statements.push(
+                    type_bridge_core_lib::__internal::render_remote_inspection(
+                        type_bridge_core_lib::__internal::parse(&wire).unwrap(),
+                    )
+                    .unwrap(),
+                );
             }
-            statements.push(query.typeql);
             assert_eq!(explanation.statements, statements);
         }
         assert_eq!(program.read_statements, StatementCountRange::exact(1));

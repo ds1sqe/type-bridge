@@ -251,6 +251,7 @@ impl PlanDraft {
         let mut built = self.finish(authority, pipeline, operation, output)?;
         if transport == ValueTransport::Literal {
             built.plan.mark_write_fields();
+            built.plan.seal_manager_parameters();
         }
         Ok(built)
     }
@@ -293,6 +294,7 @@ impl PlanDraft {
         for (binding, player) in self.literal_iid_bindings {
             plan.mark_manager_iids(binding, player);
         }
+        plan.seal_manager_parameters();
         Ok(BuiltPlan {
             plan,
             verified: authority.verified(),

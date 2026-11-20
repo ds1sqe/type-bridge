@@ -23,6 +23,8 @@ const INPUT_NAME: &str = "hydration_iids";
 pub(crate) fn template(plan: &QueryPlan) -> Result<String, Diagnostic> {
     let base = if plan.remote_inspection() {
         crate::query_plan_exec::remote_statement_display(lower(plan)?.query)?
+    } else if !plan.retains_authored_literals() {
+        ast(tql::render_remote_inspection(lower(plan)?.query))?
     } else {
         ast(tql::render(&lower_redacted(plan)?.query))?
     };

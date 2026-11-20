@@ -30,7 +30,232 @@ pub(super) enum ParameterPosition {
     },
 }
 
+// A sealed manager plan records the operand at each named slot. Freshly
+// decoded or constructed plans have no seal and receive blanket redaction.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct InspectionDomains {
+    expected_count: usize,
+    pub(super) authored_literals: bool,
+    operands: BTreeMap<String, InspectionOperand<'static>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum InspectionOperand<'a> {
+    Iid(std::borrow::Cow<'a, str>),
+    Scalar(std::borrow::Cow<'a, CanonicalValue>),
+}
+
+impl InspectionOperand<'_> {
+    fn into_owned(self) -> InspectionOperand<'static> {
+        match self {
+            Self::Iid(iid) => InspectionOperand::Iid(std::borrow::Cow::Owned(iid.into_owned())),
+            Self::Scalar(value) => {
+                InspectionOperand::Scalar(std::borrow::Cow::Owned(value.into_owned()))
+            }
+        }
+    }
+}
+
+impl ParameterPosition {
+    fn stage_mut(&mut self) -> &mut usize {
+        match self {
+            Self::Assignment { stage, .. }
+            | Self::NestedIid { stage, .. }
+            | Self::Comparison { stage, .. }
+            | Self::Iid { stage, .. }
+            | Self::Field { stage, .. } => stage,
+        }
+    }
+
+    fn resolve<'a>(&self, plan: &'a QueryPlan) -> Option<InspectionOperand<'a>> {
+        use ParameterPosition::*;
+        fn literal(operand: &QueryOperand) -> Option<InspectionOperand<'_>> {
+            match operand {
+                QueryOperand::Literal { value } => {
+                    Some(InspectionOperand::Scalar(std::borrow::Cow::Borrowed(value)))
+                }
+                _ => None,
+            }
+        }
+        match *self {
+            Iid { stage, pattern } => {
+                let Stage::Match { patterns } = plan.pipeline.get(stage)? else {
+                    return None;
+                };
+                let Pattern::Iid { iid, .. } = patterns.get(pattern)? else {
+                    return None;
+                };
+                Some(InspectionOperand::Iid(std::borrow::Cow::Borrowed(iid)))
+            }
+            Assignment { stage, pattern } => {
+                let Stage::Match { patterns } = plan.pipeline.get(stage)? else {
+                    return None;
+                };
+                let Pattern::Let {
+                    expr: Expr::Operand(operand),
+                    ..
+                } = patterns.get(pattern)?
+                else {
+                    return None;
+                };
+                literal(operand)
+            }
+            NestedIid {
+                stage,
+                binding,
+                occurrence,
+            }
+            | Comparison {
+                stage,
+                binding,
+                occurrence,
+            } => {
+                let Stage::Match { patterns } = plan.pipeline.get(stage)? else {
+                    return None;
+                };
+                let comparison = matches!(self, Comparison { .. });
+                let mut remaining = occurrence;
+                patterns.iter().find_map(|p| match p {
+                    Pattern::Read(read) => {
+                        read_operand(read, binding, comparison, &mut remaining).and_then(literal)
+                    }
+                    _ => None,
+                })
+            }
+            Field {
+                stage,
+                thing,
+                field,
+            } => {
+                let operand = match plan.pipeline.get(stage)? {
+                    Stage::Insert { things } | Stage::Put { things, .. } => {
+                        &things.get(thing)?.fields.get(field)?.1
+                    }
+                    Stage::Update { sets } if thing == 0 => {
+                        let Set::Field { operand, .. } = sets.get(field)? else {
+                            return None;
+                        };
+                        operand
+                    }
+                    Stage::Attach { items } if thing == 0 => {
+                        let AttachItem::Has { operand, .. } = items.get(field)? else {
+                            return None;
+                        };
+                        operand
+                    }
+                    _ => return None,
+                };
+                literal(operand)
+            }
+        }
+    }
+}
+
+fn read_operand<'a>(
+    pattern: &'a QueryPattern,
+    binding: BindingId,
+    comparison: bool,
+    remaining: &mut usize,
+) -> Option<&'a QueryOperand> {
+    let operand = match pattern {
+        QueryPattern::Iid {
+            binding: owner,
+            iid: operand @ QueryOperand::Literal { .. },
+        } if !comparison && *owner == binding => operand,
+        QueryPattern::Value {
+            left: QueryOperand::Binding { binding: owner },
+            right: operand @ QueryOperand::Literal { .. },
+            ..
+        } if comparison && *owner == binding => operand,
+        QueryPattern::Or { branches } => {
+            return branches
+                .iter()
+                .flatten()
+                .find_map(|p| read_operand(p, binding, comparison, remaining));
+        }
+        QueryPattern::Try { patterns } | QueryPattern::Not { patterns } => {
+            return patterns
+                .iter()
+                .find_map(|p| read_operand(p, binding, comparison, remaining));
+        }
+        _ => return None,
+    };
+    if *remaining == 0 {
+        Some(operand)
+    } else {
+        *remaining -= 1;
+        None
+    }
+}
+
 impl QueryPlan {
+    /// Seal the origins assigned by the local manager builder.
+    #[doc(hidden)]
+    pub fn seal_manager_parameters(&mut self) {
+        let mut operands = BTreeMap::new();
+        for (position, name) in &self.literal_parameters {
+            let Some(operand) = position.resolve(self) else {
+                self.inspection_domains = None;
+                return;
+            };
+            if operands
+                .insert(name.clone(), operand.into_owned())
+                .is_some()
+            {
+                self.inspection_domains = None;
+                return;
+            }
+        }
+        self.inspection_domains = Some(Box::new(InspectionDomains {
+            expected_count: self.literal_parameters.len(),
+            authored_literals: true,
+            operands,
+        }));
+    }
+
+    /// Whether the plan contains manager-supplied inspection marks.
+    #[doc(hidden)]
+    pub fn has_literal_parameters(&self) -> bool {
+        !self.literal_parameters.is_empty()
+    }
+
+    /// Whether local inspection may retain authored literals.
+    #[doc(hidden)]
+    pub fn known_inspection(&self) -> bool {
+        self.inspection_domains.as_ref().is_some_and(|seal| {
+            !self.remote_inspection
+                && self.literal_parameters.len() == seal.expected_count
+                && self.literal_parameters.iter().all(|(position, name)| {
+                    seal.operands
+                        .get(name)
+                        .is_some_and(|expected| position.resolve(self).as_ref() == Some(expected))
+                })
+        })
+    }
+
+    /// Only an unchanged, sealed manager pipeline can vouch for unnamed literals.
+    #[doc(hidden)]
+    pub fn retains_authored_literals(&self) -> bool {
+        self.known_inspection()
+            && self
+                .inspection_domains
+                .as_ref()
+                .is_some_and(|seal| seal.authored_literals)
+    }
+
+    pub(super) fn shift_parameter_stages(&mut self, insertion: usize) {
+        self.literal_parameters = std::mem::take(&mut self.literal_parameters)
+            .into_iter()
+            .map(|(mut position, name)| {
+                let stage = position.stage_mut();
+                if *stage >= insertion {
+                    *stage += 1;
+                }
+                (position, name)
+            })
+            .collect();
+    }
+
     /// Carry caller positions from the first match into a derived match.
     /// Each pair identifies the same cloned pattern before and after the edit.
     pub(super) fn remap_first_match_parameters(
@@ -40,6 +265,22 @@ impl QueryPlan {
         indices: &[(usize, usize)],
     ) {
         use ParameterPosition::{Assignment, Comparison, Iid, NestedIid};
+        let valid_copy = match (source.pipeline.first(), self.pipeline.get(stage)) {
+            (Some(Stage::Match { patterns: original }), Some(Stage::Match { patterns: copy })) => {
+                let mut destinations = BTreeSet::new();
+                indices.iter().all(|(old, new)| {
+                    destinations.insert(*new)
+                        && original
+                            .get(*old)
+                            .is_some_and(|pattern| copy.get(*new) == Some(pattern))
+                })
+            }
+            _ => false,
+        };
+        if !valid_copy {
+            self.inspection_domains = None;
+            return;
+        }
         if stage == 0 {
             self.literal_parameters.retain(|key, _| {
                 !matches!(
@@ -69,6 +310,9 @@ impl QueryPlan {
                 _ => continue,
             }
             self.literal_parameters.insert(next, name.clone());
+        }
+        if let Some(seal) = &mut self.inspection_domains {
+            seal.expected_count = self.literal_parameters.len();
         }
     }
 
@@ -341,6 +585,11 @@ impl QueryPlan {
     pub fn inspection_shape_bytes(&self) -> Result<Vec<u8>, Diagnostic> {
         let mut shape = self.clone();
         shape.given_rows = None;
+        if !self.retains_authored_literals() {
+            let mut structure = crate::codec::json_value(&shape)?;
+            conceal_literal_values(&mut structure);
+            return to_canonical_json_with_limits(&structure, self.limits.codec);
+        }
         let mut has_write_fields = false;
         for position in self.literal_parameters.keys() {
             match *position {

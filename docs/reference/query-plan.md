@@ -1158,7 +1158,12 @@ their original branch when lowered.
 A staged server receives the exact executable plan. In its own traces it
 numbers bindable literals and IIDs in statement traversal order, using
 `{value_N}` and `{iid_N}`, even when a client sends unmarked values.
-The server's inspection fingerprint excludes these values.
+A plan constructed directly from a specification or decoded from canonical
+bytes has unknown literal origins. Its local explain text, inspection
+fingerprint and provider traces apply the same blanket redaction. Locally
+built manager plans retain named parameters. Each mark must still resolve
+to its original typed operand when inspected. A mismatch switches the whole
+statement to blanket redaction.
 
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered

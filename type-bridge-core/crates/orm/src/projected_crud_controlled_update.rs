@@ -1736,7 +1736,9 @@ mod tests {
                         .iter()
                         .map(|text| text.replace("{root_iid_0}", "0x20"))
                         .collect::<Vec<_>>();
-                    assert_eq!(statements, decoded.statements);
+                    let wire = crate::query_plan_exec::staged_query(&bound, true).unwrap();
+                    assert_eq!(statements, [wire.typeql]);
+                    assert!(!decoded.statements.join("\n").contains("0x20"));
                 } else {
                     assert_eq!(plan, &decoded);
                 }
@@ -2761,7 +2763,12 @@ mod tests {
             .iter()
             .flat_map(|entry| {
                 let plan = entry.bound_plan(schema).unwrap();
-                crate::plan_explain::explain(&plan).unwrap().statements
+                let wire = crate::query_plan_exec::staged_query(&plan, true).unwrap();
+                wire.snapshot
+                    .into_iter()
+                    .map(|snapshot| snapshot.0)
+                    .chain(std::iter::once(wire.typeql))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }

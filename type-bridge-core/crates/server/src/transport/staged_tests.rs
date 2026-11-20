@@ -2106,6 +2106,7 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
         let plan = insert_named(&fixture.declared, WriteReturns::Matched, vec![], marker);
         let mut local = plan.clone();
         local.mark_write_fields();
+        local.seal_manager_parameters();
         let mut tx = fixture.query.database.transaction(Default::default());
         let pending = tx.stage_plan(&local).unwrap();
         let error = tx.commit().with_subscriber(dispatch.clone()).await.unwrap_err();

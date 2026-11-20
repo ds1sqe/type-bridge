@@ -83,15 +83,21 @@ pub(crate) fn describe_query(
     query: &crate::session::staged::StagedQuery,
 ) -> Result<PlanExplanation, Diagnostic> {
     let mut statements = Vec::new();
-    if let Some((snapshot, _, _)) = query.snapshot.as_deref() {
-        statements.push(query.redacted_snapshot.as_ref().unwrap_or(snapshot).clone());
+    if query.snapshot.is_some() {
+        statements.push(
+            query
+                .redacted_snapshot
+                .as_deref()
+                .unwrap_or("<redacted statement>")
+                .to_owned(),
+        );
     }
     statements.push(
         query
             .redacted_typeql
-            .as_ref()
-            .unwrap_or(&query.typeql)
-            .clone(),
+            .as_deref()
+            .unwrap_or("<redacted statement>")
+            .to_owned(),
     );
     let (read_statements, write_statements) = plan.statement_counts();
     let given = match &query.rows {
@@ -190,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn regex_inputs_are_redacted_but_plan_constants_remain_visible() {
+    fn decoded_regex_inputs_and_unattributed_constants_are_hidden() {
         use type_bridge_contract::migration_assertion::ValueComparator;
         for comparator in [
             ValueComparator::StartsWith,
@@ -218,8 +224,8 @@ mod tests {
             let explanation = explain(&plan).unwrap();
             let text = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
             assert!(!text.contains("REGEX_SECRET"));
-            assert!(text.contains("input:needle"));
-            assert!(text.contains("PLAN_CONSTANT_VISIBLE"));
+            assert!(text.contains("{value_"));
+            assert!(!text.contains("PLAN_CONSTANT_VISIBLE"));
             let executed = crate::query_plan_exec::staged_query(&plan, true).unwrap();
             assert!(executed.typeql.contains("REGEX_SECRET_A"));
             assert!(executed.typeql.contains("REGEX_SECRET_B"));

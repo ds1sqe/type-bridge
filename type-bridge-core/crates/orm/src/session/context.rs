@@ -229,7 +229,7 @@ impl TransactionContextMutationLease {
             self.phase = MutationLeasePhase::PossibleEffect;
         }
         let tx = self.transaction()?;
-        tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or(&query.typeql), "type_bridge.io.provider.statement");
+        tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
         match query.rows {
             Some(rows) => {
                 tx.query_plan_with_rows_bounded(&query.typeql, rows, limits, consumer)
@@ -508,7 +508,7 @@ impl TransactionContext {
         self.check_schema_annotation_support(&query.typeql)?;
         let mut guard = self.inner.lock().await;
         let tx = active_transaction(&mut guard)?;
-        tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or(&query.typeql), "type_bridge.io.provider.statement");
+        tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
         match query.rows.as_ref() {
             Some(rows) => {
                 tx.query_plan_with_rows_bounded(&query.typeql, rows.clone(), limits, consumer)
@@ -2487,6 +2487,77 @@ mod tests {
                 assert!(error.to_string().contains("Completed mutation lease"));
                 assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
                 assert!(events.lock().unwrap().is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_and_shifted_manager_origins_hide_literals_at_dispatch() {
+        use tracing::instrument::WithSubscriber;
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_plan::{Pattern, PlanBuilder, PlanSpec, QueryPlan, Stage};
+        let schema = crate::query_plan_exec::race::schema();
+        let mut builder = PlanBuilder::new();
+        let root = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+        builder.by_iid(root, "0xaabb").fetch(root, vec![]);
+        let authored = builder
+            .build(
+                &schema,
+                crate::query_plan_exec::race::purchase_template()
+                    .managed_semantics()
+                    .clone(),
+            )
+            .unwrap();
+        let spec = || PlanSpec {
+            bindings: authored.bindings().to_vec(),
+            inputs: vec![],
+            given_rows: None,
+            operation: authored.operation(),
+            pipeline: authored.pipeline().to_vec(),
+            output: authored.output().clone(),
+            managed_semantics: authored.managed_semantics().clone(),
+            functions: vec![],
+        };
+        let bare = QueryPlan::new_with_limits(spec(), &schema, authored.limits()).unwrap();
+        let mut marked = bare.clone();
+        marked.mark_root_iid_parameter(0, 1).unwrap();
+        marked.seal_manager_parameters();
+        assert!(marked.known_inspection());
+        let mut shifted = spec();
+        let Stage::Match { patterns } = &mut shifted.pipeline[0] else {
+            panic!("match")
+        };
+        // A same-domain literal at the old position must also invalidate the mark.
+        patterns.insert(
+            1,
+            Pattern::Iid {
+                binding: root,
+                iid: "0xccdd".into(),
+            },
+        );
+        let derived = marked
+            .derive_with_parameters(shifted, &schema, None)
+            .unwrap();
+        for plan in [bare, derived] {
+            assert!(!plan.known_inspection());
+            let query = crate::query_plan_exec::staged_query(&plan, true).unwrap();
+            assert!(query.typeql.contains("0xaabb"));
+            let explanation = crate::plan_explain::explain(&plan).unwrap();
+            let json = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+            let (context, _) = active_context();
+            let (events, dispatch) = crate::debug::capture_statements();
+            let mut consumer = |_item| Ok(super::super::backend::AnswerControl::Continue);
+            context
+                .dispatch_read_plan_bounded(&query, AnswerLimits::default(), &mut consumer)
+                .with_subscriber(dispatch)
+                .await
+                .unwrap();
+            let events = events.lock().unwrap();
+            assert_eq!(*events, explanation.statements);
+            assert_eq!(events.len(), 1);
+            assert!(events[0].contains("{iid_0}"));
+            for marker in ["0xaabb", "0xccdd"] {
+                assert!(!events[0].contains(marker) && !json.contains(marker));
             }
         }
     }

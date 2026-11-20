@@ -238,7 +238,7 @@ impl StagedQuery {
             .then(|| crate::answer_meter::AnswerMeter::new(&limits.answer));
         let snapshot = if let Some((typeql, plan, _)) = self.snapshot.as_deref() {
             let answer = if count && let Some(rows) = &self.rows {
-                tracing::trace!(target: "type_bridge.io", statement = self.redacted_snapshot.as_deref().unwrap_or(typeql), "type_bridge.io.provider.statement");
+                tracing::trace!(target: "type_bridge.io", statement = self.redacted_snapshot.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
                 collect_counted_given(
                     ops,
                     typeql,
@@ -282,7 +282,7 @@ impl StagedQuery {
         };
         let streamed = count && self.rows.is_some();
         let answer = if let Some(rows) = self.rows.as_ref().filter(|_| streamed) {
-            tracing::trace!(target: "type_bridge.io", statement = self.redacted_typeql.as_deref().unwrap_or(&self.typeql), "type_bridge.io.provider.statement");
+            tracing::trace!(target: "type_bridge.io", statement = self.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
             collect_counted_given(
                 ops,
                 &self.typeql,
@@ -4980,7 +4980,17 @@ mod tests {
             tx.stage_plan(&plan).unwrap();
             tx.commit().await.unwrap();
             let state = state.lock().unwrap();
-            assert_eq!(explanation.statements, state.given_queries);
+            let expected: Vec<_> = state
+                .given_queries
+                .iter()
+                .map(|wire| {
+                    type_bridge_core_lib::__internal::render_remote_inspection(
+                        type_bridge_core_lib::__internal::parse(wire).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            assert_eq!(explanation.statements, expected);
             assert_eq!(explanation.read_statements, usize::from(snapshot));
             assert_eq!(explanation.write_statements, 1);
         }
@@ -5038,10 +5048,11 @@ mod tests {
             let recorded = &state.lock().unwrap().given_queries;
             let redacted: Vec<_> = recorded
                 .iter()
-                .map(|statement| {
-                    statement
-                        .replace("REGEX_SECRET_A", "<input:needle>")
-                        .replace("REGEX_SECRET_B", "<input:needle>")
+                .map(|wire| {
+                    type_bridge_core_lib::__internal::render_remote_inspection(
+                        type_bridge_core_lib::__internal::parse(wire).unwrap(),
+                    )
+                    .unwrap()
                 })
                 .collect();
             assert_eq!(explanation.statements, redacted);
