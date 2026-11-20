@@ -1156,6 +1156,39 @@ mod tests {
             )
             .await
             .unwrap();
+            if matches!(
+                request.request().operation,
+                crate::match_request::MatchOperation::FetchRows { .. }
+            ) {
+                let join = "links (worker: $b0)";
+                let predicate = "$b2 >= $input0";
+                let mut selections = 0;
+                let mut templates = 0;
+                for step in &explanation.steps {
+                    match step {
+                        ExplainedStep::Bound { plan, .. } => {
+                            selections += plan
+                                .statements
+                                .iter()
+                                .filter(|statement| {
+                                    statement.contains(join)
+                                        && statement.contains(predicate)
+                                        && statement.contains("limit 5")
+                                })
+                                .count();
+                        }
+                        ExplainedStep::DeferredProgram { template, .. } => {
+                            let fetch = template["typeql"].as_str().unwrap();
+                            templates += 1;
+                            assert!(!fetch.contains(predicate));
+                            assert!(!fetch.contains(join));
+                        }
+                        _ => panic!("unexpected hydration step"),
+                    }
+                }
+                assert_eq!(selections, 1);
+                assert!(templates > 0);
+            }
             let mut dispatched = provider.statements.iter().map(|(text, _)| text.as_str());
             for step in explanation.steps {
                 match step {

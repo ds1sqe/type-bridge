@@ -3323,14 +3323,14 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut answers: Vec<PlanAnswer> = Vec::with_capacity(stack.plans().len());
         for (index, plan) in stack.plans().iter().enumerate() {
             control.check(type_id)?;
-            let query = if let Some(entry) = entries
-                .map(|entries| &entries[index])
-                .filter(|entry| entry.hydration().is_some())
+            let query = if let Some(entry) = entries.map(|entries| &entries[index])
+                && let Some(dependency) = entry.hydration()
             {
                 #[cfg(type_bridge_test_plan_capture)]
                 crate::debug::plan_capture::record(entry.plan(), entry.hydration());
-                let selection = answers[0]
-                    .to_staged(&stack.plans()[0])
+                let source = dependency.source_plan as usize;
+                let selection = answers[source]
+                    .to_staged(&stack.plans()[source])
                     .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
                 let ids = entry
                     .hydration_iids(&selection)

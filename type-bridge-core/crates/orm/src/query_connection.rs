@@ -1053,7 +1053,7 @@ impl QueryTarget<'_> {
                     provisional: cached.is_none(),
                     supports_hydration: cached
                         .as_ref()
-                        .is_none_or(|staged| staged.supports_hydration),
+                        .is_some_and(|staged| staged.supports_hydration),
                 };
             }
             Self::Database(database) => database.shared_query_limits().cloned(),
@@ -1932,6 +1932,7 @@ pub(crate) mod policy_tests {
         *connection.staged_cache() = None;
         // Sequential pinning proves snapshot ownership; this is not a race test.
         let captured = QueryTarget::Proxy(&connection).captured_manager_query_limits();
+        assert!(!captured.supports_hydration);
         assert_eq!(captured.as_ref().map(|limits| **limits), Some(requested));
         let connection = connection
             .with_staged_advertisement(advertisement(server).encode().unwrap())
