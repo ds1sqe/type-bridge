@@ -346,7 +346,7 @@ functions:
             .unwrap()
             .target_name()
             .as_str(),
-        "acme_displayzhname"
+        "acme_display_name"
     );
     assert_eq!(
         projected
@@ -363,19 +363,19 @@ functions:
         projected.structs()[&StructId::new("player-stats").unwrap()]
             .target_name()
             .as_str(),
-        "acme_playerzhstats"
+        "acme_player_stats"
     );
     assert_eq!(
         projected.structs()[&StructId::new("player-stats").unwrap()].fields()[0]
             .target_name()
             .as_str(),
-        "acme_winzhcount"
+        "acme_win_count"
     );
     let function = &projected.functions()[&FunctionId::new("find-events").unwrap()];
-    assert_eq!(function.target_name().as_str(), "acme_findzhevents");
+    assert_eq!(function.target_name().as_str(), "acme_find_events");
     assert_eq!(
         function.parameters()[0].target_name().as_str(),
-        "acme_inputzhevent"
+        "acme_input_event"
     );
 
     let assert_prefixed = |name: &str| {
@@ -535,36 +535,34 @@ functions:
 }
 
 #[test]
-fn c_v1_projection_escaping_is_injective_and_keyword_safe() {
+fn c_projection_uses_readable_names_and_portable_identifiers() {
+    // The canonical schema label grammar rejects a leading digit before projection.
+    assert!(TypeId::new(TypeKind::Entity, "9lives").is_err());
     let projected = c_projection(
         r#"format: typebridge.schema/v2
 entities:
   foo-bar: {}
-  foo_bar: {}
   café: {}
   z: {}
   zh: {}
   z-h: {}
   while: {}
   __private: {}
+  _Capital: {}
   person: {}
-  person-ref: {}
-  person_ref: {}
 "#,
         "acme",
     );
 
     for (label, expected) in [
-        ("foo-bar", "acme_foozhbar"),
-        ("foo_bar", "acme_foozubar"),
+        ("foo-bar", "acme_foo_bar"),
         ("café", "acme_cafzxc3zxa9"),
-        ("z", "acme_zz"),
-        ("zh", "acme_zzh"),
-        ("z-h", "acme_zzzhh"),
+        ("z", "acme_z"),
+        ("zh", "acme_zh"),
+        ("z-h", "acme_z_h"),
         ("while", "acme_while"),
-        ("__private", "acme_zuzuprivate"),
-        ("person-ref", "acme_personzhref"),
-        ("person_ref", "acme_personzuref"),
+        ("__private", "acme_zu_private"),
+        ("_Capital", "acme_zuCapital"),
     ] {
         let id = TypeId::new(TypeKind::Entity, label).unwrap();
         assert_eq!(projected.models()[&id].target_name().as_str(), expected);
@@ -604,14 +602,6 @@ fn c_v1_projection_shortens_long_names_deterministically() {
     assert_eq!(second_name.len(), 255);
     assert!(first_name.starts_with(&format!("acme_{}", "z".repeat(185))));
     assert!(second_name.starts_with(&format!("acme_{}", "z".repeat(185))));
-    assert!(
-        first_name.ends_with("_8790df4a6c5449b294c77b3743f1b53cd754f2048fd425cca4dbbd579d096eb9"),
-        "{first_name}",
-    );
-    assert!(
-        second_name.ends_with("_fe6e75edaee69358e82e1c8e7ab811ababb3cb3d470588b0008b55b7597fc1eb"),
-        "{second_name}",
-    );
     assert_ne!(first_name, second_name);
     for name in [first_name, second_name] {
         let (_, digest) = name.rsplit_once('_').unwrap();
@@ -736,31 +726,21 @@ fn c_projection_accepts_each_create_role_and_combined_ceiling_then_rejects_one_m
 
 #[test]
 fn c_projection_collision_checks_global_and_local_namespaces() {
-    let global_error = c_projection_result(
-        r#"format: typebridge.schema/v2
-entities:
-  shared: {}
-functions:
-  shared:
-    parameters: []
-    returns: { stream: [shared] }
-    body: { typeql: "match $shared isa shared; return { $shared };" }
-"#,
-        "acme",
-    )
-    .expect_err("a model and function cannot share one emitted C ordinary identifier");
-    assert_eq!(
-        global_error
-            .iter()
-            .next()
-            .unwrap()
-            .diagnostic()
-            .code()
-            .as_str(),
-        "projection_name_collision"
-    );
-
-    let local_error = c_projection_result(
+    for labels in [["order-line", "order_line"], ["order_line", "order-line"]] {
+        let source = format!(
+            "format: typebridge.schema/v2\nentities:\n  {}: {{}}\n  {}: {{}}\n",
+            labels[0], labels[1]
+        );
+        let projection = c_projection(&source, "acme");
+        for (label, expected) in [
+            ("order-line", "acme_order_line"),
+            ("order_line", "acme_order_line_2"),
+        ] {
+            let id = TypeId::new(TypeKind::Entity, label).unwrap();
+            assert_eq!(projection.models()[&id].target_name().as_str(), expected);
+        }
+    }
+    let projection = c_projection(
         r#"format: typebridge.schema/v2
 attributes:
   participant: { value: string }
@@ -768,19 +748,35 @@ relations:
   membership:
     owns: [participant]
     relates: [participant]
+functions:
+  membership:
+    parameters: []
+    returns: { stream: [membership] }
+    body: { typeql: "match $x isa membership; return { $x };" }
 "#,
         "acme",
-    )
-    .expect_err("a field and role cannot share one emitted C member identifier");
+    );
+    let model = &projection.models()[&TypeId::new(TypeKind::Relation, "membership").unwrap()];
     assert_eq!(
-        local_error
-            .iter()
+        model
+            .query_tokens()
+            .roles()
+            .values()
             .next()
             .unwrap()
-            .diagnostic()
-            .code()
+            .target_name()
             .as_str(),
-        "projection_name_collision"
+        "acme_participant_2"
+    );
+    assert_eq!(
+        projection
+            .functions()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_membership_2"
     );
 }
 

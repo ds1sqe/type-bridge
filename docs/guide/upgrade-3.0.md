@@ -1066,3 +1066,17 @@ A physical split refusal previously called `batch_statement_limit` now uses `sta
 If the staged HTTP body reader fails without observing a byte-limit violation, it retains the legacy `query_remote_envelope_oversized` refusal. Capability advertisements retain their independent `proxy_response_too_large` handshake refusal. The embedded-plan byte ceiling uses `request_byte_limit`. Invalid hexadecimal encoding still reports `query_remote_plan_bytes`.
 
 Older proxies pass their diagnostic codes through unmapped. Rust callers matching `ProxyHttpError` must handle `AdvertisementTooLarge`. Callers constructing `RawQueryError` must supply its new optional `details` field.
+
+
+### Generated C identifiers
+
+Regenerate C packages and update callers to use the new spellings. For example,
+a schema label `order-line` previously generated `tb_shop_orderzhline` and now
+generates `tb_shop_order_line`. Literal `z` and interior underscores retain
+their spelling. Boundary separators and non-ASCII bytes are encoded to keep
+identifiers portable across C17 and C++17.
+
+When names collide in a projection namespace, the first identity in canonical
+allocation order keeps the readable spelling. Later identities receive the
+first available numeric suffix starting at `_2`. Generation reports the
+assigned names. Schema declaration order does not choose the winner.

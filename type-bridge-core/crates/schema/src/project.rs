@@ -79,14 +79,21 @@ fn rust_member_name(label: &str) -> String {
     label.replace('-', "_").to_ascii_lowercase()
 }
 
-fn c_v1_escape(label: &str) -> String {
+fn c_label_stem(label: &str) -> String {
     let mut escaped = String::with_capacity(label.len());
-    for byte in label.bytes() {
+    let bytes = label.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
         match byte {
-            b'a'..=b'y' | b'A'..=b'Z' | b'0'..=b'9' => escaped.push(char::from(byte)),
-            b'z' => escaped.push_str("zz"),
-            b'-' => escaped.push_str("zh"),
-            b'_' => escaped.push_str("zu"),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => escaped.push(char::from(byte)),
+            b'-' | b'_' => {
+                // A separator touching a generated prefix, suffix or another separator
+                // would produce a reserved double underscore in C++ consumers.
+                if index == 0 || index + 1 == bytes.len() || escaped.ends_with('_') {
+                    escaped.push_str("zu");
+                } else {
+                    escaped.push('_');
+                }
+            }
             _ => escaped.push_str(&format!("zx{byte:02x}")),
         }
     }
@@ -202,7 +209,7 @@ impl<'a> ProjectionNamer<'a> {
     }
 
     fn c_label_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
-        let mut name = c_v1_escape(label);
+        let mut name = c_label_stem(label);
         if type_bridge_contract::projection::C_PUBLIC_QUERY_TYPE_SUFFIXES.contains(&name.as_str()) {
             name.push_str("zk");
         }
@@ -210,7 +217,7 @@ impl<'a> ProjectionNamer<'a> {
     }
 
     fn c_member_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
-        let mut name = c_v1_escape(label);
+        let mut name = c_label_stem(label);
         if C_MODEL_MEMBER_RESERVED_NAMES.contains(&name.as_str()) {
             name.push_str("zk");
         }
@@ -282,6 +289,7 @@ impl<'a> ProjectionNamer<'a> {
             if TYPESCRIPT_MODEL_RESERVED_NAMES.contains(&name.as_str()) {
                 name.push('_');
                 escapes.push(MemberEscape {
+                    target: BindingTarget::TypeScript,
                     owner: owner.as_str().to_owned(),
                     label: label.to_owned(),
                     projected: name.clone(),
@@ -354,7 +362,7 @@ impl<'a> ProjectionNamer<'a> {
             c_identifier(format!(
                 "{}_{}_player",
                 model_name.as_str(),
-                c_v1_escape(role_label),
+                c_label_stem(role_label),
             ))
             .map(Some)
         } else {
@@ -385,9 +393,9 @@ impl<'a> ProjectionNamer<'a> {
             c_identifier(format!(
                 "{}_plays_{}_relation_{}_role_{}",
                 self.c_symbol_prefix(),
-                c_v1_escape(player_label),
-                c_v1_escape(relation_label),
-                c_v1_escape(role_label),
+                c_label_stem(player_label),
+                c_label_stem(relation_label),
+                c_label_stem(role_label),
             ))
         } else {
             self.member_identifier(&format!(
@@ -407,20 +415,57 @@ impl<'a> ProjectionNamer<'a> {
 
 #[derive(Default)]
 struct NameRegistry {
+    c_escapes: Option<Vec<MemberEscape>>,
     names: BTreeMap<(String, String), String>,
 }
 
 impl NameRegistry {
+    // Schema signatures and constructor fields retain declaration order. Allocate
+    // their public names in canonical label order before assembling those shapes.
+    fn members<'a>(
+        &mut self,
+        namespace: &str,
+        labels: impl Iterator<Item = &'a str>,
+        mut spelling: impl FnMut(&str) -> Result<TargetIdentifier, SchemaDiagnostics>,
+    ) -> Result<BTreeMap<&'a str, TargetIdentifier>, SchemaDiagnostics> {
+        labels
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|label| {
+                let name = self.insert(namespace, spelling(label)?, label)?;
+                Ok((label, name))
+            })
+            .collect()
+    }
+
     fn insert(
         &mut self,
         namespace: impl Into<String>,
-        name: &TargetIdentifier,
+        name: TargetIdentifier,
         identity: impl Into<String>,
-    ) -> Result<(), SchemaDiagnostics> {
+    ) -> Result<TargetIdentifier, SchemaDiagnostics> {
         let key = (namespace.into(), name.as_str().to_owned());
         let identity = identity.into();
-        if let Some(previous) = self.names.get(&key) {
-            if previous != &identity {
+        if let Some(previous) = self.names.get(&key).cloned() {
+            if previous != identity {
+                if let Some(escapes) = &mut self.c_escapes {
+                    for index in 2_u32.. {
+                        let candidate = c_identifier(format!("{}_{index}", name.as_str()))?;
+                        let candidate_key = (key.0.clone(), candidate.as_str().to_owned());
+                        if let std::collections::btree_map::Entry::Vacant(slot) =
+                            self.names.entry(candidate_key)
+                        {
+                            escapes.push(MemberEscape {
+                                target: BindingTarget::C,
+                                owner: key.0,
+                                label: identity.clone(),
+                                projected: candidate.as_str().to_owned(),
+                            });
+                            slot.insert(identity);
+                            return Ok(candidate);
+                        }
+                    }
+                }
                 return Err(projection_error(
                     "projection_name_collision",
                     format!(
@@ -432,7 +477,7 @@ impl NameRegistry {
         } else {
             self.names.insert(key, identity);
         }
-        Ok(())
+        Ok(name)
     }
 }
 
@@ -699,9 +744,11 @@ pub fn project(
         .map(|(projection, _)| projection)
 }
 
-/// A TypeScript model member renamed to preserve a reserved property.
+/// A generated identifier changed to avoid a collision or reserved name.
 #[derive(Debug)]
 pub struct MemberEscape {
+    /// Binding that chose the emitted spelling.
+    pub target: BindingTarget,
     /// Generated model name, including any configured type override.
     pub owner: String,
     /// Original schema label.
@@ -761,9 +808,12 @@ pub fn project_with_member_escapes(
         }
     }
     let namer = ProjectionNamer::new(target, config)?;
-    let mut names = NameRegistry::default();
+    let mut names = NameRegistry {
+        c_escapes: (target == BindingTarget::C).then(Vec::new),
+        ..Default::default()
+    };
     if let Some(descriptor_name) = namer.c_schema_package_identifier()? {
-        names.insert("root", &descriptor_name, "runtime:c-schema-package-open")?;
+        names.insert("root", descriptor_name, "runtime:c-schema-package-open")?;
     }
     let mut models = BTreeMap::new();
     let mut playing_facts = BTreeMap::new();
@@ -777,16 +827,16 @@ pub fn project_with_member_escapes(
             Some(item) => item.name().clone(),
             None => namer.class_identifier(id.label().as_str())?,
         };
-        names.insert("root", &target_name, format!("model:{id:?}"))?;
+        let target_name = names.insert("root", target_name, format!("model:{id:?}"))?;
         let reference_name = if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
             let reference = namer.reference_identifier(&target_name)?;
-            names.insert("root", &reference, format!("reference:{id:?}"))?;
+            let reference = names.insert("root", reference, format!("reference:{id:?}"))?;
             Some(reference)
         } else {
             None
         };
         let query_token_name = if let Some(name) = namer.query_token_identifier(&target_name)? {
-            names.insert("root", &name, format!("query-token:{id:?}"))?;
+            let name = names.insert("root", name, format!("query-token:{id:?}"))?;
             Some(name)
         } else {
             None
@@ -800,6 +850,13 @@ pub fn project_with_member_escapes(
         let mut direct_fields = Vec::new();
         let mut create_fields = Vec::new();
         let mut read_fields = Vec::new();
+        let field_names = names.members(
+            &format!("model:{id:?}"),
+            ordered_field_ids
+                .iter()
+                .map(|field| field.attribute().label().as_str()),
+            |label| namer.model_member_identifier(&target_name, label, &mut escapes),
+        )?;
         for owns_id in &ordered_field_ids {
             let owns = resolved_type
                 .owns()
@@ -810,16 +867,7 @@ pub fn project_with_member_escapes(
                         "ordered ownership is absent from the effective ownership map",
                     )
                 })?;
-            let name = namer.model_member_identifier(
-                &target_name,
-                owns.id().attribute().label().as_str(),
-                &mut escapes,
-            )?;
-            names.insert(
-                format!("model:{id:?}"),
-                &name,
-                format!("field:{:?}", owns.id()),
-            )?;
+            let name = field_names[owns_id.attribute().label().as_str()].clone();
             let declaring_id = match owns.origin().declared() {
                 type_bridge_contract::schema::SchemaFactId::Owns(fact_id) => fact_id.clone(),
                 _ => {
@@ -886,7 +934,7 @@ pub fn project_with_member_escapes(
                 role_id.label().as_str(),
                 &mut escapes,
             )?;
-            names.insert(format!("model:{id:?}"), &name, format!("role:{role_id:?}"))?;
+            let name = names.insert(format!("model:{id:?}"), name, format!("role:{role_id:?}"))?;
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(
                     "invalid_projection_reference",
@@ -899,7 +947,8 @@ pub fn project_with_member_escapes(
             let player_union_name = if let Some(name) =
                 namer.player_union_identifier(&target_name, role_id.label().as_str())?
             {
-                names.insert("root", &name, format!("player-union:{id:?}:{role_id:?}"))?;
+                let name =
+                    names.insert("root", name, format!("player-union:{id:?}:{role_id:?}"))?;
                 Some(name)
             } else {
                 None
@@ -965,7 +1014,7 @@ pub fn project_with_member_escapes(
                 plays.id().role().declaring_relation().as_str(),
                 plays.id().role().label().as_str(),
             )?;
-            names.insert("root", &plays_name, format!("plays:{:?}", plays.id()))?;
+            let plays_name = names.insert("root", plays_name, format!("plays:{:?}", plays.id()))?;
             let projected = PlayingProjection::new(
                 plays.id().clone(),
                 plays.id().role().clone(),
@@ -1042,7 +1091,7 @@ pub fn project_with_member_escapes(
                 ));
             }
             if let Some(name) = namer.create_identifier(&target_name)? {
-                names.insert("root", &name, format!("create:{id:?}"))?;
+                let name = names.insert("root", name, format!("create:{id:?}"))?;
                 Some(name)
             } else {
                 None
@@ -1104,15 +1153,18 @@ pub fn project_with_member_escapes(
     let mut structs = BTreeMap::new();
     for (id, structure) in resolved.structs() {
         let target_name = namer.class_identifier(id.label().as_str())?;
-        names.insert("root", &target_name, format!("struct:{id:?}"))?;
+        let target_name = names.insert("root", target_name, format!("struct:{id:?}"))?;
         let mut fields = Vec::new();
+        let member_names = names.members(
+            &format!("struct:{id:?}"),
+            structure
+                .fields()
+                .iter()
+                .map(|member| member.name().as_str()),
+            |label| namer.member_identifier(label),
+        )?;
         for field in structure.fields() {
-            let target_field = namer.member_identifier(field.name().as_str())?;
-            names.insert(
-                format!("struct:{id:?}"),
-                &target_field,
-                format!("field:{:?}", field.name()),
-            )?;
+            let target_field = member_names[field.name().as_str()].clone();
             fields.push(StructFieldProjection::new(
                 field.name().clone(),
                 target_field,
@@ -1129,15 +1181,20 @@ pub fn project_with_member_escapes(
     let mut functions = BTreeMap::new();
     for (id, function) in resolved.functions() {
         let target_name = namer.member_identifier(id.label().as_str())?;
-        names.insert("root", &target_name, format!("function:{id:?}"))?;
+        let target_name = names.insert("root", target_name, format!("function:{id:?}"))?;
         let mut parameters = Vec::new();
+        let member_names = names.members(
+            &format!("function:{id:?}"),
+            function
+                .declaration()
+                .signature()
+                .parameters()
+                .iter()
+                .map(|member| member.name().as_str()),
+            |label| namer.member_identifier(label),
+        )?;
         for parameter in function.declaration().signature().parameters() {
-            let target_parameter = namer.member_identifier(parameter.name().as_str())?;
-            names.insert(
-                format!("function:{id:?}"),
-                &target_parameter,
-                format!("parameter:{:?}", parameter.name()),
-            )?;
+            let target_parameter = member_names[parameter.name().as_str()].clone();
             parameters.push(FunctionParameterProjection::new(
                 parameter.name().clone(),
                 target_parameter,
@@ -1182,6 +1239,9 @@ pub fn project_with_member_escapes(
         playing_facts,
         emission,
     )
-    .map(|projection| (projection, escapes))
+    .map(|projection| {
+        escapes.extend(names.c_escapes.into_iter().flatten());
+        (projection, escapes)
+    })
     .map_err(no_source)
 }

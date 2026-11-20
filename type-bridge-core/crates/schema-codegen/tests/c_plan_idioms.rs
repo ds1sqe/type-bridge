@@ -42,7 +42,7 @@ fn nominal_match_field_and_set_wrappers_compile_in_both_languages() {
     assert!(header.contains("acme_item_insert_t;"));
     assert!(header.contains("acme_purchase_insert_t;"));
     assert!(!header.contains("acme_many_insert_t;"));
-    assert!(!header.contains("acme_manyzhitem_insert_t;"));
+    assert!(!header.contains("acme_many_item_insert_t;"));
     let stage = Stage::new();
     write_package(&generated, stage.path());
     let consumer = stage.path().join("consumer.c");
@@ -70,7 +70,7 @@ void author(type_bridge_plan_builder_t *p) {
   (void)acme_purchase_subtypes(p, &purchase);
   players.buyer = buyer;
   created.buyer = buyer;
-  created.orderzhid = "O1";
+  created.order_id = "O1";
   (void)created;
   (void)acme_purchase_link(p, purchase, &players);
   (void)acme_purchase_unlink(p, purchase, &players);
@@ -161,7 +161,7 @@ fn single_player_role_inputs_reject_a_different_nominal_model() {
 }
 
 #[test]
-fn encoded_fields_and_helper_members_remain_distinct() {
+fn readable_fields_and_helper_members_remain_distinct() {
     let source = "format: typebridge.schema/v2\nattributes:\n  stock: {value: integer}\n  plan-stock: {value: integer}\n  plan_stock: {value: integer}\n  has-stock: {value: integer}\nentities:\n  item:\n    owns:\n      stock: {card: {min: 0, max: 1}}\n      plan-stock: {card: 1}\n      plan_stock: {card: 1}\n      has-stock: {card: 1}\n";
     let generated = package(
         source,
@@ -171,17 +171,17 @@ fn encoded_fields_and_helper_members_remain_distinct() {
     let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
     for symbol in [
         "acme_item_plan_stock",
-        "acme_item_planzhstock",
-        "acme_item_planzustock",
+        "acme_item_plan_stock_2",
+        "acme_item_plan_stock_3",
         "has_stock",
-        "haszhstock",
+        "has_stock_2",
     ] {
         assert!(header.contains(symbol), "missing {symbol}");
     }
     let stage = Stage::new();
     write_package(&generated, stage.path());
     let source = stage.path().join("names.c");
-    fs::write(&source, "#include <acme/models.h>\nvoid named(void) { acme_item_values_t row; memset(&row, 0, sizeof(row)); row.stock = 0; row.has_stock = true; row.haszhstock = 1; row.planzhstock = 2; row.planzustock = 3; (void)row; }\n").unwrap();
+    fs::write(&source, "#include <acme/models.h>\nvoid named(void) { acme_item_values_t row; memset(&row, 0, sizeof(row)); row.stock = 0; row.has_stock = true; row.has_stock_2 = 1; row.plan_stock_2 = 2; row.plan_stock_3 = 3; (void)row; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
             .args([
@@ -270,7 +270,7 @@ fn row_header_collisions_escape_only_the_view_payload_members() {
 
 #[test]
 fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
-    let source = "format: typebridge.schema/v2\nattributes:\n  class: {value: integer}\n  int: {value: integer}\n  operator: {value: integer}\n  classz: {value: integer}\nentities:\n  item:\n    owns:\n      class: {card: 1}\n      int: {card: 1}\n      operator: {card: 1}\n      classz: {card: 1}\n";
+    let source = "format: typebridge.schema/v2\nattributes:\n  class: {value: integer}\n  int: {value: integer}\n  operator: {value: integer}\n  classz: {value: integer}\n  new: {value: integer}\nentities:\n  item:\n    owns:\n      class: {card: 1}\n      int: {card: 1}\n      operator: {card: 1}\n      classz: {card: 1}\n      new: {card: 1}\n";
     let generated = package(
         source,
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
@@ -279,7 +279,7 @@ fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
     let stage = Stage::new();
     write_package(&generated, stage.path());
     let consumer = stage.path().join("keywords.c");
-    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classzz = 4; s.classzk = tb_long(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
+    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; s.classzk = tb_long(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
             .args([
@@ -497,9 +497,9 @@ fn cross_binding_comparisons_check_the_scalar_type() {
     write_package(&generated, stage.path());
     let header = "#include <acme/models.h>\n";
     let positive = stage.path().join("price-left.c");
-    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ (void)acme_item_plan_itemzhid(p, item); return tb_long_le(acme_item_plan_price(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
+    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ (void)acme_item_plan_item_id(p, item); return tb_long_le(acme_item_plan_price(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
     let negative = stage.path().join("wrong-scalar.c");
-    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ return tb_long_le(acme_item_plan_itemzhid(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
+    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ return tb_long_le(acme_item_plan_item_id(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let check = |source: &Path| {
             Command::new(compiler)

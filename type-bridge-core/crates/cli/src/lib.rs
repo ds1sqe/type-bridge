@@ -220,10 +220,17 @@ where
     match run_with_escapes(&cli, &mut escapes) {
         Ok(()) => {
             for item in escapes {
-                report(format!(
-                    "TypeScript model {}: schema member {} projects to {} (reserved member name)",
-                    item.owner, item.label, item.projected
-                ));
+                if item.target == type_bridge_contract::projection::BindingTarget::C {
+                    report(format!(
+                        "C identifier collision in {}: {} projects to {}",
+                        item.owner, item.label, item.projected
+                    ));
+                } else {
+                    report(format!(
+                        "TypeScript model {}: schema member {} projects to {} (reserved member name)",
+                        item.owner, item.label, item.projected
+                    ));
+                }
             }
             0
         }
@@ -860,8 +867,15 @@ fn generate_binding_package(
             let config = configure(ProjectionConfig::c(c_symbol_prefix_for_app_label(
                 app_label,
             )))?;
-            let projection = project(resolved, BindingTarget::C, &config, &handlers, &resources)
-                .map_err(display_schema_diagnostics)?;
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
+                resolved,
+                BindingTarget::C,
+                &config,
+                &handlers,
+                &resources,
+            )
+            .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
             emitter.emit(&projection, authority)
         }
         _ => {
