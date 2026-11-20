@@ -371,6 +371,12 @@ fn generated_builder_setters_preserve_reserved_methods_and_name_overlapping_role
     let manifest = consumer.join("Cargo.toml");
     let positive = r#"use models::*;
 fn main() {
+    let _ = Shared::X;
+    let _ = Shared::X_2;
+    let _: Plan<Vec<Shared>> = Plan::build(|p| {
+        let account = Account::matching(p);
+        Shared::insert(p, Shared::new().x("text").x_2(&account))
+    }).unwrap();
     HelperNames::new().into_("a").from_("b").clone_("c").into_encoded_create_("d").build().unwrap();
     let _: Plan<Vec<Transfer>> = Plan::build(|p| {
         let sender = Account::matching(p);

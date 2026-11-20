@@ -225,6 +225,11 @@ where
                         "C identifier collision in {}: {} projects to {}",
                         item.owner, item.label, item.projected
                     ));
+                } else if item.target == type_bridge_contract::projection::BindingTarget::Rust {
+                    report(format!(
+                        "Rust model {}: schema member {} projects to {}",
+                        item.owner, item.label, item.projected
+                    ));
                 } else {
                     report(format!(
                         "TypeScript model {}: schema member {} projects to {} (reserved member name)",
@@ -850,7 +855,7 @@ fn generate_binding_package(
             let emitter = RustEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::Rust,
                 &configure(ProjectionConfig::rust())?,
@@ -858,6 +863,7 @@ fn generate_binding_package(
                 &resources,
             )
             .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
             emitter.emit(&projection, authority)
         }
         BindingTarget::C => {

@@ -970,3 +970,24 @@ fn names_that_collide_after_target_conversion_or_escaping_refuse_at_schema_check
         assert!(!root.join("generated").exists());
     }
 }
+
+#[test]
+fn rust_generation_reports_the_shared_role_escape_in_either_declaration_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    fs::write(root.join("typebridge.yaml"), "format: typebridge.workspace/v1\nschema: { root: schema.yaml, ownership: exclusive, managed-scope: names }\ncompatibility: { semantic-profile: typedb-3.13.6/v1 }\nmigrations: { directory: migrations, app-label: names }\nbindings: { rust: { output: generated/rust } }\n").unwrap();
+    fs::write(
+        root.join("schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [shared.yaml]\n",
+    )
+    .unwrap();
+    for members in ["owns: [x], relates: [x]", "relates: [x], owns: [x]"] {
+        fs::write(root.join("shared.yaml"), format!("format: typebridge.schema/v2\nattributes: {{ x: {{ value: string }} }}\nrelations: {{ shared: {{ {members} }} }}\n")).unwrap();
+        let output = run_cli(root, &["schema", "generate"]);
+        assert_success(&output, "generate Rust");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Rust model Shared: schema member x projects to x_2")
+        );
+    }
+}

@@ -1412,12 +1412,33 @@ fn project_with_known_stems(
             let name = if target == BindingTarget::C {
                 c_role_names[role_id.label().as_str()].clone()
             } else {
-                let name = namer.model_member_identifier(
-                    &target_name,
-                    role_id.label().as_str(),
-                    &mut escapes,
-                )?;
-                names.insert(format!("model:{id:?}"), name, format!("role:{role_id:?}"))?
+                let namespace = format!("model:{id:?}");
+                let label = role_id.label().as_str();
+                let notice_start = escapes.len();
+                let mut name = namer.model_member_identifier(&target_name, label, &mut escapes)?;
+                if target == BindingTarget::Rust {
+                    // Fields have priority. Effective roles arrive in canonical role ID order.
+                    let base = name.clone();
+                    for index in 2_u32.. {
+                        if !names
+                            .names
+                            .contains_key(&(namespace.clone(), name.as_str().to_owned()))
+                        {
+                            break;
+                        }
+                        name = rust_identifier(format!("{}_{index}", base.as_str()))?;
+                    }
+                    if name != base {
+                        escapes.truncate(notice_start);
+                        escapes.push(MemberEscape {
+                            target,
+                            owner: target_name.as_str().to_owned(),
+                            label: label.to_owned(),
+                            projected: name.as_str().to_owned(),
+                        });
+                    }
+                }
+                names.insert(namespace, name, format!("role:{role_id:?}"))?
             };
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(

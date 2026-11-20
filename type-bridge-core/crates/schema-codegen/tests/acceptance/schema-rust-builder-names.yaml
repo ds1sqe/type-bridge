@@ -1,5 +1,6 @@
 format: typebridge.schema/v2
 attributes:
+  x: { value: string }
   new: { value: string }
   build: { value: string }
   From: { value: string }
@@ -32,8 +33,10 @@ entities:
     owns: [new, build, From, into, into-encoded-create, clone, handle, matching, matching-by, by-iid, Insert, Put, insert-many, put-many, link, unlink, Delete, delete-returning, set, unset, models, subtypes, player-reference, token, type-id-json, where_, deleted]
   account: {}
 relations:
+  shared: { owns: [x], relates: [x] }
   transfer:
     relates: { receiver: { card: 1 }, sender: { card: 1 } }
 plays:
   account:
+    shared: [x]
     transfer: { receiver: {}, sender: {} }

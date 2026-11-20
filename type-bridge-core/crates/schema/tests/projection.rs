@@ -1865,7 +1865,7 @@ fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
 }
 
 #[test]
-fn rust_rejects_coincident_field_and_role_names() {
+fn bindings_project_coincident_field_and_role_names() {
     let source = "format: typebridge.schema/v2\nattributes:\n  x: {value: string}\nrelations:\n  shared: { owns: [x], relates: [x] }\n";
     let docs =
         SchemaDocumentSet::parse([(DocumentId::new("shared.yaml").unwrap(), source)]).unwrap();
@@ -1875,16 +1875,79 @@ fn rust_rejects_coincident_field_and_role_names() {
         &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
     )
     .unwrap();
-    let error = project(
-        &resolved,
-        BindingTarget::Rust,
-        &ProjectionConfig::rust(),
-        &[ProjectionHandler::rust_v1()],
-        &[],
-    )
-    .unwrap_err();
-    assert!(
-        error.to_string().contains("projection_name_collision"),
-        "{error}"
-    );
+    for (target, config, handler) in [
+        (
+            BindingTarget::Python,
+            ProjectionConfig::python(),
+            ProjectionHandler::python_v1(),
+        ),
+        (
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript(),
+            ProjectionHandler::typescript_v1(),
+        ),
+        (
+            BindingTarget::Rust,
+            ProjectionConfig::rust(),
+            ProjectionHandler::rust_v1(),
+        ),
+        (
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("test").unwrap()),
+            ProjectionHandler::c_v1(),
+        ),
+    ] {
+        let result = type_bridge_schema::project_with_member_escapes(
+            &resolved,
+            target,
+            &config,
+            &[handler],
+            &[],
+        );
+        if matches!(target, BindingTarget::Python | BindingTarget::TypeScript) {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("projection_name_collision")
+            );
+            continue;
+        }
+        let (projection, notices) = result.unwrap();
+        let relation = &projection.models()[&TypeId::new(TypeKind::Relation, "shared").unwrap()];
+        let tokens = relation.query_tokens();
+        assert_eq!(
+            tokens
+                .fields()
+                .values()
+                .next()
+                .unwrap()
+                .target_name()
+                .as_str(),
+            if target == BindingTarget::C {
+                "test_x"
+            } else {
+                "x"
+            }
+        );
+        let role = tokens
+            .roles()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str();
+        assert_eq!(
+            role,
+            if target == BindingTarget::C {
+                "test_x_2"
+            } else {
+                "x_2"
+            },
+            "{target:?}"
+        );
+        assert!(notices.iter().any(|notice| notice.target == target
+            && notice.label == "x"
+            && notice.projected == role));
+    }
 }
