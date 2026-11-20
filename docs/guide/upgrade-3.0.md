@@ -1083,6 +1083,19 @@ if two members resolve to the same name. The reserved names are
 `thing`, `toLocaleString`, `toString`, `typeKey`, `typeToken`, `unlink`,
 `unset`, `valueOf`, `valueType`, `where`.
 
+## Generated query binding members
+
+Python, TypeScript and Rust reserve `select`, `field`, `role`, `links`,
+`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `collect`, and `iid` on bindings.
+Python also reserves `where`, `iid_in`, `model`, `selection_handle`,
+`native_handle`, `projection_identity`, and `model_domain_labels`. TypeScript
+reserves `where` and `iidIn`. Rust reserves `where_` and `iid_in`.
+
+Generation reports the escaped member name. For example, a relation that
+both owns an attribute named `x` and relates a role named `x` exposes the
+field as `x` and the role as `x_2`. The C descriptor API uses the same
+field-first ordering with its configured symbol prefix.
+
 ## Sorting
 
 Replace Python `order_by=` and TypeScript `orderBy:` options with `sort=`

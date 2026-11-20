@@ -306,6 +306,12 @@ impl<'a> ProjectionNamer<'a> {
             let mut name = python_member_name(label);
             if PYTHON_MODEL_RESERVED_NAMES.contains(&name.as_str()) {
                 name.push('_');
+                escapes.push(MemberEscape {
+                    target: BindingTarget::Python,
+                    owner: owner.as_str().to_owned(),
+                    label: label.to_owned(),
+                    projected: name.clone(),
+                });
             }
             python_identifier(name)
         } else if self.target == BindingTarget::Rust {
@@ -1416,27 +1422,36 @@ fn project_with_known_stems(
                 let label = role_id.label().as_str();
                 let notice_start = escapes.len();
                 let mut name = namer.model_member_identifier(&target_name, label, &mut escapes)?;
-                if target == BindingTarget::Rust {
-                    // Fields have priority. Effective roles arrive in canonical role ID order.
-                    let base = name.clone();
-                    for index in 2_u32.. {
-                        if !names
-                            .names
-                            .contains_key(&(namespace.clone(), name.as_str().to_owned()))
-                        {
-                            break;
+                // Fields have priority. Effective roles arrive in canonical role ID order.
+                let base = name.clone();
+                for index in 2_u32.. {
+                    if !names
+                        .names
+                        .contains_key(&(namespace.clone(), name.as_str().to_owned()))
+                    {
+                        break;
+                    }
+                    let candidate = format!("{}_{index}", base.as_str());
+                    name = match target {
+                        BindingTarget::Python => python_identifier(candidate),
+                        BindingTarget::TypeScript => typescript_identifier(candidate),
+                        BindingTarget::Rust => rust_identifier(candidate),
+                        _ => {
+                            return Err(projection_error(
+                                "unsupported_binding_projection_target",
+                                "unsupported role namespace",
+                            ));
                         }
-                        name = rust_identifier(format!("{}_{index}", base.as_str()))?;
-                    }
-                    if name != base {
-                        escapes.truncate(notice_start);
-                        escapes.push(MemberEscape {
-                            target,
-                            owner: target_name.as_str().to_owned(),
-                            label: label.to_owned(),
-                            projected: name.as_str().to_owned(),
-                        });
-                    }
+                    }?;
+                }
+                if name != base {
+                    escapes.truncate(notice_start);
+                    escapes.push(MemberEscape {
+                        target,
+                        owner: target_name.as_str().to_owned(),
+                        label: label.to_owned(),
+                        projected: name.as_str().to_owned(),
+                    });
                 }
                 names.insert(namespace, name, format!("role:{role_id:?}"))?
             };

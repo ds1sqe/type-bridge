@@ -231,8 +231,12 @@ where
                         item.owner, item.label, item.projected
                     ));
                 } else {
+                    let language = match item.target {
+                        type_bridge_contract::projection::BindingTarget::Python => "Python",
+                        _ => "TypeScript",
+                    };
                     report(format!(
-                        "TypeScript model {}: schema member {} projects to {} (reserved member name)",
+                        "{language} model {}: schema member {} projects to {} (reserved member name)",
                         item.owner, item.label, item.projected
                     ));
                 }
@@ -809,7 +813,6 @@ fn generate_binding_package(
     escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<type_bridge_schema_codegen::GeneratedPackage, String> {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
-    use type_bridge_schema::project;
     use type_bridge_schema_codegen::{CEmitter, PythonEmitter, RustEmitter, TypeScriptEmitter};
 
     let configure = |mut config: ProjectionConfig| -> Result<ProjectionConfig, String> {
@@ -826,7 +829,7 @@ fn generate_binding_package(
             let emitter = PythonEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::Python,
                 &configure(ProjectionConfig::python())?,
@@ -834,6 +837,7 @@ fn generate_binding_package(
                 &resources,
             )
             .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
             emitter.emit(&projection, authority)
         }
         BindingTarget::TypeScript => {

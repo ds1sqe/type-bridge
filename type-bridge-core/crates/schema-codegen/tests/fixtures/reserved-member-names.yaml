@@ -1,5 +1,10 @@
 format: typebridge.schema/v2
 attributes:
+  eq: {value: integer}
+  x: {value: integer}
+  select: {value: string}
+  field: {value: string}
+  Links: {value: string}
   count: {value: integer}
   type: {value: string}
   value: {value: string}
@@ -17,3 +22,15 @@ attributes:
 entities:
   sample:
     owns: [count, type, value, where, default, self, kind, number, ref, crate, deleted, subtypes, none, query]
+relations:
+  shared:
+    owns: [eq, x, select, field, Links]
+    relates: [eq, x, select, field, Links]
+plays:
+  sample:
+    shared:
+      eq: {}
+      x: {}
+      select: {}
+      field: {}
+      Links: {}

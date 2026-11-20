@@ -1237,6 +1237,8 @@ fn typescript_runtime_reserved_model_members_are_escaped() {
             "toString" => "to-string",
             "iid" => "Iid",
             "plays" => "Plays",
+            "links" => "Links",
+            "role" => "Role",
             "delete" => "Delete",
             "insert" => "Insert",
             "match" => "Match",
@@ -1904,15 +1906,6 @@ fn bindings_project_coincident_field_and_role_names() {
             &[handler],
             &[],
         );
-        if matches!(target, BindingTarget::Python | BindingTarget::TypeScript) {
-            assert!(
-                result
-                    .unwrap_err()
-                    .to_string()
-                    .contains("projection_name_collision")
-            );
-            continue;
-        }
         let (projection, notices) = result.unwrap();
         let relation = &projection.models()[&TypeId::new(TypeKind::Relation, "shared").unwrap()];
         let tokens = relation.query_tokens();

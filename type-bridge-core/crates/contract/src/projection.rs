@@ -98,6 +98,17 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "valueOf",
     "valueType",
     "where",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "role",
+    "iidIn",
 ];
 
 /// Generated Python model state and method names, shared with projection.
@@ -138,6 +149,23 @@ pub const PYTHON_MODEL_RESERVED_NAMES: &[&str] = &[
     "delete",
     "delete_returning",
     "__plan_roles__",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "field",
+    "role",
+    "iid_in",
+    "model",
+    "selection_handle",
+    "native_handle",
+    "projection_identity",
+    "model_domain_labels",
 ];
 
 /// Generated C identifiers that collide with field/role getter suffixes.
@@ -918,6 +946,19 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "into_encoded_create",
     "into",
     "from",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "field",
+    "role",
+    "iid",
+    "iid_in",
 ];
 
 /// Generated Python public namespace reservations shared with projection.
@@ -942,6 +983,7 @@ pub const PYTHON_PUBLIC_RUNTIME_NAMES: &[&str] = &[
 /// Generated Python public namespace reservations shared with projection.
 #[doc(hidden)]
 pub const PYTHON_PUBLIC_QUERY_NAMES: &[&str] = &[
+    "query",
     "Aggregate",
     "BoundField",
     "BoundRole",
@@ -1103,6 +1145,7 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
 /// Public names exported by the fixed TypeScript runtime resource.
 #[doc(hidden)]
 pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
+    "query",
     "Plan",
     "PlanHandle",
     "PlanValue",
