@@ -1368,6 +1368,23 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   with a reserved member (`name`, `length`, `create`, `manager`,
   `toString`, ...) gets a trailing underscore, and generation reports it.
 
+- Comparison operators are gated by the field's value type in Rust, Python
+  and TypeScript, on typed queries and plan recording alike. Equality
+  works on every value type; text predicates (contains, prefix, suffix,
+  `like`) on strings only; ordering (`lt`, `le`, `gt`, `ge`) on integer,
+  double, decimal, date, datetime and datetime-tz. A field-to-field
+  comparison needs both fields in the same value type. Calls outside the
+  table, such as a text predicate on an integer field, ordering on a
+  boolean field or an integer field against a date field, now fail type
+  checking in Python and TypeScript and compilation in Rust, where plan
+  recording values and field tokens gain the bounds typed queries already
+  had. Durations are no longer orderable in the SDK types: the core
+  already refused duration ranges at plan build with
+  `query_plan_duration_range`, so runtime behaviour is unchanged. Booleans
+  stay equality-only. Generated Python schema-function input constructors
+  require the attribute wrapper of the declared value type. Raw TypeQL is
+  not guarded.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
