@@ -77,6 +77,12 @@ Python, TypeScript, and Rust can reject names that become identical after
 target conversion or keyword escaping. Use `type-names` for model-name
 conflicts in those targets or rename the conflicting field.
 
+
+C workspace prefixes encode hyphens as `_1` and underscores as `_2`. For
+example, `my-shop` uses `tb_my_1shop` and `my_shop` uses `tb_my_2shop`.
+Automatic names are distinct across applications. An explicit model name
+override is used verbatim. Callers own its uniqueness across packages.
+
 C projects hyphens to underscores and preserves literal `z` and ordinary
 underscores. Bare C and C++ keyword members take a `zk` suffix, so `class`
 becomes `classzk`. Model helpers reserve names such as `type` and `where`.

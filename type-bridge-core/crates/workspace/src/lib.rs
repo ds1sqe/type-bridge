@@ -666,7 +666,7 @@ fn unsupported_binding_target(target: BindingTarget) -> WorkspaceConfigError {
 /// Derive the stable C global-symbol prefix owned by a migration application.
 ///
 /// Labels whose reversible `tb_` spelling fits in 63 bytes escape `_` as
-/// `_u` and `-` as `_h`. Longer spellings use the disjoint
+/// `_2` and `-` as `_1`. Longer spellings use the disjoint
 /// `tbh_sha256_` namespace followed by the complete lowercase unpadded RFC
 /// 4648 base32 encoding of SHA-256 over
 /// `typebridge.c-symbol-prefix/v1\0 || label_length_u64_be || label_bytes`.
@@ -680,8 +680,8 @@ pub fn c_symbol_prefix_for_app_label(app_label: &MigrationAppLabel) -> CSymbolPr
     short.push_str(C_SYMBOL_PREFIX_SHORT_MARKER);
     for byte in app_label.as_str().bytes() {
         match byte {
-            b'_' => short.push_str("_u"),
-            b'-' => short.push_str("_h"),
+            b'_' => short.push_str("_2"),
+            b'-' => short.push_str("_1"),
             _ => short.push(char::from(byte)),
         }
     }

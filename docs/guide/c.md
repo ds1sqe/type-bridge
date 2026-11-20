@@ -646,3 +646,8 @@ nor `< P3D`. Use equality or compare a derived numeric value.
 
 `type_bridge_database_execute_query` sends unchecked TypeQL to TypeDB.
 See [raw execution](queries.md#raw-typeql-execution) for transaction behavior.
+
+C workspace prefixes encode hyphens as `_1` and underscores as `_2`. For
+example, `my-shop` uses `tb_my_1shop` and `my_shop` uses `tb_my_2shop`.
+Automatic names are distinct across applications. An explicit model name
+override is used verbatim. Callers own its uniqueness across packages.

@@ -226,7 +226,13 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
 
 #[test]
 fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
-    for (label, expected) in [("example", "tb_example"), ("a_b-c", "tb_a_ub_hc")] {
+    for (label, expected) in [
+        ("example", "tb_example"),
+        ("a_b-c", "tb_a_2b_1c"),
+        ("shop-2", "tb_shop_12"),
+        ("my-shop", "tb_my_1shop"),
+        ("my_shop", "tb_my_2shop"),
+    ] {
         let label = MigrationAppLabel::new(label).unwrap();
         assert_eq!(c_symbol_prefix_for_app_label(&label).as_str(), expected);
     }
@@ -246,11 +252,24 @@ fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
 
 #[test]
 fn c_symbol_prefix_namespaces_and_collision_domains_are_disjoint() {
+    for (left, left_root, right, right_root) in [
+        ("shop", "ha_item", "shop-a", "item"),
+        ("my", "shop_item", "my-shop", "item"),
+        ("my-shop", "item", "my_shop", "item"),
+    ] {
+        let name = |app, root| {
+            format!(
+                "{}_{root}",
+                c_symbol_prefix_for_app_label(&MigrationAppLabel::new(app).unwrap())
+            )
+        };
+        assert_ne!(name(left, left_root), name(right, right_root));
+    }
     let underscore = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a_b").unwrap());
     let hyphen = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a-b").unwrap());
     assert_ne!(underscore, hyphen);
-    assert_eq!(underscore.as_str(), "tb_a_ub");
-    assert_eq!(hyphen.as_str(), "tb_a_hb");
+    assert_eq!(underscore.as_str(), "tb_a_2b");
+    assert_eq!(hyphen.as_str(), "tb_a_1b");
 
     let first = c_symbol_prefix_for_app_label(
         &MigrationAppLabel::new(format!("{}a", "z".repeat(254))).unwrap(),
