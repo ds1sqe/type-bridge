@@ -69,10 +69,11 @@ fn purchase() -> Result<Built> {
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        Purchase::insert(
-            &p,
-            Purchase::new().order_id("O1").buyer(&buyer).item(&item),
-        );
+        #[cfg(feature = "constraints")]
+        let order = Purchase::new("O1");
+        #[cfg(not(feature = "constraints"))]
+        let order = Purchase::new().order_id("O1");
+        Purchase::insert(&p, order.buyer(&buyer).item(&item));
     }
     p.build(&models::SCHEMA)
 }
@@ -263,23 +264,25 @@ fn kept() -> Result<Built> {
     plan.build(&models::SCHEMA)
 }
 
+fn insert_named_doctor(p: &Recording<AppSchema>, on_call: bool) {
+    #[cfg(feature = "constraints")]
+    let doctor = Doctor::new("D1");
+    #[cfg(not(feature = "constraints"))]
+    let doctor = Doctor::new().name("D1");
+    Doctor::insert(p, doctor.on_call(on_call));
+}
+
 /// The doctor whose name the constraints suite inserts twice.
 fn seed_doctor() -> Result<Built> {
     let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
-    Doctor::insert(
-        &p,
-        Doctor::new().name("D1").on_call(true),
-    );
+    insert_named_doctor(&p, true);
     p.build(&models::SCHEMA)
 }
 
 /// A second doctor named D1: the key rejects the commit.
 fn duplicate_doctor() -> Result<Built> {
     let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
-    Doctor::insert(
-        &p,
-        Doctor::new().name("D1").on_call(false),
-    );
+    insert_named_doctor(&p, false);
     p.build(&models::SCHEMA)
 }
 
