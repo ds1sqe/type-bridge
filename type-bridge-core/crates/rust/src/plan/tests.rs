@@ -966,3 +966,22 @@ fn nominal_iid_authoring_preserves_literal_and_input_plan_bytes() {
         );
     }
 }
+
+#[test]
+fn checked_decimal_and_duration_preserve_their_recording_spelling() {
+    use super::recording::{Argument, Comparable};
+    use crate::{__codegen, value};
+
+    let decimal = value::Decimal::new("123.45").unwrap();
+    let duration = value::Duration::new("P1D").unwrap();
+    let _: Comparable<__codegen::Decimal> = decimal.clone().into();
+    let _: Comparable<__codegen::Duration> = duration.clone().into();
+    let Argument::<__codegen::Decimal>::Scalar(recorded) = decimal.into() else {
+        panic!("expected a decimal literal")
+    };
+    assert_eq!(recorded.as_str(), "123.45");
+    let Argument::<__codegen::Duration>::Scalar(recorded) = duration.into() else {
+        panic!("expected a duration literal")
+    };
+    assert_eq!(recorded.as_str(), "P1D");
+}

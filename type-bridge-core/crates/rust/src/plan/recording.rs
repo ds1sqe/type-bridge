@@ -861,6 +861,23 @@ impl From<&str> for Comparable<String> {
     }
 }
 
+macro_rules! checked_arguments {
+    ($($ty:ident),+) => {$(
+        impl From<crate::value::$ty> for Argument<$ty> {
+            fn from(value: crate::value::$ty) -> Self {
+                Self::Scalar(value.into())
+            }
+        }
+
+        impl From<crate::value::$ty> for Comparable<$ty> {
+            fn from(value: crate::value::$ty) -> Self {
+                Self(value.into())
+            }
+        }
+    )+};
+}
+checked_arguments!(Decimal, Duration);
+
 /// A comparison between values owned by a recording.
 pub struct Condition {
     id: u64,

@@ -308,6 +308,18 @@ macro_rules! canonical_scalar {
     };
 }
 
+impl From<crate::value::Decimal> for Decimal {
+    fn from(value: crate::value::Decimal) -> Self {
+        Self(value.into_string())
+    }
+}
+
+impl From<crate::value::Duration> for Duration {
+    fn from(value: crate::value::Duration) -> Self {
+        Self(value.into_string())
+    }
+}
+
 canonical_scalar!(
     Decimal,
     "A decimal value in the shared canonical lexical form.",
