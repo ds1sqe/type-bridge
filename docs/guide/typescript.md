@@ -239,17 +239,17 @@ hydrating a complete player.
 ## Queries
 
 ```ts
-import { QuerySession } from "./generated/typescript/dist/index.js";
+import { query } from "./generated/typescript/dist/index.js";
 
-const session = new QuerySession(db);
+const session = query(db);
 const person = session.exact(Person);
 const employmentVar = session.exact(Employment);
 
-const adult = person.field(Person.age).ge(Age.create(18n));
-const employee = employmentVar.role(Employment.employee).links(person);
+const adult = person.age.ge(18n);
+const employee = employmentVar.employee.links(person);
 
 const rows = await session
-  .query(person, employmentVar)
+  .select(person, employmentVar)
   .where(adult, employee)
   .rows({ limit: 100n });
 ```
@@ -271,7 +271,7 @@ counts, existence, and direct reducers/grouping.
 const left = session.exact(Person);
 const right = session.exact(Person);
 const pairs = await session
-  .query(left, right)
+  .select(left, right)
   .allowCrossJoin(left, right)
   .rows({ limit: 10n });
 ```
@@ -507,7 +507,7 @@ const hosted = new QuerySession(
 );
 
 const person = session.exact(Person);
-const rows = await session.query(person).rows({ limit: 50n });
+const rows = await session.select(person).rows({ limit: 50n });
 ```
 
 Both connections use the package's privately embedded, verified query

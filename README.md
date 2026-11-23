@@ -81,8 +81,8 @@ from type_bridge_core import blocking
 session = blocking(Person.query(db))
 person = session.exact(Person)
 adults = (
-    session.query(person)
-    .where(person.field(Person.age).ge(Age(18)))
+    session.select(person)
+    .where(person.age >= 18)
     .rows(limit=100)
 )
 ```

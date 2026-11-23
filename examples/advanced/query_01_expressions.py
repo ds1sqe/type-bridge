@@ -15,7 +15,7 @@ async def main() -> None:
     employment = session.exact(Employment)
     employee = employment.role(Employment.employee).links(person)
     adults = person.field(Person.age).ge(Age(18))
-    rows = await session.query(person, employment).where(employee, adults).rows(limit=100)
+    rows = await session.select(person, employment).where(employee, adults).rows(limit=100)
     for employee_model, employment_model in rows:
         print(employee_model.person_id.value, employment_model.position.value)
 

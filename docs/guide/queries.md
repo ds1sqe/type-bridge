@@ -25,30 +25,36 @@ pagination, and rich string predicates remain on the typed-query surface below.
 session = Person.query(db)
 person = session.exact(Person)
 
-age = person.field(Person.age)
-name = person.field(Person.name)
+age = person.age
+name = person.name
 ```
 
-`Person.age` is a generated field token. It can be bound only to a variable for
-its projected owner. Tokens from another model or generated package are
+A binding exposes its model's fields and roles as members.
+`person.field(Person.age)` is the equivalent token form; `Person.age` is a
+generated field token that can be bound only to a variable for its projected
+owner. Tokens from another model or generated package are
 rejected before query execution.
 
 ## Comparison and string predicates
 
 ```python
-adult = age.ge(Age(18))
-not_retired = age.lt(Age(65))
-named_ada = name.eq(Name("Ada"))
-prefix = name.starts_with(Name("A"))
-substring = name.contains(Name("da"))
-pattern = name.like(Name("^A.*"))
+adult = age >= 18
+not_retired = age < 65
+named_ada = name == "Ada"
+prefix = name.starts_with("A")
+substring = name.contains("da")
+pattern = name.like("^A.*")
 ```
+
+Predicates take raw values of the field's value type; the generated wrappers
+(`Age(18)`) are also accepted. A predicate is not a boolean, and `field == None`
+is a type error: use `is_missing()`.
 
 Generated fields provide scalar-appropriate predicates. Equality can also
 compare compatible bound fields:
 
 ```python
-same_age = person.field(Person.age).eq_field(other.field(Person.age))
+same_age = person.age.eq_field(other.age)
 ```
 
 ## Boolean composition
@@ -60,7 +66,7 @@ working_age = adult & not_retired
 ada_or_grace = named_ada | name.eq(Name("Grace"))
 not_ada = ~named_ada
 
-rows = await session.query(person).where(working_age, not_ada).rows(limit=100)
+rows = await session.select(person).where(working_age, not_ada).rows(limit=100)
 ```
 
 Each `where(...)` argument is ANDed. `and_`, `or_`, and `not_` are available
@@ -72,7 +78,7 @@ when operator syntax is inconvenient.
 employment = session.exact(Employment)
 employee = employment.role(Employment.employee).links(person)
 
-rows = await session.query(person, employment).where(employee).rows(limit=100)
+rows = await session.select(person, employment).where(employee).rows(limit=100)
 ```
 
 The generated role token proves its relation owner, declaring role, and allowed
@@ -82,7 +88,7 @@ player types.
 
 ```python
 rows = await (
-    session.query(person)
+    session.select(person)
     .where(adult)
     .rows(
         limit=25,

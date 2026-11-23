@@ -30,6 +30,7 @@ from type_bridge_core import (
     MatchOrderHandle,
     MatchPredicateHandle,
     MatchQueryHandle,
+    MatchRequestError,
     MatchRoleHandle,
     MatchSelectionHandle,
     MatchSessionHandle,
@@ -77,8 +78,10 @@ from ._runtime import (
     RelationBase,
     RoleToken,
     attribute_model_for_query_label,
+    attribute_scalar_domain,
     function_identity_for_query,
     model_is_abstract,
+    wrap_attribute_input,
 )
 from ._schema import SEMANTIC_SCHEMA_FINGERPRINT_JSON
 
@@ -410,7 +413,7 @@ class Page(_Frozen, Sequence[object]):
 
 
 class BoundField(_Frozen):
-    __slots__ = ("__attribute_label", "__attribute_model", "__handle", "__projection")
+    __slots__ = ("__attribute_label", "__attribute_model", "__scalar", "__handle", "__projection")
     __attribute_label: str
     __handle: MatchFieldHandle
     __projection: PyRuntimeProjection
@@ -424,56 +427,66 @@ class BoundField(_Frozen):
     ) -> None:
         object.__setattr__(self, "_BoundField__attribute_label", attribute_label)
         object.__setattr__(self, "_BoundField__attribute_model", attribute_model)
+        object.__setattr__(self, "_BoundField__scalar", attribute_scalar_domain(attribute_model))
         object.__setattr__(self, "_BoundField__handle", handle)
         object.__setattr__(self, "_BoundField__projection", projection)
 
-    def eq(self, value: AttributeBase | BoundField) -> Predicate:
+    def eq(self, value: object) -> Predicate:
         return self.__compare("equal", value)
 
     def eq_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("equal", field)
 
-    def ne(self, value: AttributeBase | BoundField) -> Predicate:
+    def ne(self, value: object) -> Predicate:
         return self.__compare("not_equal", value)
 
     def ne_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("not_equal", field)
 
-    def lt(self, value: AttributeBase | BoundField) -> Predicate:
+    def lt(self, value: object) -> Predicate:
         return self.__compare("less_than", value)
 
     def lt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than", field)
 
-    def le(self, value: AttributeBase | BoundField) -> Predicate:
+    def le(self, value: object) -> Predicate:
         return self.__compare("less_than_or_equal", value)
 
     def le_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than_or_equal", field)
 
-    def gt(self, value: AttributeBase | BoundField) -> Predicate:
+    def gt(self, value: object) -> Predicate:
         return self.__compare("greater_than", value)
 
     def gt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than", field)
 
-    def ge(self, value: AttributeBase | BoundField) -> Predicate:
+    def ge(self, value: object) -> Predicate:
         return self.__compare("greater_than_or_equal", value)
 
     def ge_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than_or_equal", field)
 
-    def contains(self, value: AttributeBase) -> Predicate:
+    def contains(self, value: object) -> Predicate:
         return self.__compare("contains", value)
 
-    def starts_with(self, value: AttributeBase) -> Predicate:
+    def starts_with(self, value: object) -> Predicate:
         return self.__compare("starts_with", value)
 
-    def ends_with(self, value: AttributeBase) -> Predicate:
+    def ends_with(self, value: object) -> Predicate:
         return self.__compare("ends_with", value)
 
-    def like(self, value: AttributeBase) -> Predicate:
+    def like(self, value: object) -> Predicate:
         return self.__compare("regex", value)
+
+    __hash__ = object.__hash__
+    # Field equality constructs a query predicate.
+    __eq__ = eq  # pyright: ignore[reportAssignmentType]
+    __ne__ = ne  # pyright: ignore[reportAssignmentType]
+    __lt__ = lt
+    __le__ = le
+    __gt__ = gt
+    __ge__ = ge
 
     def is_present(self) -> Predicate:
         return Predicate(self.__handle.presence(True), self.__projection)
@@ -487,7 +500,7 @@ class BoundField(_Frozen):
     def desc(self) -> QueryOrder:
         return QueryOrder(self.__handle.order("descending"), self.__projection)
 
-    def __compare(self, operator: str, value: AttributeBase | BoundField) -> Predicate:
+    def __compare(self, operator: str, value: object) -> Predicate:
         if isinstance(value, BoundField):
             if value.attribute_label() != self.__attribute_label:
                 raise TypeError(
@@ -495,9 +508,23 @@ class BoundField(_Frozen):
                 )
             return self.__compare_field(operator, value)
         else:
+            if not isinstance(value, AttributeBase):
+                if value is None:
+                    raise TypeError(
+                        f"{self.__attribute_label}: use is_missing() to test for absence"
+                    )
+                try:
+                    value = wrap_attribute_input(self.__attribute_model, self.__scalar, value)
+                except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+                    raise TypeError(
+                        f"{self.__attribute_label} received {type(value).__name__}: {error}"
+                    ) from error
             _require_projection(_exact_projection(type(value)), self.__projection, "attribute")
             if _model_label(type(value)) != self.__attribute_label:
-                raise TypeError("generated field comparison requires its exact attribute wrapper")
+                raise TypeError(
+                    f"{self.__attribute_label} received {type(value).__name__}; "
+                    f"expected {self.__attribute_model.__name__} or its raw value"
+                )
             handle = self.__handle.compare_value(operator, _dynamic_value(value))
         return Predicate(handle, self.__projection)
 
@@ -717,6 +744,31 @@ def _require_aggregate_groups(
     if len(fields) == 1:
         return fields[0]
     return tuple(fields)
+
+
+def install_binding_members(model: type[ModelBase], fields: list[str], roles: list[str]) -> None:
+    def member(name: str, role: bool) -> property:
+        def get(binding: BoundVar) -> BoundField | BoundRole:
+            token: object = getattr(model, name)
+            if role and isinstance(token, RoleToken):
+                return binding.role(cast("RoleToken[ModelBase, ModelBase, BoundVar]", token))
+            if isinstance(token, FieldToken):
+                return binding.field(cast("FieldToken[ModelBase, AttributeBase]", token))
+            raise TypeError(f"invalid binding member {model.__name__}.{name}")
+
+        return property(get)
+
+    attributes: dict[str, object] = {"__slots__": (), "__module__": model.__module__}
+    attributes.update({name: member(name, False) for name in fields})
+    attributes.update({name: member(name, True) for name in roles})
+    exact = (
+        None
+        if model_is_abstract(model)
+        else type(f"_Exact{model.__name__}", (BoundVar,), attributes)
+    )
+    subtypes = type(f"_Subtypes{model.__name__}", (SubtypeBoundVar,), attributes)
+    setattr(model, "__query_exact_binding__", exact)
+    setattr(model, "__query_subtypes_binding__", subtypes)
 
 
 class Collected(_Frozen):
@@ -1640,9 +1692,9 @@ class QuerySession(_Frozen, Generic[_Mode]):
             self.__projection,
         )
 
-    def query(self, *selections: _Selection) -> Query:
+    def select(self, *selections: _Selection) -> Query:
         if not selections:
-            raise TypeError("QuerySession.query requires at least one generated selection")
+            raise TypeError("QuerySession.select requires at least one generated selection")
         handles: list[MatchSelectionHandle] = []
         collected: list[bool] = []
         for selection in selections:
@@ -1714,8 +1766,13 @@ class QuerySession(_Frozen, Generic[_Mode]):
             raise TypeError("generated query variables require an entity or relation model")
         label = _model_label(model)
         handle = self.__handle.subtypes(label) if subtypes else self.__handle.exact(label)
-        binding = SubtypeBoundVar if subtypes else BoundVar
+        member = "__query_subtypes_binding__" if subtypes else "__query_exact_binding__"
+        binding: type[BoundVar] = model.__dict__[member]
         return binding(handle, model, self.__projection, subtypes=subtypes)
+
+
+# The generated entry point retains the constructor's connection-specific overloads.
+query = QuerySession
 
 
 def _require_projection(

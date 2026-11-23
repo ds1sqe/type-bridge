@@ -25,12 +25,12 @@ const employee = employment.role(Employment.employee).links(person);
 const subject = event.role(Event.subject).links(person);
 const contained = container.role(Container.item).links(event);
 
-const onePerson: Query<Person> = session.query(person);
+const onePerson: Query<Person> = session.select(person);
 const scalar: Person = await onePerson.one();
 const scalarRows: readonly Person[] = await onePerson.rows({ limit: 20n });
 
 const twoSlots: Query<readonly [Person, Event]> = session
-  .query(person, event)
+  .select(person, event)
   .where(subject);
 const pairRows: readonly (readonly [Person, Event])[] = await twoSlots.rows({
   limit: 20n,
@@ -41,7 +41,7 @@ const otherEvent = session.exact(Event);
 const fiveSlots: Query<
   readonly [Person, Event, Container, Event, Person]
 > = session
-  .query(person, event, container, otherEvent, colleague)
+  .select(person, event, container, otherEvent, colleague)
   .where(
     subject,
     contained,
@@ -50,7 +50,7 @@ const fiveSlots: Query<
   );
 
 const personPair: Query<readonly [Person, Person]> = session
-  .query(person, colleague)
+  .select(person, colleague)
   .match(event, otherEvent, container)
   .where(
     subject,
@@ -80,7 +80,7 @@ const literalPercent = onePerson.where(
 );
 
 const independentPairs: Query<readonly [Person, Container]> = session
-  .query(person, container)
+  .select(person, container)
   .allowCrossJoin(person, container);
 
 void adults;
@@ -122,15 +122,15 @@ void page;
 // Owned: rows() opens and closes one read transaction on every exit path.
 const ownedSession = new QuerySession(db);
 const ownedPerson = ownedSession.exact(Person);
-const ownedRows = await ownedSession.query(ownedPerson).rows({ limit: 10n });
+const ownedRows = await ownedSession.select(ownedPerson).rows({ limit: 10n });
 
 // Borrowed: only the caller closes the context, which remains reusable.
 const tx: TransactionContext = db.transaction("read");
 try {
   const borrowed = new QuerySession(tx);
   const borrowedPerson = borrowed.exact(Person);
-  const firstPage = await borrowed.query(borrowedPerson).rows({ limit: 10n });
-  const secondPage = await borrowed.query(borrowedPerson).rows({
+  const firstPage = await borrowed.select(borrowedPerson).rows({ limit: 10n });
+  const secondPage = await borrowed.select(borrowedPerson).rows({
     limit: 10n,
     offset: 10n,
   });

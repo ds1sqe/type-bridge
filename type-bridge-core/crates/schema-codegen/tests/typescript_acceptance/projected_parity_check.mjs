@@ -727,7 +727,7 @@ async function hydrateExact(
     },
   );
   try {
-    const result = await session.query(session.exact(model)).one();
+    const result = await session.select(session.exact(model)).one();
     requireCondition(
       exchanges === 1,
       "generated hydration did not use exactly one caller transport",

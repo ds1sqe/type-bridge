@@ -25,6 +25,9 @@ from complex_models import (
     aggregate,
     schema_authority,
 )
+from complex_models import (
+    query as open_query,
+)
 from queries import queries
 from type_bridge_core import MatchRequestError, QueryExecutionResourceLimits
 
@@ -67,12 +70,10 @@ async def settle_trace(db: Database) -> None:
     can arrive after the operation that emitted them has returned. An empty
     read sends one statement, which is recorded after all of them.
     """
-    session = Party.query(db)
+    session = open_query(db)
     try:
         party = session.subtypes(Party)
-        absent = session.query(party).where(
-            party.field(Party.identifier).eq(Identifier("absent-trace-barrier"))
-        )
+        absent = session.select(party).where(party.identifier == "absent-trace-barrier")
         trace_barrier_seen.clear()
         assert await absent.rows(limit=TRACE_BARRIER_LIMIT) == []
     finally:
@@ -188,7 +189,7 @@ async def main() -> None:
         assert abstract_result.count == Party.manager(db).count()
         # Each abstract type is exercised in every supported read position.
         if not os.environ.get("TYPE_BRIDGE_COMPLEX_WIDTH"):
-            matrix_session = Party.query(db)
+            matrix_session = open_query(db)
 
             async def entity_case() -> None:
                 expected_ids = model_ids
@@ -211,70 +212,65 @@ async def main() -> None:
                     canonical_first is not None
                     and canonical_first.identifier.value == expected_ids[0]
                 )
-                for mode in (matrix_session.exact, matrix_session.subtypes):
-                    root = mode(Party)
-                    field = root.field(Party.identifier)
-                    root_query = matrix_session.query(root)
-                    assert [
+                root = matrix_session.subtypes(Party)
+                field = root.identifier
+                root_query = matrix_session.select(root)
+                assert [
+                    item.identifier.value
+                    for item in await root_query.rows(limit=limit, sort=(field.asc(),))
+                ] == expected_ids
+                first = await root_query.first(sort=(field.asc(),))
+                assert first is not None and first.identifier.value == expected_ids[0]
+                assert (
+                    await root_query.where(field.eq(Identifier(expected_ids[0]))).one()
+                ).identifier.value == expected_ids[0]
+                assert await root_query.count_by(root) == model_count
+                assert await root_query.exists_by(root)
+                page = await root_query.page_by(
+                    root, limit=limit, include_total=True, sort=(field.asc(),)
+                )
+                assert [
+                    item.identifier.value for item in page.items
+                ] == expected_ids and page.total == model_count
+                groups = await root_query.group_by(root, field).reduce(aggregate.count())
+                assert sorted((key.value, values[0]) for key, values in groups) == [
+                    (key, 1) for key in expected_ids
+                ]
+                edge = matrix_session.exact(Friendship)
+                linked = matrix_session.select(root).match(edge).where(edge.participant.links(root))
+                assert await linked.count_by(root) == model_count
+                model_groups = (
+                    await matrix_session.select(edge)
+                    .match(root)
+                    .where(edge.participant.links(root))
+                    .group_by(edge, root)
+                    .reduce(aggregate.count())
+                )
+                assert len(model_groups) == model_count
+                # Nested relation-role hydration checks the same abstract domain.
+                nested = (
+                    await matrix_session.select(edge)
+                    .match(root)
+                    .where(edge.participant.links(root))
+                    .rows(limit=limit)
+                )
+                assert len(nested) == model_count
+                for item in nested:
+                    assert item.participant.identifier is not None
+                    assert item.participant.identifier.value in expected_ids
+                collected = matrix_session.select(edge, root.collect()).where(
+                    edge.participant.links(root)
+                )
+                collection_page = await collected.page_by(edge, limit=limit, include_total=True)
+                assert collection_page.total == model_count
+                assert (
+                    sorted(
                         item.identifier.value
-                        for item in await root_query.rows(limit=limit, sort=(field.asc(),))
-                    ] == expected_ids
-                    first = await root_query.first(sort=(field.asc(),))
-                    assert first is not None and first.identifier.value == expected_ids[0]
-                    assert (
-                        await root_query.where(field.eq(Identifier(expected_ids[0]))).one()
-                    ).identifier.value == expected_ids[0]
-                    assert await root_query.count_by(root) == model_count
-                    assert await root_query.exists_by(root)
-                    page = await root_query.page_by(
-                        root, limit=limit, include_total=True, sort=(field.asc(),)
+                        for _, items in collection_page.items
+                        for item in items
                     )
-                    assert [
-                        item.identifier.value for item in page.items
-                    ] == expected_ids and page.total == model_count
-                    groups = await root_query.group_by(root, field).reduce(aggregate.count())
-                    assert sorted((key.value, values[0]) for key, values in groups) == [
-                        (key, 1) for key in expected_ids
-                    ]
-                    edge = matrix_session.exact(Friendship)
-                    linked = (
-                        matrix_session.query(root)
-                        .match(edge)
-                        .where(edge.role(Friendship.participant).links(root))
-                    )
-                    assert await linked.count_by(root) == model_count
-                    model_groups = (
-                        await matrix_session.query(edge)
-                        .match(root)
-                        .where(edge.role(Friendship.participant).links(root))
-                        .group_by(edge, root)
-                        .reduce(aggregate.count())
-                    )
-                    assert len(model_groups) == model_count
-                    # Nested relation-role hydration checks the same abstract domain.
-                    nested = (
-                        await matrix_session.query(edge)
-                        .match(root)
-                        .where(edge.role(Friendship.participant).links(root))
-                        .rows(limit=limit)
-                    )
-                    assert len(nested) == model_count
-                    for item in nested:
-                        assert item.participant.identifier is not None
-                        assert item.participant.identifier.value in expected_ids
-                    collected = matrix_session.query(edge, root.collect()).where(
-                        edge.role(Friendship.participant).links(root)
-                    )
-                    collection_page = await collected.page_by(edge, limit=limit, include_total=True)
-                    assert collection_page.total == model_count
-                    assert (
-                        sorted(
-                            item.identifier.value
-                            for _, items in collection_page.items
-                            for item in items
-                        )
-                        == expected_ids
-                    )
+                    == expected_ids
+                )
 
             async def relation_case() -> None:
                 expected_ids = sorted(f"F{i:04d}" for i in range(1, model_count + 1))
@@ -299,84 +295,75 @@ async def main() -> None:
                     canonical_first is not None
                     and canonical_first.identifier.value == expected_ids[0]
                 )
-                for mode in (matrix_session.exact, matrix_session.subtypes):
-                    root = mode(Association)
-                    field = root.field(Association.identifier)
-                    root_query = matrix_session.query(root)
-                    assert [
+                root = matrix_session.subtypes(Association)
+                field = root.identifier
+                root_query = matrix_session.select(root)
+                assert [
+                    item.identifier.value
+                    for item in await root_query.rows(limit=limit, sort=(field.asc(),))
+                ] == expected_ids
+                first = await root_query.first(sort=(field.asc(),))
+                assert first is not None and first.identifier.value == expected_ids[0]
+                assert (
+                    await root_query.where(field.eq(Identifier(expected_ids[0]))).one()
+                ).identifier.value == expected_ids[0]
+                assert await root_query.count_by(root) == model_count
+                assert await root_query.exists_by(root)
+                page = await root_query.page_by(
+                    root, limit=limit, include_total=True, sort=(field.asc(),)
+                )
+                assert [
+                    item.identifier.value for item in page.items
+                ] == expected_ids and page.total == model_count
+                groups = await root_query.group_by(root, field).reduce(aggregate.count())
+                assert sorted((key.value, values[0]) for key, values in groups) == [
+                    (key, 1) for key in expected_ids
+                ]
+                edge = matrix_session.exact(Relay)
+                linked = matrix_session.select(root).match(edge).where(edge.edge.links(root))
+                assert await linked.count_by(root) == model_count
+                model_groups = (
+                    await matrix_session.select(edge)
+                    .match(root)
+                    .where(edge.edge.links(root))
+                    .group_by(edge, root)
+                    .reduce(aggregate.count())
+                )
+                assert len(model_groups) == model_count
+                # Nested relation-role hydration checks the same abstract domain.
+                nested = (
+                    await matrix_session.select(edge)
+                    .match(root)
+                    .where(edge.edge.links(root))
+                    .rows(limit=limit)
+                )
+                assert len(nested) == model_count
+                for item in nested:
+                    assert item.edge.identifier is not None
+                    assert item.edge.identifier.value in expected_ids
+                collected = matrix_session.select(edge, root.collect()).where(edge.edge.links(root))
+                collection_page = await collected.page_by(edge, limit=limit, include_total=True)
+                assert collection_page.total == model_count
+                assert (
+                    sorted(
                         item.identifier.value
-                        for item in await root_query.rows(limit=limit, sort=(field.asc(),))
-                    ] == expected_ids
-                    first = await root_query.first(sort=(field.asc(),))
-                    assert first is not None and first.identifier.value == expected_ids[0]
-                    assert (
-                        await root_query.where(field.eq(Identifier(expected_ids[0]))).one()
-                    ).identifier.value == expected_ids[0]
-                    assert await root_query.count_by(root) == model_count
-                    assert await root_query.exists_by(root)
-                    page = await root_query.page_by(
-                        root, limit=limit, include_total=True, sort=(field.asc(),)
+                        for _, items in collection_page.items
+                        for item in items
                     )
-                    assert [
-                        item.identifier.value for item in page.items
-                    ] == expected_ids and page.total == model_count
-                    groups = await root_query.group_by(root, field).reduce(aggregate.count())
-                    assert sorted((key.value, values[0]) for key, values in groups) == [
-                        (key, 1) for key in expected_ids
-                    ]
-                    edge = matrix_session.exact(Relay)
-                    linked = (
-                        matrix_session.query(root)
-                        .match(edge)
-                        .where(edge.role(Relay.edge).links(root))
-                    )
-                    assert await linked.count_by(root) == model_count
-                    model_groups = (
-                        await matrix_session.query(edge)
-                        .match(root)
-                        .where(edge.role(Relay.edge).links(root))
-                        .group_by(edge, root)
-                        .reduce(aggregate.count())
-                    )
-                    assert len(model_groups) == model_count
-                    # Nested relation-role hydration checks the same abstract domain.
-                    nested = (
-                        await matrix_session.query(edge)
-                        .match(root)
-                        .where(edge.role(Relay.edge).links(root))
-                        .rows(limit=limit)
-                    )
-                    assert len(nested) == model_count
-                    for item in nested:
-                        assert item.edge.identifier is not None
-                        assert item.edge.identifier.value in expected_ids
-                    collected = matrix_session.query(edge, root.collect()).where(
-                        edge.role(Relay.edge).links(root)
-                    )
-                    collection_page = await collected.page_by(edge, limit=limit, include_total=True)
-                    assert collection_page.total == model_count
-                    assert (
-                        sorted(
-                            item.identifier.value
-                            for _, items in collection_page.items
-                            for item in items
-                        )
-                        == expected_ids
-                    )
+                    == expected_ids
+                )
 
             for case in (entity_case, relation_case):
                 await case()
         width = int(os.environ.get("TYPE_BRIDGE_COMPLEX_WIDTH", "12"))
         if width == 2 and size == 16:
-            limited = Party.query(db, resources=QueryExecutionResourceLimits(statements=1))
+            limited = open_query(db, resources=QueryExecutionResourceLimits(statements=1))
             try:
                 person = limited.subtypes(Person)
                 employment = limited.exact(Employment)
-                pair = limited.query(person, employment).where(
-                    employment.role(Employment.worker).links(person)
-                )
+                pair = limited.select(person, employment).where(employment.worker.links(person))
                 try:
-                    await pair.rows(limit=2, sort=(person.field(Person.identifier).asc(),))
+                    await pair.rows(limit=2, sort=(person.identifier.asc(),))
                 except MatchRequestError as error:
                     assert error.code == "statement_count_limit", error
                 else:
@@ -384,7 +371,7 @@ async def main() -> None:
             finally:
                 limited.close()
         session, p, e, query, root_query = queries(db, width)
-        sort = (p.field(Person.identifier).asc(), e.field(Employment.note).asc())
+        sort = (p.identifier.asc(), e.note.asc())
         await settle_trace(db)
         programs.clear()
         provider_statements.clear()
@@ -398,7 +385,7 @@ async def main() -> None:
                 json.dump({"programs": programs, "statements": provider_statements}, proof)
             programs.clear()
             provider_statements.clear()
-            empty = query.where(p.field(Person.identifier).eq(Identifier("absent-from-fixture")))
+            empty = query.where(p.identifier.eq(Identifier("absent-from-fixture")))
             assert await empty.rows(limit=limit, sort=sort) == []
             await settle_trace(db)
             assert_tuple_read_trace(False)
@@ -415,13 +402,13 @@ async def main() -> None:
         assert page.total == len(rows)
         offset_rows = await query.rows(limit=1, offset=1, sort=sort)
         assert [encode(row) for row in offset_rows] == [encode(row) for row in rows[1:2]]
-        grouped = await root_query.group_by(p, p.field(Person.identifier)).reduce(aggregate.count())
+        grouped = await root_query.group_by(p, p.identifier).reduce(aggregate.count())
         assert sorted((key.value, values[0]) for key, values in grouped) == sorted(
             (row[0].identifier.value, 1) for row in rows
         )
 
-        abstract = session.exact(Party)
-        assert len(await session.query(abstract).rows(limit=limit)) == Party.manager(db).count()
+        abstract = session.subtypes(Party)
+        assert len(await session.select(abstract).rows(limit=limit)) == Party.manager(db).count()
         manager = Party.manager(db)
         tagged = manager.where(Party.tag, ProjectedManagerComparison.EQ, Tag("a")).where(
             Party.tag, ProjectedManagerComparison.EQ, Tag("z")

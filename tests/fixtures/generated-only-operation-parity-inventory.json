@@ -931,7 +931,7 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/positive.py",
               "anchors": [
-                "sixteen = query_session.query(",
+                "sixteen = query_session.select(",
                 "sixteen.one()"
               ]
             }
@@ -953,7 +953,7 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/positive.ts",
               "anchors": [
-                "const sixteenQuery = querySession.query(",
+                "const sixteenQuery = querySession.select(",
                 "void sixteenQuery"
               ]
             }

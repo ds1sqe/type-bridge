@@ -1772,11 +1772,26 @@ declare const PREDICATE_BRAND: unique symbol;
 declare const ORDER_BRAND: unique symbol;
 declare const AGGREGATE_BRAND: unique symbol;
 
+declare const ABSTRACT_QUERY_MODEL: unique symbol;
+declare const QUERY_MEMBERS: unique symbol;
+
+type BoundMembers<Tokens extends object> = {
+  readonly [K in keyof Tokens]: Tokens[K] extends FieldToken<infer _O, infer _A, infer Value>
+    ? BoundField<Value>
+    : Tokens[K] extends RoleToken<infer _O, infer _R, infer Player extends object, infer Root extends object>
+      ? BoundRole<Player, Root>
+      : never;
+};
+
 /** A generated model token accepted by the package-local query facade. */
 export type QueryModelToken<
   Id extends string,
   Complete extends object,
+  Abstract extends boolean = boolean,
+  Members extends object = {},
 > = TypeToken<Id> & {
+  readonly [ABSTRACT_QUERY_MODEL]?: Abstract;
+  readonly [QUERY_MEMBERS]?: Members;
   readonly __complete?: Complete;
 };
 
@@ -1819,41 +1834,44 @@ type RoleBindingCompatibility<
     ? object
     : never;
 
+type PredicateInput<Value> = Value | AttributeDomain<Value> |
+  (QueryDomain<Value> extends "Date" | "DateTime" | "DateTimeTz" ? Date | string : never);
+
 /** One generated field token bound to one exact generated model variable. */
 export interface BoundField<Value> {
   readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
-  eq(value: Value | BoundField<Value>): Predicate;
+  eq(value: PredicateInput<Value> | BoundField<Value>): Predicate;
   eqField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate;
-  ne(value: Value | BoundField<Value>): Predicate;
+  ne(value: PredicateInput<Value> | BoundField<Value>): Predicate;
   neField<Other extends SameQueryDomain<Value>>(
     field: BoundField<Other>,
   ): Predicate;
-  gt(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  gt(this: OrderedField<Value>, value: PredicateInput<Value> | BoundField<Value>): Predicate;
   gtField<Other extends SameQueryDomain<Value>>(
     this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  ge(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  ge(this: OrderedField<Value>, value: PredicateInput<Value> | BoundField<Value>): Predicate;
   geField<Other extends SameQueryDomain<Value>>(
     this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  lt(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  lt(this: OrderedField<Value>, value: PredicateInput<Value> | BoundField<Value>): Predicate;
   ltField<Other extends SameQueryDomain<Value>>(
     this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  le(this: OrderedField<Value>, value: Value | BoundField<Value>): Predicate;
+  le(this: OrderedField<Value>, value: PredicateInput<Value> | BoundField<Value>): Predicate;
   leField<Other extends SameQueryDomain<Value>>(
     this: OrderedField<Value>,
     field: BoundField<Other>,
   ): Predicate;
-  contains(this: TextField<Value>, value: Value): Predicate;
-  startsWith(this: TextField<Value>, value: Value): Predicate;
-  endsWith(this: TextField<Value>, value: Value): Predicate;
-  like(this: TextField<Value>, value: Value): Predicate;
+  contains(this: TextField<Value>, value: PredicateInput<Value>): Predicate;
+  startsWith(this: TextField<Value>, value: PredicateInput<Value>): Predicate;
+  endsWith(this: TextField<Value>, value: PredicateInput<Value>): Predicate;
+  like(this: TextField<Value>, value: PredicateInput<Value>): Predicate;
   isPresent(): Predicate;
   isMissing(): Predicate;
   asc(): QueryOrder;
@@ -2050,6 +2068,7 @@ interface BoundVarState extends SelectionState {
   readonly matchMode: QueryMatchMode;
 }
 interface BoundFieldState {
+  readonly name: string;
   readonly handle: RuntimeProjectionMatchField;
   readonly projection: InstalledRuntimeProjection;
   readonly attributeTypeKey: string;
@@ -2480,7 +2499,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
     Object.freeze(this);
   }
 
-  eq(value: Value | BoundField<Value>): Predicate {
+  eq(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("equal", value);
   }
   eqField<Other extends SameQueryDomain<Value>>(
@@ -2488,7 +2507,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("equal", field);
   }
-  ne(value: Value | BoundField<Value>): Predicate {
+  ne(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("not_equal", value);
   }
   neField<Other extends SameQueryDomain<Value>>(
@@ -2496,7 +2515,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("not_equal", field);
   }
-  gt(value: Value | BoundField<Value>): Predicate {
+  gt(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("greater_than", value);
   }
   gtField<Other extends SameQueryDomain<Value>>(
@@ -2504,7 +2523,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("greater_than", field);
   }
-  ge(value: Value | BoundField<Value>): Predicate {
+  ge(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("greater_than_or_equal", value);
   }
   geField<Other extends SameQueryDomain<Value>>(
@@ -2512,7 +2531,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("greater_than_or_equal", field);
   }
-  lt(value: Value | BoundField<Value>): Predicate {
+  lt(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("less_than", value);
   }
   ltField<Other extends SameQueryDomain<Value>>(
@@ -2520,7 +2539,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("less_than", field);
   }
-  le(value: Value | BoundField<Value>): Predicate {
+  le(value: PredicateInput<Value> | BoundField<Value>): Predicate {
     return this.#compare("less_than_or_equal", value);
   }
   leField<Other extends SameQueryDomain<Value>>(
@@ -2528,16 +2547,16 @@ class BoundFieldValue<Value> implements BoundField<Value> {
   ): Predicate {
     return this.#compareField("less_than_or_equal", field);
   }
-  contains(value: Value): Predicate {
+  contains(value: PredicateInput<Value>): Predicate {
     return this.#compare("contains", value);
   }
-  startsWith(value: Value): Predicate {
+  startsWith(value: PredicateInput<Value>): Predicate {
     return this.#compare("starts_with", value);
   }
-  endsWith(value: Value): Predicate {
+  endsWith(value: PredicateInput<Value>): Predicate {
     return this.#compare("ends_with", value);
   }
-  like(value: Value): Predicate {
+  like(value: PredicateInput<Value>): Predicate {
     return this.#compare("regex", value);
   }
   isPresent(): Predicate {
@@ -2567,7 +2586,7 @@ class BoundFieldValue<Value> implements BoundField<Value> {
       | "starts_with"
       | "ends_with"
       | "regex",
-    value: Value | BoundField<Value>,
+    value: PredicateInput<Value> | BoundField<Value>,
   ): Predicate {
     const own = boundFieldState(this);
     const other = boundFieldQueryStates.get(value as object);
@@ -2587,14 +2606,26 @@ class BoundFieldValue<Value> implements BoundField<Value> {
         own.projection,
       );
     }
-    const wire = lowerProjectedValue(value);
+    const attribute = runtimeModels.get(own.attributeTypeKey);
+    const scalar = attribute?.definition.valueType;
+    const create = attribute?.token.create;
+    let wire: ProjectedWire;
+    try {
+      wire = lowerProjectedValue(
+        scalar != null && typeof create === "function" && matchesScalar(value, scalar)
+          ? create(value)
+          : value,
+      );
+    } catch (cause) {
+      throw new TypeError(`field ${own.name} requires its exact attribute wrapper or a valid ${scalar} value`, { cause });
+    }
     if (
       wire.typeKey !== own.attributeTypeKey ||
       wire.form !== "complete" ||
       wire.value === null
     ) {
       throw new TypeError(
-        "generated field comparison requires its exact attribute wrapper",
+        `field ${own.name} requires its exact attribute wrapper`,
       );
     }
     const dynamic = JSON.stringify({
@@ -2687,9 +2718,15 @@ class BoundVarValue<
   declare readonly [SELECTION_BRAND]: () => Model;
   declare readonly [BOUND_VAR_BRAND]: (model: Model) => readonly [Model, Mode];
 
-  constructor(state: BoundVarState) {
+  constructor(state: BoundVarState, definition: RuntimeModelDefinition) {
     boundVarStates.set(this, state);
     selectionStates.set(this, state);
+    for (const [name, token] of Object.entries(definition.fields) as [string, object][]) {
+      Object.defineProperty(this, name, { get: () => this.#field(token) });
+    }
+    for (const [name, token] of Object.entries(definition.roles) as [string, object][]) {
+      Object.defineProperty(this, name, { get: () => this.#role(token) });
+    }
     Object.freeze(this);
   }
 
@@ -2697,6 +2734,10 @@ class BoundVarValue<
     token: FieldToken<Owner, Attribute, Value> &
       (Owner extends ModelTypeKey<Model> ? object : never),
   ): BoundField<Value> {
+    return this.#field<Value>(token);
+  }
+
+  #field<Value>(token: object): BoundField<Value> {
     const own = boundVarState(this);
     const definition = fieldTokenStates.get(token);
     if (definition === undefined || definition.owner !== own.modelTypeKey) {
@@ -2706,6 +2747,7 @@ class BoundVarValue<
     }
     const attributeTypeKey = attributeModelTypeKey(definition.attribute);
     return new BoundFieldValue({
+      name: definition.name,
       handle: own.binding.fieldOwnedBy(
         own.projection.matchModelType(definition.owner),
         definition.name,
@@ -2724,6 +2766,10 @@ class BoundVarValue<
     token: RoleToken<Owner, Role, Player, SubtypeRoot> &
       (Owner extends ModelTypeKey<Model> ? object : never),
   ): BoundRole<Player, SubtypeRoot> {
+    return this.#role<Player, SubtypeRoot>(token);
+  }
+
+  #role<Player extends object, SubtypeRoot extends object>(token: object): BoundRole<Player, SubtypeRoot> {
     const own = boundVarState(this);
     const definition = roleTokenStates.get(token);
     if (definition === undefined || definition.owner !== own.modelTypeKey) {
@@ -3301,6 +3347,13 @@ function queryExecutor(
  * session, its queries, and their results are the same on every kind;
  * terminals return promises on all of them.
  */
+export function query<Connection extends QueryConnection>(
+  connection: Connection,
+  options?: ConstructorParameters<typeof QuerySession>[1],
+): QuerySession<Connection> {
+  return new QuerySession(connection, options);
+}
+
 export class QuerySession<Connection extends QueryConnection = DirectQueryConnection> {
   readonly #executor: RuntimeProjectionRemote<RuntimeProjectionQueryResult>;
   readonly #projection: InstalledRuntimeProjection;
@@ -3355,18 +3408,18 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     return this.#session.isClosed;
   }
 
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
+  var<Id extends string, Model extends object, Tokens extends object>(
+    model: QueryModelToken<Id, Model, false, Tokens>,
     matchMode?: "exact",
-  ): BoundVar<Model, "exact">;
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
+  ): BoundVar<Model, "exact"> & BoundMembers<Tokens>;
+  var<Id extends string, Model extends object, Tokens extends object>(
+    model: QueryModelToken<Id, Model, boolean, Tokens>,
     matchMode: "subtypes",
-  ): BoundVar<Model, "subtypes">;
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
+  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens>;
+  var<Id extends string, Model extends object, Tokens extends object>(
+    model: QueryModelToken<Id, Model, boolean, Tokens>,
     matchMode: QueryMatchMode = "exact",
-  ): BoundVar<Model, "exact"> | BoundVar<Model, "subtypes"> {
+  ): (BoundVar<Model, "exact"> | BoundVar<Model, "subtypes">) & BoundMembers<Tokens> {
     const entry = exactModelToken(model);
     const label = this.#projection.matchModelType(entry.token.typeKey);
     // The core parses the mode; an unknown spelling is `unknown_enum_value`.
@@ -3379,20 +3432,21 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       collection: false,
       matchMode,
     };
-    return matchMode === "exact"
-      ? new BoundVarValue<Model, "exact">(state)
-      : new BoundVarValue<Model, "subtypes">(state);
+    const bound = matchMode === "exact"
+      ? new BoundVarValue<Model, "exact">(state, entry.definition)
+      : new BoundVarValue<Model, "subtypes">(state, entry.definition);
+    return bound as typeof bound & BoundMembers<Tokens>;
   }
 
-  exact<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-  ): BoundVar<Model, "exact"> {
+  exact<Id extends string, Model extends object, Tokens extends object>(
+    model: QueryModelToken<Id, Model, false, Tokens>,
+  ): BoundVar<Model, "exact"> & BoundMembers<Tokens> {
     return this.var(model, "exact");
   }
 
-  subtypes<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-  ): BoundVar<Model, "subtypes"> {
+  subtypes<Id extends string, Model extends object, Tokens extends object>(
+    model: QueryModelToken<Id, Model, boolean, Tokens>,
+  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens> {
     return this.var(model, "subtypes");
   }
 
@@ -3538,7 +3592,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     );
   }
 
-  query<
+  select<
     const Selections extends readonly [
       Selection<unknown>,
       ...Selection<unknown>[],
@@ -3556,6 +3610,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       executor: this.#executor,
     });
   }
+
 
   queryNamed<const Shape extends Readonly<Record<string, Selection<unknown>>>>(
     selections: NamedSelectionInput<Shape>,

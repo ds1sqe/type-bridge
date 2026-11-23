@@ -795,7 +795,7 @@ async function sdkQueriesResourceLimits(
         : database;
       const session = new generated.QuerySession(connection, { resources: limits });
       const relation = session.exact(generated.Membership);
-      const query = session.query(relation).where(relation.iid(membershipIid));
+      const query = session.select(relation).where(relation.iid(membershipIid));
       try {
         await query.one();
       } catch (error) {
@@ -830,7 +830,7 @@ async function sdkQueriesResourceLimits(
       const session = new generated.QuerySession(connection, { resources: plus });
       const relation = session.exact(generated.Membership);
       await assert.rejects(
-        session.query(relation).where(relation.iid(membershipIid)).one(),
+        session.select(relation).where(relation.iid(membershipIid)).one(),
         (error: any) => error.sdkCategory === errors[0][0] && error.code === errors[0][1],
         "a session must not exceed its connection's answer ceiling",
       );
@@ -865,7 +865,7 @@ async function sdkQueriesLifecycle(
     const person = session.exact(generated.Person);
     const identifier = person.field(generated.Person.identifier);
     const scope = identifier.eq(generated.Identifier.create("query-ada"));
-    const ancestor = session.query(person).where(scope);
+    const ancestor = session.select(person).where(scope);
     const sibling = ancestor.clone();
     const closedDescendant = ancestor.where(
       person.field(generated.Person.score).ge(generated.Score.create(1n)),
@@ -896,7 +896,7 @@ async function sdkQueriesLifecycle(
       post_close_io_count: postCloseIoCount,
       post_close_rejected: rejected,
       session_usable_after_query_close:
-        sdkQueriesKey(await session.query(person).where(scope).one()) === "query-ada",
+        sdkQueriesKey(await session.select(person).where(scope).one()) === "query-ada",
       sibling_usable: sdkQueriesKey(await sibling.one()) === "query-ada",
     };
     descendant.close();
@@ -996,7 +996,7 @@ async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Pro
   const transaction = database.stagedTransaction("read");
   const session = new generated.QuerySession(transaction);
   const root = session.exact(generated.Counter);
-  const pending = await session.query(root).countBy(root);
+  const pending = await session.select(root).countBy(root);
   assert.throws(() => pending.result(), { name: "PlanError", code: "transaction_not_committed" });
   session.close();
   modelPlanMark("borrowed_transaction_lifecycle.staged_count");
@@ -1221,7 +1221,7 @@ async function sdkQueriesQueryLane(
   const identifier = person.field(Person.identifier);
   const scope = identifier.eq(Identifier.create("query-ada"))
     .or(identifier.eq(Identifier.create("query-dana")));
-  const query = session.query(person).where(scope);
+  const query = session.select(person).where(scope);
   assertUnknownEnumValue(() => session.var(Person, "subtype" as never), "match_mode");
   // The core checks a create member's count at construction, with its code.
   assert.throws(
@@ -1242,14 +1242,14 @@ async function sdkQueriesQueryLane(
   })).map((person: any) => person.identifier.value);
   capture?.mark("model_values_and_references.person");
   const ada = await session
-    .query(person)
+    .select(person)
     .where(identifier.eq(Identifier.create("query-ada")))
     .one();
   const membershipVar = session.exact(Membership);
   const member = session.exact(Person);
   capture?.mark("roles.membership");
   const membership = await session
-    .query(membershipVar)
+    .select(membershipVar)
     .match(member)
     .where(
       membershipVar.iid(membershipIid),
@@ -1262,7 +1262,7 @@ async function sdkQueriesQueryLane(
   const destination = session.exact(Person);
   capture?.mark("roles.network");
   const network = await session
-    .query(networkVar)
+    .select(networkVar)
     .match(origin, destination)
     .where(
       networkVar.iid(networkIid),
@@ -1276,21 +1276,21 @@ async function sdkQueriesQueryLane(
   capture?.mark("owner_iid_set.owner_keys");
   const ownerKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(person.field(Person.score).isPresent(), scope)
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
   capture?.mark("owner_iid_set.optional_present_keys");
   const optionalKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(person.field(Person.nickname).isPresent(), scope)
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
   capture?.mark("owner_iid_set.iid_set_keys");
   const iidKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(person.iidIn(personIids))
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
@@ -1299,7 +1299,7 @@ async function sdkQueriesQueryLane(
   const employeeExactId = employeeExact.field(Employee.identifier);
   capture?.mark("exact_subtypes.exact");
   const exactValues = await session
-    .query(employeeExact)
+    .select(employeeExact)
     .where(
       employeeExactId.eq(Identifier.create("query-employee"))
         .or(employeeExactId.eq(Identifier.create("query-manager"))),
@@ -1309,7 +1309,7 @@ async function sdkQueriesQueryLane(
   const employeeSubtypesId = employeeSubtypes.field(Employee.identifier);
   capture?.mark("exact_subtypes.subtypes");
   const subtypeValues = await session
-    .query(employeeSubtypes)
+    .select(employeeSubtypes)
     .where(
       employeeSubtypesId.eq(Identifier.create("query-employee"))
         .or(employeeSubtypesId.eq(Identifier.create("query-manager"))),
@@ -1322,7 +1322,7 @@ async function sdkQueriesQueryLane(
   capture?.mark("scalar_boolean.and");
   const andKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(
         scope,
         score.ge(Score.create(40n)).and(boolean.eq(ValBool.create(true))),
@@ -1332,21 +1332,21 @@ async function sdkQueriesQueryLane(
   capture?.mark("scalar_boolean.or");
   const orKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(scope)
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
   capture?.mark("scalar_boolean.not");
   const notKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(scope, boolean.eq(ValBool.create(true)).not())
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
   capture?.mark("scalar_boolean.field_comparison");
   const fieldComparisonKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(scope, score.geField(scoreGte))
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
@@ -1363,7 +1363,7 @@ async function sdkQueriesQueryLane(
   );
   capture?.mark("topology.reachable");
   const reachablePair = await session
-    .query(source, target)
+    .select(source, target)
     .where(
       reachable,
       source.field(Person.identifier).eq(Identifier.create("query-ada")),
@@ -1382,7 +1382,7 @@ async function sdkQueriesQueryLane(
     );
   capture?.mark("topology.cross_join");
   const crossPairs = (await session
-    .query(crossLeft, crossRight)
+    .select(crossLeft, crossRight)
     .allowCrossJoin(crossLeft, crossRight)
     .where(crossScope)
     .rows({
@@ -1405,7 +1405,7 @@ async function sdkQueriesQueryLane(
     .sort(selectionParticipant.field(Person.identifier).asc());
   capture?.mark("selection_shapes.positional");
   const positionalPage = await session
-    .query(selectionOrigin, selectionParticipants)
+    .select(selectionOrigin, selectionParticipants)
     .match(selectionLink)
     .where(...selectionPredicates)
     .pageBy(selectionOrigin, {
@@ -1448,7 +1448,7 @@ async function sdkQueriesQueryLane(
   const requestsBeforeOne = requests.length;
   capture?.mark("terminals.one");
   const dana = await session
-    .query(person)
+    .select(person)
     .where(identifier.eq(Identifier.create("query-dana")))
     .one();
   const oneExchange = requests.length - requestsBeforeOne;
@@ -1480,7 +1480,7 @@ async function sdkQueriesQueryLane(
   capture?.mark("scalar_domain.rows");
   const scalarDomainKeys = sdkQueriesKeys(
     await session
-      .query(person)
+      .select(person)
       .where(scope, score.ge(Score.create(40n)))
       .rows({ limit: 2n, sort: [identifier.asc()] }),
   );
@@ -2321,7 +2321,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       const session = new generated.QuerySession(probe);
       const person = session.exact(Person);
       try {
-        await assert.rejects(session.query(person).one(), (error: any) => error.code === "no_result");
+        await assert.rejects(session.select(person).one(), (error: any) => error.code === "no_result");
       } finally {
         probe.close();
         session.close();
@@ -2642,7 +2642,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       const transactionSession = new QuerySession(readTransaction);
       const transactionPersonVar = transactionSession.var(Person);
       const transactionQuery = transactionSession
-        .query(transactionPersonVar)
+        .select(transactionPersonVar)
         .where(
           transactionPersonVar.field(Person.identifier).eq(Identifier.create("person-4")),
       );
@@ -2742,7 +2742,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
 
     const scalarDomainVariable = querySession.exact(Person);
     const scalarDomainPerson = await querySession
-      .query(scalarDomainVariable)
+      .select(scalarDomainVariable)
       .where(
         scalarDomainVariable.field(Person.identifier).eq(Identifier.create("person-1")),
         scalarDomainVariable.field(Person.valBool).eq(ValBool.create(true)),
@@ -2790,7 +2790,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.equal(storedCounter.counterValue.value, 42n);
     const counterVariable = querySession.exact(Counter);
     const counterQuery = querySession
-      .query(counterVariable)
+      .select(counterVariable)
       .where(counterVariable.field(Counter.counterValue).eq(CounterValue.create(42n)));
     assertIidsEqual((await counterQuery.one()).iid, insertedCounter.iid);
     const boundedCounters = await counterQuery.rows({ limit: 2n });
@@ -2813,7 +2813,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     const plainActivityVariable = querySession.exact(PlainActivity);
     const plainParticipantVariable = querySession.exact(Person);
     const [queriedPlainActivity, queriedPlainParticipant] = await querySession
-      .query(plainActivityVariable, plainParticipantVariable)
+      .select(plainActivityVariable, plainParticipantVariable)
       .where(
         plainActivityVariable.role(PlainActivity.participant).links(plainParticipantVariable),
         plainParticipantVariable
@@ -2886,7 +2886,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     const actorVariable = querySession.subtypes(Actor);
     const interactionVariable = querySession.exact(Interaction);
     const polymorphicActorRows = await querySession
-      .query(interactionVariable)
+      .select(interactionVariable)
       .match(actorVariable)
       .where(
         interactionVariable.role(Interaction.actor).links(actorVariable),
@@ -2908,7 +2908,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     const robotVariable = querySession.exact(Robot);
     const targetVariable = querySession.exact(Person);
     const [queriedRobotInteraction, queriedRobot, queriedTarget] = await querySession
-      .query(interactionVariable, robotVariable, targetVariable)
+      .select(interactionVariable, robotVariable, targetVariable)
       .where(
         interactionVariable.role(Interaction.actor).links(robotVariable),
         interactionVariable.role(Interaction.target).links(targetVariable),
@@ -2925,7 +2925,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
 
     const personActorVariable = querySession.exact(Person);
     const [queriedPersonInteraction, queriedPersonActor] = await querySession
-      .query(interactionVariable, personActorVariable)
+      .select(interactionVariable, personActorVariable)
       .where(
         interactionVariable.role(Interaction.actor).links(personActorVariable),
         interactionVariable.field(Interaction.nickname).eq(Nickname.create("read")),
@@ -2974,32 +2974,32 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .field(Person.identifier)
         .eqField(personVariable.field(Person.identifier));
       const pairQuery = session
-        .query(personVariable, eventVariable)
+        .select(personVariable, eventVariable)
         .where(personPredicate, eventPredicate);
-      const personQuery = session.query(personVariable).where(personPredicate);
+      const personQuery = session.select(personVariable).where(personPredicate);
       const ordered = { limit: 10n, sort: [identifierOrder] };
 
       const [onePerson, oneEvent] = await terminal(() => pairQuery.one());
       const rows = await terminal(() => personQuery.rows(ordered));
       const first = await terminal(() => personQuery.first({ sort: [identifierOrder] }));
       const aliasesPresent = await terminal(() => session
-        .query(personVariable)
+        .select(personVariable)
         .where(personVariable.field(Person.aliases).isPresent())
         .rows(ordered));
       const aliasesMissing = await terminal(() => session
-        .query(personVariable)
+        .select(personVariable)
         .where(personVariable.field(Person.aliases).isMissing())
         .rows(ordered));
       const byIid = await terminal(() => session
-        .query(personVariable)
+        .select(personVariable)
         .where(personVariable.iid(insertedPerson.iid))
         .one());
       const byIidSet = await terminal(() => session
-        .query(personVariable)
+        .select(personVariable)
         .where(personVariable.iidIn([insertedPerson.iid, insertedBatch[0].iid]))
         .rows(ordered));
       const offsetRows = await terminal(() => session
-        .query(personVariable)
+        .select(personVariable)
         .rows({ limit: 2n, offset: 1n, sort: [identifierOrder] }));
       const identifierField = personVariable.field(Person.identifier);
       const identifierValue = Identifier.create("person-1");
@@ -3013,11 +3013,11 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
             .or(identifierField.eq(Identifier.create("does-not-exist"))),
         );
       const byExpression = await terminal(() =>
-        session.query(personVariable).where(generatedExpression).one());
+        session.select(personVariable).where(generatedExpression).one());
       const crossLeft = session.exact(Person);
       const crossRight = session.exact(Person);
       const crossPair = await terminal(() => session
-        .query(crossLeft, crossRight)
+        .select(crossLeft, crossRight)
         .allowCrossJoin(crossLeft, crossRight)
         .where(
           crossLeft.field(Person.identifier).eq(Identifier.create("person-1")),
@@ -3026,12 +3026,12 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .one());
 
       const partyVariable = session.subtypes(Party);
-      const partyRows = await terminal(() => session.query(partyVariable).rows({
+      const partyRows = await terminal(() => session.select(partyVariable).rows({
         limit: 10n,
         sort: [partyVariable.field(Party.identifier).asc()],
       }));
       const membershipSubtypeVariable = session.subtypes(Membership);
-      const membershipFamily = session.query(membershipSubtypeVariable);
+      const membershipFamily = session.select(membershipSubtypeVariable);
       const membershipCount = await terminal(() =>
         membershipFamily.countBy(membershipSubtypeVariable));
       const baseRelation = await terminal(() => membershipFamily
@@ -3052,7 +3052,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         { minDepth: 1, maxDepth: 1 },
       );
       const reachablePair = await terminal(() => session
-        .query(reachableSource, reachableTarget)
+        .select(reachableSource, reachableTarget)
         .where(
           reachable,
           reachableSource.field(Person.identifier).eq(Identifier.create("person-1")),
@@ -3061,14 +3061,14 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .one());
       const networkVariable = session.exact(NetworkLink);
       const network = await terminal(() => session
-        .query(networkVariable)
+        .select(networkVariable)
         .where(
           networkVariable.iid(insertedNetwork.iid),
           networkVariable.field(NetworkLink.nickname).isPresent(),
         )
         .one());
 
-      const allPeopleQuery = session.query(personVariable);
+      const allPeopleQuery = session.select(personVariable);
       const allFirst = await terminal(() =>
         allPeopleQuery.first({ sort: [identifierOrder] }));
       const scoreField = personVariable.field(Person.score);
@@ -3103,7 +3103,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       const count = await terminal(() => pairQuery.countBy(personVariable));
       const exists = await terminal(() => pairQuery.existsBy(personVariable));
       const page = await terminal(() => session
-        .query(personVariable, collectedPersonVariable.collect().distinct())
+        .select(personVariable, collectedPersonVariable.collect().distinct())
         .where(personPredicate, sameIdentifierPredicate)
         .pageBy(personVariable, { limit: 10n, includeTotal: true }));
 
@@ -3306,7 +3306,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
           resources: new QueryExecutionResourceLimits({ statements: 11n }),
         });
         const root = session.exact(Robot);
-        const query = session.query(root).where(root.field(Robot.robotId).eq(RobotId.create(key)));
+        const query = session.select(root).where(root.field(Robot.robotId).eq(RobotId.create(key)));
         const sort = [root.field(Robot.robotId).asc()];
         const one = await query.one();
         const rows = await query.rows({ limit: 2n, sort });
@@ -3345,7 +3345,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         });
         const membership = session.exact(Membership);
         try {
-          await session.query(membership).where(membership.iid(insertedMembership.iid)).one();
+          await session.select(membership).where(membership.iid(insertedMembership.iid)).one();
         } catch (error: any) {
           return {
             category: error.sdkCategory,
@@ -3400,7 +3400,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         try {
           const person = session.exact(Person);
           const score = person.field(Person.score);
-          const query = session.query(person);
+          const query = session.select(person);
           const other = session.exact(Person);
           const reachable = (minDepth: number, maxDepth: number) => () =>
             session.reachable(
@@ -3417,7 +3417,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
                 ? "selection.seventeen-slot-rejection"
                 : "selection.session-slot-ceiling",
               () =>
-                session.query(
+                session.select(
                   ...(Array.from({ length: width + 1 }, () => session.exact(Person)) as [any]),
                 ),
             ),
@@ -4090,7 +4090,7 @@ test(
         const personVar = session.var(Person);
         try {
           return await session
-            .query(employmentVar, personVar)
+            .select(employmentVar, personVar)
             .where(
               employmentVar.role(Employment.employee).links(personVar),
               personVar.field(Person.identifier).eq(Identifier.create("v5-live-person")),
@@ -4465,7 +4465,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
     try {
       for (const name of ["valDatetime", "valDecimal", "valDuration"]) {
         const bound = exactSession.exact(Person);
-        const selected = await exactSession.query(bound)
+        const selected = await exactSession.select(bound)
           .where(bound.field(Person[name]).eq(temporalStored[name])).one();
         assertIidsEqual(selected.iid, fidelity.iid);
         assert.ok(exactSession.__functionInput(temporalStored[name]));
@@ -4482,7 +4482,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
         const expected: any = await database.executeQuery(raw, "read");
         const selected = personManager.filter({ [name]: attribute }).all();
         const bound = filterSession.exact(Person);
-        const typed = await filterSession.query(bound).where(bound.field(Person[name]).eq(attribute)).first();
+        const typed = await filterSession.select(bound).where(bound.field(Person[name]).eq(attribute)).first();
         assert.equal(selected.length, expected.answers.length, raw);
         assert.equal(typed === null ? 0 : 1, expected.answers.length, raw);
       }

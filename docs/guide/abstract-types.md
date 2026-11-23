@@ -42,8 +42,8 @@ session = Person.query(db)
 only_people = session.exact(Person)
 all_parties = session.subtypes(Party)
 
-people = await session.query(only_people).rows(limit=100)
-parties = await session.query(all_parties).rows(limit=100)
+people = await session.select(only_people).rows(limit=100)
+parties = await session.select(all_parties).rows(limit=100)
 ```
 
 `exact` matches exactly the selected schema type. `subtypes` includes concrete

@@ -9,7 +9,7 @@ export function queries(s: QuerySession, width: number, separateTags = false) {
   const tagOwner = separateTags ? s.subtypes(Person) : p;
   const e = s.exact(Employment), m = s.exact(Membership), a = s.exact(Assignment);
   const x = s.exact(ProjectTask), l = s.exact(Located), z = s.exact(CompanyOffice);
-  let query = s.query(p, e);
+  let query = s.select(p, e);
   if (separateTags) query = query.match(tagOwner).where(p.field(Person.identifier).eqField(tagOwner.field(Person.identifier)));
   query = query.where(
     e.role(Employment.worker).links(p), p.field(Person.tag).eq(Tag.create("a")),
@@ -23,7 +23,7 @@ export function queries(s: QuerySession, width: number, separateTags = false) {
   if (width >= 8) query = query.match(o, z).where(l.role(Located.office).links(o), z.role(CompanyOffice.company).links(c), z.role(CompanyOffice.office).links(o), o.field(Office.site).contains(Site.create("north")));
   if (width >= 10) query = query.match(a, j).where(a.role(Assignment.worker).links(p), a.role(Assignment.project).links(j), j.field(Project.priority).ge(Priority.create(1n)), p.field(Person.score).geField(j.field(Project.priority)));
   if (width >= 12) query = query.match(x, t).where(x.role(ProjectTask.project).links(j), x.role(ProjectTask.task).links(t), t.field(Task.done).eq(Done.create(false)).or(t.field(Task.identifier).startsWith(Identifier.create("T0008"))));
-  let rootQuery = s.query(p).match(e);
+  let rootQuery = s.select(p).match(e);
   if (separateTags) rootQuery = rootQuery.match(tagOwner).where(p.field(Person.identifier).eqField(tagOwner.field(Person.identifier)));
   rootQuery = rootQuery.where(
     e.role(Employment.worker).links(p), p.field(Person.tag).eq(Tag.create("a")),

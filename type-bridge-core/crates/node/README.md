@@ -114,7 +114,7 @@ const db = Database.connect("localhost:1729", "example");
 const session = new QuerySession(db);
 const person = session.exact(Person);
 
-const page = await session.query(person).pageBy(person, {
+const page = await session.select(person).pageBy(person, {
   limit: 25n,
   sort: [person.field(Person.name).asc()],
   includeTotal: true,
@@ -156,7 +156,7 @@ const remote = new QuerySession(await connectProxy("https://typebridge.example")
 const hosted = new QuerySession(new ExchangeConnection(advertisementBytes, exchange));
 
 const person = remote.exact(Person);
-const rows = await remote.query(person).rows({ limit: 50n });
+const rows = await remote.select(person).rows({ limit: 50n });
 ```
 
 Generated sessions never read a schema-authority file or accept a low-level

@@ -424,9 +424,12 @@ fn role_player_or_scope_and_positive_connectivity_are_enforced() {
         window.limit = 1;
         *cardinality = RowCardinality::ExactlyOne;
     }
+    let error = request.clone().validate(&registry).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_abstract_exact_read");
+    request.plan.bindings[0].match_mode = MatchMode::Subtypes;
     let validated = request
         .validate(&registry)
-        .expect("abstract exact binding reads compatible concrete descendants");
+        .expect("abstract subtype binding reads compatible concrete descendants");
     assert_eq!(
         validated.request().plan.bindings[0].match_mode,
         MatchMode::Subtypes

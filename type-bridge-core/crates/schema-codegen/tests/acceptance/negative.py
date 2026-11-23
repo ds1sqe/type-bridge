@@ -127,7 +127,9 @@ query_session.reachable(
     max_depth=3,
 )
 person_var.field(Employment.employee)  # E: wrong_query_owner:reportArgumentType
-person_var.field(Person.score).ge(Identifier("wrong"))  # E: wrong_query_value:reportArgumentType
+# fmt: off
+person_var.field(Person.score).ge(Identifier("wrong"))  # E: wrong_query_value:reportCallIssue,reportArgumentType
+# fmt: on
 employment_var.role(Employment.employee).links(
     query_session.exact(Event)  # E: wrong_query_player:reportArgumentType
 )
@@ -137,7 +139,7 @@ query_session.exact(Event).role(Event.subject).links(
 query_session.exact(Event).role(Event.subject).links(
     subtype_robot_var  # E: unrelated_subtype_root:reportArgumentType
 )
-query_session.query(  # E: too_many_query_slots:reportCallIssue
+query_session.select(  # E: too_many_query_slots:reportCallIssue
     person_var,
     person_var,
     person_var,
@@ -167,10 +169,10 @@ def wrong_function_call_domain(call: FunctionCall[bool]) -> None:
     )
 
 
-query_session.query(person_var).reduce(  # E: empty_aggregate:reportCallIssue
+query_session.select(person_var).reduce(  # E: empty_aggregate:reportCallIssue
     person_var,
 )
-query_session.query(person_var).reduce(  # E: too_many_aggregate_terms:reportCallIssue
+query_session.select(person_var).reduce(  # E: too_many_aggregate_terms:reportCallIssue
     person_var,
     aggregate.count(),
     aggregate.count(),
@@ -195,12 +197,14 @@ query_session.query(person_var).reduce(  # E: too_many_aggregate_terms:reportCal
 async def staged_pending_requires_resolution(tx: StagedTransaction) -> None:
     session = Person.query(tx)
     root = session.exact(Person)
-    pending = await session.query(root).one()
+    pending = await session.select(root).one()
     direct: Person = pending  # E: staged_pending_is_not_model:reportAssignmentType
     _ = direct
-    session.query(root).where(
-        root.field(Person.score).eq(pending)  # E: staged_pending_is_not_scalar:reportArgumentType
+    # fmt: off
+    session.select(root).where(
+        root.field(Person.score).eq(pending)  # E: staged_pending_is_not_scalar:reportArgumentType,reportCallIssue,reportUnknownArgumentType
     )
+    # fmt: on
 
 
 person_var.iid("0x1")  # E: string_iid:reportArgumentType
@@ -255,3 +259,8 @@ Person(
     val_double="3.5",  # E: raw_val_double:reportArgumentType
     val_duration=3,  # E: raw_val_duration:reportArgumentType
 )
+
+
+def reject_abstract_and_null() -> None:
+    query_session.exact(Actor)  # E: abstract_exact:reportArgumentType
+    _ = person_var.score == None  # noqa: E711  # E: absence_uses_is_missing:reportDeprecated

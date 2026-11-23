@@ -709,7 +709,7 @@ async def _hydrate_exact(
     if expose_validated_handle:
         package.Query.materialize_row = lambda _query, row: row.slot(0).thing(0)
     try:
-        result = await session.query(session.exact(model)).one()
+        result = await session.select(session.exact(model)).one()
     finally:
         package.Query.materialize_row = original_materializer
         session.close()

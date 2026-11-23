@@ -1083,18 +1083,97 @@ if two members resolve to the same name. The reserved names are
 `thing`, `toLocaleString`, `toString`, `typeKey`, `typeToken`, `unlink`,
 `unset`, `valueOf`, `valueType`, `where`.
 
+## Query entry, `select` and binding members
+
+`session.query(selections...)` is renamed `session.select(selections...)` in
+Python, TypeScript and Rust. Bindings expose their model's fields and roles as
+members, and predicates accept raw values; `binding.field(Model.token)`,
+`binding.role(Model.token)` and attribute wrappers keep working.
+
+Python:
+
+```python
+# before
+session = Person.query(db)
+person = session.exact(Person)
+rows = await session.query(person).where(person.field(Person.age).ge(Age(18))).rows(limit=10)
+
+# after
+from app_models import query
+session = query(db)
+person = session.exact(Person)
+rows = await session.select(person).where(person.age >= 18).rows(limit=10)
+```
+
+TypeScript:
+
+```ts
+// before
+const session = new QuerySession(db);
+const person = session.exact(Person);
+await session.query(person).where(person.field(Person.age).ge(Age.create(18n))).rows({ limit: 10n });
+
+// after
+const session = query(db);
+const person = session.exact(Person);
+await session.select(person).where(person.age.ge(18n)).rows({ limit: 10n });
+```
+
+Rust composition no longer returns `Result`. Remove `?` from `db.query()`,
+`tx.query()`, `query_with_resources(..)`, `exact`, `subtypes`, `matching`,
+`where_`, `where_all` and `allow_cross_join`; errors surface at the terminal
+before any provider call. Field and role accessors are generated extension
+traits; import them once per module:
+
+```rust
+// before
+let mut session = db.query()?;
+let person = session.exact::<Person>()?;
+let rows = session
+    .query(person)?
+    .where_(person.field(Person::AGE).ge(Age::new(18)?))?
+    .rows(RowsOptions::new(10))
+    .await?;
+
+// after
+use models::query_members::*;
+let mut session = db.query();
+let person = session.exact::<Person>();
+let rows = session
+    .select(person)
+    .where_(person.age().ge(18))
+    .rows(RowsOptions::new(10))
+    .await?;
+```
+
+Removed names: Python and TypeScript `QuerySession.query(...)`, Rust
+`QuerySession::query(selection)`; all replaced by `select`. C keeps its
+descriptor and token API unchanged.
+
 ## Generated query binding members
 
 Python, TypeScript and Rust reserve `select`, `field`, `role`, `links`,
 `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `collect`, and `iid` on bindings.
 Python also reserves `where`, `iid_in`, `model`, `selection_handle`,
 `native_handle`, `projection_identity`, and `model_domain_labels`. TypeScript
-reserves `where` and `iidIn`. Rust reserves `where_` and `iid_in`.
+reserves `where` and `iidIn`. Rust reserves `where_`, `iid_in` and `try_into`.
 
 Generation reports the escaped member name. For example, a relation that
 both owns an attribute named `x` and relates a role named `x` exposes the
 field as `x` and the role as `x_2`. The C descriptor API uses the same
 field-first ordering with its configured symbol prefix.
+
+## Exact reads of abstract types
+
+Replace Python and TypeScript `session.exact(Party)` with
+`session.subtypes(Party)` when `Party` is abstract. C callers open the
+generated `party_query_subtypes_binding` and use its subtype result witness.
+Rust callers use `session.subtypes::<Party>()`. Abstract managers continue
+to return concrete descendants, including through the proxy.
+
+A new server receiving a raw exact match request for an abstract type from
+an older client returns `query_plan_abstract_exact_read`. Update the client
+to request subtype matching explicitly.
 
 ## Sorting
 

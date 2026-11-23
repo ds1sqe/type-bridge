@@ -11,19 +11,19 @@ execution and hydration through the host logger.
 ## Start a session
 
 ```python
-from app_models import Age, Employment, Person
+from app_models import Employment, Person, query
 
-session = Person.query(db)
+session = query(db)
 person = session.exact(Person)
 employment = session.exact(Employment)
 ```
 
-`Person.query(db)` and the package's `QuerySession(db)` constructor produce the
-same package-scoped session. The connection decides where terminals run: a
+The generated `query(db)` opens a package-scoped session; `Person.query(db)` and
+`QuerySession(db)` are equivalent. The connection decides where terminals run: a
 direct `Database` or `TransactionContext`, or a proxy connection (see
 [Proxy connections](#proxy-connections)). Composition is synchronous; every
 terminal is a coroutine on every connection, so Python code awaits it.
-TypeScript is the same: `new QuerySession(connection)` takes a `Database`,
+TypeScript is the same: `query(connection)` takes a `Database`,
 a transaction, or a proxy connection, and every terminal returns a `Promise`.
 
 Abstract models have no direct instances. Use the SDK read form below to read
@@ -32,15 +32,14 @@ exact matching.
 
 | SDK | Reading an abstract type |
 | --- | --- |
-| Python | `Party.manager(db)` or `session.exact(Party)` returns concrete descendants. |
-| Node | `Party.manager(db)` or `session.exact(Party)` returns concrete descendants. |
-| C | Abstract manager and exact binding reads return concrete descendants through the abstract result witness. |
+| Python | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
+| Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
+| C | Abstract managers read concrete descendants. Use the generated subtype binding to select the family result. |
 | Rust | `session.subtypes::<Party>()` returns the closed `PartyFamily`; `exact::<Party>()` is refused at compile time. |
 
-The generic PlanBuilder requires `subtypes(AbstractModel)` explicitly in every SDK.
-An exact abstract read fails at build with `query_plan_abstract_exact_read`, naming
-the type and the replacement; abstract inserts remain refused. Rust typed query
-sessions keep the compile-time exact-abstract refusal shown above.
+Typed queries and generic plans require an explicit subtype binding for abstract
+types. Dynamic exact bindings report `query_plan_abstract_exact_read` before
+provider I/O. Generic plans report the same diagnostic at build time.
 
 Use `exact(Model)` for exactly one concrete schema type and `subtypes(Model)` for a
 polymorphic binding. Concrete result evidence determines the generated class
@@ -48,12 +47,53 @@ used for hydration.
 
 ## Match fields and roles
 
-```python
-adult = person.field(Person.age).ge(Age(18))
-employee = employment.role(Employment.employee).links(person)
+A binding exposes its model's fields and roles as members. Predicates take
+raw values of the field's value type; generated attribute wrappers are still
+accepted.
 
-query = session.query(person, employment).where(adult, employee)
+```python
+adult = person.age >= 18
+employee = employment.employee.links(person)
+
+query = session.select(person, employment).where(adult, employee)
 ```
+
+```ts
+const q = query(db);
+const person = q.exact(Person), employment = q.exact(Employment);
+const rows = await q.select(person, employment)
+  .where(person.age.ge(18n), employment.employee.links(person))
+  .rows({ limit: 100n });
+```
+
+```rust
+use app_models::query_members::*;
+
+let mut q = db.query();
+let (person, employment) = (q.exact::<Person>(), q.exact::<Employment>());
+let rows = q
+    .select((person, employment))
+    .where_(person.age().ge(18))
+    .where_(employment.employee().links(person))
+    .rows(RowsOptions::new(100))
+    .await?;
+```
+
+Rust bindings belong to the SDK crate, so each generated model has an extension
+trait in `query_members`; import them once with `use <package>::query_members::*;`.
+Rust composition is infallible: an invalid binding, predicate or closed session
+is reported by the terminal before any provider call.
+
+Python fields also support `==`, `!=`, `<`, `<=`, `>`, `>=`; ordering operators
+type-check only on ordered value types. A predicate is not a boolean: `if
+person.age >= 18:` raises `TypeError`. Use `is_missing()` instead of `== None`.
+The methods `eq ne lt le gt ge` remain in every SDK, and
+`binding.field(Model.token)` / `binding.role(Model.token)` still work.
+
+A field or role whose name collides with a binding method (`select`, `where`,
+`links`, `eq`, ...) is escaped, and generation reports the escaped name. A
+relation that owns `x` and relates `x` exposes the field as `x` and the role as
+`x_2` in every SDK.
 
 Bindings, field tokens, role tokens, predicates, selections, and queries are
 immutable and carry one projection identity. Cross-package composition fails
@@ -101,7 +141,7 @@ left = session.exact(Person)
 right = session.exact(Person)
 
 rows = await (
-    session.query(left, right)
+    session.select(left, right)
     .allow_cross_join(left, right)
     .rows(limit=10)
 )
@@ -126,7 +166,7 @@ path = session.reachable(
     max_depth=3,
 )
 
-connected = await session.query(source, target).where(path).rows(limit=100)
+connected = await session.select(source, target).where(path).rows(limit=100)
 ```
 
 The relation and both role tokens are generated evidence. Depth bounds are
@@ -137,8 +177,8 @@ mandatory and validated before execution.
 One binding produces one model; multiple bindings produce a tuple:
 
 ```python
-one_person = await session.query(person).one()
-pairs = await session.query(person, employment).where(employee).rows(limit=100)
+one_person = await session.select(person).one()
+pairs = await session.select(person, employment).where(employee).rows(limit=100)
 ```
 
 Generated Python and TypeScript support positional selections through 16 slots.
@@ -190,7 +230,7 @@ generated contract.
 from app_models import aggregate
 
 score = person.field(Person.score)
-count, total, mean = await session.query(person).reduce(
+count, total, mean = await session.select(person).reduce(
     person,
     aggregate.count(),
     aggregate.sum(score),
@@ -198,7 +238,7 @@ count, total, mean = await session.query(person).reduce(
 )
 
 grouped = await (
-    session.query(person, employment)
+    session.select(person, employment)
     .where(employee)
     .group_by(person, employment)
     .reduce(aggregate.count(), aggregate.max(score))
@@ -225,7 +265,7 @@ session = Person.query(
     resources=QueryExecutionResourceLimits(items=100, timeout_milliseconds=30_000),
 )
 person = session.exact(Person)
-rows = await session.query(person).rows(limit=50)
+rows = await session.select(person).rows(limit=50)
 ```
 
 Both connections reconstruct query authority from private, verified package
@@ -256,7 +296,7 @@ const hosted = new QuerySession(new ExchangeConnection(advertisementBytes, excha
   resources: new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }),
 });
 const person = hosted.exact(Person);
-const rows = await hosted.query(person).rows({ limit: 50n });
+const rows = await hosted.select(person).rows({ limit: 50n });
 ```
 
 `connectProxy` takes `advertisement`, `headers`, `tls`, and `answerLimits`
@@ -278,7 +318,7 @@ from type_bridge_core import blocking
 
 session = blocking(Person.query(db))
 person = session.exact(Person)
-rows = session.query(person).rows(limit=50)
+rows = session.select(person).rows(limit=50)
 ```
 
 Supported remote terminals are `one`, `first`, bounded `rows`, `page_by`,
@@ -998,7 +1038,7 @@ const session = new QuerySession(database, {
 use type_bridge::QueryLimits;
 
 let session = db
-    .query()?
+    .query()
     .with_query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
 ```
 
@@ -1040,9 +1080,9 @@ The normative cross-language behavior is maintained in the
 [unified typed-query contract](../development/typed-query-contract.md).
 
 
-Rust staged transactions expose `tx.query()?`. Its session uses the same
+Rust staged transactions expose `tx.query()`. Its session uses the same
 `one()`, `rows()`, `first()`, `page_by()`, count, existence and reduce
-terminals as `db.query()?`; each returns `query::Pending<T>` instead of `T`.
+terminals as `db.query()`; each returns `query::Pending<T>` instead of `T`.
 Drop the session before `tx.commit().await?`, then call `pending.result()?`
 to obtain the direct terminal's exact output type. Reads see earlier staged
 writes and publish only after a successful commit, directly and over the
@@ -1058,7 +1098,7 @@ pending keeps its decoding evidence even after the session is closed.
 tx = db.staged_transaction(commit_on_exit=False)
 session = Person.query(tx)
 person = session.exact(Person)
-pending = await session.query(person).count_by(person)  # Pending[int]
+pending = await session.select(person).count_by(person)  # Pending[int]
 session.close()
 tx.commit()
 count = pending.result()
@@ -1074,7 +1114,7 @@ commit; committed answers retain their exact generated model and scalar types.
 const tx = db.stagedTransaction();
 const session = new QuerySession(tx);
 const person = session.exact(Person);
-const pending = await session.query(person).countBy(person); // Pending<bigint>
+const pending = await session.select(person).countBy(person); // Pending<bigint>
 session.close();
 await tx.commit();
 const count = pending.result();

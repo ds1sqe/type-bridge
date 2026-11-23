@@ -124,7 +124,7 @@ fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     );
     let _ = write!(
         output,
-        "import {{\n  defineFieldToken,\n  {define_model},\n  defineRoleToken,\n  type CompleteFacet,\n  type QueryAttribute,\n  type FieldToken,\n  {model_token},\n  type ReferenceFacet,\n  type RoleToken,\n  Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput,\n  planDefinition, planMatch, planModelMatch, planModelInsert, planInsertMany,\n}} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
+        "import {{\n  defineFieldToken,\n  {define_model},\n  defineRoleToken,\n  type CompleteFacet,\n  type QueryAttribute,\n  type QueryModelToken as _QueryModelToken,\n  type FieldToken,\n  {model_token},\n  type ReferenceFacet,\n  type RoleToken,\n  Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput,\n  planDefinition, planMatch, planModelMatch, planModelInsert, planInsertMany,\n}} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
     );
 
     for id in projection.emission().model_shells() {
@@ -372,9 +372,14 @@ fn render_model_shell(
     } else {
         String::new()
     };
+    let abstract_read =
+        model.declaration().is_abstract() || model.id().kind() == TypeKind::Attribute;
+    let exact_policy = format!(
+        " & _QueryModelToken<{id}, {name}, {abstract_read}, {name}FieldTokens & {name}RoleTokens>"
+    );
     let _ = writeln!(
         output,
-        "export let {name}: ModelToken<{id}, {name}, {create_factory}, {reference_factory}, {name}FieldTokens, {name}RoleTokens>{plan_methods};\n"
+        "export let {name}: ModelToken<{id}, {name}, {create_factory}, {reference_factory}, {name}FieldTokens, {name}RoleTokens>{plan_methods}{exact_policy};\n"
     );
     Ok(())
 }

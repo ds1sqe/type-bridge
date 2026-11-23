@@ -48,7 +48,7 @@ def derive(tx: MigrationTransaction):
     assert len(people) == 2
     session = QuerySession(tx)
     binding = session.exact(Person)
-    assert asyncio.run(session.query(binding).count_by(binding)) == 2
+    assert asyncio.run(session.select(binding).count_by(binding)) == 2
     for p in people:
         p.gender = Gender("male" if int(p.ssn.value[-1]) % 2 else "female")
         manager.update(p)

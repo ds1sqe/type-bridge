@@ -137,6 +137,8 @@ def main() -> None:
                     marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
                     fixture.write(f"    {case['python']}{marker}\n")
                     if recording := case.get("recording"):
+                        if not accepted and "pyright" in recording:
+                            marker = f"  # E: {case['id']}:{recording['pyright']}"
                         for owner in ("Person", "handle"):
                             expression = (
                                 f"{owner}.{recording['python_field']}.{recording['python']}"

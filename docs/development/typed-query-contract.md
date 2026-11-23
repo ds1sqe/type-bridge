@@ -50,7 +50,7 @@ types are normalized to subtype-inclusive reads, since abstract types cannot
 have exact instances. Subtype-inclusive matching on a concrete type must be
 requested explicitly on that binding.
 
-`QuerySession.query(selection, ...)` requires between 1 and 16 selections. The
+`QuerySession.select(selection, ...)` requires between 1 and 16 selections. The
 arguments declare the positional output in construction order. Selecting the
 same binding handle twice is invalid; selecting two different handles for the
 same model is valid. A seventeenth selection is rejected statically and by the
@@ -105,12 +105,12 @@ variables.
 
 <!-- typed-query-example: python-selection-arities -->
 ```python
-one_person: Query[Person] = session.query(person)
-two_slots: Query[Person, Event] = session.query(person, event).where(subject)
+one_person: Query[Person] = session.select(person)
+two_slots: Query[Person, Event] = session.select(person, event).where(subject)
 
 colleague = session.exact(Person)
 other_event = session.exact(Event)
-five_slots: Query[Person, Event, Container, Event, Person] = session.query(
+five_slots: Query[Person, Event, Container, Event, Person] = session.select(
     person,
     event,
     container,
@@ -124,7 +124,7 @@ five_slots: Query[Person, Event, Container, Event, Person] = session.query(
 )
 
 person_pair: Query[Person, Person] = (
-    session.query(person, colleague)
+    session.select(person, colleague)
     .match(event, other_event, container)
     .where(
         subject,
@@ -172,7 +172,7 @@ adults = one_person.where(
 literal_percent = one_person.where(person.field(Person.identifier).contains(Identifier("50%")))
 
 # Cross joins are explicit topology permission, never a boolean predicate.
-independent_pairs: Query[Person, Container] = session.query(person, container).allow_cross_join(
+independent_pairs: Query[Person, Container] = session.select(person, container).allow_cross_join(
     person, container
 )
 ```
@@ -229,14 +229,14 @@ async def ownership() -> None:
     # Owned: rows() opens one read transaction and closes it on success or error.
     owned = Person.query(db)
     owned_person = owned.exact(Person)
-    assert_type(await owned.query(owned_person).rows(limit=10), list[Person])
+    assert_type(await owned.select(owned_person).rows(limit=10), list[Person])
 
     # Borrowed: the surrounding context owns lifecycle and may run more work.
     with db.transaction("read") as tx:
         borrowed = Person.query(tx)
         borrowed_person = borrowed.exact(Person)
-        first_page = await borrowed.query(borrowed_person).rows(limit=10)
-        second_page = await borrowed.query(borrowed_person).rows(limit=10, offset=10)
+        first_page = await borrowed.select(borrowed_person).rows(limit=10)
+        second_page = await borrowed.select(borrowed_person).rows(limit=10, offset=10)
         assert_type(first_page + second_page, list[Person])
 ```
 
@@ -277,12 +277,12 @@ for two or more slots.
 
 <!-- typed-query-example: typescript-selection-arities -->
 ```typescript
-const onePerson: Query<Person> = session.query(person);
+const onePerson: Query<Person> = session.select(person);
 const scalar: Person = await onePerson.one();
 const scalarRows: readonly Person[] = await onePerson.rows({ limit: 20n });
 
 const twoSlots: Query<readonly [Person, Event]> = session
-  .query(person, event)
+  .select(person, event)
   .where(subject);
 const pairRows: readonly (readonly [Person, Event])[] = await twoSlots.rows({
   limit: 20n,
@@ -293,7 +293,7 @@ const otherEvent = session.exact(Event);
 const fiveSlots: Query<
   readonly [Person, Event, Container, Event, Person]
 > = session
-  .query(person, event, container, otherEvent, colleague)
+  .select(person, event, container, otherEvent, colleague)
   .where(
     subject,
     contained,
@@ -302,7 +302,7 @@ const fiveSlots: Query<
   );
 
 const personPair: Query<readonly [Person, Person]> = session
-  .query(person, colleague)
+  .select(person, colleague)
   .match(event, otherEvent, container)
   .where(
     subject,
@@ -335,7 +335,7 @@ const literalPercent = onePerson.where(
 );
 
 const independentPairs: Query<readonly [Person, Container]> = session
-  .query(person, container)
+  .select(person, container)
   .allowCrossJoin(person, container);
 
 void adults;
@@ -383,15 +383,15 @@ void page;
 // Owned: rows() opens and closes one read transaction on every exit path.
 const ownedSession = new QuerySession(db);
 const ownedPerson = ownedSession.exact(Person);
-const ownedRows = await ownedSession.query(ownedPerson).rows({ limit: 10n });
+const ownedRows = await ownedSession.select(ownedPerson).rows({ limit: 10n });
 
 // Borrowed: only the caller closes the context, which remains reusable.
 const tx: TransactionContext = db.transaction("read");
 try {
   const borrowed = new QuerySession(tx);
   const borrowedPerson = borrowed.exact(Person);
-  const firstPage = await borrowed.query(borrowedPerson).rows({ limit: 10n });
-  const secondPage = await borrowed.query(borrowedPerson).rows({
+  const firstPage = await borrowed.select(borrowedPerson).rows({ limit: 10n });
+  const secondPage = await borrowed.select(borrowedPerson).rows({
     limit: 10n,
     offset: 10n,
   });

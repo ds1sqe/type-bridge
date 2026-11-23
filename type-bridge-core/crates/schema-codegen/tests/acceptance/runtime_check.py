@@ -761,10 +761,27 @@ party_var = query_session.subtypes(Party)
 actor_var = query_session.subtypes(Actor)
 other_actor_var = query_session.subtypes(Actor)
 adult = person_var.field(Person.score).ge(Score(18))
-query = query_session.query(person_var).where(adult).match(party_var)
+assert isinstance(person_var.score >= 18, type(adult))
+assert isinstance(person_var.score == 18, type(adult))
+assert isinstance(person_var.score != Score(18), type(adult))
+assert isinstance(hash(person_var.score), int)
+for invalid_score in (None, True, 2**63, "18"):
+    try:
+        person_var.score.eq(invalid_score)
+    except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+        assert "score" in str(error), error
+    else:
+        raise AssertionError(f"score accepted {invalid_score!r}")
+query = query_session.select(person_var).where(adult).match(party_var)
 assert query is not None
 employee = employment_var.role(Employment.employee).links(person_var)
-abstract_player = query_session.exact(Actor)
+try:
+    query_session.exact(Actor)
+except MatchRequestError as error:
+    assert error.code == "query_plan_abstract_exact_read", error
+else:
+    raise AssertionError("typed query accepted an exact abstract binding")
+abstract_player = query_session.subtypes(Actor)
 assert employment_var.role(Employment.employee).links(abstract_player) is not None
 named = query_session.query_as(
     EmploymentRow,
@@ -781,7 +798,7 @@ reachable = query_session.reachable(
     min_depth=0,
     max_depth=3,
 )
-assert query_session.query(person_var).match(other_person_var).where(reachable) is not None
+assert query_session.select(person_var).match(other_person_var).where(reachable) is not None
 actor_reachable = query_session.reachable(
     actor_var,
     other_actor_var,
@@ -791,8 +808,10 @@ actor_reachable = query_session.reachable(
     min_depth=0,
     max_depth=3,
 )
-assert query_session.query(actor_var).match(other_actor_var).where(actor_reachable) is not None
-assert query_session.query(person_var, employment_var.collect()).where(employee).page_by is not None
+assert query_session.select(actor_var).match(other_actor_var).where(actor_reachable) is not None
+assert (
+    query_session.select(person_var, employment_var.collect()).where(employee).page_by is not None
+)
 
 lifecycle_session = Person.query(Database(address="localhost:1729", database="lifecycle-only"))
 lifecycle_person = lifecycle_session.exact(Person)
@@ -803,7 +822,7 @@ except TypeError as error:
     assert "pass it to where()" in str(error)
 else:
     raise AssertionError("a query predicate was accepted as a Python condition")
-lifecycle_source = lifecycle_session.query(lifecycle_person)
+lifecycle_source = lifecycle_session.select(lifecycle_person)
 lifecycle_clone = lifecycle_source.clone()
 lifecycle_derived = lifecycle_source.where(lifecycle_predicate)
 lifecycle_source.close()
@@ -1154,7 +1173,7 @@ def capture_failure_pending(*args: object, **kwargs: object) -> object:
 fetch_rows_terminal.prepare = capture_failure_pending
 remote_diagnostic_observation: dict[str, object]
 try:
-    asyncio.run(generated_remote_session.query(generated_remote_person).one())
+    asyncio.run(generated_remote_session.select(generated_remote_person).one())
 except MatchRequestError as error:
     assert error.category == "result_decode"
     assert error.sdk_category == "integrity"
@@ -1236,7 +1255,7 @@ limited_remote_session = QuerySession(
 limited_remote_person = limited_remote_session.exact(Person)
 try:
     asyncio.run(
-        limited_remote_session.query(limited_remote_person)
+        limited_remote_session.select(limited_remote_person)
         .where(
             limited_remote_person.field(Person.score).ge(Score(1)),
             limited_remote_person.field(Person.score).ge(Score(2)),
@@ -1295,9 +1314,9 @@ for session_slots in (None, 4):
     slots = 16 if session_slots is None else session_slots
     core_person = core_rule_session.exact(Person)
     core_score = core_person.field(Person.score)
-    core_query = core_rule_session.query(core_person)
+    core_query = core_rule_session.select(core_person)
     expect_core_refusal(
-        lambda: core_rule_session.query(
+        lambda: core_rule_session.select(
             *(core_rule_session.exact(Person) for _ in range(slots + 1))
         ),
         "selection_cap_exceeded",
@@ -1382,7 +1401,7 @@ wide_remote_session = QuerySession(
 wide_remote_person = wide_remote_session.exact(Person)
 try:
     asyncio.run(
-        wide_remote_session.query(wide_remote_person)
+        wide_remote_session.select(wide_remote_person)
         .where(*(wide_remote_person.field(Person.score).ge(Score(1)) for _ in range(38)))
         .rows(limit=1)
     )
@@ -1407,7 +1426,7 @@ def nested_predicate(binding, nesting):
 for nesting in (38, 39, 40):
     try:
         asyncio.run(
-            wide_remote_session.query(wide_remote_person)
+            wide_remote_session.select(wide_remote_person)
             .where(nested_predicate(wide_remote_person, nesting))
             .rows(limit=1)
         )
@@ -1434,7 +1453,7 @@ raised_person = raised_session.exact(Person)
 for nesting in (native_predicate_depth, native_predicate_depth + 1):
     try:
         asyncio.run(
-            raised_session.query(raised_person)
+            raised_session.select(raised_person)
             .where(nested_predicate(raised_person, nesting))
             .rows(limit=1)
         )
@@ -1476,7 +1495,7 @@ async def _cancelled_before_remote_exchange() -> tuple[int, str, str]:
     )
     person = session.exact(Person)
     try:
-        await session.query(person).one()
+        await session.select(person).one()
     except MatchRequestError as error:
         session.close()
         return exchanges, error.sdk_category, error.code
@@ -1518,7 +1537,7 @@ async def _cancelled_after_remote_exchange() -> tuple[int, bool, str, str]:
     )
     person = session.exact(Person)
     try:
-        await session.query(person).one()
+        await session.select(person).one()
     except MatchRequestError as error:
         session.close()
         return exchanges, exchange_cancelled_after_send, error.sdk_category, error.code
@@ -1544,7 +1563,7 @@ async def _cancelled_remote_transport() -> tuple[bool, str, str]:
         cancellation=cancellation,
     )
     person = session.exact(Person)
-    execution = asyncio.create_task(session.query(person).one())
+    execution = asyncio.create_task(session.select(person).one())
     await exchange_started.wait()
     cancellation.cancel()
     try:
@@ -1590,7 +1609,7 @@ async def _default_exchange_request_limits() -> dict[str, int]:
 
     session = QuerySession(ExchangeConnection(generated_advertisement, capturing_exchange))
     try:
-        await session.query(session.exact(Person)).rows(limit=1)
+        await session.select(session.exact(Person)).rows(limit=1)
     except MatchRequestError:
         pass
     session.close()
@@ -1926,7 +1945,7 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         os.fsync(output.fileno())
 
 
-remote_lifecycle = generated_remote_session.query(generated_remote_person)
+remote_lifecycle = generated_remote_session.select(generated_remote_person)
 remote_lifecycle_clone = remote_lifecycle.clone()
 remote_lifecycle_derived = remote_lifecycle.where(
     generated_remote_person.field(Person.score).ge(Score(1))
@@ -2076,7 +2095,7 @@ try:
     remote_call = qualifying_score(remote_session, remote_person, remote_minimum)
     remote_nested_call = qualifying_score(remote_session, remote_person, remote_call)
     assert remote_call.ge_call(remote_nested_call) is not None
-    remote_query = remote_session.query(remote_person)
+    remote_query = remote_session.select(remote_person)
     assert asyncio.run(remote_query.one()) is person
     assert asyncio.run(remote_query.first()) is person
     assert asyncio.run(remote_query.rows(limit=1)) == [person]
@@ -2105,7 +2124,7 @@ try:
         asyncio.run(remote_query.reduce(remote_person, *invalid_terms))
         assert len(reduce_calls[-1][4]) == len(invalid_terms)
     # The blocking facade runs the same coroutine terminals to completion.
-    blocking_query = blocking(remote_session).query(remote_person)
+    blocking_query = blocking(remote_session).select(remote_person)
     assert blocking_query.one() is person
     assert blocking_query.rows(limit=1) == [person]
     assert blocking_query.count_by(remote_person) == 1

@@ -119,6 +119,7 @@ impl SessionHandle {
                 format!("descriptor '{type_name}' is not registered in this session"),
             )
         })?;
+        super::validation::validate_binding_mode(&descriptor, match_mode)?;
         let descriptor_id = self.0.registry.descriptor_id(type_name).ok_or_else(|| {
             handle_error(
                 "unknown_descriptor",

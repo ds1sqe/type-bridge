@@ -1,6 +1,8 @@
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from os import PathLike
-from typing import Generic, Literal, overload
+from typing import Generic, Literal, Never, Protocol, overload
 
 from type_bridge_core import (
     Iid,
@@ -20,7 +22,7 @@ from type_bridge_core import (
     QueryLimits as QueryLimits,
 )
 from type_bridge_core import Transaction as StagedTransaction
-from typing_extensions import TypeVar
+from typing_extensions import TypeVar, deprecated
 
 from type_bridge.migration import MigrationTransaction
 from type_bridge.session import Database, TransactionContext
@@ -167,22 +169,139 @@ class _FieldOperand[AttributeT: AttributeBase]:
     def _operand_attribute(self) -> AttributeT: ...
 
 class BoundField[AttributeT: AttributeBase](_FieldOperand[AttributeT]):
+    @overload
     def eq(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
+    @overload
+    def eq[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def eq[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def eq[T: BooleanAttributeBase](self: BoundField[T], value: bool) -> Predicate: ...
+    @overload
+    def eq[T: TextAttributeBase](self: BoundField[T], value: str) -> Predicate: ...
+    @overload
+    def eq[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def eq[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def eq[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def eq[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def eq[T: DurationAttributeBase](self: BoundField[T], value: timedelta | str) -> Predicate: ...
     def eq_field(self: _FieldOperand[_ScalarDomain], field: _FieldOperand[_ScalarDomain]) -> Predicate: ...
+    @overload
     def ne(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
+    @overload
+    def ne[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def ne[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def ne[T: BooleanAttributeBase](self: BoundField[T], value: bool) -> Predicate: ...
+    @overload
+    def ne[T: TextAttributeBase](self: BoundField[T], value: str) -> Predicate: ...
+    @overload
+    def ne[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def ne[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def ne[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ne[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ne[T: DurationAttributeBase](self: BoundField[T], value: timedelta | str) -> Predicate: ...
     def ne_field(self: _FieldOperand[_ScalarDomain], field: _FieldOperand[_ScalarDomain]) -> Predicate: ...
+    @overload
     def lt[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def lt[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def lt[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def lt[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def lt[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def lt[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def lt[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
     def lt_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
     def le[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def le[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def le[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def le[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def le[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def le[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def le[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
     def le_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
     def gt[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def gt[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def gt[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def gt[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def gt[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def gt[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def gt[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
     def gt_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
     def ge[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def ge[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def ge[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def ge[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def ge[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def ge[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ge[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
     def ge_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
-    def contains[T: TextAttributeBase](self: BoundField[T], value: T) -> Predicate: ...
-    def starts_with[T: TextAttributeBase](self: BoundField[T], value: T) -> Predicate: ...
-    def ends_with[T: TextAttributeBase](self: BoundField[T], value: T) -> Predicate: ...
-    def like[T: TextAttributeBase](self: BoundField[T], value: T) -> Predicate: ...
+    def contains[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def starts_with[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def ends_with[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def like[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    @overload
+    @deprecated("use is_missing() to test for absence")
+    def __eq__(self, other: None, /) -> Never: ...
+    @overload
+    def __eq__[T: LongAttributeBase](self: BoundField[T], other: T | BoundField[T] | int, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DoubleAttributeBase](self: BoundField[T], other: T | BoundField[T] | float, /) -> Predicate: ...
+    @overload
+    def __eq__[T: BooleanAttributeBase](self: BoundField[T], other: T | BoundField[T] | bool, /) -> Predicate: ...
+    @overload
+    def __eq__[T: TextAttributeBase](self: BoundField[T], other: T | BoundField[T] | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DecimalAttributeBase](self: BoundField[T], other: T | BoundField[T] | Decimal, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateAttributeBase](self: BoundField[T], other: T | BoundField[T] | date | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateTimeAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateTimeTzAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DurationAttributeBase](self: BoundField[T], other: T | BoundField[T] | timedelta | str, /) -> Predicate: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    __lt__ = lt
+    __le__ = le
+    __gt__ = gt
+    __ge__ = ge
+    def __hash__(self) -> int: ...
     def is_present(self) -> Predicate: ...
     def is_missing(self) -> Predicate: ...
     def asc(self) -> QueryOrder: ...
@@ -4354,6 +4473,16 @@ class _GroupedQuery[ModeT: bool, GroupT]:
 
     # END GENERATED GROUPED AGGREGATE OVERLOADS
 
+def install_binding_members(model: type[ModelBase], fields: list[str], roles: list[str]) -> None: ...
+
+class _ExactModel[B: _MatchBinding](Protocol):
+    @property
+    def __query_exact_binding__(self) -> type[B]: ...
+
+class _SubtypeModel[B: _MatchBinding](Protocol):
+    @property
+    def __query_subtypes_binding__(self) -> type[B]: ...
+
 class QuerySession(Generic[_Mode]):
     @overload
     def __init__(
@@ -4390,8 +4519,8 @@ class QuerySession(Generic[_Mode]):
         *,
         subtypes: Literal[True],
     ) -> SubtypeBoundVar[ModelT]: ...
-    def exact[ModelT: ModelBase](self, model: type[ModelT]) -> BoundVar[ModelT]: ...
-    def subtypes[ModelT: ModelBase](self, model: type[ModelT]) -> SubtypeBoundVar[ModelT]: ...
+    def exact[B: _MatchBinding](self, model: _ExactModel[B]) -> B: ...
+    def subtypes[B: _MatchBinding](self, model: _SubtypeModel[B]) -> B: ...
     def _function_input[DomainT](
         self, value: AttributeBase, domain: type[DomainT]
     ) -> FunctionInput[DomainT]: ...
@@ -4424,14 +4553,14 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, DeclaredRowT]: ...
     # BEGIN GENERATED QUERY OVERLOADS
     @overload
-    def query[T1](
+    def select[T1](
         self,
         selection1: Selection[T1],
         /,
     ) -> _Query[_Mode, T1]: ...
 
     @overload
-    def query[T1, T2](
+    def select[T1, T2](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4439,7 +4568,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2]: ...
 
     @overload
-    def query[T1, T2, T3](
+    def select[T1, T2, T3](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4448,7 +4577,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3]: ...
 
     @overload
-    def query[T1, T2, T3, T4](
+    def select[T1, T2, T3, T4](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4458,7 +4587,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5](
+    def select[T1, T2, T3, T4, T5](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4469,7 +4598,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6](
+    def select[T1, T2, T3, T4, T5, T6](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4481,7 +4610,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7](
+    def select[T1, T2, T3, T4, T5, T6, T7](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4494,7 +4623,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4508,7 +4637,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4523,7 +4652,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4539,7 +4668,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4556,7 +4685,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4574,7 +4703,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4593,7 +4722,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4613,7 +4742,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4634,7 +4763,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -4656,6 +4785,7 @@ class QuerySession(Generic[_Mode]):
     ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16]: ...
 
     # END GENERATED QUERY OVERLOADS
+
 
 class ExchangeConnection:
     def __init__(
@@ -4687,3 +4817,5 @@ def connect_proxy(
     query_limits: QueryLimits | None = ...,
     cancellation: QueryCancellation | None = ...,
 ) -> ProxyConnection: ...
+
+query = QuerySession

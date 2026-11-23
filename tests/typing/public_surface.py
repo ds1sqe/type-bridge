@@ -92,7 +92,7 @@ async def public_surface(
     assert_type(Person.manager(db).insert_many([person]), BatchWriteResult[Person])
     session = Person.query(db)
     root = session.exact(Person)
-    query = session.query(root)
+    query = session.select(root)
     assert_type(await query.one(), Person)
     assert_type(await query.first(), Person | None)
     assert_type(await query.rows(limit=1), list[Person])

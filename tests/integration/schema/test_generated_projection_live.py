@@ -128,7 +128,7 @@ async def _core_rule_refusals(
     width = 16 if slots is None else slots
     person = session.exact(generated.Person)
     score = person.field(generated.Person.score)
-    query = session.query(person)
+    query = session.select(person)
     other = session.exact(generated.Person)
 
     def reachable(min_depth: int, max_depth: int) -> object:
@@ -148,7 +148,7 @@ async def _core_rule_refusals(
             "selection.seventeen-slot-rejection"
             if slots is None
             else "selection.session-slot-ceiling",
-            lambda: session.query(*(session.exact(generated.Person) for _ in range(width + 1))),
+            lambda: session.select(*(session.exact(generated.Person) for _ in range(width + 1))),
         ),
         (
             "group_keys",
@@ -203,7 +203,7 @@ async def _one_program(generated: ModuleType, connection: object) -> dict[str, o
     identifier = person.field(generated.Person.identifier)
     score = person.field(generated.Person.score)
     ordered = (identifier.asc(),)
-    people = session.query(person)
+    people = session.select(person)
     one = await people.where(identifier.eq(generated.Identifier("person-1"))).one()
     first = await people.first(sort=ordered)
     rows = await people.rows(limit=10, sort=ordered)
@@ -221,7 +221,7 @@ async def _one_program(generated: ModuleType, connection: object) -> dict[str, o
     )
     employment = session.exact(generated.Employment)
     pair_person, pair_employment = await (
-        session.query(person, employment)
+        session.select(person, employment)
         .where(employment.role(generated.Employment.employee).links(person))
         .one()
     )
@@ -233,7 +233,7 @@ async def _one_program(generated: ModuleType, connection: object) -> dict[str, o
     )
     limited_employment = limited.exact(generated.Employment)
     try:
-        await limited.query(limited_employment).one()
+        await limited.select(limited_employment).one()
     except MatchRequestError as error:
         refusal = (error.sdk_category, error.code, error.path, error.details)
     else:
@@ -986,7 +986,7 @@ def _sdk_queries_resource_limits(
     for remote in (False, True):
         session = limited_session(remote=remote)
         relation = session.exact(generated.Membership)
-        query = session.query(relation).where(relation.iid(membership_iid))
+        query = session.select(relation).where(relation.iid(membership_iid))
         try:
             asyncio.run(query.one())
         except MatchRequestError as error:
@@ -1025,7 +1025,7 @@ def _sdk_queries_lifecycle(
         person = session.exact(generated.Person)
         identifier = person.field(generated.Person.identifier)
         scope = identifier.eq(generated.Identifier("query-ada"))
-        ancestor = session.query(person).where(scope)
+        ancestor = session.select(person).where(scope)
         sibling = ancestor.clone()
         closed_descendant = ancestor.where(
             person.field(generated.Person.score).ge(generated.Score(1))
@@ -1047,7 +1047,7 @@ def _sdk_queries_lifecycle(
         descendant_usable = _sdk_queries_key(await descendant.one()) == "query-ada"
         sibling_usable = _sdk_queries_key(await sibling.one()) == "query-ada"
         session_usable = (
-            _sdk_queries_key(await session.query(person).where(scope).one()) == "query-ada"
+            _sdk_queries_key(await session.select(person).where(scope).one()) == "query-ada"
         )
         descendant.close()
         sibling.close()
@@ -1184,14 +1184,14 @@ def _run_sdk_queries_journey(
         scoped = direct_identifier.eq(generated.Identifier("query-ada")) | direct_identifier.eq(
             generated.Identifier("query-dana")
         )
-        direct_query = direct_session.query(direct_person).where(scoped)
+        direct_query = direct_session.select(direct_person).where(scoped)
         direct_keys = [
             row.identifier.value
             for row in direct_query.rows(limit=2, sort=(direct_identifier.asc(),))
         ]
         assert direct_keys == ["query-ada", "query-dana"]
         direct_ada = (
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(direct_identifier.eq(generated.Identifier("query-ada")))
             .one()
         )
@@ -1199,7 +1199,7 @@ def _run_sdk_queries_journey(
         direct_membership_var = direct_session.exact(generated.Membership)
         direct_member = direct_session.exact(generated.Person)
         direct_membership = (
-            direct_session.query(direct_membership_var)
+            direct_session.select(direct_membership_var)
             .match(direct_member)
             .where(
                 direct_membership_var.iid(membership_iid),
@@ -1214,7 +1214,7 @@ def _run_sdk_queries_journey(
         direct_origin = direct_session.exact(generated.Person)
         direct_destination = direct_session.exact(generated.Person)
         direct_network = (
-            direct_session.query(direct_network_var)
+            direct_session.select(direct_network_var)
             .match(direct_origin, direct_destination)
             .where(
                 direct_network_var.iid(network_iid),
@@ -1233,17 +1233,17 @@ def _run_sdk_queries_journey(
         )
 
         direct_owner_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(direct_person.field(generated.Person.score).is_present(), scoped)
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
         direct_optional_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(direct_person.field(generated.Person.nickname).is_present(), scoped)
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
         direct_iid_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(direct_person.iid_in(person_iids))
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
@@ -1251,7 +1251,7 @@ def _run_sdk_queries_journey(
         direct_employee_exact = direct_session.exact(generated.Employee)
         direct_employee_exact_id = direct_employee_exact.field(generated.Employee.identifier)
         direct_exact_values = (
-            direct_session.query(direct_employee_exact)
+            direct_session.select(direct_employee_exact)
             .where(
                 direct_employee_exact_id.eq(generated.Identifier("query-employee"))
                 | direct_employee_exact_id.eq(generated.Identifier("query-manager"))
@@ -1261,7 +1261,7 @@ def _run_sdk_queries_journey(
         direct_employee_subtypes = direct_session.subtypes(generated.Employee)
         direct_employee_subtypes_id = direct_employee_subtypes.field(generated.Employee.identifier)
         direct_subtype_values = (
-            direct_session.query(direct_employee_subtypes)
+            direct_session.select(direct_employee_subtypes)
             .where(
                 direct_employee_subtypes_id.eq(generated.Identifier("query-employee"))
                 | direct_employee_subtypes_id.eq(generated.Identifier("query-manager"))
@@ -1273,7 +1273,7 @@ def _run_sdk_queries_journey(
         direct_score_gte = direct_person.field(generated.Person.score__gte)
         direct_boolean = direct_person.field(generated.Person.val_bool)
         direct_and_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(
                 scoped,
                 direct_score.ge(generated.Score(40)) & direct_boolean.eq(generated.ValBool(True)),
@@ -1281,17 +1281,17 @@ def _run_sdk_queries_journey(
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
         direct_or_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(scoped)
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
         direct_not_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(scoped, ~direct_boolean.eq(generated.ValBool(True)))
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
         direct_field_comparison_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(scoped, direct_score.ge_field(direct_score_gte))
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
@@ -1308,7 +1308,7 @@ def _run_sdk_queries_journey(
             max_depth=1,
         )
         direct_reachable_pair = (
-            direct_session.query(direct_source, direct_target)
+            direct_session.select(direct_source, direct_target)
             .where(
                 direct_reachable,
                 direct_source.field(generated.Person.identifier).eq(
@@ -1334,7 +1334,7 @@ def _run_sdk_queries_journey(
         direct_cross_pairs = [
             [_sdk_queries_key(left), _sdk_queries_key(right)]
             for left, right in (
-                direct_session.query(direct_cross_left, direct_cross_right)
+                direct_session.select(direct_cross_left, direct_cross_right)
                 .allow_cross_join(direct_cross_left, direct_cross_right)
                 .where(direct_cross_scope)
                 .rows(
@@ -1353,7 +1353,7 @@ def _run_sdk_queries_journey(
             selection_link.role(generated.NetworkLink.participant).links(selection_participant),
         )
         direct_positional_page = (
-            direct_session.query(
+            direct_session.select(
                 selection_origin,
                 selection_participant.collect()
                 .distinct()
@@ -1415,7 +1415,7 @@ def _run_sdk_queries_journey(
         }
 
         direct_dana = (
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(direct_identifier.eq(generated.Identifier("query-dana")))
             .one()
         )
@@ -1447,7 +1447,7 @@ def _run_sdk_queries_journey(
             raise AssertionError("queries exactly-one query accepted two selected rows")
 
         direct_scalar_domain_keys = _sdk_queries_keys(
-            direct_session.query(direct_person)
+            direct_session.select(direct_person)
             .where(scoped, direct_score.ge(generated.Score(40)))
             .rows(limit=2, sort=(direct_identifier.asc(),))
         )
@@ -1491,7 +1491,7 @@ def _run_sdk_queries_journey(
         remote_scoped = remote_identifier.eq(
             generated.Identifier("query-ada")
         ) | remote_identifier.eq(generated.Identifier("query-dana"))
-        remote_query = remote_session.query(remote_person).where(remote_scoped)
+        remote_query = remote_session.select(remote_person).where(remote_scoped)
         mark_plan("terminals.rows")
         remote_keys = [
             row.identifier.value
@@ -1500,7 +1500,7 @@ def _run_sdk_queries_journey(
         assert remote_keys == direct_keys
         mark_plan("model_values_and_references.person")
         remote_ada = asyncio.run(
-            remote_session.query(remote_person)
+            remote_session.select(remote_person)
             .where(remote_identifier.eq(generated.Identifier("query-ada")))
             .one()
         )
@@ -1509,7 +1509,7 @@ def _run_sdk_queries_journey(
         remote_member = remote_session.exact(generated.Person)
         mark_plan("roles.membership")
         remote_membership = asyncio.run(
-            remote_session.query(remote_membership_var)
+            remote_session.select(remote_membership_var)
             .match(remote_member)
             .where(
                 remote_membership_var.iid(membership_iid),
@@ -1525,7 +1525,7 @@ def _run_sdk_queries_journey(
         remote_destination = remote_session.exact(generated.Person)
         mark_plan("roles.network")
         remote_network = asyncio.run(
-            remote_session.query(remote_network_var)
+            remote_session.select(remote_network_var)
             .match(remote_origin, remote_destination)
             .where(
                 remote_network_var.iid(network_iid),
@@ -1546,7 +1546,7 @@ def _run_sdk_queries_journey(
         mark_plan("owner_iid_set.owner_keys")
         remote_owner_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_person.field(generated.Person.score).is_present(), remote_scoped)
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1554,7 +1554,7 @@ def _run_sdk_queries_journey(
         mark_plan("owner_iid_set.optional_present_keys")
         remote_optional_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_person.field(generated.Person.nickname).is_present(), remote_scoped)
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1562,7 +1562,7 @@ def _run_sdk_queries_journey(
         mark_plan("owner_iid_set.iid_set_keys")
         remote_iid_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_person.iid_in(person_iids))
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1572,7 +1572,7 @@ def _run_sdk_queries_journey(
         remote_employee_exact_id = remote_employee_exact.field(generated.Employee.identifier)
         mark_plan("exact_subtypes.exact")
         remote_exact_values = asyncio.run(
-            remote_session.query(remote_employee_exact)
+            remote_session.select(remote_employee_exact)
             .where(
                 remote_employee_exact_id.eq(generated.Identifier("query-employee"))
                 | remote_employee_exact_id.eq(generated.Identifier("query-manager"))
@@ -1583,7 +1583,7 @@ def _run_sdk_queries_journey(
         remote_employee_subtypes_id = remote_employee_subtypes.field(generated.Employee.identifier)
         mark_plan("exact_subtypes.subtypes")
         remote_subtype_values = asyncio.run(
-            remote_session.query(remote_employee_subtypes)
+            remote_session.select(remote_employee_subtypes)
             .where(
                 remote_employee_subtypes_id.eq(generated.Identifier("query-employee"))
                 | remote_employee_subtypes_id.eq(generated.Identifier("query-manager"))
@@ -1597,7 +1597,7 @@ def _run_sdk_queries_journey(
         mark_plan("scalar_boolean.and")
         remote_and_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(
                     remote_scoped,
                     remote_score.ge(generated.Score(40))
@@ -1609,7 +1609,7 @@ def _run_sdk_queries_journey(
         mark_plan("scalar_boolean.or")
         remote_or_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_scoped)
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1617,7 +1617,7 @@ def _run_sdk_queries_journey(
         mark_plan("scalar_boolean.not")
         remote_not_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_scoped, ~remote_boolean.eq(generated.ValBool(True)))
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1625,7 +1625,7 @@ def _run_sdk_queries_journey(
         mark_plan("scalar_boolean.field_comparison")
         remote_field_comparison_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_scoped, remote_score.ge_field(remote_score_gte))
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -1644,7 +1644,7 @@ def _run_sdk_queries_journey(
         )
         mark_plan("topology.reachable")
         remote_reachable_pair = asyncio.run(
-            remote_session.query(remote_source, remote_target)
+            remote_session.select(remote_source, remote_target)
             .where(
                 remote_reachable,
                 remote_source.field(generated.Person.identifier).eq(
@@ -1671,7 +1671,7 @@ def _run_sdk_queries_journey(
         remote_cross_pairs = [
             [_sdk_queries_key(left), _sdk_queries_key(right)]
             for left, right in asyncio.run(
-                remote_session.query(remote_cross_left, remote_cross_right)
+                remote_session.select(remote_cross_left, remote_cross_right)
                 .allow_cross_join(remote_cross_left, remote_cross_right)
                 .where(remote_cross_scope)
                 .rows(
@@ -1693,7 +1693,7 @@ def _run_sdk_queries_journey(
         )
         mark_plan("selection_shapes.positional")
         remote_positional_page = asyncio.run(
-            remote_session.query(
+            remote_session.select(
                 remote_selection_origin,
                 remote_selection_participant.collect()
                 .distinct()
@@ -1749,7 +1749,7 @@ def _run_sdk_queries_journey(
         requests_before_one = len(remote_requests)
         mark_plan("terminals.one")
         remote_dana = asyncio.run(
-            remote_session.query(remote_person)
+            remote_session.select(remote_person)
             .where(remote_identifier.eq(generated.Identifier("query-dana")))
             .one()
         )
@@ -1786,7 +1786,7 @@ def _run_sdk_queries_journey(
         mark_plan("scalar_domain.rows")
         remote_scalar_domain_keys = _sdk_queries_keys(
             asyncio.run(
-                remote_session.query(remote_person)
+                remote_session.select(remote_person)
                 .where(remote_scoped, remote_score.ge(generated.Score(40)))
                 .rows(limit=2, sort=(remote_identifier.asc(),))
             )
@@ -2341,7 +2341,7 @@ def _sdk_models_counter_plan_lifecycle(generated: ModuleType, database: Database
     transaction = database.staged_transaction("read", commit_on_exit=False)
     session = generated.Counter.query(transaction)
     root = session.exact(generated.Counter)
-    pending = asyncio.run(session.query(root).count_by(root))
+    pending = asyncio.run(session.select(root).count_by(root))
     with pytest.raises(RuntimeError):
         pending.result()
     session.close()
@@ -2721,7 +2721,7 @@ def sdk_models_data_model_runtime_live(
 
     resource_session = blocking(generated.Person.query(clean_db))
     resource_person = resource_session.exact(generated.Person)
-    filter_resource = resource_session.query(resource_person).where(
+    filter_resource = resource_session.select(resource_person).where(
         resource_person.field(generated.Person.identifier).eq(generated.Identifier("data-ada"))
     )
     surviving_result = filter_resource.one()
@@ -3056,7 +3056,7 @@ def test_sdk_serialization_live(
     direct_employment_var = direct_session.exact(generated.Employment)
     direct_person_var = direct_session.exact(generated.Person)
     direct_employment, direct_person = (
-        direct_session.query(direct_employment_var, direct_person_var)
+        direct_session.select(direct_employment_var, direct_person_var)
         .where(
             direct_employment_var.role(generated.Employment.employee).links(direct_person_var),
             direct_person_var.field(generated.Person.identifier).eq(
@@ -3128,7 +3128,7 @@ def test_sdk_serialization_live(
         remote_employment_var = remote_session.exact(generated.Employment)
         remote_person_var = remote_session.exact(generated.Person)
         remote_employment, remote_person = asyncio.run(
-            remote_session.query(remote_employment_var, remote_person_var)
+            remote_session.select(remote_employment_var, remote_person_var)
             .where(
                 remote_employment_var.role(generated.Employment.employee).links(remote_person_var),
                 remote_person_var.field(generated.Person.identifier).eq(
@@ -3321,7 +3321,7 @@ def test_typed_inputs_retain_exact_scalars_live(
             else:
                 selected = session.exact(generated.Person)
                 result = (
-                    await session.query(selected)
+                    await session.select(selected)
                     .where(selected.field(getattr(generated.Person, field)).eq(attribute))
                     .one()
                 )
@@ -3353,7 +3353,7 @@ def test_canonical_year_filters_live(
         bound = session.exact(generated.Person)
         try:
             found = (
-                await session.query(bound)
+                await session.select(bound)
                 .where(bound.field(generated.Person.val_date).eq(stored.val_date))
                 .one()
             )
@@ -3392,7 +3392,7 @@ def test_named_zone_filters_match_raw_typeql_live(
             bound = session.exact(generated.Person)
             try:
                 typed = (
-                    await session.query(bound)
+                    await session.select(bound)
                     .where(bound.field(generated.Person.val_datetime_tz).eq(attribute))
                     .first()
                 )
@@ -3491,7 +3491,7 @@ def test_rejected_generated_query_releases_owned_transaction_before_close_live(
             person = session.exact(generated_package.Person)
             try:
                 with pytest.raises(MatchRequestError) as refused:
-                    await session.query(person).one()
+                    await session.select(person).one()
                 assert refused.value.code == "no_result"
                 # Exercise the native close as well: the facade logs and masks
                 # provider close failures for compatibility.
@@ -4630,14 +4630,14 @@ def test_generated_projection_round_trips_live_models(
     )
     for scalar_name, predicate in scalar_predicates:
         try:
-            count = query_session.query(person_var).where(predicate).count_by(person_var)
+            count = query_session.select(person_var).where(predicate).count_by(person_var)
         except Exception as error:
             raise AssertionError(
                 (scalar_name, getattr(error, "code", None), getattr(error, "details", None))
             ) from error
         assert count == 1, scalar_name
     scalar_domain_person = (
-        query_session.query(person_var)
+        query_session.select(person_var)
         .where(*(predicate for _, predicate in scalar_predicates))
         .one()
     )
@@ -4669,7 +4669,7 @@ def test_generated_projection_round_trips_live_models(
     assert type(stored_counter.counter_value) is generated.CounterValue
     assert stored_counter.counter_value.value == 42
     counter_var = query_session.exact(generated.Counter)
-    counter_query = query_session.query(counter_var).where(
+    counter_query = query_session.select(counter_var).where(
         counter_var.field(generated.Counter.counter_value).eq(generated.CounterValue(42))
     )
     queried_counter = counter_query.one()
@@ -4692,7 +4692,7 @@ def test_generated_projection_round_trips_live_models(
     plain_activity_var = query_session.exact(generated.PlainActivity)
     plain_participant_var = query_session.exact(generated.Person)
     queried_plain_activity, queried_plain_participant = (
-        query_session.query(plain_activity_var, plain_participant_var)
+        query_session.select(plain_activity_var, plain_participant_var)
         .where(
             plain_activity_var.role(generated.PlainActivity.participant).links(
                 plain_participant_var
@@ -4708,7 +4708,7 @@ def test_generated_projection_round_trips_live_models(
     plain_activity_manager.delete(plain_activity)
     assert plain_activity_manager.get_by_iid(plain_activity.iid) is None
 
-    matching_people = query_session.query(person_var).where(
+    matching_people = query_session.select(person_var).where(
         person_var.field(generated.Person.score).ge(generated.Score(3))
     )
     assert matching_people.count_by(person_var) == 1
@@ -4722,18 +4722,20 @@ def test_generated_projection_round_trips_live_models(
     query_one = matching_people.one()
     assert type(query_one) is generated.Person
     assert query_one.iid == person.iid
-    present_aliases = query_session.query(person_var).where(
+    present_aliases = query_session.select(person_var).where(
         person_var.field(generated.Person.aliases).is_present()
     )
     assert [candidate.iid for candidate in present_aliases.rows(limit=10)] == [person.iid]
-    assert query_session.query(person_var).where(person_var.iid(person.iid)).one().iid == person.iid
+    assert (
+        query_session.select(person_var).where(person_var.iid(person.iid)).one().iid == person.iid
+    )
     assert [
         candidate.iid
-        for candidate in query_session.query(person_var)
+        for candidate in query_session.select(person_var)
         .where(person_var.iid_in([person.iid]))
         .rows(limit=10)
     ] == [person.iid]
-    missing_people = query_session.query(person_var).where(
+    missing_people = query_session.select(person_var).where(
         person_var.field(generated.Person.score).gt(generated.Score(3))
     )
     assert missing_people.count_by(person_var) == 0
@@ -4810,7 +4812,7 @@ def test_generated_projection_round_trips_live_models(
     assert {
         candidate.iid for candidate in person_manager.filter(aliases__isnull=True).all()
     } == set(batch_iids)
-    missing_aliases = query_session.query(person_var).where(
+    missing_aliases = query_session.select(person_var).where(
         person_var.field(generated.Person.aliases).is_missing()
     )
     assert {candidate.iid for candidate in missing_aliases.rows(limit=10)} == set(batch_iids)
@@ -4837,7 +4839,7 @@ def test_generated_projection_round_trips_live_models(
     with clean_db.transaction("read") as transaction:
         transaction_session = blocking(generated.Person.query(transaction))
         transaction_person_var = transaction_session.exact(generated.Person)
-        transaction_query = transaction_session.query(transaction_person_var).where(
+        transaction_query = transaction_session.select(transaction_person_var).where(
             transaction_person_var.field(generated.Person.identifier).eq(
                 generated.Identifier("person-4")
             )
@@ -4853,7 +4855,7 @@ def test_generated_projection_round_trips_live_models(
         assert transaction_query.first().iid == transaction_person.iid
 
     assert person_manager.count() == 4
-    all_people_query = query_session.query(person_var)
+    all_people_query = query_session.select(person_var)
     assert (
         all_people_query.first(sort=(person_var.field(generated.Person.identifier).asc(),)).iid
         == person.iid
@@ -4884,7 +4886,7 @@ def test_generated_projection_round_trips_live_models(
     assert expression_person.iid == person.iid
     same_person_var = query_session.exact(generated.Person)
     same_identifier_pair = (
-        query_session.query(person_var, same_person_var)
+        query_session.select(person_var, same_person_var)
         .where(
             identifier_field.eq(same_person_var.field(generated.Person.identifier)),
             identifier_field.eq(identifier_value),
@@ -4895,7 +4897,7 @@ def test_generated_projection_round_trips_live_models(
     cross_left = query_session.exact(generated.Person)
     cross_right = query_session.exact(generated.Person)
     cross_pair = (
-        query_session.query(cross_left, cross_right)
+        query_session.select(cross_left, cross_right)
         .allow_cross_join(cross_left, cross_right)
         .where(
             cross_left.field(generated.Person.identifier).eq(generated.Identifier("person-1")),
@@ -4971,7 +4973,7 @@ def test_generated_projection_round_trips_live_models(
     generated.Employee.manager(clean_db).insert(employee)
     generated.Manager.manager(clean_db).insert(manager)
     party_var = query_session.subtypes(generated.Party)
-    party_rows = query_session.query(party_var).rows(
+    party_rows = query_session.select(party_var).rows(
         limit=10,
         sort=(party_var.field(generated.Party.identifier).asc(),),
     )
@@ -4996,7 +4998,7 @@ def test_generated_projection_round_trips_live_models(
     membership_var = membership_session.exact(generated.Membership)
     # Membership is intentionally keyless. The shared plan contract permits
     # singular execution but rejects bounded-many windows without a stable key.
-    queried_membership = membership_session.query(membership_var).one()
+    queried_membership = membership_session.select(membership_var).one()
     assert type(queried_membership) is generated.Membership
     assert queried_membership.iid == membership.iid
     assert type(queried_membership.member) is generated.Person
@@ -5056,7 +5058,7 @@ def test_generated_projection_round_trips_live_models(
     actor_var = query_session.subtypes(generated.Actor)
     interaction_var = query_session.exact(generated.Interaction)
     polymorphic_actor_rows = (
-        query_session.query(interaction_var)
+        query_session.select(interaction_var)
         .match(actor_var)
         .where(
             interaction_var.role(generated.Interaction.actor).links(actor_var),
@@ -5079,7 +5081,7 @@ def test_generated_projection_round_trips_live_models(
     robot_var = query_session.exact(generated.Robot)
     target_var = query_session.exact(generated.Person)
     queried_robot_interaction, queried_robot, queried_target = (
-        query_session.query(interaction_var, robot_var, target_var)
+        query_session.select(interaction_var, robot_var, target_var)
         .where(
             interaction_var.role(generated.Interaction.actor).links(robot_var),
             interaction_var.role(generated.Interaction.target).links(target_var),
@@ -5097,7 +5099,7 @@ def test_generated_projection_round_trips_live_models(
 
     person_actor_var = query_session.exact(generated.Person)
     queried_person_interaction, queried_person_actor = (
-        query_session.query(interaction_var, person_actor_var)
+        query_session.select(interaction_var, person_actor_var)
         .where(
             interaction_var.role(generated.Interaction.actor).links(person_actor_var),
             interaction_var.field(generated.Interaction.nickname).eq(generated.Nickname("read")),
@@ -5139,7 +5141,7 @@ def test_generated_projection_round_trips_live_models(
 
     employment_session = blocking(generated.Employment.query(clean_db))
     employment_var = employment_session.exact(generated.Employment)
-    queried_employment = employment_session.query(employment_var).one()
+    queried_employment = employment_session.select(employment_var).one()
     assert type(queried_employment) is generated.Employment
     assert queried_employment.iid == employment.iid
     assert type(queried_employment.employee) is generated.Person
@@ -5147,7 +5149,7 @@ def test_generated_projection_round_trips_live_models(
     assert not hasattr(queried_employment, "member")
 
     membership_subtype_var = membership_session.subtypes(generated.Membership)
-    membership_family = membership_session.query(membership_subtype_var)
+    membership_family = membership_session.select(membership_subtype_var)
     assert membership_family.count_by(membership_subtype_var) == 2
     queried_base_relation = membership_family.where(
         membership_subtype_var.iid(membership.iid)
@@ -5163,7 +5165,7 @@ def test_generated_projection_round_trips_live_models(
 
     aggregate_employment_var = query_session.exact(generated.Employment)
     direct_grouped_aggregate = (
-        query_session.query(person_var, aggregate_employment_var)
+        query_session.select(person_var, aggregate_employment_var)
         .where(aggregate_employment_var.role(generated.Employment.employee).links(person_var))
         .group_by(person_var, aggregate_employment_var)
         .reduce(
@@ -5254,7 +5256,7 @@ def test_generated_projection_round_trips_live_models(
     network_session = blocking(generated.NetworkLink.query(clean_db))
     network_var = network_session.exact(generated.NetworkLink)
     queried_network = (
-        network_session.query(network_var)
+        network_session.select(network_var)
         .where(
             network_var.iid(network_iid),
             network_var.field(generated.NetworkLink.nickname).is_present(),
@@ -5265,7 +5267,7 @@ def test_generated_projection_round_trips_live_models(
     assert queried_network.iid == network_iid
     participant_var = network_session.exact(generated.Person)
     participant = network_var.role(generated.NetworkLink.participant).links(participant_var)
-    network_rows = network_session.query(network_var).rows(
+    network_rows = network_session.select(network_var).rows(
         limit=10,
         sort=(network_var.field(generated.NetworkLink.identifier).asc(),),
     )
@@ -5283,7 +5285,7 @@ def test_generated_projection_round_trips_live_models(
         max_depth=1,
     )
     reachable_pair = (
-        network_session.query(reachable_source, reachable_target)
+        network_session.select(reachable_source, reachable_target)
         .where(
             reachable,
             reachable_source.field(generated.Person.identifier).eq(
@@ -5361,7 +5363,7 @@ def test_generated_projection_round_trips_live_models(
 
     container_session = blocking(generated.Container.query(clean_db))
     container_var = container_session.exact(generated.Container)
-    queried_container = container_session.query(container_var).one()
+    queried_container = container_session.select(container_var).one()
     assert type(queried_container) is generated.Container
     assert queried_container.iid == container.iid
     assert type(queried_container.item) is tuple
@@ -5444,13 +5446,13 @@ def test_generated_projection_round_trips_live_models(
             resources=_REMOTE_RESOURCES,
         )
         remote_person = remote_session.exact(generated.Person)
-        remote_people = remote_session.query(remote_person).where(
+        remote_people = remote_session.select(remote_person).where(
             remote_person.field(generated.Person.identifier).eq(generated.Identifier("person-1"))
         )
         if os.environ.get("TYPE_BRIDGE_CAPTURE_DIRECTORY") is not None:
             capture_party = remote_session.subtypes(generated.Party)
             capture_parties = asyncio.run(
-                remote_session.query(capture_party).rows(
+                remote_session.select(capture_party).rows(
                     limit=10, sort=(capture_party.field(generated.Party.identifier).asc(),)
                 )
             )
@@ -5477,7 +5479,7 @@ def test_generated_projection_round_trips_live_models(
         assert type(remote_person_first) is generated.Person
         assert remote_person_first.iid == person.iid
         remote_present_aliases = asyncio.run(
-            remote_session.query(remote_person)
+            remote_session.select(remote_person)
             .where(remote_person.field(generated.Person.aliases).is_present())
             .rows(
                 limit=10,
@@ -5486,7 +5488,7 @@ def test_generated_projection_round_trips_live_models(
         )
         assert [candidate.iid for candidate in remote_present_aliases] == [person.iid]
         remote_missing_aliases = asyncio.run(
-            remote_session.query(remote_person)
+            remote_session.select(remote_person)
             .where(remote_person.field(generated.Person.aliases).is_missing())
             .rows(
                 limit=10,
@@ -5499,12 +5501,12 @@ def test_generated_projection_round_trips_live_models(
         }
         assert (
             asyncio.run(
-                remote_session.query(remote_person).where(remote_person.iid(person.iid)).one()
+                remote_session.select(remote_person).where(remote_person.iid(person.iid)).one()
             ).iid
             == person.iid
         )
         remote_iid_set = asyncio.run(
-            remote_session.query(remote_person)
+            remote_session.select(remote_person)
             .where(remote_person.iid_in((person.iid, batch_people[0].iid)))
             .rows(
                 limit=10,
@@ -5517,7 +5519,7 @@ def test_generated_projection_round_trips_live_models(
         ]
         remote_network = remote_session.exact(generated.NetworkLink)
         remote_network_one = asyncio.run(
-            remote_session.query(remote_network)
+            remote_session.select(remote_network)
             .where(
                 remote_network.iid(network_iid),
                 remote_network.field(generated.NetworkLink.nickname).is_present(),
@@ -5548,7 +5550,7 @@ def test_generated_projection_round_trips_live_models(
 
         remote_party = remote_session.subtypes(generated.Party)
         remote_party_rows = asyncio.run(
-            remote_session.query(remote_party).rows(
+            remote_session.select(remote_party).rows(
                 limit=10,
                 sort=(remote_party.field(generated.Party.identifier).asc(),),
             )
@@ -5559,7 +5561,7 @@ def test_generated_projection_round_trips_live_models(
         ]
         assert [candidate.iid for candidate in remote_party_rows] == [employee.iid, manager.iid]
 
-        remote_all_people = remote_session.query(remote_person)
+        remote_all_people = remote_session.select(remote_person)
         remote_score_field = remote_person.field(generated.Person.score)
         requests_before_reduction = len(remote_requests)
         remote_aggregate = asyncio.run(
@@ -5610,7 +5612,7 @@ def test_generated_projection_round_trips_live_models(
         ]
 
         remote_employment = remote_session.exact(generated.Employment)
-        remote_person_employment = remote_session.query(
+        remote_person_employment = remote_session.select(
             remote_person,
             remote_employment,
         ).where(remote_employment.role(generated.Employment.employee).links(remote_person))
@@ -5674,7 +5676,7 @@ def test_generated_projection_round_trips_live_models(
             max_depth=1,
         )
         remote_reachable_pair = asyncio.run(
-            remote_session.query(remote_source, remote_target)
+            remote_session.select(remote_source, remote_target)
             .where(
                 remote_reachable,
                 remote_source.field(generated.Person.identifier).eq(
@@ -5692,7 +5694,7 @@ def test_generated_projection_round_trips_live_models(
         remote_cross_left = remote_session.exact(generated.Person)
         remote_cross_right = remote_session.exact(generated.Person)
         remote_cross_pair = asyncio.run(
-            remote_session.query(remote_cross_left, remote_cross_right)
+            remote_session.select(remote_cross_left, remote_cross_right)
             .allow_cross_join(remote_cross_left, remote_cross_right)
             .where(
                 remote_cross_left.field(generated.Person.identifier).eq(
@@ -5742,7 +5744,7 @@ def test_generated_projection_round_trips_live_models(
             transaction.stage(created)
             session = generated.Robot.query(transaction)
             root = session.exact(generated.Robot)
-            query = session.query(root).where(
+            query = session.select(root).where(
                 root.field(generated.Robot.robot_id).eq(generated.RobotId(key))
             )
             pending = asyncio.run(query.one())
@@ -5799,7 +5801,7 @@ def test_generated_projection_round_trips_live_models(
             ceiling_session = generated.QuerySession(ceilinged)
             ceiling_employment = ceiling_session.exact(generated.Employment)
             with pytest.raises(MatchRequestError) as ceiling_refusal:
-                asyncio.run(ceiling_session.query(ceiling_employment).one())
+                asyncio.run(ceiling_session.select(ceiling_employment).one())
             ceiling_session.close()
             assert (
                 ceiling_refusal.value.sdk_category,

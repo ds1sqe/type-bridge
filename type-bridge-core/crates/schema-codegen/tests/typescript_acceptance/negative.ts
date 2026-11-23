@@ -1,5 +1,6 @@
 import { Iid } from "@type-bridge/node";
 import {
+  Actor,
   Container,
   Employment,
   Event,
@@ -49,6 +50,8 @@ const personVar = querySession.var(Person);
 personVar.field(Person.identifier).asc("first");
 const eventVar = querySession.var(Event);
 const employmentVar = querySession.var(Employment);
+// @ts-expect-error TS2379 An abstract actor has no direct instances.
+querySession.exact(Actor);
 const exactRobotVar = querySession.exact(Robot);
 const subtypeRobotVar = querySession.subtypes(Robot);
 declare const booleanCall: FunctionCall<boolean>;
@@ -94,7 +97,7 @@ eventVar.role(Event.subject).links(exactRobotVar);
 // @ts-expect-error TS2345 a subtype root whose closure has no accepted player remains rejected
 eventVar.role(Event.subject).links(subtypeRobotVar);
 // @ts-expect-error TS2555 generated queries require at least one selection
-querySession.query();
+querySession.select();
 // @ts-expect-error TS2345 generated named queries require at least one selection
 querySession.queryNamed({});
 // @ts-expect-error TS2379 generated query tokens are nominal to one emitted package
@@ -102,13 +105,13 @@ querySession.var(ForeignPerson);
 // @ts-expect-error TS2345 generated field tokens are nominal to one emitted package
 personVar.field(ForeignPerson.identifier);
 // @ts-expect-error TS2345 generated positional query typing is capped at sixteen selections
-querySession.query(personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar);
+querySession.select(personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar);
 // @ts-expect-error TS2345 aggregate fields must carry a generated long or double value
 aggregate.mean(personVar.field(Person.identifier));
 // @ts-expect-error TS2345 generated aggregate terms are non-empty
-querySession.query(personVar).reduce(personVar, [] as const);
+querySession.select(personVar).reduce(personVar, [] as const);
 // @ts-expect-error TS2345 generated aggregate typing is capped at sixteen terms
-querySession.query(personVar).reduce(personVar, [
+querySession.select(personVar).reduce(personVar, [
   aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
   aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
   aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
@@ -116,7 +119,7 @@ querySession.query(personVar).reduce(personVar, [
   aggregate.count(),
 ] as const);
 // @ts-expect-error TS2322 terminals return promises on every connection kind
-const synchronousCount: bigint = querySession.query(personVar).countBy(personVar);
+const synchronousCount: bigint = querySession.select(personVar).countBy(personVar);
 // @ts-expect-error TS2345 QuerySession requires a QueryConnection
 new QuerySession({ advertisement: new Uint8Array() });
 // @ts-expect-error TS2740 ExchangeConnection answer limits are QueryExecutionResourceLimits
@@ -131,7 +134,7 @@ negativePlan.field(negativePerson, Person.score).gt(1);
 declare const stagedTransaction: StagedTransaction;
 const stagedSession = new QuerySession(stagedTransaction);
 const stagedRoot = stagedSession.exact(Person);
-const stagedPerson = await stagedSession.query(stagedRoot).one();
+const stagedPerson = await stagedSession.select(stagedRoot).one();
 // @ts-expect-error TS2740 a pending model is not a committed model
 const pendingAsModel: Person = stagedPerson;
 // @ts-expect-error TS2345 a pending answer is not a scalar field input

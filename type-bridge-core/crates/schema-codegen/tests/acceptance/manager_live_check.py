@@ -559,7 +559,7 @@ def _run_manager_journey(package: ModuleType, database: Database) -> dict[str, o
 
         session = package.Person.query(transaction)
         person = session.exact(package.Person)
-        sibling_query = session.query(person).where(
+        sibling_query = session.select(person).where(
             person.field(package.Person.identifier).eq(package.Identifier("data-ada"))
         )
         _plan_mark("manager_field_token_filter.sibling_query_count")

@@ -8,6 +8,7 @@ from generated_package import (
     Actor,
     Aliases,
     BatchWriteResult,
+    BoundField,
     BoundVar,
     Container,
     Counter,
@@ -61,6 +62,9 @@ from generated_package import (
     find_events,
     integer_input,
     qualifying_score,
+)
+from generated_package import (
+    query as open_query,
 )
 from type_bridge_core import DynamicExpr, Pending
 from type_bridge_core import Transaction as StagedTransaction
@@ -237,7 +241,7 @@ assert_type(ProjectedModelNotFoundError("missing"), ProjectedModelNotFoundError)
 
 
 async def check_direct() -> None:
-    query_session = Person.query(Database(address="localhost:1729", database="generated-query"))
+    query_session = open_query(Database(address="localhost:1729", database="generated-query"))
     assert_type(query_session, QuerySession)
     person_var = query_session.exact(Person)
     other_person_var = query_session.exact(Person)
@@ -249,11 +253,17 @@ async def check_direct() -> None:
         query_session.exact(Event).role(Event.subject).links(query_session.subtypes(Actor)),
         Predicate,
     )
-    assert_type(membership_var.role(Membership.member).links(query_session.exact(Actor)), Predicate)
+    assert_type(
+        membership_var.role(Membership.member).links(query_session.subtypes(Actor)), Predicate
+    )
     interaction_var = query_session.exact(Interaction)
-    assert_type(person_var, BoundVar[Person])
-    assert_type(party_var, SubtypeBoundVar[Party])
-    assert_type(await query_session.query(party_var).rows(limit=10), list[Party])
+    assert_type(person_var.score, BoundField[Score])
+    assert_type(person_var.score >= 18, Predicate)
+    assert_type(employment_var.employee.links(person_var), Predicate)
+    assert_type(
+        await query_session.select(person_var, party_var).rows(limit=2), list[tuple[Person, Party]]
+    )
+    assert_type(await query_session.select(party_var).rows(limit=10), list[Party])
     score_field = person_var.field(Person.score)
     assert_type(score_field.ge_field(other_person_var.field(Person.foo__bar)), Predicate)
     assert_type(score_field.eq_field(other_person_var.field(Person.score)), Predicate)
@@ -271,7 +281,7 @@ async def check_direct() -> None:
     assert_type(score_field.is_missing(), Predicate)
     assert_type(person_var.iid(Iid("0x1")), Predicate)
     assert_type(person_var.iid_in((Iid("0x1"), Iid("0x2"))), Predicate)
-    people_query = query_session.query(person_var).where(
+    people_query = query_session.select(person_var).where(
         adult,
         qualifying_predicate,
         nested_predicate,
@@ -322,7 +332,7 @@ async def check_direct() -> None:
     membership_member = membership_var.role(Membership.member).links(person_var)
     interaction_actor = interaction_var.role(Interaction.actor).links(actor_var)
     assert_type(
-        query_session.query(interaction_var).match(actor_var).where(interaction_actor),
+        query_session.select(interaction_var).match(actor_var).where(interaction_actor),
         Query[Interaction],
     )
     assert_type(membership_member, Predicate)
@@ -336,7 +346,7 @@ async def check_direct() -> None:
         max_depth=3,
     )
     joined = (
-        query_session.query(person_var, employment_var)
+        query_session.select(person_var, employment_var)
         .match(other_person_var)
         .where(
             employee,
@@ -357,7 +367,7 @@ async def check_direct() -> None:
         employment=employment_var,
     ).where(employee)
     assert_type(await named.one(), EmploymentRow)
-    collected = query_session.query(
+    collected = query_session.select(
         person_var,
         employment_var.collect(),
     ).where(employee)
@@ -370,7 +380,7 @@ async def check_direct() -> None:
     assert_type(page.items, tuple[tuple[Person, tuple[Employment, ...]], ...])
     assert_type(page.total, int | None)
 
-    sixteen = query_session.query(
+    sixteen = query_session.select(
         person_var,
         other_person_var,
         employment_var,
@@ -414,7 +424,7 @@ async def check_direct() -> None:
         Database(address="localhost:1729", database="generated-query")
     )
     membership_var = membership_session.exact(Membership)
-    assert_type(await membership_session.query(membership_var).one(), Membership)
+    assert_type(await membership_session.select(membership_var).one(), Membership)
 
 
 async def check_proxy(session: QuerySession) -> None:
@@ -430,7 +440,7 @@ async def check_proxy(session: QuerySession) -> None:
     remote_nested_call = qualifying_score(session, remote_person, remote_qualifying_call)
     assert_type(remote_nested_call, IntegerCall)
     remote_employee = remote_employment.role(Employment.employee).links(remote_person)
-    remote = session.query(remote_person, remote_employment).where(
+    remote = session.select(remote_person, remote_employment).where(
         remote_employee,
         remote_qualifying_call.ge_call(remote_nested_call),
     )
@@ -443,7 +453,7 @@ async def check_proxy(session: QuerySession) -> None:
     assert_type(await remote.rows(limit=10), list[tuple[Person, Employment]])
     assert_type(await remote.count_by(remote_person), int)
     assert_type(await remote.exists_by(remote_person), bool)
-    assert_type(await session.query(remote_party).rows(limit=10), list[Party])
+    assert_type(await session.select(remote_party).rows(limit=10), list[Party])
     remote_score = remote_person.field(Person.score)
     assert_type(
         await remote.reduce(
@@ -465,7 +475,7 @@ async def check_proxy(session: QuerySession) -> None:
         employment=remote_employment,
     ).where(remote_employee)
     assert_type(await remote_named.one(), EmploymentRow)
-    remote_page = session.query(
+    remote_page = session.select(
         remote_person,
         remote_employment.collect(),
     ).where(remote_employee)
@@ -520,7 +530,7 @@ assert_type(
 async def staged_query_outputs(tx: StagedTransaction) -> None:
     session = Person.query(tx)
     person = session.exact(Person)
-    query = session.query(person)
+    query = session.select(person)
     one = await query.one()
     assert_type(one, Pending[Person])
     assert_type(one.result(), Person)
@@ -547,7 +557,7 @@ async def staged_query_outputs(tx: StagedTransaction) -> None:
     assert_type(groups.result(), tuple[tuple[Score, tuple[int]], ...])
     explicit_session = QuerySession(tx)
     explicit_person = explicit_session.exact(Person)
-    assert_type(await explicit_session.query(explicit_person).one(), Pending[Person])
+    assert_type(await explicit_session.select(explicit_person).one(), Pending[Person])
 
 
 canonical_person_filter.delete()

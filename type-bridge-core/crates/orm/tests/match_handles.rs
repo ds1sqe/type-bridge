@@ -1607,13 +1607,14 @@ fn bounded_reachability_is_session_owned_bounded_and_subtype_aware() {
             "directed-edge",
             "origin",
             "destination",
-            &session.exact("node").unwrap(),
+            &session.exact("person").unwrap(),
             &target,
             0,
             2,
         ),
         "incompatible_reachable_endpoint",
     );
+    assert_match_code(session.exact("node"), "query_plan_abstract_exact_read");
 
     let reachable = session
         .reachable(

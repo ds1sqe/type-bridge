@@ -21,9 +21,10 @@
     "python": "person_var.field(Person.score).eq(ValBool(True))",
     "typescript": "personVar.field(Person.score).eq(ValBool.create(true))",
     "rust": "person.field(Person::SCORE).eq(true)",
-    "pyright": "reportArgumentType",
+    "pyright": "reportArgumentType,reportCallIssue",
     "tsc": 2345,
     "recording": {
+      "pyright": "reportArgumentType",
       "python_field": "val_bool",
       "typescript_field": "valBool",
       "python": "eq(2)",
@@ -381,7 +382,7 @@
     "python": "person_var.field(Person.score).lt(ValDate(date(2026, 7, 29)))",
     "typescript": "personVar.field(Person.score).lt(ValDate.create(new Date(\"2026-07-29\")))",
     "rust": "person.field(Person::SCORE).lt(type_bridge::value::Date::new(\"2026-07-29\").unwrap())",
-    "pyright": "reportArgumentType",
+    "pyright": "reportArgumentType,reportCallIssue",
     "tsc": 2345
   }
 ]

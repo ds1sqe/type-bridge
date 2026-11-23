@@ -226,17 +226,12 @@ pub fn validate_match_request(
 /// validation ran under.
 pub fn validate_match_request_with_limits(
     registry: &DescriptorRegistry,
-    mut request: MatchRequest,
+    request: MatchRequest,
     query_limits: QueryLimits,
 ) -> Result<ValidatedMatchRequest, MatchError> {
     let limits = query_limits.structural;
     validate_version_and_structure(limits, &request)?;
     let bindings = resolve_bindings(registry, &request)?;
-    for binding in &mut request.plan.bindings {
-        if bindings[&binding.id].is_abstract() {
-            binding.match_mode = MatchMode::Subtypes;
-        }
-    }
     validate_expression(registry, &request, &bindings)?;
     validate_topology(&request)?;
     let (stable_order, collection_orders) = validate_operation(registry, &request, &bindings)?;
@@ -776,6 +771,19 @@ fn validate_reducer_structure(
     Ok(())
 }
 
+pub(super) fn validate_binding_mode(
+    descriptor: &TypeDescriptorRef,
+    mode: MatchMode,
+) -> Result<(), MatchError> {
+    if mode == MatchMode::Exact && descriptor.is_abstract() {
+        return Err(invalid(
+            "query_plan_abstract_exact_read",
+            "an abstract type has no direct instances; use subtypes",
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_bindings(
     registry: &DescriptorRegistry,
     request: &MatchRequest,
@@ -795,6 +803,8 @@ fn resolve_bindings(
                 )
                 .at(MatchErrorPathSegment::Binding(binding.id)));
             }
+            validate_binding_mode(&descriptor, binding.match_mode)
+                .map_err(|error| error.at(MatchErrorPathSegment::Binding(binding.id)))?;
             Ok((binding.id, descriptor))
         })
         .collect()

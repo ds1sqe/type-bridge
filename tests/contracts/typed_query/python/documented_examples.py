@@ -26,12 +26,12 @@ employee = employment.role(Employment.employee).links(person)
 subject = event.role(Event.subject).links(person)
 contained = container.role(Container.item).links(event)
 
-one_person: Query[Person] = session.query(person)
-two_slots: Query[Person, Event] = session.query(person, event).where(subject)
+one_person: Query[Person] = session.select(person)
+two_slots: Query[Person, Event] = session.select(person, event).where(subject)
 
 colleague = session.exact(Person)
 other_event = session.exact(Event)
-five_slots: Query[Person, Event, Container, Event, Person] = session.query(
+five_slots: Query[Person, Event, Container, Event, Person] = session.select(
     person,
     event,
     container,
@@ -45,7 +45,7 @@ five_slots: Query[Person, Event, Container, Event, Person] = session.query(
 )
 
 person_pair: Query[Person, Person] = (
-    session.query(person, colleague)
+    session.select(person, colleague)
     .match(event, other_event, container)
     .where(
         subject,
@@ -84,7 +84,7 @@ adults = one_person.where(
 literal_percent = one_person.where(person.field(Person.identifier).contains(Identifier("50%")))
 
 # Cross joins are explicit topology permission, never a boolean predicate.
-independent_pairs: Query[Person, Container] = session.query(person, container).allow_cross_join(
+independent_pairs: Query[Person, Container] = session.select(person, container).allow_cross_join(
     person, container
 )
 
@@ -129,12 +129,12 @@ async def ownership() -> None:
     # Owned: rows() opens one read transaction and closes it on success or error.
     owned = Person.query(db)
     owned_person = owned.exact(Person)
-    assert_type(await owned.query(owned_person).rows(limit=10), list[Person])
+    assert_type(await owned.select(owned_person).rows(limit=10), list[Person])
 
     # Borrowed: the surrounding context owns lifecycle and may run more work.
     with db.transaction("read") as tx:
         borrowed = Person.query(tx)
         borrowed_person = borrowed.exact(Person)
-        first_page = await borrowed.query(borrowed_person).rows(limit=10)
-        second_page = await borrowed.query(borrowed_person).rows(limit=10, offset=10)
+        first_page = await borrowed.select(borrowed_person).rows(limit=10)
+        second_page = await borrowed.select(borrowed_person).rows(limit=10, offset=10)
         assert_type(first_page + second_page, list[Person])

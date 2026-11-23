@@ -1096,9 +1096,7 @@ class _ProjectedField:
             identity = _mapping(_mapping(spec["value"])["id"])
             if identity["kind"] == "attribute":
                 self._attribute = attributes[_string(identity["label"])]
-                self._scalar = _string(
-                    _mapping(self._attribute.__projection__["declaration"])["value_type"]
-                )
+                self._scalar = attribute_scalar_domain(self._attribute)
 
     def _wrap(self, instance: ModelBase, item: object) -> object:
         attribute = self._attribute
@@ -1106,21 +1104,7 @@ class _ProjectedField:
         scalar = self._scalar
         received = type(item).__name__
         try:
-            if isinstance(item, attribute):
-                wrapped = item
-            else:
-                if scalar == "double" and type(item) is int:
-                    try:
-                        converted = float(item)
-                    except OverflowError as cause:
-                        raise TypeError("integer exceeds double range") from cause
-                    if converted != item:
-                        raise TypeError("integer cannot be represented exactly as a double")
-                    item = converted
-                if not _matches_scalar(item, scalar):
-                    raise TypeError("incompatible runtime type")
-                wrapped = object.__new__(attribute)
-                wrapped.initialize_runtime_attribute(item, scalar)
+            wrapped = wrap_attribute_input(attribute, scalar, item)
             type(instance).__runtime_projection__.validate_field_value(
                 type(instance), self.name, wrapped
             )
@@ -1135,6 +1119,30 @@ class _ProjectedField:
             if isinstance(error, MatchRequestError):
                 error.message = message
             raise
+
+
+def attribute_scalar_domain(attribute: type[AttributeBase]) -> str:
+    return _string(_mapping(attribute.__projection__["declaration"])["value_type"])
+
+
+def wrap_attribute_input(
+    attribute: type[AttributeBase], scalar: str, item: object
+) -> AttributeBase:
+    if isinstance(item, attribute):
+        return item
+    if scalar == "double" and type(item) is int:
+        try:
+            converted = float(item)
+        except OverflowError as cause:
+            raise TypeError("integer exceeds double range") from cause
+        if converted != item:
+            raise TypeError("integer cannot be represented exactly as a double")
+        item = converted
+    if not _matches_scalar(item, scalar):
+        raise TypeError(f"expected {attribute.__name__} or {_RAW_FIELD_TYPES[scalar]}")
+    wrapped = object.__new__(attribute)
+    wrapped.initialize_runtime_attribute(item, scalar)
+    return wrapped
 
 
 _RAW_FIELD_TYPES = {

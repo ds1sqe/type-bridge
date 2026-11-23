@@ -129,6 +129,7 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
          from ._query import QueryLimits as QueryLimits\n\
          from ._query import QueryOrder as QueryOrder\n\
          from ._query import QuerySession as QuerySession\n\
+         from ._query import query as query\n\
          from ._query import SubtypeBoundVar as SubtypeBoundVar\n\
          from ._query import aggregate as aggregate\n\
          from ._query import connect_proxy as connect_proxy\n";
@@ -359,6 +360,35 @@ fn render_models(projection: &RuntimeProjection, stub: bool) -> Result<String, D
         body.push_str("    ],\n)\n");
         body.push('\n');
     }
+    if !stub {
+        body.push_str("from ._query import install_binding_members as _install_binding_members\n");
+    }
+    for id in projection.emission().model_shells() {
+        if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            let model = &projection.models()[id];
+            if stub {
+                render_binding_stub(&mut body, projection, model)?;
+            } else {
+                let field_names = model
+                    .query_tokens()
+                    .fields()
+                    .values()
+                    .map(|field| field.target_name().as_str())
+                    .collect::<Vec<_>>();
+                let role_names = model
+                    .query_tokens()
+                    .roles()
+                    .values()
+                    .map(|role| role.target_name().as_str())
+                    .collect::<Vec<_>>();
+                let _ = writeln!(
+                    body,
+                    "_install_binding_members({}, {field_names:?}, {role_names:?})",
+                    model.target_name().as_str()
+                );
+            }
+        }
+    }
     let mut function_body = String::new();
     let mut emitted_inputs = BTreeSet::new();
     let mut emitted_calls = BTreeSet::new();
@@ -423,6 +453,9 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
         output.push_str("from decimal import Decimal\n");
     }
     let mut typing = Vec::new();
+    if body.contains("ClassVar[") {
+        typing.push("ClassVar");
+    }
     if body.contains("TypedDict") {
         typing.push("TypedDict");
     }
@@ -583,6 +616,12 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
 
 fn render_model_query_imports(output: &mut String, body: &str) {
     let mut query = Vec::new();
+    if body.contains("_BoundField[") {
+        query.push("BoundField as _BoundField");
+    }
+    if body.contains("_BoundRole[") {
+        query.push("BoundRole as _BoundRole");
+    }
     if body.contains("_BoundVar[") {
         query.push("BoundVar as _BoundVar");
     }
@@ -628,6 +667,27 @@ fn render_model(
     let _ = writeln!(output, "class {name}({base}):");
     if let Some(documentation) = &documentation {
         let _ = writeln!(output, "    {}", python_string(documentation)?);
+    }
+    if stub && matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
+        // Binding types carry the exact schema model, including on subclasses.
+        let override_note = if model.declaration().parent().is_some() {
+            "  # pyright: ignore[reportIncompatibleVariableOverride]"
+        } else {
+            ""
+        };
+        let exact = if model.declaration().is_abstract() {
+            "None".to_owned()
+        } else {
+            format!("type[_Exact{name}]")
+        };
+        let _ = writeln!(
+            output,
+            "    __query_exact_binding__: ClassVar[{exact}]{override_note}"
+        );
+        let _ = writeln!(
+            output,
+            "    __query_subtypes_binding__: ClassVar[type[_Subtypes{name}]]{override_note}"
+        );
     }
     if !stub {
         let id = canonical_text!(model.id());
@@ -757,6 +817,47 @@ fn scalar_tag(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
     }
+}
+
+fn render_binding_stub(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+) -> Result<(), Diagnostic> {
+    let owner = model.target_name().as_str();
+    let _ = writeln!(output, "class _Members{owner}:");
+    for (id, field) in model.query_tokens().fields() {
+        let attribute = TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?;
+        let attr = projection.models()[&attribute].target_name();
+        let _ = writeln!(
+            output,
+            "    @property\n    def {}(self) -> _BoundField[{}]: ...",
+            field.target_name().as_str(),
+            attr.as_str()
+        );
+    }
+    for role in model.query_tokens().roles().values() {
+        let bindings = compatible_role_bindings(projection, role.accepted_players())?;
+        let _ = writeln!(
+            output,
+            "    @property\n    def {}(self) -> _BoundRole[{bindings}]: ...",
+            role.target_name().as_str()
+        );
+    }
+    if model.query_tokens().fields().is_empty() && model.query_tokens().roles().is_empty() {
+        output.push_str("    ...\n");
+    }
+    if !model.declaration().is_abstract() {
+        let _ = writeln!(
+            output,
+            "class _Exact{owner}(_Members{owner}, _BoundVar[{owner}]): ..."
+        );
+    }
+    let _ = writeln!(
+        output,
+        "class _Subtypes{owner}(_Members{owner}, _SubtypeBoundVar[{owner}]): ...\n"
+    );
+    Ok(())
 }
 
 fn render_descriptors(

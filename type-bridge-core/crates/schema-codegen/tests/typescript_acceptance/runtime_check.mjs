@@ -709,7 +709,11 @@ const generatedRemoteSession = new QuerySession(
   },
 );
 const generatedRemotePerson = generatedRemoteSession.exact(Person);
-const abstractRolePlayer = generatedRemoteSession.exact(Actor);
+assert.throws(() => generatedRemoteSession.exact(Actor), /query_plan_abstract_exact_read/);
+assert(generatedRemotePerson.score.ge(18n));
+assert.throws(() => generatedRemotePerson.score.ge(18), /score/);
+assert.throws(() => generatedRemotePerson.score.ge(1n << 63n), /score/);
+const abstractRolePlayer = generatedRemoteSession.subtypes(Actor);
 assert(generatedRemoteSession.exact(Employment).role(Employment.employee).links(abstractRolePlayer));
 const generatedRemoteMinimum = integerInput(generatedRemoteSession, Score.create(2n));
 const generatedRemoteCall = qualifyingScore(
@@ -741,7 +745,7 @@ native.planPrepareRemoteModelRows = (...arguments_) => {
 let remoteDiagnosticObservation;
 try {
   await assert.rejects(
-    generatedRemoteSession.query(generatedRemotePerson).one(),
+    generatedRemoteSession.select(generatedRemotePerson).one(),
     (error) => {
       assert(error instanceof PlanError);
       assert.equal(error.category, "result_decode");
@@ -833,7 +837,7 @@ const cancelledRemoteSession = new QuerySession(
 );
 const cancelledRemotePerson = cancelledRemoteSession.exact(Person);
 const cancelledRemoteExecution = cancelledRemoteSession
-  .query(cancelledRemotePerson)
+  .select(cancelledRemotePerson)
   .one();
 await Promise.resolve();
 transportCancellation.cancel();
@@ -864,7 +868,7 @@ const beforeExchangeSession = new QuerySession(
 const beforeExchangePerson = beforeExchangeSession.exact(Person);
 let beforeExchangeDiagnostic;
 await assert.rejects(
-  beforeExchangeSession.query(beforeExchangePerson).one(),
+  beforeExchangeSession.select(beforeExchangePerson).one(),
   (error) => {
     assert(error instanceof PlanError);
     beforeExchangeDiagnostic = error;
@@ -889,7 +893,7 @@ const defaultExchangeSession = new QuerySession(
   }),
 );
 await assert.rejects(
-  defaultExchangeSession.query(defaultExchangeSession.exact(Person)).rows({ limit: 1n }),
+  defaultExchangeSession.select(defaultExchangeSession.exact(Person)).rows({ limit: 1n }),
   (error) => error instanceof PlanError,
 );
 defaultExchangeSession.close();
@@ -949,7 +953,7 @@ const duringDecodeSession = new QuerySession(
 const duringDecodePerson = duringDecodeSession.exact(Person);
 let duringDecodeDiagnostic;
 await assert.rejects(
-  duringDecodeSession.query(duringDecodePerson).one(),
+  duringDecodeSession.select(duringDecodePerson).one(),
   (error) => {
     assert(error instanceof PlanError);
     duringDecodeDiagnostic = error;
@@ -1248,7 +1252,7 @@ const limitedRemotePerson = limitedRemoteSession.exact(Person);
 await assert.rejects(
   async () =>
     limitedRemoteSession
-      .query(limitedRemotePerson)
+      .select(limitedRemotePerson)
       .where(
         limitedRemotePerson.field(Person.score).ge(Score.create(1n)),
         limitedRemotePerson.field(Person.score).ge(Score.create(2n)),
@@ -1291,10 +1295,10 @@ for (const sessionSlots of [undefined, 4n]) {
   const slots = sessionSlots === undefined ? 16 : Number(sessionSlots);
   const corePerson = coreRuleSession.exact(Person);
   const coreScore = corePerson.field(Person.score);
-  const coreQuery = coreRuleSession.query(corePerson);
+  const coreQuery = coreRuleSession.select(corePerson);
   assert.throws(
     () =>
-      coreRuleSession.query(
+      coreRuleSession.select(
         ...Array.from({ length: slots + 1 }, () => coreRuleSession.exact(Person)),
       ),
     (error) => expectCoreRefusal(error, "selection_cap_exceeded", slots),
@@ -1402,7 +1406,7 @@ const wideRemotePerson = wideRemoteSession.exact(Person);
 await assert.rejects(
   async () =>
     wideRemoteSession
-      .query(wideRemotePerson)
+      .select(wideRemotePerson)
       .where(
         ...Array.from({ length: 38 }, () =>
           wideRemotePerson.field(Person.score).ge(Score.create(1n)),
@@ -1427,7 +1431,7 @@ function nestedPredicate(binding,nesting) {
   return predicate;
 }
 for(const nesting of [38,39,40]) {
-  await assert.rejects(async()=>wideRemoteSession.query(wideRemotePerson).where(nestedPredicate(wideRemotePerson,nesting)).one(),error=> {
+  await assert.rejects(async()=>wideRemoteSession.select(wideRemotePerson).where(nestedPredicate(wideRemotePerson,nesting)).one(),error=> {
     assert.equal(error.category,nesting<=39 ? "unsupported_capability" : "resource_limit");
     assert.equal(error.code,nesting<=39 ? "unsupported_required_capability" : "canonical_json_too_deep");
     return true;
@@ -1441,7 +1445,7 @@ raisedAdvertisement.query_limits={canonical_depth:raisedCanonicalDepth};
 const raisedSession=new QuerySession(new ExchangeConnection(Buffer.from(JSON.stringify(canonicalProofValue(raisedAdvertisement))),wideRemoteExchange),{queryLimits:new QueryLimits({canonical_depth:BigInt(raisedCanonicalDepth)})});
 const raisedPerson=raisedSession.exact(Person);
 for(const nesting of [nativePredicateDepth,nativePredicateDepth+1]) {
-  await assert.rejects(async()=>raisedSession.query(raisedPerson).where(nestedPredicate(raisedPerson,nesting)).one(),error=> {
+  await assert.rejects(async()=>raisedSession.select(raisedPerson).where(nestedPredicate(raisedPerson,nesting)).one(),error=> {
     assert.equal(error.category,nesting===nativePredicateDepth ? "unsupported_capability" : "resource_limit");
     assert.equal(error.code,nesting===nativePredicateDepth ? "unsupported_required_capability" : "predicate_limit_exceeded");
     return true;
@@ -1451,25 +1455,25 @@ for(const nesting of [nativePredicateDepth,nativePredicateDepth+1]) {
 raisedSession.close();
 wideRemoteSession.close();
 
-const remoteLifecycle = generatedRemoteSession.query(generatedRemotePerson);
+const remoteLifecycle = generatedRemoteSession.select(generatedRemotePerson);
 const remoteLifecycleClone = remoteLifecycle.clone();
 const remoteLifecycleDerived = remoteLifecycle.where(
   generatedRemotePerson.field(Person.score).ge(Score.create(1n)),
 );
-const remoteLifecyclePage = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleCount = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleExists = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleReduce = generatedRemoteSession.query(generatedRemotePerson);
+const remoteLifecyclePage = generatedRemoteSession.select(generatedRemotePerson);
+const remoteLifecycleCount = generatedRemoteSession.select(generatedRemotePerson);
+const remoteLifecycleExists = generatedRemoteSession.select(generatedRemotePerson);
+const remoteLifecycleReduce = generatedRemoteSession.select(generatedRemotePerson);
 const remoteLifecycleScore = generatedRemotePerson.field(Person.score);
 const remoteLifecycleBoolean = generatedRemotePerson.field(Person.valBool);
 const remoteLifecycleGrouped = generatedRemoteSession
-  .query(generatedRemotePerson)
+  .select(generatedRemotePerson)
   .groupBy(generatedRemotePerson, generatedRemotePerson);
 const remoteLifecycleGroupedByField = generatedRemoteSession
-  .query(generatedRemotePerson)
+  .select(generatedRemotePerson)
   .groupBy(generatedRemotePerson, remoteLifecycleBoolean);
 const remoteLifecycleGroupedByFields = generatedRemoteSession
-  .query(generatedRemotePerson)
+  .select(generatedRemotePerson)
   .groupBy(
     generatedRemotePerson,
     remoteLifecycleBoolean,

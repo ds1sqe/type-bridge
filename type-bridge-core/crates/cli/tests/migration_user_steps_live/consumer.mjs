@@ -43,7 +43,7 @@ catalog.register("derive-gender", async tx => {
   assert.equal(people.length, 2);
   const session = new QuerySession(tx);
   const binding = session.exact(Person);
-  assert.equal(await session.query(binding).countBy(binding), 2n);
+  assert.equal(await session.select(binding).countBy(binding), 2n);
   for (const person of people) {
     manager.update(person.iid, Person.create({
       ssn: person.ssn,

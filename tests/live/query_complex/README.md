@@ -4,9 +4,7 @@ The query joins twelve bindings across a chain and a star: person (including
 employee subtypes), company, department, project, task, office, and six keyless
 relations. Conditions cover separate witnesses on a multi-valued field,
 optional scalar presence, ordering, string matching, disjunction, and negation.
-The fixture also checks abstract reads and canonical manager filters. Rust uses
-its generated subtype family; Python, Node, and C additionally exercise exact
-abstract bindings.
+The fixture also checks abstract reads and canonical manager filters. All four SDKs use explicit subtype bindings for polymorphic reads.
 
 ```mermaid
 graph LR
@@ -128,7 +126,7 @@ refer to the canonical filter unless the compatibility lookup is named.
 | Rust raw TypeQL | Yes | Yes | Server capability | Yes / Yes | Yes | Yes | Yes |
 | C raw TypeQL | Yes | Yes | Server capability | Yes / Yes | Yes | Yes | Yes |
 
-Abstract managers and typed queries read descendants. Generic PlanBuilder reads
+Abstract managers and subtype bindings read descendants. Generic PlanBuilder reads
 require `subtypes` explicitly; `exact` on an abstract type fails at build with
 `query_plan_abstract_exact_read`. Rust typed query sessions refuse abstract
 `exact` at compile time, and C omits its generated generic exact factory for
@@ -155,8 +153,8 @@ The abstract-read matrix uses abstract entity `Party`, abstract relation
 
 | Read position | Python / Node | Rust | C |
 | --- | --- | --- | --- |
-| Standalone binding, rows / first / one / count / exists | Exact and subtypes | Subtype family | Exact and subtypes |
-| Role player and selected links peer | Exact and subtypes | Subtype family | Exact and subtypes |
+| Standalone binding, rows / first / one / count / exists | Subtypes | Subtype family | Subtypes |
+| Role player and selected links peer | Subtypes | Subtype family | Subtypes |
 | Nested role-player hydration | Both model kinds | Both model kinds | Both model kinds |
 | Field and non-root model group keys | Both model kinds | Both model kinds | Both model kinds |
 | Sort key, page with total, collected page | Both model kinds | Both model kinds | Both model kinds |
@@ -164,9 +162,7 @@ The abstract-read matrix uses abstract entity `Party`, abstract relation
 
 Grouping a root by that same binding remains an intentional contract refusal;
 the model-group test groups selected relation roots by their abstract player.
-Rust keeps its compile-time refusal of exact abstract typed bindings. C's
-nominal role-player factories include compatible abstract ancestors in exact
-and subtype modes; generated opaque carrier structs are never manufactured.
+Rust, Python and TypeScript check abstract exact reads statically. Dynamic calls and the C binding factory report `query_plan_abstract_exact_read`.
 
 The fixture is registered as an ordinary integration test in
 `tests/integration/schema/test_query_complex_live.py`. The CI schema integration

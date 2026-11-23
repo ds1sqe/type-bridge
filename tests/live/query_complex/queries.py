@@ -45,7 +45,7 @@ def queries(db: Database, width: int, *, separate_tags: bool = False):
     x = session.exact(ProjectTask)
     location = session.exact(Located)
     z = session.exact(CompanyOffice)
-    query = session.query(p, e)
+    query = session.select(p, e)
     if separate_tags:
         query = query.match(tag_owner).where(
             p.field(Person.identifier).eq_field(tag_owner.field(Person.identifier))
@@ -95,7 +95,7 @@ def queries(db: Database, width: int, *, separate_tags: bool = False):
             t.field(Task.done).eq(Done(False))
             | t.field(Task.identifier).starts_with(Identifier("T0008")),
         )
-    root_query = session.query(p).match(e)
+    root_query = session.select(p).match(e)
     if separate_tags:
         root_query = root_query.match(tag_owner).where(
             p.field(Person.identifier).eq_field(tag_owner.field(Person.identifier))

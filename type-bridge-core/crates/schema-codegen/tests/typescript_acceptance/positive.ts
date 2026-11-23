@@ -41,6 +41,7 @@ import {
   type PersonRef,
   type Query,
   QuerySession,
+  query as openQuery,
   ExchangeConnection,
   type ProxyConnection,
   type QueryConnection,
@@ -178,7 +179,9 @@ type _functionToken = Assert<Equal<typeof functionToken, FunctionToken<
   readonly [event: Event],
   AsyncIterable<Event>
 >>>;
-const querySession = new QuerySession(database);
+const querySession = openQuery(database);
+const selectedPerson = querySession.exact(Person);
+void querySession.select(selectedPerson).where(selectedPerson.score.ge(18n));
 const personVar = querySession.exact(Person);
 const minimum = integerInput(querySession, Score.create(2n));
 type _minimum = Assert<Equal<typeof minimum, IntegerInput>>;
@@ -194,7 +197,7 @@ const eventVar = querySession.var(Event);
 const employmentVar = querySession.var(Employment);
 const partyVar = querySession.subtypes(Party);
 const actorVar = querySession.subtypes(Actor);
-void eventVar.role(Event.subject).links(querySession.exact(Actor));
+void eventVar.role(Event.subject).links(querySession.subtypes(Actor));
 const interactionVar = querySession.exact(Interaction);
 const identifierPredicate = personVar.field(Person.identifier).eq(identifier);
 const presentPredicate = personVar.field(Person.score).isPresent();
@@ -208,7 +211,7 @@ type _iidSetPredicate = Assert<Equal<typeof iidSetPredicate, Predicate>>;
 const employeePredicate = employmentVar.role(Employment.employee).links(personVar);
 const actorPredicate = interactionVar.role(Interaction.actor).links(actorVar);
 const actorInteractionQuery = querySession
-  .query(interactionVar)
+  .select(interactionVar)
   .match(actorVar)
   .where(
     actorPredicate,
@@ -216,7 +219,7 @@ const actorInteractionQuery = querySession
   );
 type _actorInteractionQuery = Assert<Equal<typeof actorInteractionQuery, Query<Interaction, Database>>>;
 const personQuery = querySession
-  .query(personVar)
+  .select(personVar)
   .where(identifierPredicate, qualifyingPredicate, nestedPredicate);
 type _personQuery = Assert<Equal<typeof personQuery, Query<Person, Database>>>;
 const clonedPersonQuery = personQuery.clone();
@@ -227,9 +230,9 @@ personQuery.close();
 const querySessionClosed = querySession.isClosed;
 type _querySessionClosed = Assert<Equal<typeof querySessionClosed, boolean>>;
 querySession.close();
-const tupleQuery = querySession.query(personVar, eventVar);
+const tupleQuery = querySession.select(personVar, eventVar);
 type _tupleQuery = Assert<Equal<typeof tupleQuery, Query<readonly [Person, Event], Database>>>;
-const collectedQuery = querySession.query(
+const collectedQuery = querySession.select(
   personVar.collect().distinct(),
 );
 type _collectedQuery = Assert<Equal<typeof collectedQuery, Query<readonly Person[], Database>>>;
@@ -239,7 +242,7 @@ const namedQuery =
     events: eventVar.collect(),
   });
 type _namedQuery = Assert<Equal<typeof namedQuery, Query<Readonly<{ person: Person; events: readonly Event[] }>, Database>>>;
-const sixteenQuery = querySession.query(
+const sixteenQuery = querySession.select(
   personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar,
   personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar,
 );
@@ -249,7 +252,7 @@ const personFirst = await personQuery.first();
 type _personFirst = Assert<Equal<typeof personFirst, Person | null>>;
 const personRows = await personQuery.rows({ limit: 10n });
 type _personRows = Assert<Equal<typeof personRows, readonly Person[]>>;
-const partyRows = await querySession.query(partyVar).rows({ limit: 10n });
+const partyRows = await querySession.select(partyVar).rows({ limit: 10n });
 type _partyRows = Assert<Equal<typeof partyRows, readonly Party[]>>;
 const personPage = await personQuery.pageBy(personVar, { limit: 10n });
 type _personPage = Assert<Equal<typeof personPage, Page<Person>>>;
@@ -265,7 +268,7 @@ const personAggregate = await personQuery.reduce(
 );
 type _personAggregate = Assert<Equal<typeof personAggregate, readonly [bigint, bigint, number | null]>>;
 const groupedAggregate = await querySession
-  .query(personVar, employmentVar)
+  .select(personVar, employmentVar)
   .where(employeePredicate)
   .groupBy(personVar, employmentVar)
   .reduce([aggregate.count(), aggregate.max(scoreField)] as const);
@@ -302,7 +305,7 @@ const connections = [database, proxy, exchangeConnection] as const satisfies rea
 type _connections = Assert<Equal<typeof connections, readonly [Database, ProxyConnection, ExchangeConnection]>>;
 const proxySession = new QuerySession(proxy);
 const proxyRows = await proxySession
-  .query(proxySession.exact(Person))
+  .select(proxySession.exact(Person))
   .rows({ limit: 10n });
 type _proxyRows = Assert<Equal<typeof proxyRows, readonly Person[]>>;
 const remoteSession = new QuerySession(exchangeConnection, {
@@ -324,7 +327,7 @@ const remoteNestedQualifying = qualifyingScore(
   remoteQualifying,
 );
 type _remoteNestedQualifying = Assert<Equal<typeof remoteNestedQualifying, IntegerCall>>;
-const remotePersonQuery = remoteSession.query(remotePersonVar);
+const remotePersonQuery = remoteSession.select(remotePersonVar);
 type _remotePersonQuery = Assert<Equal<typeof remotePersonQuery, Query<Person, ExchangeConnection>>>;
 const clonedRemotePersonQuery = remotePersonQuery.clone();
 type _clonedRemotePersonQuery = Assert<Equal<typeof clonedRemotePersonQuery, Query<Person, ExchangeConnection>>>;
@@ -342,7 +345,7 @@ type _remoteOne = Assert<Equal<typeof remoteOne, Promise<Person>>>;
 const remoteRows = remotePersonQuery.rows({ limit: 10n });
 type _remoteRows = Assert<Equal<typeof remoteRows, Promise<readonly Person[]>>>;
 const remotePartyRows = remoteSession
-  .query(remotePartyVar)
+  .select(remotePartyVar)
   .rows({ limit: 10n });
 type _remotePartyRows = Assert<Equal<typeof remotePartyRows, Promise<readonly Party[]>>>;
 const remotePage = remotePersonQuery.pageBy(remotePersonVar, {
@@ -441,7 +444,7 @@ void stagedScore;
 declare const stagedTransaction: StagedTransaction;
 const stagedSession = new QuerySession(stagedTransaction);
 const stagedRoot = stagedSession.exact(Person);
-const stagedQuery = stagedSession.query(stagedRoot).clone().where(stagedRoot.field(Person.score).ge(Score.create(0n)));
+const stagedQuery = stagedSession.select(stagedRoot).clone().where(stagedRoot.field(Person.score).ge(Score.create(0n)));
 const stagedOne = stagedQuery.one();
 type _stagedOne = Assert<Equal<typeof stagedOne, Promise<Pending<Person>>>>;
 const stagedFirst = stagedQuery.first();

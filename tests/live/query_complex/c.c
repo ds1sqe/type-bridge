@@ -394,15 +394,22 @@ static void abstract_##MODEL##_##MODE(tb_complex_query_session *session, uint64_
   OK(tb_complex_##EDGE##_query_exact_one_selection_close(&edge_selection)); \
   CLOSE_BIND(MODEL, MODE, root); CLOSE_BIND(EDGE, exact, edge); \
 }
-ABSTRACT_READ_CASE(party, exact, friendship, participant, "P")
 ABSTRACT_READ_CASE(party, subtypes, friendship, participant, "P")
-ABSTRACT_READ_CASE(association, exact, relay, edge, "F")
 ABSTRACT_READ_CASE(association, subtypes, relay, edge, "F")
 
 static void abstract_read_matrix(tb_complex_query_session *session, uint64_t size) {
+  tb_complex_party_query_exact_binding *party = NULL;
+  assert(tb_complex_party_query_exact_binding_open(session, &party, &diagnostics)
+         != TYPE_BRIDGE_STATUS_OK);
+  assert(party == NULL);
+  type_bridge_execution_diagnostic_view_v1_t error;
+  OK(type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &error));
+  const char *code = "query_plan_abstract_exact_read";
+  assert(error.code.length == strlen(code) &&
+         memcmp(error.code.data, code, error.code.length) == 0);
+  OK(type_bridge_execution_diagnostics_close(&diagnostics));
   void (*cases[])(tb_complex_query_session *, uint64_t) = {
-      abstract_party_exact, abstract_party_subtypes,
-      abstract_association_exact, abstract_association_subtypes};
+      abstract_party_subtypes, abstract_association_subtypes};
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     cases[i](session, size);
 }
@@ -780,16 +787,16 @@ int main(void) {
   OK(tb_complex_query_page_result_close(&page));
   OK(tb_complex_query_page_terminal_close(&page_terminal));
 
-  /* Pin abstract exact-mode result witnesses and the canonical manager path. */
-  BIND(party, exact, party);
-  tb_complex_party_query_exact_one_selection *party_selection = NULL;
+  /* Pin abstract subtype result witnesses and the canonical manager path. */
+  BIND(party, subtypes, party);
+  tb_complex_party_query_subtypes_one_selection *party_selection = NULL;
   tb_complex_query *abstract_query = NULL;
   tb_complex_query_rows_terminal *abstract_terminal = NULL;
   tb_complex_query_rows_result *abstract_result = NULL;
-  OK(tb_complex_party_query_exact_one_selection_open(party, &party_selection,
+  OK(tb_complex_party_query_subtypes_one_selection_open(party, &party_selection,
                                                      &diagnostics));
   OK(tb_complex_query_positional_1(
-      session, tb_complex_party_query_exact_one_selection_ref(party_selection),
+      session, tb_complex_party_query_subtypes_one_selection_ref(party_selection),
       &abstract_query, &diagnostics));
   OK(tb_complex_query_rows(abstract_query, NULL, 0, 0, limit,
                            &abstract_terminal, &diagnostics));
@@ -798,20 +805,20 @@ int main(void) {
   size_t abstract_count = row_count(abstract_result);
   assert(generic_abstract_count == abstract_count);
   if (abstract_count) {
-    tb_complex_party *value = NULL;
-    OK(tb_complex_party_query_exact_one_at(
-        tb_complex_party_query_exact_one_result_slot_v1_t_rows(abstract_result,
+    tb_complex_party_query_subtypes_result *value = NULL;
+    OK(tb_complex_party_query_subtypes_one_at(
+        tb_complex_party_query_subtypes_one_result_slot_v1_t_rows(abstract_result,
                                                                0),
         0, &value, &diagnostics));
-    OK(tb_complex_party_close(&value));
+    OK(tb_complex_party_query_subtypes_result_close(&value));
   }
   type_bridge_manager_filter_t *filter = NULL, *next_filter = NULL;
   const type_bridge_projected_token_v1_t *party_token =
-      tb_complex_party_query_exact_binding_ref(party).expected_model;
+      tb_complex_party_query_subtypes_binding_ref(party).expected_model;
   OK(type_bridge_manager_filter_open(package, party_token, &filter,
                                      &diagnostics));
   tb_complex_party_tag_query_field *tag_field = NULL;
-  OK(tb_complex_party_tag_query_field_from_exact(party, &tag_field,
+  OK(tb_complex_party_tag_query_field_from_subtypes(party, &tag_field,
                                                  &diagnostics));
   const char *tags[] = {"a", "z"};
   for (size_t i = 0; i < 2; ++i) {
@@ -842,7 +849,7 @@ int main(void) {
   assert((tagged_exists != 0u) == (tagged_count != 0u));
   tb_complex_party_identifier_query_field *key_field = NULL;
   tb_complex_identifier *key = NULL;
-  OK(tb_complex_party_identifier_query_field_from_exact(party, &key_field,
+  OK(tb_complex_party_identifier_query_field_from_subtypes(party, &key_field,
                                                         &diagnostics));
   OK(tb_complex_identifier_open(package, view("P0002"), &key, &diagnostics));
   OK(type_bridge_manager_filter_compare(
@@ -867,8 +874,8 @@ int main(void) {
   OK(tb_complex_query_rows_result_close(&abstract_result));
   OK(tb_complex_query_rows_terminal_close(&abstract_terminal));
   OK(tb_complex_query_close(&abstract_query));
-  OK(tb_complex_party_query_exact_one_selection_close(&party_selection));
-  CLOSE_BIND(party, exact, party);
+  OK(tb_complex_party_query_subtypes_one_selection_close(&party_selection));
+  CLOSE_BIND(party, subtypes, party);
   OK(tb_complex_query_count_result_close(&count_result));
   OK(tb_complex_query_exists_result_close(&exists_result));
   OK(tb_complex_query_count_terminal_close(&count_terminal));

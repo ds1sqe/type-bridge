@@ -1442,7 +1442,7 @@ fn keyless_windows_use_iid_tie_breakers() {
 }
 
 #[test]
-fn abstract_bindings_are_validated_as_subtype_reads() {
+fn abstract_bindings_refuse_exact_and_lower_subtype_reads() {
     use crate::match_request::SessionHandle;
     let registry = Arc::new(DescriptorRegistry::new());
     registry
@@ -1468,8 +1468,15 @@ fn abstract_bindings_are_validated_as_subtype_reads() {
         .unwrap();
     let session = SessionHandle::new(Arc::clone(&registry));
     for name in ["party", "connection"] {
-        let binding = session.exact(name).unwrap();
-        assert_eq!(binding.match_mode(), MatchMode::Exact);
+        let refused = session.exact(name).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("query_plan_abstract_exact_read"),
+            "{refused}"
+        );
+        let binding = session.subtypes(name).unwrap();
+        assert_eq!(binding.match_mode(), MatchMode::Subtypes);
         let query = session
             .query(session.positional([binding.one()]).unwrap())
             .unwrap();
