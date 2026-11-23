@@ -220,26 +220,24 @@ where
     match run_with_escapes(&cli, &mut escapes) {
         Ok(()) => {
             for item in escapes {
-                if item.target == type_bridge_contract::projection::BindingTarget::C {
-                    report(format!(
-                        "C identifier collision in {}: {} projects to {}",
-                        item.owner, item.label, item.projected
-                    ));
-                } else if item.target == type_bridge_contract::projection::BindingTarget::Rust {
-                    report(format!(
-                        "Rust model {}: schema member {} projects to {}",
-                        item.owner, item.label, item.projected
-                    ));
-                } else {
-                    let language = match item.target {
-                        type_bridge_contract::projection::BindingTarget::Python => "Python",
-                        _ => "TypeScript",
-                    };
-                    report(format!(
-                        "{language} model {}: schema member {} projects to {} (reserved member name)",
-                        item.owner, item.label, item.projected
-                    ));
-                }
+                use type_bridge_contract::projection::BindingTarget;
+                let language = match item.target {
+                    BindingTarget::Python => "Python",
+                    BindingTarget::TypeScript => "TypeScript",
+                    BindingTarget::Rust => "Rust",
+                    BindingTarget::C => {
+                        report(format!(
+                            "C identifier collision in {}: {} projects to {}",
+                            item.owner, item.label, item.projected
+                        ));
+                        continue;
+                    }
+                    _ => "Generated",
+                };
+                report(format!(
+                    "{language} model {}: schema member {} projects to {}",
+                    item.owner, item.label, item.projected
+                ));
             }
             0
         }
