@@ -902,8 +902,8 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "F5 bounded reachability predicate",
-                "explicit cross-join permission",
-                "F4 remote explicit cross-join permission"
+                "allow_cross_join(cross_left, cross_right)",
+                "allow_cross_join(remote_cross_left, remote_cross_right)"
               ]
             }
           ]
@@ -976,7 +976,7 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
               "anchors": [
-                "let sixteen = session.query((",
+                "let sixteen = session.select((",
                 "let _ = sixteen.count_by(person)"
               ]
             },
@@ -1359,7 +1359,7 @@
               "anchors": [
                 "generated_plain_inherited_abstract_role_parity",
                 "PlainActivity::new(person.reference())",
-                "plain-inherited abstract role predicate"
+                "participant identifier predicate"
               ]
             }
           ]
@@ -1456,7 +1456,7 @@
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "scalar-domain predicates",
+                "scalar-domain duration",
                 "QueryDateTimeTz::new",
                 ".field(Person::VAL_DURATION).eq("
               ]

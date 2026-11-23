@@ -44,14 +44,14 @@ fn collections_have_page_terminals_only(
     person: type_bridge::Binding<AppSchema, Person>,
     event: type_bridge::Binding<AppSchema, Event>,
 ) {
-    let query = session.query((person, event.collect())).unwrap();
+    let query = session.select((person, event.collect()));
     let _ = query.rows(type_bridge::RowsOptions::new(10));
 }
 
 async fn active_read_borrow_prevents_close(read: type_bridge::ReadTransaction<'_, AppSchema>) {
     let mut session = read.query();
-    let person = session.exact::<Person>().unwrap();
-    let query = session.query(person).unwrap();
+    let person = session.exact::<Person>();
+    let query = session.select(person);
     read.close().await.unwrap();
     let _ = query.count().await;
 }

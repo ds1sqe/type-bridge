@@ -96,19 +96,19 @@ fn selected_shapes_compile(
     person: type_bridge::Binding<AppSchema, Person>,
     event: type_bridge::Binding<AppSchema, Event>,
 ) -> type_bridge::Result<()> {
-    let tuple = session.query((person, event))?;
-    let _ = tuple.allow_cross_join(person, event)?;
+    let tuple = session.select((person, event));
+    let _ = tuple.allow_cross_join(person, event);
     let _ = tuple.count_by(person);
     let named = PersonEventRow::select(person, event)?;
-    let named_query = session.query(named)?;
+    let named_query = session.select(named);
     let _ = named_query.exists_by(event);
     let graph = PersonGraph::select(person, event.collect().distinct())?;
-    let graph_query = session.query(graph)?;
+    let graph_query = session.select(graph);
     let _ = graph_query.page_by(person, type_bridge::PageOptions::new(10));
-    let sixteen = session.query((
+    let sixteen = session.select((
         person, event, person, event, person, event, person, event, person, event, person, event,
         person, event, person, event,
-    ))?;
+    ));
     let _ = sixteen.count_by(person);
     Ok(())
 }
@@ -127,7 +127,7 @@ fn bounded_reachability_compiles(
         1,
         2,
     )?;
-    let _ = session.query((source, target))?.where_(reachable)?;
+    let _ = session.select((source, target)).where_(reachable);
     Ok(())
 }
 
@@ -139,24 +139,46 @@ fn projected_function_call_compiles<Target: type_bridge::query::QueryTarget>(
     let minimum: IntegerInput = integer_input(session, minimum_value)?;
     let score: IntegerCall = qualifying_score(session, person, &minimum)?;
     let predicate = score.ge_field(person.field(Person::SCORE));
-    let _ = session.query(person)?.where_(predicate)?;
+    let _ = session.select(person).where_(predicate);
     let nested = qualifying_score(session, person, &score)?;
     let _ = score.ge_call(&nested)?;
+    Ok(())
+}
+
+async fn binding_members_and_raw_values_compile(
+    database: &type_bridge::Database<AppSchema>,
+) -> type_bridge::Result<()> {
+    use generated::query_members::*;
+    let mut q = database.query();
+    let (person, actor, interaction) = (
+        q.exact::<Person>(),
+        q.subtypes::<Actor>(),
+        q.exact::<Interaction>(),
+    );
+    let _: type_bridge::BoundField<AppSchema, Person, Score> = person.score();
+    let _: Vec<(Person, Interaction)> = q
+        .select((person, interaction))
+        .where_(person.score().ge(18))
+        .where_(person.identifier().starts_with("EMP-"))
+        .where_(interaction.actor().links(actor))
+        .where_(actor.nickname().is_present())
+        .rows(type_bridge::RowsOptions::new(10))
+        .await?;
     Ok(())
 }
 
 fn polymorphic_role_binding_modes_compile(
     database: &type_bridge::Database<AppSchema>,
 ) -> type_bridge::Result<()> {
-    let mut session = database.query()?;
-    let actor = session.subtypes::<Actor>()?;
-    let interaction = session.exact::<Interaction>()?;
+    let mut session = database.query();
+    let actor = session.subtypes::<Actor>();
+    let interaction = session.exact::<Interaction>();
     let predicate = interaction.role(Interaction::ACTOR).links(actor)
         & actor.field(Actor::NICKNAME).is_present();
     let _ = session
-        .query(interaction)?
-        .matching(actor)?
-        .where_(predicate)?;
+        .select(interaction)
+        .matching(actor)
+        .where_(predicate);
     Ok(())
 }
 
@@ -165,15 +187,15 @@ async fn reusable_read_context_compiles(
 ) -> type_bridge::Result<()> {
     let read = database.read().await?;
     let mut session = read.query();
-    let person = session.exact::<Person>()?;
+    let person = session.exact::<Person>();
     let _ = session
-        .query(person)?
-        .where_(person.field(Person::SCORE).is_present())?;
-    let _ = session.query(person)?.where_(person.iid(&type_bridge::Iid::new("0x1").unwrap()))?;
+        .select(person)
+        .where_(person.field(Person::SCORE).is_present());
+    let _ = session.select(person).where_(person.iid(&type_bridge::Iid::new("0x1").unwrap()));
     let _ = session
-        .query(person)?
-        .where_(person.iid_in([&type_bridge::Iid::new("0x1").unwrap(), &type_bridge::Iid::new("0x2").unwrap()]))?;
-    let query = session.query(person)?;
+        .select(person)
+        .where_(person.iid_in([&type_bridge::Iid::new("0x1").unwrap(), &type_bridge::Iid::new("0x2").unwrap()]));
+    let query = session.select(person);
     let tuple_field_grouped = query.group_by_fields((
         person.field(Person::VAL_BOOL),
         person.field(Person::SCORE),
@@ -289,15 +311,15 @@ async fn remote_generated_outputs_compile() -> type_bridge::Result<()> {
         type_bridge::ProxyDatabase::connect(options)
             .await?
             .with_schema(SCHEMA)?;
-    let mut session = remote.query()?;
-    let person = session.exact::<Person>()?;
-    let event = session.exact::<Event>()?;
-    let tuple = session.query((person, event))?;
-    let tuple = tuple.allow_cross_join(person, event)?;
+    let mut session = remote.query();
+    let person = session.exact::<Person>();
+    let event = session.exact::<Event>();
+    let tuple = session.select((person, event));
+    let tuple = tuple.allow_cross_join(person, event);
     let _rows: Vec<(Person, Event)> = tuple.rows(type_bridge::RowsOptions::new(10)).await?;
     let graph = PersonGraph::select(person, event.collect())?;
     let page: type_bridge::Page<PersonGraph> = session
-        .query(graph)?
+        .select(graph)
         .page_by(person, type_bridge::PageOptions::new(10))
         .await?;
     let _ = page.items();
@@ -648,10 +670,10 @@ async fn staged_query_terminals_keep_their_output_types(
     tx: &mut type_bridge::staged::Transaction<AppSchema>,
 ) -> type_bridge::Result<()> {
     let pending: type_bridge::query::Pending<Person> = {
-        let mut session = tx.query()?;
-        let person = session.exact::<Person>()?;
+        let mut session = tx.query();
+        let person = session.exact::<Person>();
         projected_function_call_compiles(&session, person, &Score::new(1).unwrap())?;
-        session.query(person)?.one().await?
+        session.select(person).one().await?
     };
     tx.commit().await?;
     let _: Person = pending.result()?;

@@ -1,5 +1,6 @@
 //! Twelve binding chain/star query against the runner-owned database.
 use models::*;
+use models::query_members::*;
 use serde_json::json;
 use type_bridge::value::Text;
 use type_bridge::{
@@ -69,7 +70,7 @@ async fn main() -> Result<()> {
         type_bridge::staged::PlanAnswer::Count(db.entities::<Party>().subtypes().count().await?)
     );
     transaction.close()?;
-    let mut s = db.query()?;
+    let mut s = db.query();
     let size: u64 = std::env::var("TYPE_BRIDGE_COMPLEX_SIZE")?.parse()?;
     let model_count: u64 = std::env::var("TYPE_BRIDGE_COMPLEX_MODEL_COUNT")?.parse()?;
     let party_ids: Vec<String> = std::env::var("TYPE_BRIDGE_COMPLEX_MODEL_IDS")?.split(',').map(str::to_owned).collect();
@@ -77,28 +78,28 @@ async fn main() -> Result<()> {
         // Rust exact<Abstract> remains a compile-time refusal; families cover all reads.
         macro_rules! abstract_case {
             ($model:ident, $manager:ident, $prefix:literal, $edge:ident, $role:ident, $nested_id:ident) => {{
-                let root = s.subtypes::<$model>()?;
-                let edge = s.exact::<$edge>()?;
-                let field = root.field($model::IDENTIFIER);
+                let root = s.subtypes::<$model>();
+                let edge = s.exact::<$edge>();
+                let field = root.identifier();
                 let mut expected = if $prefix == "P" { party_ids.clone() } else { (1..=model_count).map(|i| format!("{}{i:04}", $prefix)).collect::<Vec<_>>() };
                 expected.sort();
-                let q = s.query(root)?;
+                let q = s.select(root);
                 let rows = q.rows(RowsOptions::new(model_count + 1).sort(field.asc())).await?;
                 assert_eq!(rows.iter().map(|x| x.identifier().value()).collect::<Vec<_>>(), expected.iter().map(String::as_str).collect::<Vec<_>>());
                 assert_eq!(q.first(field.asc()).await?.unwrap().identifier().value(), &expected[0]);
-                assert_eq!(q.clone().where_all([field.eq(Identifier::new(expected[0].clone())?)])?.one().await?.identifier().value(), &expected[0]);
+                assert_eq!(q.clone().where_all([field.eq(Identifier::new(expected[0].clone())?)]).one().await?.identifier().value(), &expected[0]);
                 assert_eq!(q.count_by(root).await?, model_count);
                 assert!(q.exists_by(root).await?);
                 let page = q.page_by(root, PageOptions::new(model_count + 1).sort(field.asc()).include_total(true)).await?;
                 assert_eq!(page.items().len() as u64, model_count); assert_eq!(page.total(), Some(model_count));
                 assert_eq!(q.group_by_field(field)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
                 let link = edge.role($edge::$role).links(root);
-                assert_eq!(s.query(edge)?.matching(root)?.where_all([link.clone()])?.group_by(root)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
-                assert_eq!(s.query(root)?.matching(edge)?.where_all([link.clone()])?.count_by(root).await?, model_count);
-                let nested = s.query(edge)?.matching(root)?.where_all([link.clone()])?.rows(RowsOptions::new(model_count + 1)).await?;
+                assert_eq!(s.select(edge).matching(root).where_all([link.clone()]).group_by(root)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
+                assert_eq!(s.select(root).matching(edge).where_all([link.clone()]).count_by(root).await?, model_count);
+                let nested = s.select(edge).matching(root).where_all([link.clone()]).rows(RowsOptions::new(model_count + 1)).await?;
                 assert_eq!(nested.len() as u64, model_count);
                 for item in nested { assert!(expected.contains($nested_id(&item).value())); }
-                let collections = s.query((edge, root.collect()))?.where_all([link])?.page_by(edge, PageOptions::new(model_count + 1).include_total(true)).await?;
+                let collections = s.select((edge, root.collect())).where_all([link]).page_by(edge, PageOptions::new(model_count + 1).include_total(true)).await?;
                 assert_eq!(collections.total(), Some(model_count));
                 let mut ids = collections.items().iter().flat_map(|(_, items)| items.iter().map(|x| x.identifier().value().to_owned())).collect::<Vec<_>>();
                 ids.sort(); assert_eq!(ids, expected);
@@ -116,122 +117,122 @@ async fn main() -> Result<()> {
             }
         }
     }
-    let p = s.subtypes::<Person>()?;
-    let c = s.exact::<Company>()?;
-    let d = s.exact::<Department>()?;
-    let j = s.exact::<Project>()?;
-    let t = s.exact::<Task>()?;
-    let o = s.exact::<Office>()?;
-    let e = s.exact::<Employment>()?;
-    let m = s.exact::<Membership>()?;
-    let a = s.exact::<Assignment>()?;
-    let x = s.exact::<ProjectTask>()?;
-    let l = s.exact::<Located>()?;
-    let z = s.exact::<CompanyOffice>()?;
-    let abstract_binding = s.subtypes::<Party>()?;
+    let p = s.subtypes::<Person>();
+    let c = s.exact::<Company>();
+    let d = s.exact::<Department>();
+    let j = s.exact::<Project>();
+    let t = s.exact::<Task>();
+    let o = s.exact::<Office>();
+    let e = s.exact::<Employment>();
+    let m = s.exact::<Membership>();
+    let a = s.exact::<Assignment>();
+    let x = s.exact::<ProjectTask>();
+    let l = s.exact::<Located>();
+    let z = s.exact::<CompanyOffice>();
+    let abstract_binding = s.subtypes::<Party>();
     let limit = model_count + 1;
     let width: u32 = std::env::var("TYPE_BRIDGE_COMPLEX_WIDTH")
         .unwrap_or_else(|_| "12".into())
         .parse()?;
-    let mut query = s.query((p, e))?.where_all([
+    let mut query = s.select((p, e)).where_all([
         e.role(Employment::WORKER).links(p),
         p.field(Person::TAG).eq(Tag::new("a")?),
         p.field(Person::TAG).eq(Tag::new("z")?),
         p.field(Person::SCORE).ge(20_i64),
         e.field(Employment::NOTE).is_present(),
-    ])?;
-    query = query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()])?;
-    query = query.where_all([p.field(Person::IDENTIFIER).starts_with(Text::new("P")?).or(p.field(Person::IDENTIFIER).starts_with(Text::new("W")?))])?;
+    ]);
+    query = query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()]);
+    query = query.where_all([p.identifier().starts_with("P").or(p.identifier().starts_with("W"))]);
     if width >= 4 {
-        query = query.matching(c)?.matching(m)?.where_all([
+        query = query.matching(c).matching(m).where_all([
             e.role(Employment::EMPLOYER).links(c),
             m.role(Membership::MEMBER).links(p),
             c.field(Company::IDENTIFIER)
                 .starts_with(Text::new("C")?),
-        ])?;
+        ]);
     }
     if width >= 6 {
-        query = query.matching(d)?.matching(l)?.where_all([
+        query = query.matching(d).matching(l).where_all([
             m.role(Membership::DEPARTMENT).links(d),
             l.role(Located::DEPARTMENT).links(d),
             d.field(Department::BLOCKED).eq(true).not(),
-        ])?;
+        ]);
     }
     if width >= 8 {
-        query = query.matching(o)?.matching(z)?.where_all([
+        query = query.matching(o).matching(z).where_all([
             l.role(Located::OFFICE).links(o),
             z.role(CompanyOffice::COMPANY).links(c),
             z.role(CompanyOffice::OFFICE).links(o),
             o.field(Office::SITE).contains(Text::new("north")?),
-        ])?;
+        ]);
     }
     if width >= 10 {
-        query = query.matching(a)?.matching(j)?.where_all([
+        query = query.matching(a).matching(j).where_all([
             a.role(Assignment::WORKER).links(p),
             a.role(Assignment::PROJECT).links(j),
             j.field(Project::PRIORITY).ge(1_i64),
             p.field(Person::SCORE)
                 .ge_field(j.field(Project::PRIORITY)),
-        ])?;
+        ]);
     }
     if width >= 12 {
-        query = query.matching(x)?.matching(t)?.where_all([
+        query = query.matching(x).matching(t).where_all([
             x.role(ProjectTask::PROJECT).links(j),
             x.role(ProjectTask::TASK).links(t),
             t.field(Task::DONE).eq(false).or(t
                 .field(Task::IDENTIFIER)
                 .starts_with(Text::new("T0008")?)),
-        ])?;
+        ]);
     }
-    let mut root_query = s.query(p)?.matching(e)?.where_all([
+    let mut root_query = s.select(p).matching(e).where_all([
         e.role(Employment::WORKER).links(p),
         p.field(Person::TAG).eq(Tag::new("a")?),
         p.field(Person::TAG).eq(Tag::new("z")?),
         p.field(Person::SCORE).ge(20_i64),
         e.field(Employment::NOTE).is_present(),
-    ])?;
-    root_query = root_query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()])?;
-    root_query = root_query.where_all([p.field(Person::IDENTIFIER).starts_with(Text::new("P")?).or(p.field(Person::IDENTIFIER).starts_with(Text::new("W")?))])?;
+    ]);
+    root_query = root_query.where_all([e.field(Employment::NOTE).starts_with(Text::new("cross-")?).not()]);
+    root_query = root_query.where_all([p.identifier().starts_with("P").or(p.identifier().starts_with("W"))]);
     if width >= 4 {
-        root_query = root_query.matching(c)?.matching(m)?.where_all([
+        root_query = root_query.matching(c).matching(m).where_all([
             e.role(Employment::EMPLOYER).links(c),
             m.role(Membership::MEMBER).links(p),
             c.field(Company::IDENTIFIER)
                 .starts_with(Text::new("C")?),
-        ])?;
+        ]);
     }
     if width >= 6 {
-        root_query = root_query.matching(d)?.matching(l)?.where_all([
+        root_query = root_query.matching(d).matching(l).where_all([
             m.role(Membership::DEPARTMENT).links(d),
             l.role(Located::DEPARTMENT).links(d),
             d.field(Department::BLOCKED).eq(true).not(),
-        ])?;
+        ]);
     }
     if width >= 8 {
-        root_query = root_query.matching(o)?.matching(z)?.where_all([
+        root_query = root_query.matching(o).matching(z).where_all([
             l.role(Located::OFFICE).links(o),
             z.role(CompanyOffice::COMPANY).links(c),
             z.role(CompanyOffice::OFFICE).links(o),
             o.field(Office::SITE).contains(Text::new("north")?),
-        ])?;
+        ]);
     }
     if width >= 10 {
-        root_query = root_query.matching(a)?.matching(j)?.where_all([
+        root_query = root_query.matching(a).matching(j).where_all([
             a.role(Assignment::WORKER).links(p),
             a.role(Assignment::PROJECT).links(j),
             j.field(Project::PRIORITY).ge(1_i64),
             p.field(Person::SCORE)
                 .ge_field(j.field(Project::PRIORITY)),
-        ])?;
+        ]);
     }
     if width >= 12 {
-        root_query = root_query.matching(x)?.matching(t)?.where_all([
+        root_query = root_query.matching(x).matching(t).where_all([
             x.role(ProjectTask::PROJECT).links(j),
             x.role(ProjectTask::TASK).links(t),
             t.field(Task::DONE).eq(false).or(t
                 .field(Task::IDENTIFIER)
                 .starts_with(Text::new("T0008")?)),
-        ])?;
+        ]);
     }
     let sort = p.field(Person::IDENTIFIER).asc();
     let rows = query
@@ -293,7 +294,7 @@ async fn main() -> Result<()> {
     expected_groups.sort();
     assert_eq!(actual_groups, expected_groups);
     let abstract_count = s
-        .query(abstract_binding)?
+        .select(abstract_binding)
         .rows(RowsOptions::new(limit))
         .await?
         .len();

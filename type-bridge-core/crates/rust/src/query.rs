@@ -3,8 +3,8 @@
 //! facade (Flight 3: F3-01 foundation, F3-02 algebra, F3-03 singular shapes).
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use type_bridge_contract::codec::from_canonical_json;
 use type_bridge_contract::decimal::parse_decimal;
@@ -26,7 +26,7 @@ use type_bridge_orm::match_request::handles::{
     ShapeHandle as OrmShapeHandle,
 };
 use type_bridge_orm::match_request::model::{
-    ComparisonOp, MissingOrder, RowCardinality, SortDirection, Window,
+    ComparisonOp, MatchMode, MissingOrder, RowCardinality, SortDirection, Window,
 };
 use type_bridge_orm::match_request::result::{
     HydratedThing, MatchResult, MatchRow, ReducedValue, SlotValue, ValidatedMatchResult,
@@ -157,15 +157,21 @@ impl SelectionMode for Subtypes {}
 /// `cross_session_handle`.
 pub struct QuerySession<'db, S: Schema, Target: QueryTarget = Direct> {
     cancellation: AnswerCancellation,
-    installed: Arc<InstalledRuntimeProjection>,
+    installed: Option<Arc<InstalledRuntimeProjection>>,
     execution: QueryExecution<'db, S>,
     resources: QueryExecutionResourceLimits,
     session: OrmSessionHandle,
     registry: Arc<DescriptorRegistry>,
     nonce: u64,
-    bindings: Vec<OrmBindingHandle>,
+    bindings: Vec<BindingSlot>,
     closed: AtomicBool,
     marker: PhantomData<fn() -> (S, Target)>,
+}
+
+struct BindingSlot {
+    model: &'static str,
+    mode: MatchMode,
+    handle: OnceLock<OrmBindingHandle>,
 }
 
 enum QueryExecution<'db, S: Schema> {
@@ -195,7 +201,7 @@ impl<S: Schema, Target: QueryTarget> std::fmt::Debug for QuerySession<'_, S, Tar
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BindingKey {
     pub(crate) nonce: u64,
-    pub(crate) index: u32,
+    pub(crate) index: usize,
 }
 
 /// One schema/model-branded `Copy` binding token allocated by a
@@ -564,43 +570,41 @@ pub struct FunctionArgument<S: Schema> {
 impl<S: Schema> Database<S> {
     /// Start one owner-branded query authoring session over this
     /// schema-bound database.
-    pub fn query(&self) -> Result<QuerySession<'_, S>> {
+    #[must_use]
+    pub fn query(&self) -> QuerySession<'_, S> {
         self.query_with_resources(
             QueryExecutionResourceLimits::default(),
             AnswerCancellation::default(),
         )
     }
 
-    /// Start one owner-branded query authoring session with one common
-    /// tighten-only resource policy and caller-owned cancellation signal.
+    /// Start a query with a tighten-only policy and caller-owned cancellation.
+    #[must_use]
     pub fn query_with_resources(
         &self,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
-    ) -> Result<QuerySession<'_, S>> {
-        let registry = self.match_registry().ok_or_else(schema_not_bound)?;
-        let installed = self
-            .installed_schema()
-            .cloned()
-            .ok_or_else(schema_not_bound)?;
-        Ok(QuerySession::new(
-            installed,
-            Arc::clone(registry),
+    ) -> QuerySession<'_, S> {
+        QuerySession::new(
+            self.installed_schema()
+                .zip(self.match_registry())
+                .map(|(installed, registry)| (installed.clone(), registry.clone())),
             QueryExecution::Local(self),
             self.operation_limits(resources),
             cancellation,
-        ))
+        )
     }
 }
 
 impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     fn new(
-        installed: Arc<InstalledRuntimeProjection>,
-        registry: Arc<DescriptorRegistry>,
+        authority: Option<(Arc<InstalledRuntimeProjection>, Arc<DescriptorRegistry>)>,
         execution: QueryExecution<'db, S>,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
     ) -> Self {
+        let (installed, registry) = authority.unzip();
+        let registry = registry.unwrap_or_default();
         Self {
             cancellation,
             installed,
@@ -623,8 +627,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         cancellation: AnswerCancellation,
     ) -> Self {
         Self::new(
-            installed,
-            registry,
+            Some((installed, registry)),
             QueryExecution::Borrowed(transaction),
             resources,
             cancellation,
@@ -632,15 +635,13 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     pub(crate) fn remote(
-        installed: Arc<InstalledRuntimeProjection>,
-        registry: Arc<DescriptorRegistry>,
+        authority: Option<(Arc<InstalledRuntimeProjection>, Arc<DescriptorRegistry>)>,
         remote: &'db crate::remote::ProxyDatabase<S>,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
     ) -> Self {
         Self::new(
-            installed,
-            registry,
+            authority,
             QueryExecution::Remote(remote),
             resources,
             cancellation,
@@ -666,6 +667,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     fn ensure_open(&self, phase: ModelValidationPhase) -> Result<()> {
+        self.installed()?;
         if self.closed.load(Ordering::Acquire) {
             Err(Error::from_sdk_execution(
                 type_bridge_orm::query_resource_closed_diagnostic(),
@@ -677,7 +679,9 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     fn uses_successor_projected_materialization(&self) -> bool {
-        self.installed.projection().generator_handlers() == [ProjectionHandler::rust_v2()]
+        self.installed.as_ref().is_some_and(|installed| {
+            installed.projection().generator_handlers() == [ProjectionHandler::rust_v2()]
+        })
     }
 
     fn projected_query_origin(&self) -> Result<ProjectedQueryOrigin> {
@@ -706,7 +710,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         self.check_invocation(deadline, ModelValidationPhase::Hydration)?;
         self.projected_query_origin()?
             .materialize_borrowed_with_budget(
-                &self.installed,
+                self.installed()?,
                 &self.registry,
                 validated,
                 result,
@@ -763,11 +767,47 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         Ok(self)
     }
 
-    fn push_binding<M: ThingModel<Schema = S>, Mode: SelectionMode>(
+    fn bind<M: ThingModel<Schema = S>, Mode: SelectionMode>(
         &mut self,
-        handle: OrmBindingHandle,
-    ) -> Result<Binding<S, M, Mode>> {
-        let index = u32::try_from(self.bindings.len()).map_err(|source| {
+        mode: MatchMode,
+    ) -> Binding<S, M, Mode> {
+        let index = self.bindings.len();
+        self.bindings.push(BindingSlot {
+            model: M::TYPE_ID_JSON,
+            mode,
+            handle: OnceLock::new(),
+        });
+        Binding {
+            key: BindingKey {
+                nonce: self.nonce,
+                index,
+            },
+            marker: PhantomData,
+        }
+    }
+
+    /// Allocate a fresh exact binding for a concrete model.
+    pub fn exact<M>(&mut self) -> Binding<S, M, Exact>
+    where
+        M: ThingModel<Schema = S> + CompleteModel,
+    {
+        self.bind(MatchMode::Exact)
+    }
+
+    /// Allocate a fresh subtype-inclusive binding for a generated model family.
+    pub fn subtypes<M>(&mut self) -> Binding<S, M, Subtypes>
+    where
+        M: ThingModel<Schema = S> + SubtypeRootModel,
+    {
+        self.bind(MatchMode::Subtypes)
+    }
+
+    pub(crate) fn handle_by_key(&self, key: BindingKey) -> Result<&OrmBindingHandle> {
+        self.ensure_open(ModelValidationPhase::Input)?;
+        if self.nonce != key.nonce {
+            return Err(cross_session_handle());
+        }
+        u32::try_from(key.index).map_err(|source| {
             Error::model_validation(
                 ModelValidationPhase::Input,
                 "too_many_bindings",
@@ -776,48 +816,19 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                 Some(Box::new(source)),
             )
         })?;
-        self.bindings.push(handle);
-        Ok(Binding {
-            key: BindingKey {
-                nonce: self.nonce,
-                index,
-            },
-            marker: PhantomData,
-        })
-    }
-
-    /// Allocate a fresh exact-match binding for one concrete complete
-    /// generated model. Abstract models have no exact binding constructor.
-    pub fn exact<M>(&mut self) -> Result<Binding<S, M, Exact>>
-    where
-        M: ThingModel<Schema = S> + CompleteModel,
-    {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        let label = model_label(M::TYPE_ID_JSON)?;
-        let handle = self.session.exact(&label).map_err(Error::from_orm)?;
-        self.push_binding(handle)
-    }
-
-    /// Allocate a fresh subtype-inclusive binding for one generated subtype
-    /// root; results materialize as the generated leaf or closed family.
-    pub fn subtypes<M>(&mut self) -> Result<Binding<S, M, Subtypes>>
-    where
-        M: ThingModel<Schema = S> + SubtypeRootModel,
-    {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        let label = model_label(M::TYPE_ID_JSON)?;
-        let handle = self.session.subtypes(&label).map_err(Error::from_orm)?;
-        self.push_binding(handle)
-    }
-
-    pub(crate) fn handle_by_key(&self, key: BindingKey) -> Result<&OrmBindingHandle> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        if key.nonce != self.nonce {
-            return Err(cross_session_handle());
+        let slot = self
+            .bindings
+            .get(key.index)
+            .ok_or_else(cross_session_handle)?;
+        if let Some(handle) = slot.handle.get() {
+            return Ok(handle);
         }
-        self.bindings
-            .get(key.index as usize)
-            .ok_or_else(cross_session_handle)
+        let label = model_label(slot.model)?;
+        let handle = self
+            .session
+            .binding(&label, slot.mode)
+            .map_err(Error::from_orm)?;
+        Ok(slot.handle.get_or_init(|| handle))
     }
 
     /// Brand one generated projected attribute wrapper as a scalar
@@ -896,7 +907,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         input: &FunctionInputExpr,
     ) -> Result<type_bridge_orm::FunctionValueHandle> {
         let projected = ProjectedAttributeValue::try_from_attribute_value(
-            &self.installed,
+            self.installed()?,
             input.attribute_type.clone(),
             &input.value,
         )
@@ -943,7 +954,19 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     fn installed(&self) -> Result<&InstalledRuntimeProjection> {
-        Ok(&self.installed)
+        self.installed
+            .as_deref()
+            .ok_or_else(|| match self.execution {
+                QueryExecution::Remote(_) => crate::remote::remote_not_bound(),
+                QueryExecution::Staged { .. } => Error::model_validation(
+                    ModelValidationPhase::Input,
+                    "schema_not_bound",
+                    vec![],
+                    "transaction is not schema-bound",
+                    None,
+                ),
+                _ => schema_not_bound(),
+            })
     }
 
     fn field_name_for(&self, owner_label: &str, attribute_label: &str) -> Result<String> {
@@ -1447,7 +1470,14 @@ impl<T: QueryValued> QueryOperand for T {
     }
 }
 
-impl OrderedOperand for i64 {}
+impl<T: QueryValued + crate::__codegen::OrderedValued> OrderedOperand for T {}
+
+operand!(
+    &str,
+    String,
+    self => AttributeValue::String(self.to_owned()),
+    ordered: false
+);
 
 operand!(
     crate::value::Text,
@@ -1838,40 +1868,31 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Text containment against bounded canonical text; admitted only for
     /// text field domains.
     #[must_use]
-    pub fn contains(self, text: crate::value::Text) -> Predicate<S>
+    pub fn contains(self, text: impl QueryOperand<Domain = String>) -> Predicate<S>
     where
         V: crate::__codegen::TextValued,
     {
-        self.value_predicate(
-            ComparisonOp::Contains,
-            AttributeValue::String(text.into_string()),
-        )
+        self.value_predicate(ComparisonOp::Contains, text.into_operand())
     }
 
     /// Anchored text prefix against bounded canonical text; admitted only
     /// for text field domains.
     #[must_use]
-    pub fn starts_with(self, text: crate::value::Text) -> Predicate<S>
+    pub fn starts_with(self, text: impl QueryOperand<Domain = String>) -> Predicate<S>
     where
         V: crate::__codegen::TextValued,
     {
-        self.value_predicate(
-            ComparisonOp::StartsWith,
-            AttributeValue::String(text.into_string()),
-        )
+        self.value_predicate(ComparisonOp::StartsWith, text.into_operand())
     }
 
     /// Anchored text suffix against bounded canonical text; admitted only
     /// for text field domains.
     #[must_use]
-    pub fn ends_with(self, text: crate::value::Text) -> Predicate<S>
+    pub fn ends_with(self, text: impl QueryOperand<Domain = String>) -> Predicate<S>
     where
         V: crate::__codegen::TextValued,
     {
-        self.value_predicate(
-            ComparisonOp::EndsWith,
-            AttributeValue::String(text.into_string()),
-        )
+        self.value_predicate(ComparisonOp::EndsWith, text.into_operand())
     }
 
     /// Regular-expression match against a client-owned validated pattern;
@@ -3131,6 +3152,22 @@ impl<T> Page<T> {
     }
 }
 
+enum CompositionStep<S: Schema> {
+    Match(BindingKey),
+    Where(Predicate<S>),
+    CrossJoin(BindingKey, BindingKey),
+}
+
+impl<S: Schema> Clone for CompositionStep<S> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Match(key) => Self::Match(*key),
+            Self::Where(predicate) => Self::Where(predicate.clone()),
+            Self::CrossJoin(left, right) => Self::CrossJoin(*left, *right),
+        }
+    }
+}
+
 /// One persistent, reusable singular-shape query lineage.
 ///
 /// Each authoring method returns a new lineage and leaves its ancestor
@@ -3138,9 +3175,7 @@ impl<T> Page<T> {
 pub struct Query<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget = Direct> {
     session: &'s QuerySession<'db, S, Target>,
     selection: Shape,
-    hidden: Vec<BindingKey>,
-    predicates: Vec<Predicate<S>>,
-    allowed_cross_joins: Vec<(BindingKey, BindingKey)>,
+    steps: Vec<CompositionStep<S>>,
     closed: AtomicBool,
 }
 
@@ -3151,9 +3186,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget> Clone
         Self {
             session: self.session,
             selection: self.selection.clone(),
-            hidden: self.hidden.clone(),
-            predicates: self.predicates.clone(),
-            allowed_cross_joins: self.allowed_cross_joins.clone(),
+            steps: self.steps.clone(),
             closed: AtomicBool::new(self.closed.load(Ordering::Acquire)),
         }
     }
@@ -3161,19 +3194,20 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget> Clone
 
 impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     /// Begin one persistent query lineage from a singular selected shape.
-    pub fn query<Shape: SelectedShape<S>>(
+    ///
+    /// Composition is infallible; an invalid selection, binding, predicate
+    /// or closed session is reported by the terminal before provider I/O.
+    #[must_use]
+    pub fn select<Shape: SelectedShape<S>>(
         &self,
         selection: Shape,
-    ) -> Result<Query<'_, 'db, S, Shape, Target>> {
-        selection.__shape_handle(self)?;
-        Ok(Query {
+    ) -> Query<'_, 'db, S, Shape, Target> {
+        Query {
             session: self,
             selection,
-            hidden: Vec::new(),
-            predicates: Vec::new(),
-            allowed_cross_joins: Vec::new(),
+            steps: Vec::new(),
             closed: AtomicBool::new(false),
-        })
+        }
     }
 }
 
@@ -3211,63 +3245,33 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
     pub fn matching<M: ThingModel<Schema = S>, Mode: SelectionMode>(
         &self,
         binding: Binding<S, M, Mode>,
-    ) -> Result<Self> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        self.session.handle_by_key(binding.key())?;
+    ) -> Self {
         let mut next = self.clone();
-        if !next.hidden.contains(&binding.key()) {
-            next.hidden.push(binding.key());
-        }
-        Ok(next)
+        next.steps.push(CompositionStep::Match(binding.key()));
+        next
     }
 
-    /// Attach one predicate; repeated calls form a conjunction in call order.
-    pub fn where_(&self, predicate: Predicate<S>) -> Result<Self> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        let mut next = self.clone();
-        next.predicates.push(predicate);
-        Ok(next)
+    /// Attach one predicate. Repeated calls form a conjunction in call order.
+    pub fn where_(&self, predicate: Predicate<S>) -> Self {
+        self.where_all([predicate])
     }
 
     /// Attach predicates as one implicit conjunction in source order.
-    pub fn where_all(&self, predicates: impl IntoIterator<Item = Predicate<S>>) -> Result<Self> {
-        self.ensure_open(ModelValidationPhase::Input)?;
+    pub fn where_all(&self, predicates: impl IntoIterator<Item = Predicate<S>>) -> Self {
         let mut next = self.clone();
-        next.predicates.extend(predicates);
-        Ok(next)
+        next.steps
+            .extend(predicates.into_iter().map(CompositionStep::Where));
+        next
     }
 
-    /// Explicitly permit one topology-level cross join between two attached
-    /// generated bindings. The returned lineage is immutable and reusable.
-    pub fn allow_cross_join<L: Selectable<S>, R: Selectable<S>>(
-        &self,
-        left: L,
-        right: R,
-    ) -> Result<Self> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        let left = left.binding_key();
-        let right = right.binding_key();
-        self.session.handle_by_key(left)?;
-        self.session.handle_by_key(right)?;
-        if left == right {
-            return Err(Error::model_validation(
-                ModelValidationPhase::Input,
-                "self_cross_join",
-                vec![],
-                "cross-join permission requires two distinct generated bindings",
-                None,
-            ));
-        }
-        let pair = if left.index < right.index {
-            (left, right)
-        } else {
-            (right, left)
-        };
+    /// Permit one cross join between two attached generated bindings.
+    pub fn allow_cross_join<L: Selectable<S>, R: Selectable<S>>(&self, left: L, right: R) -> Self {
         let mut next = self.clone();
-        if !next.allowed_cross_joins.contains(&pair) {
-            next.allowed_cross_joins.push(pair);
-        }
-        Ok(next)
+        next.steps.push(CompositionStep::CrossJoin(
+            left.binding_key(),
+            right.binding_key(),
+        ));
+        next
     }
 
     fn lineage(&self) -> Result<OrmQueryHandle> {
@@ -3278,26 +3282,54 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         self.ensure_open(ModelValidationPhase::Input)?;
         let shape = self.selection.__shape_handle(self.session)?;
         let mut query = self.session.session.query(shape).map_err(Error::from_orm)?;
-        let mut hidden_keys = self.hidden.clone();
+        let mut hidden_keys = Vec::new();
+        let mut predicates = Vec::new();
+        let mut cross_joins = Vec::new();
+        // Resolve authoring inputs in call order so a later invalid input cannot
+        // hide the first diagnostic. Attach hidden roots before lowering filters.
+        for step in &self.steps {
+            match step {
+                CompositionStep::Match(key) => {
+                    self.session.handle_by_key(*key)?;
+                    if !hidden_keys.contains(key) {
+                        hidden_keys.push(*key);
+                    }
+                }
+                CompositionStep::Where(predicate) => {
+                    predicates.push(self.session.lower_predicate(&predicate.expr)?);
+                }
+                CompositionStep::CrossJoin(left, right) => {
+                    let left_handle = self.session.handle_by_key(*left)?;
+                    let right_handle = self.session.handle_by_key(*right)?;
+                    if left == right {
+                        return Err(Error::model_validation(
+                            ModelValidationPhase::Input,
+                            "self_cross_join",
+                            vec![],
+                            "cross-join permission requires two distinct generated bindings",
+                            None,
+                        ));
+                    }
+                    cross_joins.push((left_handle, right_handle));
+                }
+            }
+        }
         for key in hidden {
             if !hidden_keys.contains(key) {
                 hidden_keys.push(*key);
             }
         }
         for key in hidden_keys {
-            let hidden = self.session.handle_by_key(key)?;
-            query = query.add_hidden(hidden.clone()).map_err(Error::from_orm)?;
+            let binding = self.session.handle_by_key(key)?;
+            query = query.add_hidden(binding.clone()).map_err(Error::from_orm)?;
         }
-        for (left, right) in &self.allowed_cross_joins {
-            let left = self.session.handle_by_key(*left)?;
-            let right = self.session.handle_by_key(*right)?;
+        for (left, right) in cross_joins {
             query = query
                 .allow_cross_join(left, right)
                 .map_err(Error::from_orm)?;
         }
-        for predicate in &self.predicates {
-            let lowered = self.session.lower_predicate(&predicate.expr)?;
-            query = query.where_predicate(lowered).map_err(Error::from_orm)?;
+        for predicate in predicates {
+            query = query.where_predicate(predicate).map_err(Error::from_orm)?;
         }
         Ok(query)
     }

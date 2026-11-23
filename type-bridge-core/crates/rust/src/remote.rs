@@ -540,36 +540,38 @@ impl<S: Schema> ProxyDatabase<S> {
     }
 
     /// Start one owner-branded query session over this proxy connection.
-    pub fn query(&self) -> Result<QuerySession<'_, S>> {
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
+    #[must_use]
+    pub fn query(&self) -> QuerySession<'_, S> {
         self.query_with_resources(
-            runtime.connection.answer_limits(),
+            self.runtime
+                .as_ref()
+                .map(|runtime| runtime.connection.answer_limits())
+                .unwrap_or_default(),
             AnswerCancellation::default(),
         )
     }
 
-    /// Start one query session whose resources are `resources` constrained
-    /// by this connection's answer-limit ceiling, with a caller-owned
-    /// cancellation signal.
+    /// Start a query under this connection's resource ceiling.
+    #[must_use]
     pub fn query_with_resources(
         &self,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
-    ) -> Result<QuerySession<'_, S>> {
-        let installed = self
+    ) -> QuerySession<'_, S> {
+        let authority = self
             .installed
             .as_ref()
-            .cloned()
-            .ok_or_else(remote_not_bound)?;
-        let registry = self.registry.as_ref().ok_or_else(remote_not_bound)?;
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        Ok(QuerySession::remote(
-            installed,
-            Arc::clone(registry),
+            .zip(self.registry.as_ref())
+            .zip(self.runtime.as_ref());
+        let limits = self.runtime.as_ref().map_or(resources, |runtime| {
+            resources.constrained_by(runtime.connection.answer_limits())
+        });
+        QuerySession::remote(
+            authority.map(|((installed, registry), _)| (installed.clone(), registry.clone())),
             self,
-            resources.constrained_by(runtime.connection.answer_limits()),
+            limits,
             cancellation,
-        ))
+        )
     }
 
     pub(crate) async fn execute_match(
@@ -640,7 +642,7 @@ fn remote_timeout() -> Error {
     )
 }
 
-fn remote_not_bound() -> Error {
+pub(crate) fn remote_not_bound() -> Error {
     Error::ModelValidation {
         phase: crate::ModelValidationPhase::Input,
         code: "schema_not_bound".into(),
@@ -966,17 +968,10 @@ mod tests {
         let pre_database = direct_cancellation_database(Arc::clone(&pre_state));
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session = pre_database
-            .query_with_resources(QueryExecutionResourceLimits::default(), pre_signal)
-            .expect("Rust direct cancellation proof opens a generated session");
-        let pre_person = pre_session
-            .exact::<Person>()
-            .expect("Rust direct cancellation proof binds a generated model");
-        let pre_result = pre_session
-            .query(pre_person)
-            .expect("Rust direct cancellation proof authors a generated query")
-            .count()
-            .await;
+        let mut pre_session =
+            pre_database.query_with_resources(QueryExecutionResourceLimits::default(), pre_signal);
+        let pre_person = pre_session.exact::<Person>();
+        let pre_result = pre_session.select(pre_person).count().await;
         let pre_partial_result = pre_result.is_ok();
         let pre_error = pre_result.expect_err("pre-cancellation rejects the generated terminal");
         let pre_provider_calls = pre_state.opens.load(AtomicOrdering::SeqCst)
@@ -1002,17 +997,11 @@ mod tests {
             true
         });
         let mut in_flight_session = in_flight_database
-            .query_with_resources(QueryExecutionResourceLimits::default(), in_flight_signal)
-            .expect("Rust in-flight cancellation proof opens a generated session");
-        let in_flight_person = in_flight_session
-            .exact::<Person>()
-            .expect("Rust in-flight cancellation proof binds a generated model");
+            .query_with_resources(QueryExecutionResourceLimits::default(), in_flight_signal);
+        let in_flight_person = in_flight_session.exact::<Person>();
         let in_flight_result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            in_flight_session
-                .query(in_flight_person)
-                .expect("Rust in-flight cancellation proof authors a generated query")
-                .count(),
+            in_flight_session.select(in_flight_person).count(),
         )
         .await
         .expect("cancellation wakes the pending provider await");
@@ -1719,8 +1708,7 @@ mod tests {
                         name,
                         type_bridge_orm::ProjectedManagerComparison::Eq,
                         &Name("alice".into()),
-                    )
-                    .unwrap();
+                    ).unwrap();
                 assert!(one_exchange!(keyed.first()).is_none());
                 assert_eq!(one_exchange!(manager.filter().unwrap().count()), 7);
                 assert!(one_exchange!(manager.filter().unwrap().exists()));
@@ -1871,9 +1859,9 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
-        assert_eq!(session.query(person).unwrap().count().await.unwrap(), 7);
+        let mut session = remote.query();
+        let person = session.exact::<Person>();
+        assert_eq!(session.select(person).count().await.unwrap(), 7);
         let mut builder = crate::plan::PlanBuilder::<TestSchema>::new();
         let _person = builder.exact::<Person>();
         builder.count();
@@ -1921,9 +1909,9 @@ mod tests {
         .unwrap()
         .with_schema(package())
         .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
-        let error = session.query(person).unwrap().count().await.unwrap_err();
+        let mut session = remote.query();
+        let person = session.exact::<Person>();
+        let error = session.select(person).count().await.unwrap_err();
         assert_eq!(error.category(), crate::ErrorCategory::Remote);
         assert_eq!(error.code(), Some("application_transport_down"));
         assert_eq!(
@@ -2071,17 +2059,10 @@ mod tests {
         .expect("Rust remote cancellation proof binds generated schema authority");
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session = remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), pre_signal)
-            .expect("Rust pre-cancelled remote session opens");
-        let pre_person = pre_session
-            .exact::<Person>()
-            .expect("Rust pre-cancelled remote model binds");
-        let pre_result = pre_session
-            .query(pre_person)
-            .expect("Rust pre-cancelled remote query authors")
-            .count()
-            .await;
+        let mut pre_session =
+            remote.query_with_resources(QueryExecutionResourceLimits::default(), pre_signal);
+        let pre_person = pre_session.exact::<Person>();
+        let pre_result = pre_session.select(pre_person).count().await;
         let pre_partial_result = pre_result.is_ok();
         let pre_error = pre_result.expect_err("pre-cancellation rejects before remote exchange");
         let pre_exchange_count = pre_exchanges.lock().unwrap().len();
@@ -2105,16 +2086,9 @@ mod tests {
         .with_schema(package())
         .expect("Rust decode-cancel remote binds generated schema authority");
         let mut decode_session = decode_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), decode_signal)
-            .expect("Rust decode-cancel session opens");
-        let decode_person = decode_session
-            .exact::<Person>()
-            .expect("Rust decode-cancel model binds");
-        let decode_result = decode_session
-            .query(decode_person)
-            .expect("Rust decode-cancel query authors")
-            .count()
-            .await;
+            .query_with_resources(QueryExecutionResourceLimits::default(), decode_signal);
+        let decode_person = decode_session.exact::<Person>();
+        let decode_result = decode_session.select(decode_person).count().await;
         let decode_partial_result = decode_result.is_ok();
         let decode_error = decode_result.expect_err("cancellation rejects before reply decode");
         let decode_exchange_count = decode_exchanges.lock().unwrap().len();
@@ -2154,17 +2128,11 @@ mod tests {
             requester_signal.cancel();
         });
         let mut abort_session = abort_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), abort_signal)
-            .expect("Rust caller-abort session opens");
-        let abort_person = abort_session
-            .exact::<Person>()
-            .expect("Rust caller-abort model binds");
+            .query_with_resources(QueryExecutionResourceLimits::default(), abort_signal);
+        let abort_person = abort_session.exact::<Person>();
         let abort_error = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            abort_session
-                .query(abort_person)
-                .expect("Rust caller-abort query authors")
-                .count(),
+            abort_session.select(abort_person).count(),
         )
         .await
         .expect("caller cancellation wakes the remote exchange")
@@ -2315,15 +2283,9 @@ mod tests {
         .expect("Rust structured-diagnostic proof connects")
         .with_schema(package())
         .expect("Rust structured-diagnostic proof binds generated schema authority");
-        let mut session = remote
-            .query()
-            .expect("Rust structured-diagnostic proof opens a generated session");
-        let person = session
-            .exact::<Person>()
-            .expect("Rust structured-diagnostic proof binds a generated model");
-        let query = session
-            .query(person)
-            .expect("Rust structured-diagnostic proof authors a generated query");
+        let mut session = remote.query();
+        let person = session.exact::<Person>();
+        let query = session.select(person);
         let error = query
             .one()
             .await
@@ -2470,9 +2432,9 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
-        let query = session.query(person).unwrap();
+        let mut session = remote.query();
+        let person = session.exact::<Person>();
+        let query = session.select(person);
 
         assert_eq!(query.count().await.unwrap(), 7);
         assert!(query.exists().await.unwrap());
@@ -2500,13 +2462,11 @@ mod tests {
             timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(0),
             ..QueryExecutionResourceLimits::default()
         };
-        let mut timed_session = remote
-            .query_with_resources(zero_timeout, AnswerCancellation::default())
-            .unwrap();
-        let timed_person = timed_session.exact::<Person>().unwrap();
+        let mut timed_session =
+            remote.query_with_resources(zero_timeout, AnswerCancellation::default());
+        let timed_person = timed_session.exact::<Person>();
         let count_without_deadline = timed_session
-            .query(timed_person)
-            .unwrap()
+            .select(timed_person)
             .count()
             .await
             .expect("no deadline allows the caller transport");
@@ -2514,13 +2474,11 @@ mod tests {
 
         let cancellation = AnswerCancellation::default();
         cancellation.cancel();
-        let mut cancelled_session = remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), cancellation)
-            .unwrap();
-        let cancelled_person = cancelled_session.exact::<Person>().unwrap();
+        let mut cancelled_session =
+            remote.query_with_resources(QueryExecutionResourceLimits::default(), cancellation);
+        let cancelled_person = cancelled_session.exact::<Person>();
         let cancelled_error = cancelled_session
-            .query(cancelled_person)
-            .unwrap()
+            .select(cancelled_person)
             .count()
             .await
             .expect_err("pre-cancellation must reject before caller transport");
@@ -2534,15 +2492,13 @@ mod tests {
                 QueryExecutionResourceLimits::default(),
                 AnswerCancellation::default(),
             )
-            .unwrap()
             .with_query_limits(
                 crate::QueryLimits::from_overrides([("canonical_bytes", 1)]).unwrap(),
             )
             .unwrap();
-        let limited_person = limited_session.exact::<Person>().unwrap();
+        let limited_person = limited_session.exact::<Person>();
         let limited_error = limited_session
-            .query(limited_person)
-            .unwrap()
+            .select(limited_person)
             .count()
             .await
             .expect_err("a lowered plan ceiling must reject before caller transport");
@@ -2559,14 +2515,12 @@ mod tests {
 
         let terminal_resources =
             QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
-        let mut tightened_session = remote
-            .query_with_resources(terminal_resources, AnswerCancellation::default())
-            .unwrap();
-        let tightened_person = tightened_session.exact::<Person>().unwrap();
+        let mut tightened_session =
+            remote.query_with_resources(terminal_resources, AnswerCancellation::default());
+        let tightened_person = tightened_session.exact::<Person>();
         assert_eq!(
             tightened_session
-                .query(tightened_person)
-                .unwrap()
+                .select(tightened_person)
                 .count()
                 .await
                 .unwrap(),
@@ -2655,11 +2609,10 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
+        let mut session = remote.query();
+        let person = session.exact::<Person>();
         let error = session
-            .query(person)
-            .unwrap()
+            .select(person)
             .one()
             .await
             .expect_err("generated query must return the authenticated application failure");

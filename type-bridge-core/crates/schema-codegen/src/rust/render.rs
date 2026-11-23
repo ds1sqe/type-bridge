@@ -74,6 +74,10 @@ pub(super) fn render(
             render_tokens(projection)?.into_bytes(),
         ),
         (
+            "src/query_members.rs".to_owned(),
+            render_query_members(projection)?.into_bytes(),
+        ),
+        (
             "src/structs.rs".to_owned(),
             render_structs(projection)?.into_bytes(),
         ),
@@ -95,7 +99,7 @@ pub(super) fn header() -> &'static str {
 
 fn render_lib(projection: &RuntimeProjection) -> String {
     let mut output = format!(
-        "{}#![forbid(unsafe_code)]\n\npub mod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\npub mod declaration;\npub mod create;\npub mod functions;\npub mod schema;\n\npub use create::*;\npub use declaration::*;\n",
+        "{}#![forbid(unsafe_code)]\n\npub mod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\npub mod query_members;\npub mod declaration;\npub mod create;\npub mod functions;\npub mod schema;\n\npub use create::*;\npub use declaration::*;\n",
         header()
     );
     if !projection.emission().functions().is_empty() {
@@ -1555,6 +1559,72 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             "#[allow(non_upper_case_globals)]\npub const {name}: PlaysToken<{player}, {owner}, {union}> = PlaysToken::new({}, {});\n",
             rust_literal(&canonical_text!(playing.id())),
             rust_literal(&canonical_text!(playing)),
+        );
+    }
+    Ok(output)
+}
+
+/// Binding member accessors. `Binding` belongs to the SDK crate, so each
+/// generated model gets an extension trait that consumers import with
+/// `use <package>::query_members::*;`.
+fn render_query_members(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
+    let mut output = String::from(header());
+    output.push_str(
+        "//! Typed field and role accessors for query bindings.\n//!\n//! Import with `use <package>::query_members::*;`.\n\n",
+    );
+    for id in projection.emission().model_shells() {
+        if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            continue;
+        }
+        let model = model(projection, id)?;
+        let tokens = model.query_tokens();
+        if tokens.fields().is_empty() && tokens.roles().is_empty() {
+            continue;
+        }
+        let owner = model.target_name().as_str();
+        let mut declarations = String::new();
+        let mut bodies = String::new();
+        for token in tokens.fields().values() {
+            let value = match projected_field_value(model, token.id())? {
+                ProjectedTypeRef::Scalar(tag) => match scalar_type(*tag) {
+                    primitive @ ("String" | "i64" | "bool") => primitive.to_owned(),
+                    wrapper => format!("crate::runtime::{wrapper}"),
+                },
+                value => format!("crate::{}", projected_type(projection, value)?),
+            };
+            let name = token.target_name().as_str();
+            if let Some(documentation) = documentation_annotation(token.annotations()) {
+                render_indented_rustdoc(&mut declarations, "  ", documentation);
+            }
+            let signature = format!(
+                "fn {name}(self) -> type_bridge::BoundField<crate::AppSchema, crate::{owner}, {value}>"
+            );
+            let _ = writeln!(declarations, "  {signature};");
+            let _ = writeln!(
+                bodies,
+                "  #[inline]\n  {signature} {{ self.field(crate::{owner}::{}) }}",
+                name.to_ascii_uppercase()
+            );
+        }
+        for token in tokens.roles().values() {
+            let (token_owner, token_union) = role_owner_and_union(projection, token.role())?;
+            let name = token.target_name().as_str();
+            if let Some(documentation) = documentation_annotation(token.annotations()) {
+                render_indented_rustdoc(&mut declarations, "  ", documentation);
+            }
+            let signature = format!(
+                "fn {name}(self) -> type_bridge::BoundRole<crate::AppSchema, crate::{token_owner}, crate::{token_union}>"
+            );
+            let _ = writeln!(declarations, "  {signature};");
+            let _ = writeln!(
+                bodies,
+                "  #[inline]\n  {signature} {{ self.role(crate::{owner}::{}) }}",
+                name.to_ascii_uppercase()
+            );
+        }
+        let _ = writeln!(
+            output,
+            "/// Fields and roles of a [`crate::{owner}`] query binding.\npub trait {owner}Members: Copy {{\n{declarations}}}\n\nimpl<Mode: type_bridge::SelectionMode> {owner}Members for type_bridge::Binding<crate::AppSchema, crate::{owner}, Mode> {{\n{bodies}}}\n"
         );
     }
     Ok(output)

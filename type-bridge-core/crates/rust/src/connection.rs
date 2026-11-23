@@ -6,7 +6,6 @@
 
 use type_bridge_orm::{AnswerCancellation, QueryExecutionResourceLimits};
 
-use crate::Result;
 use crate::query::QuerySession;
 use crate::remote::{ProxyConnectionPolicy, ProxyDatabase};
 use crate::schema::Schema;
@@ -107,7 +106,7 @@ impl<S: Schema> Connection<S> {
     }
 
     /// Start one query session under this connection's answer-limit ceiling.
-    pub fn query(&self) -> Result<QuerySession<'_, S>> {
+    pub fn query(&self) -> QuerySession<'_, S> {
         self.query_with_resources(
             QueryExecutionResourceLimits::default(),
             AnswerCancellation::default(),
@@ -120,7 +119,7 @@ impl<S: Schema> Connection<S> {
         &self,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
-    ) -> Result<QuerySession<'_, S>> {
+    ) -> QuerySession<'_, S> {
         match self {
             Self::Direct(database) => database.query_with_resources(resources, cancellation),
             Self::Proxy(proxy) => proxy.query_with_resources(resources, cancellation),

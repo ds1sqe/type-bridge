@@ -75,41 +75,27 @@ impl<S: Schema> Transaction<S> {
     /// Each terminal returns a [`crate::query::Pending`] with the direct
     /// terminal's output type. Drop the session before committing.
     ///
-    /// # Errors
-    /// Returns `schema_not_bound` when generated schema authority is absent.
-    pub fn query(
-        &mut self,
-    ) -> crate::Result<crate::query::QuerySession<'_, S, crate::query::Staged>> {
+    /// Missing schema authority is reported at the terminal.
+    pub fn query(&mut self) -> crate::query::QuerySession<'_, S, crate::query::Staged> {
         self.query_with_resources(Default::default(), Default::default())
     }
 
     /// Author staged typed reads with a caller resource policy and cancellation.
     /// Transaction limits remain an additional ceiling at commit.
     ///
-    /// # Errors
-    /// Returns `schema_not_bound` when generated schema authority is absent.
+    /// Missing schema authority is reported at the terminal.
     pub fn query_with_resources(
         &mut self,
         resources: type_bridge_orm::QueryExecutionResourceLimits,
         cancellation: type_bridge_orm::AnswerCancellation,
-    ) -> crate::Result<crate::query::QuerySession<'_, S, crate::query::Staged>> {
-        let missing = || {
-            crate::Error::model_validation(
-                crate::ModelValidationPhase::Input,
-                "schema_not_bound",
-                vec![],
-                "transaction is not schema-bound",
-                None,
-            )
-        };
-        Ok(crate::query::QuerySession::staged(
-            self.installed.clone().ok_or_else(missing)?,
-            self.registry.clone().ok_or_else(missing)?,
+    ) -> crate::query::QuerySession<'_, S, crate::query::Staged> {
+        crate::query::QuerySession::staged(
+            self.installed.clone().zip(self.registry.clone()),
             &mut self.inner,
             self.origin.clone(),
             resources,
             cancellation,
-        ))
+        )
     }
 
     /// Queue `plan` without opening a provider transaction.

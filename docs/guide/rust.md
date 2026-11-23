@@ -243,17 +243,17 @@ from the installed projection.
 ## Immutable typed queries
 
 ```rust
-use models::{EmployeeId, Person};
-use type_bridge::value::Text;
+use models::Person;
+use models::query_members::*;
 use type_bridge::RowsOptions;
 
-let mut session = db.query()?;
-let person = session.exact::<Person>()?;
-let employee_id = person.field(Person::EMPLOYEE_ID);
+let mut session = db.query();
+let person = session.exact::<Person>();
+let employee_id = person.employee_id();
 
 let query = session
-    .query(person)?
-    .where_(employee_id.starts_with(Text::new("EMP-")?))?;
+    .select(person)
+    .where_(employee_id.starts_with("EMP-"));
 
 let people: Vec<Person> = query
     .rows(RowsOptions::new(50).sort(employee_id.asc()))
@@ -268,6 +268,18 @@ shapes, collected children, pages, aggregates, and grouping. All bindings
 carry the generated schema owner, so cross-schema comparisons fail at
 compile time.
 
+Field and role accessors such as `person.employee_id()` come from the
+generated per-model extension traits in `models::query_members`; import them
+once with `use models::query_members::*;`. `person.field(Person::EMPLOYEE_ID)`
+is equivalent. Predicates take raw values (`person.age().ge(18)`) as well as
+generated wrappers.
+
+Composition does not return `Result`: `db.query()`, `exact`, `subtypes`,
+`select`, `matching`, `where_` and `allow_cross_join` are infallible. The
+first invalid input (a closed or foreign session, a binding from another
+session, a missing schema authority) is reported by the terminal before any
+provider call.
+
 ## Reuse one read transaction
 
 Database-owned query terminals may open their own read context. To preserve
@@ -277,8 +289,8 @@ transaction:
 ```rust
 let read = db.read().await?;
 let mut session = read.query();
-let person = session.exact::<Person>()?;
-let query = session.query(person)?;
+let person = session.exact::<Person>();
+let query = session.select(person);
 
 let before = query.count().await?;
 let any = query.exists().await?;
@@ -435,10 +447,10 @@ let mut session = connection.query_with_resources(
         ..QueryExecutionResourceLimits::default()
     },
     type_bridge::AnswerCancellation::default(),
-)?;
-let person = session.exact::<Person>()?;
+);
+let person = session.exact::<Person>();
 let rows: Vec<Person> = session
-    .query(person)?
+    .select(person)
     .rows(type_bridge::RowsOptions::new(50))
     .await?;
 ```

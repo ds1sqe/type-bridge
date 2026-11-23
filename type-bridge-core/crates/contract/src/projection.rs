@@ -945,6 +945,7 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "unlink",
     "into_encoded_create",
     "into",
+    "try_into",
     "from",
     "select",
     "links",

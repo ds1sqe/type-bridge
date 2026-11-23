@@ -1645,9 +1645,9 @@ async fn schema_less_generated_managers_keep_the_query_authority_fence() {
     let rows = db.entities::<Record>().all().await.unwrap();
     assert_eq!(rows.len(), 1);
     let before = state.lock().unwrap().events.len();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
-    let error = session.query(record).unwrap().count().await.unwrap_err();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
+    let error = session.select(record).count().await.unwrap_err();
     assert_eq!(error.code(), Some("schema_authority_required"));
     assert_eq!(state.lock().unwrap().events.len(), before);
 }

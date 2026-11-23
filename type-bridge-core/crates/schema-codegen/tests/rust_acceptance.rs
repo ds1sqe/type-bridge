@@ -400,7 +400,8 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         }
     }
     assert!(
-        stderr.contains("no variant or associated item named `Gte`"),
+        stderr.contains("no variant or associated item named `Gte`")
+            || stderr.contains("no variant, associated function, or constant named `Gte`"),
         "{stderr}"
     );
     assert!(
@@ -449,14 +450,14 @@ fn generated_manager_filter_compile_boundaries_fail_independently() {
         (
             "query-binding-iid-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>().unwrap(); let _ = person.iid("0x10"); }
+fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid("0x10"); }
 fn main() {}"#,
             &["mismatched types", "Iid"],
         ),
         (
             "query-binding-iid-list-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>().unwrap(); let _ = person.iid_in(["0x10"]); }
+fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid_in(["0x10"]); }
 fn main() {}"#,
             &["type mismatch", "Iid"],
         ),
@@ -829,9 +830,9 @@ fn main() {}"#,
             "staged-query-requires-result-after-commit",
             r#"use generated::{AppSchema, Person};
 async fn check(tx: &mut type_bridge::staged::Transaction<AppSchema>) -> type_bridge::Result<()> {
-    let mut session = tx.query()?;
-    let person = session.exact::<Person>()?;
-    let _: Person = session.query(person)?.one().await?;
+    let mut session = tx.query();
+    let person = session.exact::<Person>();
+    let _: Person = session.select(person).one().await?;
     Ok(())
 }
 fn main() {}"#,
@@ -924,7 +925,7 @@ async fn canonical_connection() -> type_bridge::Result<()> {
         SCHEMA.connect(canonical_policy()).await?,
         SCHEMA.connect(proxy_policy()).await?,
     ] {
-        let _session = connection.query_with_resources(limits(), AnswerCancellation::default())?;
+        let _session = connection.query_with_resources(limits(), AnswerCancellation::default());
     }
     Ok(())
 }
@@ -1086,9 +1087,9 @@ fn generated_role_bindings_admit_only_overlapping_subtype_domains() {
             r#"use generated::{AppSchema, Event, Robot};
 use type_bridge::Database;
 fn check(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let event = session.exact::<Event>().unwrap();
-    let robot = session.exact::<Robot>().unwrap();
+    let mut session = db.query();
+    let event = session.exact::<Event>();
+    let robot = session.exact::<Robot>();
     let _ = event.role(Event::SUBJECT).links(robot);
 }
 fn main() {}"#,
@@ -1098,9 +1099,9 @@ fn main() {}"#,
             r#"use generated::{AppSchema, Event, Robot};
 use type_bridge::Database;
 fn check(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let event = session.exact::<Event>().unwrap();
-    let robots = session.subtypes::<Robot>().unwrap();
+    let mut session = db.query();
+    let event = session.exact::<Event>();
+    let robots = session.subtypes::<Robot>();
     let _ = event.role(Event::SUBJECT).links(robots);
 }
 fn main() {}"#,
@@ -1403,12 +1404,12 @@ async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relat
 }
 
 fn query_positive(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let party = session.subtypes::<Party>().unwrap();
-    let person = session.exact::<Person>().unwrap();
-    let helper = session.exact::<Helper>().unwrap();
-    let placement = session.exact::<Placement>().unwrap();
-    let contract = session.exact::<Contract>().unwrap();
+    let mut session = db.query();
+    let party = session.subtypes::<Party>();
+    let person = session.exact::<Person>();
+    let helper = session.exact::<Helper>();
+    let placement = session.exact::<Placement>();
+    let contract = session.exact::<Contract>();
     let party_name = party.field(Party::NAME);
     let person_name = person.field(Party::NAME);
     let person_only = person.field(Person::PERSON_ONLY);
@@ -1421,8 +1422,8 @@ fn query_positive(db: &Database<AppSchema>) {
         & placement_employee.links(helper)
         & contract_contractor.links(helper);
     let _ = predicate;
-    let _party_query = session.query(party).unwrap();
-    let _person_query = session.query(person).unwrap();
+    let _party_query = session.select(party);
+    let _person_query = session.select(person);
 }
 fn main() {}
 "#,
@@ -1620,42 +1621,42 @@ plays:
         ),
         (
             "query-cross-owner-field",
-            "use generated::{AppSchema, Party, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let party = session.subtypes::<Party>().unwrap(); let _ = party.field(Person::PERSON_ONLY); } fn main() {}",
+            "use generated::{AppSchema, Party, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let party = session.subtypes::<Party>(); let _ = party.field(Person::PERSON_ONLY); } fn main() {}",
             "mismatched types",
         ),
         (
             "query-abstract-exact-refused",
-            "use generated::{AppSchema, Party}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let _ = session.exact::<Party>(); } fn main() {}",
+            "use generated::{AppSchema, Party}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let _ = session.exact::<Party>(); } fn main() {}",
             "CompleteModel",
         ),
         (
             "query-missing-first-removed",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).asc().missing_first(); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let person = session.exact::<Person>(); let _ = person.field(Person::NAME).asc().missing_first(); } fn main() {}",
             "no method named `missing_first`",
         ),
         (
             "query-missing-last-removed",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).desc().missing_last(); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let person = session.exact::<Person>(); let _ = person.field(Person::NAME).desc().missing_last(); } fn main() {}",
             "no method named `missing_last`",
         ),
         (
             "query-ordered-operator-on-text-field",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).gt(2_i64); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let person = session.exact::<Person>(); let _ = person.field(Person::NAME).gt(2_i64); } fn main() {}",
             "OrderedValued",
         ),
         (
             "query-specialized-away-ancestor-role",
-            "use generated::{AppSchema, Contract, Employment}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let _ = contract.role(Employment::EMPLOYEE); } fn main() {}",
+            "use generated::{AppSchema, Contract, Employment}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let contract = session.exact::<Contract>(); let _ = contract.role(Employment::EMPLOYEE); } fn main() {}",
             "mismatched types",
         ),
         (
             "query-role-rejects-non-player",
-            "use generated::{AppSchema, Contract, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = contract.role(Contract::CONTRACTOR).links(person); } fn main() {}",
+            "use generated::{AppSchema, Contract, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let contract = session.exact::<Contract>(); let person = session.exact::<Person>(); let _ = contract.role(Contract::CONTRACTOR).links(person); } fn main() {}",
             "RolePlayerBinding",
         ),
         (
             "query-equality-rejects-wrong-domain",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(Person::NAME).eq(2_i64); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query(); let person = session.exact::<Person>(); let _ = person.field(Person::NAME).eq(2_i64); } fn main() {}",
             "type mismatch",
         ),
         (

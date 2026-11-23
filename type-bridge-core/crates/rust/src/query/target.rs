@@ -77,16 +77,14 @@ impl<T> Pending<T> {
 
 impl<'db, S: Schema> QuerySession<'db, S, Staged> {
     pub(crate) fn staged(
-        installed: Arc<InstalledRuntimeProjection>,
-        registry: Arc<DescriptorRegistry>,
+        authority: Option<(Arc<InstalledRuntimeProjection>, Arc<DescriptorRegistry>)>,
         transaction: &'db mut type_bridge_orm::session::staged::Transaction,
         origin: ProjectedQueryOrigin,
         resources: QueryExecutionResourceLimits,
         cancellation: AnswerCancellation,
     ) -> Self {
         Self::new(
-            installed,
-            registry,
+            authority,
             QueryExecution::Staged {
                 transaction: std::sync::Mutex::new(transaction),
                 origin,
@@ -134,7 +132,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
                 )?;
             let session = QuerySession::<S, Target> {
                 cancellation: self.session.cancellation.clone(),
-                installed: Arc::clone(&self.session.installed),
+                installed: self.session.installed.clone(),
                 execution: QueryExecution::Decode(origin.clone()),
                 resources: self.session.resources,
                 session: self.session.session.clone(),
@@ -148,14 +146,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
             return Ok(Target::pending(Pending {
                 answer,
                 decode: Box::new(move |result| {
-                    let query = Query {
-                        session: &session,
-                        selection: selection.clone(),
-                        hidden: Vec::new(),
-                        predicates: Vec::new(),
-                        allowed_cross_joins: Vec::new(),
-                        closed: AtomicBool::new(false),
-                    };
+                    let query = session.select(selection.clone());
                     decode(
                         &query,
                         &validated,

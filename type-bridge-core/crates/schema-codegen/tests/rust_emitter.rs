@@ -53,6 +53,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
             "src/functions.rs",
             "src/lib.rs",
             "src/plan.rs",
+            "src/query_members.rs",
             "src/read.rs",
             "src/reference.rs",
             "src/runtime.rs",

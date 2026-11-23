@@ -507,8 +507,8 @@ async fn read_transaction_reuses_one_borrowed_context_and_closes_without_commit(
     let (db, state) = test_db(vec![]);
     let read = db.read().await.unwrap();
     let mut session = read.query();
-    let worker = session.exact::<Worker>().unwrap();
-    let query = session.query(worker).unwrap();
+    let worker = session.exact::<Worker>();
+    let query = session.select(worker);
 
     // The recording backend does not advertise the selected-query
     // capability. Both terminals therefore fail at preflight, but must route

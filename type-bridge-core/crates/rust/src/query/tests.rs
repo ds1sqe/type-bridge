@@ -920,17 +920,22 @@ fn query_session_requires_schema_binding_before_io() {
     let db = crate::session::Database::<TestSchema>::from_test_unbound_parts(
         OrmDatabase::with_backend(Box::new(backend), "q01"),
     );
-    assert_model_error(db.query().unwrap_err(), "schema_not_bound");
+    let mut session = db.query();
+    let root = session.exact::<Record>();
+    assert_model_error(
+        session.select(root).lineage().unwrap_err(),
+        "schema_not_bound",
+    );
     assert_eq!(state.lock().unwrap().opened, 0);
 }
 
 #[test]
 fn query_session_allocates_fresh_copy_bindings_without_io() {
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let first = session.exact::<Record>().unwrap();
-    let second = session.exact::<Record>().unwrap();
-    let family = session.subtypes::<Base>().unwrap();
+    let mut session = db.query();
+    let first = session.exact::<Record>();
+    let second = session.exact::<Record>();
+    let family = session.subtypes::<Base>();
     assert_ne!(first, second);
     let copied = first;
     assert_eq!(copied, first);
@@ -943,10 +948,10 @@ fn query_session_allocates_fresh_copy_bindings_without_io() {
 #[tokio::test]
 async fn successor_direct_and_borrowed_queries_retain_the_database_origin() {
     let (database, state) = successor_test_db("successor-origin", SuccessorAnswer::Record);
-    let mut direct = database.query().unwrap();
+    let mut direct = database.query();
     assert!(direct.uses_successor_projected_materialization());
-    let record = direct.exact::<OriginRecord>().unwrap();
-    let materialized = direct.query(record).unwrap().one().await.unwrap();
+    let record = direct.exact::<OriginRecord>();
+    let materialized = direct.select(record).one().await.unwrap();
     assert_eq!(materialized.iid, "0x01");
     assert!(materialized.origin.projected().is_some());
     assert_eq!(state.opened.load(Ordering::SeqCst), 1);
@@ -954,8 +959,8 @@ async fn successor_direct_and_borrowed_queries_retain_the_database_origin() {
 
     let read = database.read().await.unwrap();
     let mut borrowed = read.query();
-    let record = borrowed.exact::<OriginRecord>().unwrap();
-    let materialized = borrowed.query(record).unwrap().one().await.unwrap();
+    let record = borrowed.exact::<OriginRecord>();
+    let materialized = borrowed.select(record).one().await.unwrap();
     assert_eq!(materialized.iid, "0x01");
     assert!(materialized.origin.projected().is_some());
     assert_eq!(state.opened.load(Ordering::SeqCst), 2);
@@ -964,14 +969,19 @@ async fn successor_direct_and_borrowed_queries_retain_the_database_origin() {
     assert_eq!(state.closed.load(Ordering::SeqCst), 2);
 
     let (legacy, legacy_state) = legacy_origin_test_db();
-    let mut legacy_session = legacy.query().unwrap();
+    let mut legacy_session = legacy.query();
     assert!(!legacy_session.uses_successor_projected_materialization());
     assert_eq!(
-        legacy_session.installed.projection().generator_handlers(),
+        legacy_session
+            .installed
+            .as_ref()
+            .unwrap()
+            .projection()
+            .generator_handlers(),
         [type_bridge_contract::projection::ProjectionHandler::rust_v1()]
     );
-    let record = legacy_session.exact::<OriginRecord>().unwrap();
-    let materialized = legacy_session.query(record).unwrap().one().await.unwrap();
+    let record = legacy_session.exact::<OriginRecord>();
+    let materialized = legacy_session.select(record).one().await.unwrap();
     assert!(
         materialized.origin.projected().is_none(),
         "the exact Rust-v1 handler retains its released unbound hydration behavior"
@@ -1005,9 +1015,9 @@ async fn successor_authenticated_remote_query_is_explicitly_unbound() {
     .unwrap()
     .with_schema(successor_package())
     .unwrap();
-    let mut session = remote.query().unwrap();
-    let record = session.exact::<OriginRecord>().unwrap();
-    let record = session.query(record).unwrap().one().await.unwrap();
+    let mut session = remote.query();
+    let record = session.exact::<OriginRecord>();
+    let record = session.select(record).one().await.unwrap();
     assert_eq!(record.iid, "0x01");
     assert!(record.origin.projected().is_none());
     assert_eq!(exchanges.load(Ordering::SeqCst), 1);
@@ -1053,9 +1063,9 @@ async fn successor_authenticated_remote_query_is_explicitly_unbound() {
 #[tokio::test]
 async fn successor_relation_query_retains_outer_and_nested_player_origins() {
     let (database, state) = successor_test_db("successor-relation", SuccessorAnswer::Route);
-    let mut session = database.query().unwrap();
-    let route = session.exact::<OriginRoute>().unwrap();
-    let materialized = session.query(route).unwrap().one().await.unwrap();
+    let mut session = database.query();
+    let route = session.exact::<OriginRoute>();
+    let materialized = session.select(route).one().await.unwrap();
     assert_eq!(materialized.iid, "0x10");
     assert!(materialized.origin.projected().is_some());
     assert_eq!(materialized.player_origins.len(), 2);
@@ -1082,31 +1092,27 @@ async fn successor_tuple_and_named_query_shapes_retain_each_origin() {
     const NAME: FieldToken<OriginRecord, String> = FieldToken::new(NAME_OWNS, "{}");
     let (database, state) = successor_test_db("successor-pair", SuccessorAnswer::RecordPair);
 
-    let mut tuple_session = database.query().unwrap();
-    let left = tuple_session.exact::<OriginRecord>().unwrap();
-    let right = tuple_session.exact::<OriginRecord>().unwrap();
+    let mut tuple_session = database.query();
+    let left = tuple_session.exact::<OriginRecord>();
+    let right = tuple_session.exact::<OriginRecord>();
     let (left_value, right_value) = tuple_session
-        .query((left, right))
-        .unwrap()
+        .select((left, right))
         .where_(left.field(NAME).eq_field(right.field(NAME)))
-        .unwrap()
         .one()
         .await
         .unwrap();
     assert!(left_value.origin.projected().is_some());
     assert!(right_value.origin.projected().is_some());
 
-    let mut named_session = database.query().unwrap();
-    let left = named_session.exact::<OriginRecord>().unwrap();
-    let right = named_session.exact::<OriginRecord>().unwrap();
+    let mut named_session = database.query();
+    let left = named_session.exact::<OriginRecord>();
+    let right = named_session.exact::<OriginRecord>();
     let OriginPair {
         left: left_value,
         right: right_value,
     } = named_session
-        .query(OriginPair::select(left, right).unwrap())
-        .unwrap()
+        .select(OriginPair::select(left, right).unwrap())
         .where_(left.field(NAME).eq_field(right.field(NAME)))
-        .unwrap()
         .one()
         .await
         .unwrap();
@@ -1129,19 +1135,17 @@ async fn successor_named_collected_page_retains_root_and_member_origins() {
 
     const NAME: FieldToken<OriginRecord, String> = FieldToken::new(NAME_OWNS, "{}");
     let (database, state) = successor_test_db("successor-page", SuccessorAnswer::RecordGraphPage);
-    let mut session = database.query().unwrap();
-    let root = session.exact::<OriginRecord>().unwrap();
-    let member = session.exact::<OriginRecord>().unwrap();
+    let mut session = database.query();
+    let root = session.exact::<OriginRecord>();
+    let member = session.exact::<OriginRecord>();
     let members = member
         .collect()
         .distinct()
         .sort(member.field(NAME).asc())
         .unwrap();
     let query = session
-        .query(OriginGraph::select(root, members).unwrap())
-        .unwrap()
-        .allow_cross_join(root, member)
-        .unwrap();
+        .select(OriginGraph::select(root, members).unwrap())
+        .allow_cross_join(root, member);
     let page = query
         .page_by(root, PageOptions::new(2).sort(root.field(NAME).asc()))
         .await
@@ -1174,9 +1178,9 @@ async fn successor_query_origins_fence_entity_and_relation_players_before_foreig
     use type_bridge_orm::{ProjectedCreate, ProjectedCrudExecutor, ProjectedReference};
 
     let (entity_source, _) = successor_test_db("entity-source", SuccessorAnswer::Record);
-    let mut entity_session = entity_source.query().unwrap();
-    let record = entity_session.exact::<OriginRecord>().unwrap();
-    let record = entity_session.query(record).unwrap().one().await.unwrap();
+    let mut entity_session = entity_source.query();
+    let record = entity_session.exact::<OriginRecord>();
+    let record = entity_session.select(record).one().await.unwrap();
     let installed = entity_source.installed_schema().unwrap();
     let record_reference = ProjectedReference::try_new_with_origin_carrier(
         installed,
@@ -1223,9 +1227,9 @@ async fn successor_query_origins_fence_entity_and_relation_players_before_foreig
     assert_eq!(entity_foreign_state.opened.load(Ordering::SeqCst), 0);
 
     let (relation_source, _) = successor_test_db("relation-source", SuccessorAnswer::Route);
-    let mut relation_session = relation_source.query().unwrap();
-    let route = relation_session.exact::<OriginRoute>().unwrap();
-    let route = relation_session.query(route).unwrap().one().await.unwrap();
+    let mut relation_session = relation_source.query();
+    let route = relation_session.exact::<OriginRoute>();
+    let route = relation_session.select(route).one().await.unwrap();
     let installed = relation_source.installed_schema().unwrap();
     let route_reference = ProjectedReference::try_new_with_origin_carrier(
         installed,
@@ -1271,14 +1275,10 @@ async fn successor_grouped_thing_aggregate_retains_the_group_origin() {
     use crate::aggregate;
 
     let (database, state) = successor_test_db("successor-grouped", SuccessorAnswer::RecordGrouped);
-    let mut session = database.query().unwrap();
-    let root = session.exact::<OriginRecord>().unwrap();
-    let group = session.exact::<OriginRecord>().unwrap();
-    let query = session
-        .query(root)
-        .unwrap()
-        .allow_cross_join(root, group)
-        .unwrap();
+    let mut session = database.query();
+    let root = session.exact::<OriginRecord>();
+    let group = session.exact::<OriginRecord>();
+    let query = session.select(root).allow_cross_join(root, group);
     let rows = query
         .group_by(group)
         .unwrap()
@@ -1304,14 +1304,12 @@ async fn successor_cancellation_during_generated_materialization_publishes_no_pa
     SUCCESSOR_SLOW_MATERIALIZATION_CALLS.store(0, Ordering::SeqCst);
     let (database, state) = successor_test_db("successor-cancel", SuccessorAnswer::RecordMany);
     let cancellation = type_bridge_orm::AnswerCancellation::default();
-    let mut session = database
-        .query_with_resources(
-            type_bridge_orm::QueryExecutionResourceLimits::default(),
-            cancellation.clone(),
-        )
-        .unwrap();
-    let record = session.exact::<SuccessorSlowRecord>().unwrap();
-    let query = session.query(record).unwrap();
+    let mut session = database.query_with_resources(
+        type_bridge_orm::QueryExecutionResourceLimits::default(),
+        cancellation.clone(),
+    );
+    let record = session.exact::<SuccessorSlowRecord>();
+    let query = session.select(record);
     let canceller = std::thread::spawn(move || {
         let started = std::time::Instant::now();
         while SUCCESSOR_SLOW_MATERIALIZATION_CALLS.load(Ordering::SeqCst) == 0 {
@@ -1341,22 +1339,20 @@ async fn successor_cancellation_during_generated_materialization_publishes_no_pa
 #[test]
 fn query_resources_close_idempotently_with_independent_persistent_lineages() {
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
-    let input = session.query(record).unwrap();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
+    let input = session.select(record);
     let cloned = input.clone();
-    let derived = input
-        .where_(record.iid(&crate::Iid::new("0x01").unwrap()))
-        .unwrap();
-    let sibling = session.query(record).unwrap();
+    let derived = input.where_(record.iid(&crate::Iid::new("0x01").unwrap()));
+    let sibling = session.select(record);
 
     derived.close();
     derived.close();
     assert!(derived.is_closed());
-    let derived_error = match derived.where_(record.iid(&crate::Iid::new("0x02").unwrap())) {
-        Err(error) => error,
-        Ok(_) => panic!("closed derived query must reject composition"),
-    };
+    let derived_error = derived
+        .where_(record.iid(&crate::Iid::new("0x02").unwrap()))
+        .lineage()
+        .unwrap_err();
     assert_eq!(derived_error.code(), Some("query_resource_closed"));
     assert!(input.lineage().is_ok());
     assert!(cloned.lineage().is_ok());
@@ -1379,8 +1375,9 @@ fn query_resources_close_idempotently_with_independent_persistent_lineages() {
         sibling.lineage().unwrap_err().code(),
         Some("query_resource_closed")
     );
+    let closed_binding = session.exact::<Record>();
     assert_eq!(
-        session.exact::<Record>().unwrap_err().code(),
+        session.select(closed_binding).lineage().unwrap_err().code(),
         Some("query_resource_closed")
     );
     assert_eq!(state.lock().unwrap().opened, 0);
@@ -1389,9 +1386,9 @@ fn query_resources_close_idempotently_with_independent_persistent_lineages() {
 #[test]
 fn query_session_rejects_cross_session_and_unprojected_handles() {
     let (db, state) = test_db();
-    let mut session_a = db.query().unwrap();
-    let session_b = db.query().unwrap();
-    let binding_a = session_a.exact::<Record>().unwrap();
+    let mut session_a = db.query();
+    let session_b = db.query();
+    let binding_a = session_a.exact::<Record>();
     assert_model_error(
         session_b
             .handle_by_key(binding_a.key())
@@ -1399,7 +1396,8 @@ fn query_session_rejects_cross_session_and_unprojected_handles() {
             .unwrap_err(),
         "cross_session_handle",
     );
-    let ghost = session_a.exact::<Ghost>().unwrap_err();
+    let ghost_binding = session_a.exact::<Ghost>();
+    let ghost = session_a.select(ghost_binding).lineage().unwrap_err();
     assert!(!matches!(ghost, crate::Error::ModelValidation { .. }));
     assert_eq!(ghost.code(), Some("unknown_descriptor"));
     assert_eq!(state.lock().unwrap().opened, 0);
@@ -1414,9 +1412,9 @@ fn bounded_reachability_is_generated_typed_and_pre_io() {
     const TO: RoleToken<Route, RouteToPlayers> = RoleToken::new(ROUTE_TO, "{}");
 
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let source = session.exact::<Record>().unwrap();
-    let target = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let source = session.exact::<Record>();
+    let target = session.exact::<Record>();
     let reachable = session
         .reachable(ROUTE_TOKEN, FROM, TO, source, target, 1, 2)
         .unwrap();
@@ -1438,7 +1436,7 @@ fn bounded_reachability_is_generated_typed_and_pre_io() {
             .contains("reachable_bounds")
     );
 
-    let other_session = db.query().unwrap();
+    let other_session = db.query();
     assert_model_error(
         other_session
             .reachable(ROUTE_TOKEN, FROM, TO, source, target, 1, 2)
@@ -1453,7 +1451,7 @@ fn selected_rows_resolve_kind_qualified_descriptor_ids_to_provider_labels() {
     use type_bridge_orm::match_request::result::HydratedThing;
 
     let (db, _state) = test_db();
-    let session = db.query().unwrap();
+    let session = db.query();
     let thing: HydratedThing = serde_json::from_value(serde_json::json!({
         "concept_id": "0x01",
         "declared_descriptor": "entity:record",
@@ -1558,9 +1556,9 @@ fn predicates_lower_operators_and_compose_by_domain() {
     );
 
     let (db, _state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
-    let other = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
+    let other = session.exact::<Record>();
 
     let name = record.field(NAME);
     let eq = name.eq(Text::new("Alice").unwrap());
@@ -1632,15 +1630,8 @@ fn predicates_lower_operators_and_compose_by_domain() {
     assert!(matches!(&terms[0], PredicateExpr::And(inner) if inner.len() == 2));
     assert!(matches!(&terms[1], PredicateExpr::Not(_)));
 
-    let mut relation_session = db.query().unwrap();
+    let mut relation_session = db.query();
     let assignment = relation_session.exact::<Assignment>();
-    let assignment = match assignment {
-        Ok(binding) => binding,
-        Err(error) => {
-            assert_eq!(error.code(), Some("unknown_descriptor"));
-            return;
-        }
-    };
     let connects = assignment.role(WORKER).links(record);
     assert!(matches!(connects.expr, PredicateExpr::Connects { .. }));
 }
@@ -1664,14 +1655,12 @@ async fn query_facade_builds_validated_requests_and_replays_recorded_results() {
 
     const NAME: FieldToken<Record, String> = FieldToken::new(NAME_OWNS, "{}");
     let (db, _state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
     let name = record.field(NAME);
     let query = session
-        .query(record)
-        .unwrap()
-        .where_(name.starts_with(Text::new("Al").unwrap()))
-        .unwrap();
+        .select(record)
+        .where_(name.starts_with(Text::new("Al").unwrap()));
 
     let registry = std::sync::Arc::clone(db.match_registry().unwrap());
     let mut executor = RecordingMatchExecutor::new(std::sync::Arc::clone(&registry));
@@ -1717,9 +1706,9 @@ fn keyless_relation_accepts_singular_and_bounded_rows() {
     use type_bridge_orm::match_request::model::{MatchOperation, RowCardinality, Window};
 
     let (db, _state) = test_db();
-    let mut session = db.query().unwrap();
-    let route = session.exact::<Route>().unwrap();
-    let query = session.query(route).unwrap();
+    let mut session = db.query();
+    let route = session.exact::<Route>();
+    let query = session.select(route);
 
     let singular = query.validated_one().unwrap();
     let MatchOperation::FetchRows {
@@ -1781,16 +1770,12 @@ fn singular_tuple_and_derived_named_shapes_validate_and_materialize_in_order() {
 
     const NAME: FieldToken<Record, String> = FieldToken::new(NAME_OWNS, "{}");
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let left = session.exact::<Record>().unwrap();
-    let right = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let left = session.exact::<Record>();
+    let right = session.exact::<Record>();
     let connected = left.field(NAME).eq_field(right.field(NAME));
 
-    let tuple_query = session
-        .query((left, right))
-        .unwrap()
-        .where_(connected.clone())
-        .unwrap();
+    let tuple_query = session.select((left, right)).where_(connected.clone());
     let tuple_request = tuple_query
         .validated_rows(
             &[],
@@ -1821,11 +1806,7 @@ fn singular_tuple_and_derived_named_shapes_validate_and_materialize_in_order() {
     tuple_query.validated_exists_by(right).unwrap();
 
     let named = Pair::select(left, right).unwrap();
-    let named_query = session
-        .query(named.clone())
-        .unwrap()
-        .where_(connected)
-        .unwrap();
+    let named_query = session.select(named.clone()).where_(connected);
     let named_request = named_query
         .validated_rows(
             &[],
@@ -1899,9 +1880,9 @@ async fn collected_named_shapes_validate_root_pages_and_owned_envelopes() {
 
     const NAME: FieldToken<Record, String> = FieldToken::new(NAME_OWNS, "{}");
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let root = session.exact::<Record>().unwrap();
-    let member = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let root = session.exact::<Record>();
+    let member = session.exact::<Record>();
     let connected = root.field(NAME).eq_field(member.field(NAME));
 
     let wrong_order = root.collect().sort(member.field(NAME).asc()).err().unwrap();
@@ -1913,11 +1894,7 @@ async fn collected_named_shapes_validate_root_pages_and_owned_envelopes() {
         .sort(member.field(NAME).desc())
         .unwrap();
     let named = Graph::select(root, collected).unwrap();
-    let query = session
-        .query(named.clone())
-        .unwrap()
-        .where_(connected)
-        .unwrap();
+    let query = session.select(named.clone()).where_(connected);
     let validated = query
         .validated_page(
             root,
@@ -1948,7 +1925,7 @@ async fn collected_named_shapes_validate_root_pages_and_owned_envelopes() {
         } if !order.is_empty()
     ));
 
-    let collected_root_query = session.query(member.collect()).unwrap();
+    let collected_root_query = session.select(member.collect());
     let collected_root_error = collected_root_query
         .validated_page(
             member,
@@ -1967,10 +1944,8 @@ async fn collected_named_shapes_validate_root_pages_and_owned_envelopes() {
     );
 
     let singular_non_root = session
-        .query((root, member))
-        .unwrap()
-        .where_(root.field(NAME).eq_field(member.field(NAME)))
-        .unwrap();
+        .select((root, member))
+        .where_(root.field(NAME).eq_field(member.field(NAME)));
     let singular_non_root_error = singular_non_root
         .validated_page(
             root,
@@ -2070,10 +2045,10 @@ async fn query_facade_rejects_cross_owner_fields_and_zero_limits_before_io() {
         "{}",
     );
     let (db, state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
     let cross_owner = record.field(OTHER_NAME).eq(Text::new("x").unwrap());
-    let query = session.query(record).unwrap().where_(cross_owner).unwrap();
+    let query = session.select(record).where_(cross_owner);
     let error = query
         .validated_rows(
             &[],
@@ -2088,15 +2063,11 @@ async fn query_facade_rejects_cross_owner_fields_and_zero_limits_before_io() {
     assert_eq!(error.path(), Some(&[][..]));
     assert_eq!(error.model_validation_phase(), None);
 
-    let mut foreign_session = db.query().unwrap();
-    let foreign = foreign_session.exact::<Record>().unwrap();
+    let mut foreign_session = db.query();
+    let foreign = foreign_session.exact::<Record>();
     const NAME: FieldToken<Record, String> = FieldToken::new(NAME_OWNS, "{}");
     let foreign_predicate = foreign.field(NAME).eq(Text::new("x").unwrap());
-    let cross_query = session
-        .query(record)
-        .unwrap()
-        .where_(foreign_predicate)
-        .unwrap();
+    let cross_query = session.select(record).where_(foreign_predicate);
     assert_model_error(
         cross_query
             .validated_rows(
@@ -2110,7 +2081,24 @@ async fn query_facade_rejects_cross_owner_fields_and_zero_limits_before_io() {
         "cross_session_handle",
     );
 
-    let plain = session.query(record).unwrap();
+    let self_join_first = session
+        .select(record)
+        .allow_cross_join(record, record)
+        .where_(foreign.field(NAME).eq("x"));
+    assert_model_error(
+        self_join_first.count().await.unwrap_err(),
+        "self_cross_join",
+    );
+    let foreign_first = session
+        .select(record)
+        .where_(foreign.field(NAME).eq("x"))
+        .allow_cross_join(record, record);
+    assert_model_error(
+        foreign_first.count().await.unwrap_err(),
+        "cross_session_handle",
+    );
+
+    let plain = session.select(record);
     assert_model_error(
         plain.rows(RowsOptions::new(0)).await.unwrap_err(),
         "zero_limit",
@@ -2135,16 +2123,13 @@ async fn query_terminal_unbounded_timeout_preserves_precancellation_before_provi
 
     let cancellation = type_bridge_orm::AnswerCancellation::default();
     cancellation.cancel();
-    let mut cancelled_session = db
-        .query_with_resources(
-            type_bridge_orm::QueryExecutionResourceLimits::default(),
-            cancellation,
-        )
-        .unwrap();
-    let cancelled_record = cancelled_session.exact::<Record>().unwrap();
+    let mut cancelled_session = db.query_with_resources(
+        type_bridge_orm::QueryExecutionResourceLimits::default(),
+        cancellation,
+    );
+    let cancelled_record = cancelled_session.exact::<Record>();
     let cancelled_error = cancelled_session
-        .query(cancelled_record)
-        .unwrap()
+        .select(cancelled_record)
         .count()
         .await
         .expect_err("pre-cancellation must fail before opening a transaction");
@@ -2159,9 +2144,9 @@ fn rust_generated_materialization_observes_the_same_absolute_deadline() {
 
     SLOW_MATERIALIZATION_CALLS.store(0, Ordering::SeqCst);
     let (db, _state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<SlowRecord>().unwrap();
-    let query = session.query(record).unwrap();
+    let mut session = db.query();
+    let record = session.exact::<SlowRecord>();
+    let query = session.select(record);
     let thing = serde_json::json!({
         "concept_id": "0x01",
         "declared_descriptor": "entity:record",
@@ -2208,10 +2193,10 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
         "{}",
     );
     let (db, _state) = test_db();
-    let mut session = db.query().unwrap();
-    let record = session.exact::<Record>().unwrap();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
     let tally = record.field(TALLY);
-    let query = session.query(record).unwrap();
+    let query = session.select(record);
 
     let terms: (
         Agg<TestSchema, u64>,
@@ -2273,18 +2258,14 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
     assert_eq!(partial, (0, None));
 
     // Grouped aggregates validate with a distinct group binding.
-    let mut grouped_session = db.query().unwrap();
-    let grouped_record = grouped_session.exact::<Record>().unwrap();
-    let group_binding = grouped_session.exact::<Record>().unwrap();
-    let grouped_query = grouped_session
-        .query(grouped_record)
-        .unwrap()
-        .where_(
-            grouped_record
-                .field(TALLY)
-                .eq_field(group_binding.field(TALLY)),
-        )
-        .unwrap();
+    let mut grouped_session = db.query();
+    let grouped_record = grouped_session.exact::<Record>();
+    let group_binding = grouped_session.exact::<Record>();
+    let grouped_query = grouped_session.select(grouped_record).where_(
+        grouped_record
+            .field(TALLY)
+            .eq_field(group_binding.field(TALLY)),
+    );
     let grouped = grouped_query.group_by(group_binding).unwrap();
     let _ = grouped;
     let grouped_terms: (Agg<TestSchema, u64>,) = (aggregate::count(),);
@@ -2313,9 +2294,9 @@ async fn staged_typed_terminals_own_their_context_and_resolve_after_commit() {
     let (database, state) = successor_test_db("staged-query", SuccessorAnswer::Record);
     let mut tx = database.transaction(Default::default());
     let (one, rows, first, page, count, exists, aggregate) = {
-        let mut session = tx.query().unwrap();
-        let root = session.exact::<OriginRecord>().unwrap();
-        let query = session.query(root).unwrap();
+        let mut session = tx.query();
+        let root = session.exact::<OriginRecord>();
+        let query = session.select(root);
         let one: Pending<OriginRecord> = query.one().await.unwrap();
         let rows: Pending<Vec<OriginRecord>> = query
             .rows(RowsOptions::new(2).sort(root.field(NAME).asc()))
@@ -2357,9 +2338,9 @@ async fn staged_typed_query_rollback_keeps_the_pending_unpublished() {
     let (database, state) = successor_test_db("staged-rollback", SuccessorAnswer::Record);
     let mut tx = database.transaction(Default::default());
     let pending = {
-        let mut session = tx.query().unwrap();
-        let record = session.exact::<OriginRecord>().unwrap();
-        session.query(record).unwrap().one().await.unwrap()
+        let mut session = tx.query();
+        let record = session.exact::<OriginRecord>();
+        session.select(record).one().await.unwrap()
     };
     tx.rollback().unwrap();
     assert!(
@@ -2379,11 +2360,9 @@ async fn staged_typed_queries_preserve_caller_cancellation_before_io() {
     let cancellation = type_bridge_orm::AnswerCancellation::default();
     cancellation.cancel();
     {
-        let mut session = tx
-            .query_with_resources(Default::default(), cancellation)
-            .unwrap();
-        let root = session.exact::<OriginRecord>().unwrap();
-        let error = session.query(root).unwrap().one().await.unwrap_err();
+        let mut session = tx.query_with_resources(Default::default(), cancellation);
+        let root = session.exact::<OriginRecord>();
+        let error = session.select(root).one().await.unwrap_err();
         assert_eq!(error.code(), Some("provider_cancelled"));
     }
     tx.commit().await.unwrap();
@@ -2394,9 +2373,9 @@ async fn staged_typed_queries_preserve_caller_cancellation_before_io() {
 fn direct_query_futures_remain_send() {
     fn assert_send<T: Send>(_: T) {}
     let (database, _) = successor_test_db("query-send", SuccessorAnswer::Record);
-    let mut session = database.query().unwrap();
-    let root = session.exact::<OriginRecord>().unwrap();
-    let query = session.query(root).unwrap();
+    let mut session = database.query();
+    let root = session.exact::<OriginRecord>();
+    let query = session.select(root);
     assert_send(query.one());
     assert_send(query.count());
     assert_send(query.reduce((crate::aggregate::count(),)));

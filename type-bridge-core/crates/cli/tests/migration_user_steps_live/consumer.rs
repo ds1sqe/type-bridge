@@ -13,8 +13,8 @@ async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> 
     assert_eq!(people.len(), 2);
     {
         let mut session = tx.query();
-        let person = session.exact::<Person>()?;
-        assert_eq!(session.query(person)?.count_by(person).await?, 2);
+        let person = session.exact::<Person>();
+        assert_eq!(session.select(person).count_by(person).await?, 2);
     }
     for person in people {
         let gender = if person.ssn().value().as_bytes().last().unwrap() % 2 == 0 {

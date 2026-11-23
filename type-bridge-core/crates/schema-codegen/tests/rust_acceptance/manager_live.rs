@@ -677,16 +677,13 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         }
 
         let mut session = read.query();
-        let person = live(session.exact::<Person>(), "bind sibling query person")?;
-        let sibling_query = live(
-            live(session.query(person), "select sibling query person")?.where_(
-                person.field(Person::IDENTIFIER).eq(generated(
-                    Identifier::new("data-ada"),
-                    "sibling query identity",
-                )?),
-            ),
-            "filter sibling query person",
-        )?;
+        let person = session.exact::<Person>();
+        let sibling_query = session.select(person).where_(
+            person.field(Person::IDENTIFIER).eq(generated(
+                Identifier::new("data-ada"),
+                "sibling query identity",
+            )?),
+        );
         plan_mark("manager_field_token_filter.sibling_query_count");
         if live(
             sibling_query.count_by(person).await,

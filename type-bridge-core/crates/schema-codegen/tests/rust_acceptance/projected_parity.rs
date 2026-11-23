@@ -840,9 +840,9 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
 
     macro_rules! hydrate_one {
         ($model:ty) => {{
-            let mut session = database.query()?;
-            let binding = session.exact::<$model>()?;
-            let query = session.query(binding)?;
+            let mut session = database.query();
+            let binding = session.exact::<$model>();
+            let query = session.select(binding);
             query.one().await?
         }};
     }
@@ -854,9 +854,9 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     let interaction_person = hydrate_one!(Interaction);
     let interaction_robot = hydrate_one!(Interaction);
     let interaction_absent = hydrate_one!(Interaction);
-    let mut session=database.query()?;
-    let binding=session.exact::<NetworkLink>()?;
-    let refusal=session.query(binding)?.one().await.expect_err("populated ordered query role must refuse");
+    let mut session=database.query();
+    let binding=session.exact::<NetworkLink>();
+    let refusal=session.select(binding).one().await.expect_err("populated ordered query role must refuse");
     assert_eq!(refusal.code(),Some("query_plan_hydration_ordered_role"));
     assert_eq!(refusal.diagnostic_path(),Some(&[type_bridge::ErrorPathSegment::Query(type_bridge::QueryDiagnosticPathKind::ProviderEvidence)][..]));
     println!("INTENDED_STAGED_DIFFERENCE ordered roles refused: network-link:participant");
@@ -899,9 +899,9 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     )
     .await?
     .with_schema(foreign::SCHEMA)?;
-    let mut foreign_session = foreign_database.query()?;
-    let foreign_binding = foreign_session.exact::<foreign::Person>()?;
-    let foreign_query = foreign_session.query(foreign_binding)?;
+    let mut foreign_session = foreign_database.query();
+    let foreign_binding = foreign_session.exact::<foreign::Person>();
+    let foreign_query = foreign_session.select(foreign_binding);
     let foreign_ada = foreign_query.one().await?;
     if *foreign_exchanges
         .lock()
