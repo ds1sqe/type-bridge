@@ -749,7 +749,7 @@ and fails the byte-for-byte CI freshness check.
 - Server root: `crates/server/Cargo.toml` with default features
 - Release targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`
 - Excluded from this package inventory: build-only and development-only dependencies, plus private TypeBridge-authored crates covered by the MIT section
-- Closure fingerprint: `sha256:4c9b423f15c6c06e04273afebcc085edbb0d084a08529b65158149516bb8c4da`
+- Closure fingerprint: `sha256:e41a4f03c1df7483f0b4303d1c58a21fac9400b8910a6cef20dda0a249adf662`
 
 Every evaluated package's complete cargo-about-resolved SPDX expression is retained
 below. The
@@ -825,7 +825,7 @@ bytes actually reproduced in this notice.
 | `fastrand` | `2.5.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `flate2` | `1.1.9` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112` |
 | `fnv` | `1.0.7` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0  OR  MIT` | `MIT@sha256:65fdb6c76cd61612070c066eec9ecdb30ee74fb27859d0d9af58b9f499fd0c3e` |
-| `form_urlencoded` | `1.2.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e` |
+| `form_urlencoded` | `1.2.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e` |
 | `fs-err` | `3.3.1` | Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:36516aefdc84c5d5a1e7485425913a22dbda69eb1930c5e84d6ae4972b5194b9` |
 | `fs-set-times` | `0.20.3` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `fs2` | `0.4.3` | Python, Node, CLI, C | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0` |
@@ -1026,7 +1026,7 @@ bytes actually reproduced in this notice.
 | `unicode-segmentation` | `1.13.2` | Node | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0` |
 | `untrusted` | `0.9.0` | Python, Node, CLI, C, Server | `crates.io` | `ISC` | `ISC@sha256:7abd9b6960dcf7d4d0a48606a5b71bfe37d472db68d70637f3a58a56785f1621` |
 | `ureq` | `2.12.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:7e5886959f67f8c75063a9d55cd3cb08c5a8cbea9a944fa1df2d4ae038f53721` |
-| `url` | `2.5.8` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5` |
+| `url` | `2.5.9` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5` |
 | `utf8_iter` | `1.0.4` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c` |
 | `utf8parse` | `0.2.2` | Python, CLI, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:e4c9b06fa850cb9b540a5e400e9f6394cf15efcf4098144de477d1d3dae10150` |
 | `uuid` | `1.23.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d` |
