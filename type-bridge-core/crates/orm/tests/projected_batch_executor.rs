@@ -3042,33 +3042,112 @@ async fn returning_batch_captures_all_chunks_before_any_deletion() {
     }
 }
 
+/// Key-selected model whose returning deletion sends its selector as a Given row.
+#[derive(Debug)]
+struct KeyedPerson {
+    iid: Option<String>,
+    identifier: String,
+}
+
+impl type_bridge_orm::_entity::TypeBridgeEntity for KeyedPerson {
+    const TYPE_NAME: &'static str = "person";
+    fn owned_attributes() -> &'static [type_bridge_orm::_entity::OwnedAttributeInfo] {
+        &[]
+    }
+    fn iid(&self) -> Option<&str> {
+        self.iid.as_deref()
+    }
+    fn set_iid(&mut self, iid: String) {
+        self.iid = Some(iid);
+    }
+    fn to_attribute_values(&self) -> Vec<(&'static str, type_bridge_orm::AttributeValue)> {
+        vec![(
+            "identifier",
+            type_bridge_orm::AttributeValue::String(self.identifier.clone()),
+        )]
+    }
+    fn from_document(doc: &serde_json::Map<String, Value>) -> Result<Self, OrmError> {
+        Ok(Self {
+            iid: None,
+            identifier: doc["identifier"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+}
+
 #[tokio::test]
 async fn returning_capture_keeps_the_first_malformed_item_over_a_later_provider_failure() {
-    let installed = installed();
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        type_id(TypeKind::Entity, "person"),
-        ProjectedBatchOperation::Delete,
-        vec![ProjectedBatchRow::Delete { iid: "0x10".into() }],
-    )
-    .unwrap();
-    let mut malformed = person_document(0, "0x10", "p");
-    malformed.as_object_mut().unwrap().remove("attributes");
-    let (database, state) = fixture(
-        vec![Response::ProviderAfter(vec![malformed])],
-        Version::new(3, 13, 6),
-        true,
-        CommitBehavior::Success,
-    );
-    let error = ProjectedBatchExecutor::new(&installed)
-        .returning_deleted()
-        .execute(&database, &batch, control())
-        .await
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "query_remote_document_value");
-    let state = state.lock().unwrap();
-    assert_eq!(state.calls.len(), 1);
-    assert_eq!((state.commits, state.rollbacks), (0, 1));
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Transport {
+        /// A key selector reaches the provider as one Given row.
+        GivenRows,
+        /// Projected IIDs are rendered as literal membership on a Given backend.
+        LiteralMembership,
+        /// A backend without Given rows receives the same literal membership.
+        LiteralWithoutGiven,
+    }
+    for transport in [
+        Transport::GivenRows,
+        Transport::LiteralMembership,
+        Transport::LiteralWithoutGiven,
+    ] {
+        let installed = installed_for_manager_reads();
+        let mut malformed = person_document(0, "0x10", "p");
+        malformed.as_object_mut().unwrap().remove("attributes");
+        // A later well-formed item must not hide the first malformed one.
+        let documents = vec![malformed, person_document(0, "0x11", "q")];
+        let (database, state) = fixture(
+            vec![Response::ProviderAfter(documents)],
+            Version::new(3, 13, 6),
+            transport != Transport::LiteralWithoutGiven,
+            CommitBehavior::Success,
+        );
+        let code = if transport == Transport::GivenRows {
+            let manager = type_bridge_orm::_manager::EntityManager::<KeyedPerson>::from_registry(
+                &database,
+                Arc::new(installed.match_registry().unwrap()),
+            )
+            .unwrap();
+            let error = manager
+                .delete_returning(&KeyedPerson {
+                    iid: None,
+                    identifier: "p".into(),
+                })
+                .await
+                .unwrap_err();
+            let OrmError::Match(error) = error else {
+                panic!("snapshot decode refusal: {error:?}");
+            };
+            error.code().as_str().to_owned()
+        } else {
+            let batch = ProjectedBatch::try_new(
+                &installed,
+                type_id(TypeKind::Entity, "person"),
+                ProjectedBatchOperation::Delete,
+                vec![ProjectedBatchRow::Delete { iid: "0x10".into() }],
+            )
+            .unwrap();
+            ProjectedBatchExecutor::new(&installed)
+                .returning_deleted()
+                .execute(&database, &batch, control())
+                .await
+                .unwrap_err()
+                .code()
+                .as_str()
+                .to_owned()
+        };
+        assert_eq!(code, "query_remote_document_value", "{transport:?}");
+        let state = state.lock().unwrap();
+        assert_eq!(state.calls.len(), 1, "{transport:?}");
+        let (query, rows) = &state.calls[0];
+        assert!(!query.contains("delete"), "{transport:?}");
+        if transport == Transport::GivenRows {
+            assert_eq!(rows.rows.len(), 1, "{transport:?}");
+        } else {
+            assert!(rows.rows.is_empty(), "{transport:?}");
+            assert!(query.contains("iid 0x10;"), "{transport:?}");
+        }
+        assert_eq!((state.commits, state.rollbacks), (0, 1), "{transport:?}");
+    }
 }
 
 #[tokio::test]
