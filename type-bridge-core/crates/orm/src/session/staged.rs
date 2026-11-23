@@ -135,7 +135,8 @@ pub struct StagedQuery {
     /// Whether the statement may write.
     pub writes: bool,
     pub(crate) canonical: bool,
-    /// Returning captures and mutations share bounded streaming across both transports.
+    /// Returning captures and mutations stream bounded answers whether their
+    /// inputs travel as Given rows or literal membership.
     pub(crate) returning_delete_phase: bool,
     pub(crate) fingerprint: Option<String>,
     pub(crate) redacted_typeql: Option<String>,
