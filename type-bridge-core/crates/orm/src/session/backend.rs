@@ -761,6 +761,14 @@ pub trait TransactionOps: Send {
     /// caps every fetched list before provider materialization; real drivers
     /// override this method to repeat the aggregate check while converting
     /// provider documents.
+    ///
+    /// Answers must use the canonical scalar encoding of
+    /// [`Self::query_canonical`]. Returning-deletion captures and mutations
+    /// without `given` rows stream through this method rather than
+    /// [`Self::query_materialized_bounded`]. The default reaches
+    /// [`Self::query_bounded`] and then [`Self::query`], so a backend whose
+    /// `query` returns another encoding must override this method or
+    /// [`Self::query_bounded`].
     fn query_plan_bounded<'a>(
         &'a mut self,
         typeql: &'a str,
