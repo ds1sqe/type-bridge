@@ -424,6 +424,7 @@ struct State {
 
 enum Response {
     Documents(Vec<Value>),
+    Rows(Vec<Value>),
     Error,
 }
 
@@ -498,6 +499,7 @@ impl TransactionOps for RecordingTransaction {
                 typeql,
                 QueryResult::Documents(documents),
             )),
+            Response::Rows(rows) => Ok(QueryResult::Rows(rows)),
         };
         Box::pin(async move { result })
     }
@@ -552,6 +554,19 @@ impl TransactionOps for RecordingTransaction {
                     let shape = native_batch::FixtureSource::new(&source);
                     for document in documents {
                         if reader.accept(shape.item(document), consumer)? == AnswerControl::Stop {
+                            break;
+                        }
+                    }
+                    Ok(reader.stats())
+                }
+                Response::Rows(rows) => {
+                    let mut reader = BoundedAnswerReader::new(limits);
+                    reader.check_before_read()?;
+                    for row in rows {
+                        if reader
+                            .accept(native_batch_answer_item::AnswerItem::Row(row), consumer)?
+                            == AnswerControl::Stop
+                        {
                             break;
                         }
                     }
@@ -908,7 +923,8 @@ async fn returning_delete_models_keep_snapshot_origin_and_input_order() {
                 person_document(2, "0x12", "last", &[]),
                 person_document(0, "0x10", "first", &["old"]),
             ]),
-            Response::Documents(vec![]),
+            // One deletion row per captured model keeps mutation metering live.
+            Response::Rows(vec![json!({}), json!({})]),
         ],
         CommitBehavior::Success,
     );
@@ -932,7 +948,7 @@ async fn returning_delete_models_keep_snapshot_origin_and_input_order() {
     let (database, state) = fixture(
         vec![
             Response::Documents(vec![person_document(0, "0x10", "borrowed", &[])]),
-            Response::Documents(vec![]),
+            Response::Rows(vec![json!({})]),
         ],
         CommitBehavior::Success,
     );

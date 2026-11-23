@@ -9457,6 +9457,7 @@ plays:
     #[derive(Debug)]
     enum BatchResponse {
         Documents(Vec<serde_json::Value>),
+        Rows(Vec<serde_json::Value>),
         Error,
     }
 
@@ -9905,7 +9906,8 @@ plays:
             Box::pin(async move {
                 match response {
                     BatchResponse::Documents(documents) => Ok(QueryResult::Documents(documents)),
-                    _ => Err(OrmError::QueryExecution(
+                    BatchResponse::Rows(rows) => Ok(QueryResult::Rows(rows)),
+                    BatchResponse::Error => Err(OrmError::QueryExecution(
                         "injected batch failure".to_owned(),
                     )),
                 }
@@ -9958,16 +9960,23 @@ plays:
                 if let Some(gate) = gate {
                     gate.enter_and_wait();
                 }
-                let BatchResponse::Documents(documents) = response else {
-                    return Err(OrmError::QueryExecution(
-                        "injected batch failure".to_owned(),
-                    ));
-                };
                 let mut reader = BoundedAnswerReader::new(limits);
                 reader.check_before_read()?;
                 let shape = native_batch::FixtureSource::new(&source);
-                for document in documents {
-                    if reader.accept(shape.item(document), consumer)? == AnswerControl::Stop {
+                let items: Vec<_> = match response {
+                    BatchResponse::Documents(documents) => documents
+                        .into_iter()
+                        .map(|document| shape.item(document))
+                        .collect(),
+                    BatchResponse::Rows(rows) => rows.into_iter().map(AnswerItem::Row).collect(),
+                    BatchResponse::Error => {
+                        return Err(OrmError::QueryExecution(
+                            "injected batch failure".to_owned(),
+                        ));
+                    }
+                };
+                for item in items {
+                    if reader.accept(item, consumer)? == AnswerControl::Stop {
                         break;
                     }
                 }
@@ -16096,7 +16105,8 @@ def public_state(value):
                             batch_person_document(2, "0x22", "person-2", "stored-2"),
                             batch_person_document(0, "0x20", "person-0", "stored-0"),
                         ]),
-                        BatchResponse::Documents(vec![]),
+                        // One deletion row per captured model keeps mutation metering live.
+                        BatchResponse::Rows(vec![serde_json::json!({}), serde_json::json!({})]),
                     ],
                     fail_commit,
                 );
