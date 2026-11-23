@@ -1909,6 +1909,35 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   provider traffic of one hydration source. Peers without the capability
   keep the static fetch stack.
 
+- Writes keyed by IID match their targets with a literal IID membership
+  predicate instead of comparing `iid($root)` against each input row,
+  which scanned the type. Returning deletion by distinct IIDs uses the
+  same predicate for the capture and the mutation; duplicate or
+  correlated inputs keep their row semantics. Deleting 1,000 of 10,000
+  objects with returned snapshots on TypeDB 3.14.0 now takes a median
+  833 ms (2.3.3 receipt delete: 1,005 ms), and a returning update of
+  the same size 1,444 ms (2.3.3: 3,166 ms). Membership width, depth and
+  node ceilings split work into more statements within the statement
+  budget. When a caller sets both a tight physical byte limit and a
+  tight statement count, a split that no longer fits is refused with
+  `statement_count_limit` or `statement_size_limit`.
+- Explain, TRACE and server logs show caller values as named
+  placeholders (`{root_iid_0}`, `{root_iids}`, `{player_0_iid_0}`,
+  `{value_0}`) instead of the values: IIDs, reference keys, filter
+  operands, write values and authored constants. A statement whose value
+  origins are unknown or stale is shown as `<redacted statement>`. The
+  provider still receives the exact values, and plan fingerprints of
+  affected plans change. An upgraded proxy server redacts every bindable
+  literal in its own logs, including requests from older clients.
+- Provider failures keep their error class and the validated leading
+  provider error code, but the message is now fixed text such as
+  `Provider query failed`, since provider text can echo caller data.
+- Custom `TransactionOps` backends that keep the default methods now
+  receive returning-delete capture and mutation without Given rows
+  through `query_plan_bounded` (then `query_bounded` and `query`), not
+  `query_canonical`. That path must return canonical scalars; override
+  it otherwise.
+
 - Python and TypeScript writes accept plain values:
   `Item(sku="M1", stock=5)` and `Item.create({ sku: "M1", stock: 5n })`.
   Each value is wrapped and validated as before, wrappers are still
