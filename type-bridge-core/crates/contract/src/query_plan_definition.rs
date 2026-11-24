@@ -2367,23 +2367,26 @@ fn validate_operand(
 
 struct SchemaIndex<'a> {
     schema: &'a DeclaredSchema,
-    parents: BTreeMap<TypeId, TypeId>,
+    parents: &'a BTreeMap<TypeId, TypeId>,
 }
 
 impl<'a> SchemaIndex<'a> {
     fn new(schema: &'a DeclaredSchema) -> Self {
         Self {
             schema,
-            parents: schema
-                .facts()
-                .filter_map(|fact| match fact {
-                    SchemaFact::Sub(fact) => {
-                        Some((fact.id().subtype().clone(), fact.id().supertype().clone()))
-                    }
-                    _ => None,
-                })
-                .collect(),
+            parents: schema.supertypes(),
         }
+    }
+    /// Whether `owner` or one of its supertypes directly owns the attribute
+    /// labelled like `attribute`: one fact lookup per supertype.
+    fn owns_label(&self, owner: &TypeId, attribute: &TypeId) -> bool {
+        let Ok(attribute) = AttributeId::new(attribute.label().as_str()) else {
+            return false;
+        };
+        self.ancestors(owner).into_iter().any(|ancestor| {
+            OwnsFactId::new(ancestor, attribute.clone())
+                .is_ok_and(|id| self.schema.fact(&SchemaFactId::Owns(id)).is_some())
+        })
     }
     fn ancestors(&self, type_id: &TypeId) -> Vec<TypeId> {
         let mut result = Vec::new();
@@ -2566,9 +2569,7 @@ impl<'a> SchemaIndex<'a> {
                 if let Some(previous) = types.get(attribute) {
                     attributes.retain(|id| previous.contains(id));
                 }
-                let owns = |owner: &TypeId, attribute: &TypeId| {
-                    self.ancestors(owner).iter().any(|ancestor| self.schema.facts().any(|fact| matches!(fact, SchemaFact::Owns(fact) if fact.id().owner() == ancestor && fact.id().attribute().label() == attribute.label())))
-                };
+                let owns = |owner: &TypeId, attribute: &TypeId| self.owns_label(owner, attribute);
                 let mut owners = self
                     .schema
                     .facts()

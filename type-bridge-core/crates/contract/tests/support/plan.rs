@@ -146,7 +146,7 @@ pub fn schema_with_duration() -> DeclaredSchema {
     declare(facts)
 }
 
-fn schema_facts() -> Vec<SchemaFact> {
+pub fn schema_facts() -> Vec<SchemaFact> {
     let mut facts = vec![
         SchemaFact::Type(TypeFact::new(entity("account")).unwrap()),
         SchemaFact::Type(TypeFact::new(entity("abstract_account")).unwrap()),
@@ -270,7 +270,7 @@ fn schema_facts() -> Vec<SchemaFact> {
     facts
 }
 
-fn declare(facts: Vec<SchemaFact>) -> DeclaredSchema {
+pub fn declare(facts: Vec<SchemaFact>) -> DeclaredSchema {
     DeclaredSchema::from_facts(
         FormatVersion::V1,
         CapabilitySet::new(),

@@ -251,3 +251,29 @@ fn exact_abstract_mode_is_refused_even_under_negation() {
     .unwrap_err();
     assert_eq!(error.code().as_str(), "query_plan_abstract_exact_ownership");
 }
+
+/// Inherited ownership resolves through the schema's indexed supertypes
+/// with one fact lookup per supertype, not a scan of every fact per type.
+#[test]
+fn wide_hierarchies_resolve_inherited_ownership_through_the_index() {
+    use type_bridge_contract::query_plan::TypeMatchMode;
+    use type_bridge_contract::schema::{SchemaFact, SubFact, SubFactId, TypeFact};
+    let mut facts = schema_facts();
+    let subtypes = (0..400)
+        .map(|index| entity(&format!("account-{index:03}")))
+        .collect::<Vec<_>>();
+    for subtype in &subtypes {
+        facts.push(SchemaFact::Type(TypeFact::new(subtype.clone()).unwrap()));
+        facts.push(SchemaFact::Sub(SubFact::new(
+            SubFactId::new(subtype.clone(), entity("account")).unwrap(),
+        )));
+    }
+    let wide = declare(facts);
+    let unindexed = wide.clone();
+    let plan = mode_plan(TypeMatchMode::Isa, &wide).unwrap();
+    let owners = plan.binding_types(id(0)).unwrap();
+    assert!(owners.contains(&entity("account")));
+    assert!(subtypes.iter().all(|subtype| owners.contains(subtype)));
+    // The index is derived state: an indexed schema equals an unindexed copy.
+    assert!(wide == unindexed);
+}

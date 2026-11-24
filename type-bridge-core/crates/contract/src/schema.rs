@@ -1572,6 +1572,27 @@ pub struct DeclaredSchema {
     facts: BTreeMap<SchemaFactId, SchemaFact>,
     provenance: BTreeMap<SchemaFactId, SourceSpan>,
     fingerprint: DeclaredIdentityFingerprint,
+    supertypes: SupertypeIndex,
+}
+
+/// Direct supertype of every subtyped type, built from the facts on first
+/// use and shared by every plan validated against this schema. Derived
+/// state: it takes no part in equality.
+#[derive(Clone, Default)]
+struct SupertypeIndex(std::sync::OnceLock<std::sync::Arc<BTreeMap<TypeId, TypeId>>>);
+
+impl PartialEq for SupertypeIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SupertypeIndex {}
+
+impl fmt::Debug for SupertypeIndex {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SupertypeIndex")
+    }
 }
 
 impl Serialize for DeclaredSchema {
@@ -1653,6 +1674,24 @@ impl DeclaredSchema {
             facts,
             provenance,
             fingerprint,
+            supertypes: SupertypeIndex::default(),
+        })
+    }
+
+    /// Direct supertype of every subtyped type, indexed once per schema.
+    pub(crate) fn supertypes(&self) -> &BTreeMap<TypeId, TypeId> {
+        self.supertypes.0.get_or_init(|| {
+            std::sync::Arc::new(
+                self.facts
+                    .values()
+                    .filter_map(|fact| match fact {
+                        SchemaFact::Sub(fact) => {
+                            Some((fact.id().subtype().clone(), fact.id().supertype().clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            )
         })
     }
 
