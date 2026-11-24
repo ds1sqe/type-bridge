@@ -700,18 +700,36 @@ fn match_mode(value: u32) -> Option<MatchMode> {
     }
 }
 
-fn normalized_read_mode(state: &QuerySessionState, model: &TypeId, mode: MatchMode) -> MatchMode {
-    if state
+fn is_abstract_model(state: &QuerySessionState, model: &TypeId) -> bool {
+    state
         .package
         .installed_projection
         .projection()
         .models()
         .get(model)
         .is_some_and(|model| model.declaration().is_abstract())
-    {
+}
+
+/// Refuses an exact witness for an abstract model: no instance has an
+/// abstract direct type, and every read of one binds its subtypes.
+fn checked_read_mode(
+    state: &QuerySessionState,
+    model: &TypeId,
+    mode: MatchMode,
+) -> Result<MatchMode, SdkExecutionDiagnostic> {
+    if mode == MatchMode::Exact && is_abstract_model(state, model) {
+        Err(result_mismatch())
+    } else {
+        Ok(mode)
+    }
+}
+
+/// The witness a manager read of `model` satisfies.
+fn manager_read_mode(state: &QuerySessionState, model: &TypeId) -> MatchMode {
+    if is_abstract_model(state, model) {
         MatchMode::Subtypes
     } else {
-        mode
+        MatchMode::Exact
     }
 }
 
@@ -5724,7 +5742,7 @@ unsafe fn checked_row_slot(
     let Some(mode) = match_mode(expected_mode) else {
         return Err(layout_invalid());
     };
-    let mode = normalized_read_mode(&result.state, &expected, mode);
+    let mode = checked_read_mode(&result.state, &expected, mode)?;
     match &result.storage {
         QueryResultStorage::Query(_) | QueryResultStorage::SharedQuery(_) => {
             let row = rows(query_result_value(&result.storage).expect("query storage"))
@@ -5750,7 +5768,7 @@ unsafe fn checked_row_slot(
             if expected_result_kind != RESULT_ROWS
                 || slot_index != 0
                 || expected_kind != SELECTION_ONE
-                || mode != normalized_read_mode(&result.state, &expected, MatchMode::Exact)
+                || mode != manager_read_mode(&result.state, &expected)
                 || model != &expected
             {
                 return Err(result_mismatch());
@@ -6214,7 +6232,10 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_group_thing(
         let Some(mode) = match_mode(expected_mode) else {
             return return_execution_error(layout_invalid(), out_diagnostics);
         };
-        let mode = normalized_read_mode(&result.state, &expected, mode);
+        let mode = match checked_read_mode(&result.state, &expected, mode) {
+            Ok(value) => value,
+            Err(error) => return return_execution_error(error, out_diagnostics),
+        };
         let Some((_, binding)) = binding_group_contract(result) else {
             return return_execution_error(result_mismatch(), out_diagnostics);
         };
@@ -15625,5 +15646,39 @@ mod tests {
             TypeBridgeStatus::Ok,
         );
         assert!(connection.is_null());
+    }
+
+    #[test]
+    fn abstract_models_refuse_exact_result_witnesses() {
+        let package = crate::entity_crud::tests::package_from_source(
+            "abstractwitness",
+            "format: typebridge.schema/v2\nentities:\n  party: { abstract: true }\n  \
+             person: { sub: party }\n",
+        );
+        let registry = Arc::new(
+            package
+                .state()
+                .installed_projection
+                .match_registry()
+                .unwrap(),
+        );
+        let state = QuerySessionState {
+            package: Arc::clone(package.state()),
+            handle: SessionHandle::with_limits(Arc::clone(&registry), Default::default()),
+            registry,
+        };
+        let party = TypeId::new(TypeKind::Entity, "party").unwrap();
+        let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let refused = checked_read_mode(&state, &party, MatchMode::Exact).unwrap_err();
+        assert_eq!(refused.code().as_str(), "c_query_result_contract_mismatch");
+        for (model, mode) in [
+            (&party, MatchMode::Subtypes),
+            (&person, MatchMode::Exact),
+            (&person, MatchMode::Subtypes),
+        ] {
+            assert_eq!(checked_read_mode(&state, model, mode).unwrap(), mode);
+        }
+        assert_eq!(manager_read_mode(&state, &party), MatchMode::Subtypes);
+        assert_eq!(manager_read_mode(&state, &person), MatchMode::Exact);
     }
 }

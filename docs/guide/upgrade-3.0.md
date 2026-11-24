@@ -1167,7 +1167,9 @@ field-first ordering with its configured symbol prefix.
 
 Replace Python and TypeScript `session.exact(Party)` with
 `session.subtypes(Party)` when `Party` is abstract. C callers open the
-generated `party_query_subtypes_binding` and use its subtype result witness.
+generated `party_query_subtypes_binding` and use its subtype result witness;
+the exact result witness of an abstract model reports
+`c_query_result_contract_mismatch`.
 Rust callers use `session.subtypes::<Party>()`. Abstract managers continue
 to return concrete descendants, including through the proxy.
 
