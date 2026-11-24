@@ -1158,6 +1158,6 @@ async fn plans_decoded_under_a_downloaded_authority_execute_like_package_plans()
         Plan::decode(&foreign.canonical_bytes().unwrap(), &authority)
             .unwrap_err()
             .code(),
-        Some("plan_schema_mismatch")
+        Some("query_plan_managed_semantic_mismatch")
     );
 }

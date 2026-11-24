@@ -827,7 +827,8 @@ impl Plan<PlanAnswer> {
     ///
     /// # Errors
     ///
-    /// Returns the plan decode or validation error, or `plan_schema_mismatch`
+    /// Returns the plan decode or validation error, or
+    /// `query_plan_managed_semantic_mismatch` (the code a proxy and C use)
     /// when the plan was authored under another authority.
     pub fn decode(bytes: &[u8], authority: &crate::SchemaAuthority) -> Result<Self> {
         let verified = authority.verified();
@@ -837,7 +838,7 @@ impl Plan<PlanAnswer> {
         if plan.managed_semantics() != verified.managed_state().managed_semantic_schema() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "plan_schema_mismatch",
+                "query_plan_managed_semantic_mismatch",
                 vec![],
                 "the plan belongs to another semantic schema",
                 None,
