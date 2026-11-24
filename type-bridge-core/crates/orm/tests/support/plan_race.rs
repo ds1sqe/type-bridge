@@ -260,13 +260,39 @@ fn spec(names: &[&str], pipeline: Vec<Stage>, operation: Operation, output: Vec<
         output: QueryOutput::Rows {
             columns: output.into_iter().map(id).collect(),
         },
-        managed_semantics: ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
-            b"plan-v3-race-authority",
-        )
-        .unwrap(),
+        managed_semantics: semantics(),
         functions: vec![],
     }
+}
+
+/// Managed scope of the race authority. Plans carry semantics bound to it,
+/// so an executor serving them uses it too; it is the Rust race package's.
+pub const SCOPE: &str = "rust-plan-purchase";
+
+/// Profile the race plans are authored under; a live harness sets the
+/// connected server's before building plans.
+static PROFILE: std::sync::OnceLock<SemanticProfileId> = std::sync::OnceLock::new();
+
+/// Author every race plan under `profile`. The first call wins.
+pub fn use_profile(profile: SemanticProfileId) {
+    let _ = PROFILE.set(profile);
+}
+
+/// The managed semantics of the race schema: an executor serving
+/// [`schema`] admits only plans carrying exactly these.
+pub fn semantics() -> ManagedSemanticSchemaFingerprint {
+    let profile = PROFILE
+        .get_or_init(|| SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .clone();
+    let context = type_bridge_schema::ManagedDeltaContext::new(
+        type_bridge_contract::managed_scope::ManagedScopeId::new(SCOPE).unwrap(),
+        profile,
+        CapabilitySet::new(),
+    );
+    type_bridge_schema::managed_schema_state(&schema(), &context)
+        .unwrap()
+        .managed_semantic_schema()
+        .clone()
 }
 
 const MATCHED: Operation = Operation::Write {

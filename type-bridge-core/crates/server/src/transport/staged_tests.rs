@@ -2231,3 +2231,39 @@ async fn staged_requests_refuse_a_semantic_profile_mismatch() {
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
 }
+
+/// A plan authored under another schema carries other managed semantics and
+/// is refused at decode, in memory, before any provider work.
+#[tokio::test]
+async fn plans_from_another_schema_are_refused_without_provider_io() {
+    let fixture = staged_fixture(default_pipeline(), false);
+    let binding = BindingId::new(0).expect("binding");
+    let pipeline = vec![Stage::Match {
+        patterns: vec![
+            QueryPattern::Isa {
+                binding,
+                include_subtypes: false,
+                type_id: person(),
+            }
+            .into(),
+        ],
+    }];
+    let mut foreign = spec(Operation::Rows, pipeline, vec![binding]);
+    foreign.managed_semantics = authority_fixture(true)
+        .managed
+        .managed_semantic_schema()
+        .clone();
+    assert_ne!(foreign.managed_semantics, executor_semantics());
+    let plans = [
+        count_plan(&fixture.declared),
+        QueryPlan::new(foreign, &fixture.declared).expect("foreign plan"),
+    ];
+    let request = staged(&fixture, &plans, TEST_NONCE);
+    let reply = verify(&fixture, &request, &post(&fixture, &request).await);
+    assert_eq!(
+        failure_code(&reply),
+        "query_plan_managed_semantic_mismatch"
+    );
+    assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
+}

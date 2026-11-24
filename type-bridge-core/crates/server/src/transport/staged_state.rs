@@ -174,6 +174,7 @@ pub struct StagedQueryState {
     pub(super) database: Database,
     pub(super) declared: Arc<DeclaredSchema>,
     delta_context: ManagedDeltaContext,
+    pub(super) managed: ManagedSchemaState,
     pub(super) execution_timeout: Option<Duration>,
     pub(super) replay_store: Arc<dyn RemoteReplayStore>,
     pub(super) signer: RemoteReplySigningKey,
@@ -238,7 +239,7 @@ impl StagedQueryState {
         database: Database,
         declared: DeclaredSchema,
         delta_context: ManagedDeltaContext,
-        _managed: ManagedSchemaState,
+        managed: ManagedSchemaState,
         control_policy: StagedQueryControlPolicy,
     ) -> Result<Self, Diagnostic> {
         let executor = standalone_executor_binding();
@@ -261,6 +262,7 @@ impl StagedQueryState {
             database,
             declared: Arc::new(declared),
             delta_context,
+            managed,
             execution_timeout: Some(DEFAULT_EXECUTION_TIMEOUT),
             replay_store: Arc::new(InMemoryReplayStore::new(DEFAULT_REPLAY_CAPACITY)),
             signer,

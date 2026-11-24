@@ -157,7 +157,7 @@ pub fn connect_options() -> ConnectOptions {
 }
 
 pub async fn connect(name: &str) -> Database {
-    Database::connect_with_options(
+    let database = Database::connect_with_options(
         &std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into()),
         name,
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
@@ -165,7 +165,17 @@ pub async fn connect(name: &str) -> Database {
         connect_options(),
     )
     .await
-    .expect("connected database")
+    .expect("connected database");
+    // The executor admits only plans carrying its authority's semantics,
+    // which bind the connected server's profile.
+    if let Some(profile) = database
+        .server_version()
+        .as_ref()
+        .and_then(semantic_profile_id)
+    {
+        race::use_profile(SemanticProfileId::new(profile).expect("profile"));
+    }
+    database
 }
 
 /// Whether the live server takes `given` rows, which every staged purchase
@@ -187,7 +197,7 @@ pub async fn given_rows_supported(test: &str) -> bool {
 /// A fresh database holding the race schema and one stocked item.
 ///
 /// The declared authority carries no key or cardinality facts, so the live
-/// schema omits those annotations to keep the live-authority check exact.
+/// schema omits those annotations to match it exactly.
 pub async fn seeded(test: &str) -> (String, Database) {
     let name = match std::env::var("TB_STAGED_DATABASE_PREFIX") {
         Ok(prefix) => format!(
@@ -225,12 +235,31 @@ pub struct Proxy {
     pub router: Router,
     pub advertisement: RemoteCapabilities,
     pub declared: DeclaredSchema,
+    /// The managed semantics every plan this executor admits carries.
+    pub semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
     pub commits: Arc<Mutex<Vec<CommitRecord>>>,
     /// The library entry over the same pipeline and state as the router.
     pub executor: Arc<StagedExecutor>,
 }
 
 impl Proxy {
+    /// `plan` as authored under this executor's authority: the same plan
+    /// carrying the executor's managed semantics.
+    pub fn rebind(
+        &self,
+        plan: &type_bridge_contract::query_plan::QueryPlan,
+    ) -> type_bridge_contract::query_plan::QueryPlan {
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&plan.canonical_bytes().expect("plan bytes"))
+                .expect("plan JSON");
+        wire["managed_semantics"] = serde_json::to_value(&self.semantics).expect("semantics");
+        type_bridge_contract::query_plan::decode_query_plan(
+            &type_bridge_contract::codec::to_canonical_json(&wire).expect("plan bytes"),
+            &self.declared,
+        )
+        .expect("rebound plan")
+    }
+
     /// Run signed request bytes through the library entry as an embedding
     /// host would: admit the caller through the pipeline, then execute.
     pub async fn execute_direct(&self, body: Vec<u8>) -> StagedOutcome {
@@ -252,8 +281,14 @@ impl Proxy {
 }
 
 pub async fn proxy(name: &str, policy: LivePolicy, allow_unauthenticated: bool) -> Proxy {
-    let scope = format!("server-live-{name}");
-    proxy_with(name, policy, allow_unauthenticated, race::schema(), &scope).await
+    proxy_with(
+        name,
+        policy,
+        allow_unauthenticated,
+        race::schema(),
+        race::SCOPE,
+    )
+    .await
 }
 
 /// A proxy over `name` serving `declared` under managed `scope`.
@@ -296,6 +331,7 @@ pub async fn proxy_with_database(
         CapabilitySet::new(),
     );
     let managed = managed_schema_state(&declared, &delta_context).expect("managed");
+    let semantics = managed.managed_semantic_schema().clone();
     let constructor = if policy.managed_control {
         StagedQueryState::new
     } else {
@@ -351,6 +387,7 @@ pub async fn proxy_with_database(
         router,
         advertisement,
         declared,
+        semantics,
         commits,
         executor,
     }
