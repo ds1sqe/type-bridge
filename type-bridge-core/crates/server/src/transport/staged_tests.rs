@@ -54,14 +54,29 @@ fn configured_staged_fixture(
     timeout: Option<Duration>,
     ceilings: AnswerLimits,
 ) -> StagedFixture {
+    staged_fixture_on_server(
+        pipeline,
+        allow_unauthenticated_writes,
+        timeout,
+        ceilings,
+        type_bridge_core_lib::version::Version::new(3, 12, 1),
+    )
+}
+
+fn staged_fixture_on_server(
+    pipeline: QueryPipeline,
+    allow_unauthenticated_writes: bool,
+    timeout: Option<Duration>,
+    ceilings: AnswerLimits,
+    server_version: type_bridge_core_lib::version::Version,
+) -> StagedFixture {
     let authority = authority_fixture(false);
     let declared = authority.declared.clone();
     let metrics = Arc::new(BackendMetrics::default());
     metrics.staged_insert_rows.store(true, Ordering::SeqCst);
-    let database = Database::with_backend(
-        Box::new(CountingBackend::new([], Arc::clone(&metrics))),
-        "server-staged-route",
-    );
+    let mut backend = CountingBackend::new(Arc::clone(&metrics));
+    backend.server_version = server_version;
+    let database = Database::with_backend(Box::new(backend), "server-staged-route");
     let query = StagedQueryState::new_query_only(
         CapabilitySet::new(),
         ceilings,
@@ -167,13 +182,15 @@ fn spec(operation: Operation, pipeline: Vec<Stage>, columns: Vec<BindingId>) -> 
         operation,
         pipeline,
         output: QueryOutput::Rows { columns },
-        managed_semantics: ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
-            b"server-staged-route",
-        )
-        .expect("semantics"),
+        managed_semantics: executor_semantics(),
         functions: vec![],
     }
+}
+
+/// The managed semantics of the fixture executor's authority, which every
+/// plan it admits carries.
+fn executor_semantics() -> ManagedSemanticSchemaFingerprint {
+    authority_fixture(false).managed.managed_semantic_schema().clone()
 }
 
 fn insert_plan(declared: &DeclaredSchema) -> QueryPlan {
@@ -913,7 +930,7 @@ async fn plan_policy_refuses_a_staged_delete_before_reservation_or_io() {
     let seen = policy.plans.lock().expect("plans").clone();
     assert_eq!(seen.iter().map(|plan| plan.0).collect::<Vec<_>>(), [0, 1]);
     assert!(seen[1].1.contains(&"query.write.delete".to_owned()));
-    // Refused before live-authority I/O, staging or commit: nothing ran,
+    // Refused before provider I/O, staging or commit: nothing ran,
     // so the commit observer has nothing to observe.
     assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
@@ -929,8 +946,9 @@ async fn plan_policy_refuses_a_staged_delete_before_reservation_or_io() {
     let admitted = staged(&fixture, &plans[..1], TEST_NONCE);
     assert!(verify(&fixture, &admitted, &post(&fixture, &admitted).await).committed());
     assert_eq!(fixture.metrics.commits.load(Ordering::SeqCst), 1);
-    // Live authority export is the I/O the refusals above skipped.
-    assert!(fixture.metrics.schema_exports.load(Ordering::SeqCst) > 0);
+    // The admitted commit ran provider I/O without exporting the schema.
+    assert!(fixture.metrics.transaction_opens.load(Ordering::SeqCst) > 0);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -1676,7 +1694,7 @@ mod raw_tests {
         let authority = authority_fixture(false);
         let declared = authority.declared.clone();
         let metrics = Arc::new(BackendMetrics::default());
-        let database = Database::with_backend(Box::new(CountingBackend::new([],Arc::clone(&metrics))),"raw-host");
+        let database = Database::with_backend(Box::new(CountingBackend::new(Arc::clone(&metrics))),"raw-host");
         let query = Arc::new(configure(StagedQueryState::new_query_only(CapabilitySet::new(),AnswerLimits::default(),database,authority.declared,authority.delta_context,authority.managed).unwrap().with_raw_executor(Arc::clone(&host))));
         let mut pipeline = PipelineBuilder::new();
         if let Some(audit) = audit { pipeline = pipeline.with_interceptor(audit); }
@@ -2056,7 +2074,7 @@ fn advertised_answer_dimensions_reach_execution_ceilings() {
     for value in [17, 1_000_000] {
         let authority = authority_fixture(false);
         let database = Database::with_backend(
-            Box::new(CountingBackend::new([], Arc::new(BackendMetrics::default()))),
+            Box::new(CountingBackend::new(Arc::new(BackendMetrics::default()))),
             "server-answer-limits",
         );
         let query = StagedQueryState::new_query_only(
@@ -2169,4 +2187,47 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
     assert!(events.contains("{value_0}"), "{events}");
     assert!(events.contains("{write_value_0}"), "{events}");
     assert!(!events.contains("first-private-value") && !events.contains("second-private-value"));
+}
+
+/// The executor trusts its configured authority: no execute or discovery
+/// request exports, re-parses or compares the live schema.
+#[tokio::test]
+async fn execute_and_discovery_requests_never_export_the_schema() {
+    let fixture = staged_fixture(default_pipeline(), true);
+    for round in 0..3 {
+        call(&fixture.router, "GET", "/v3/capabilities", Vec::new()).await;
+        let read = staged(
+            &fixture,
+            &[count_plan(&fixture.declared)],
+            &format!("server-export-read-{round:06}"),
+        );
+        assert!(verify(&fixture, &read, &post(&fixture, &read).await).committed());
+        let write = staged(
+            &fixture,
+            &[insert_plan(&fixture.declared)],
+            &format!("server-export-write-{round:06}"),
+        );
+        assert!(direct(&fixture, &write).await.kind == StagedOutcomeKind::Committed);
+    }
+    assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 6);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn staged_requests_refuse_a_semantic_profile_mismatch() {
+    let fixture = staged_fixture_on_server(
+        default_pipeline(),
+        false,
+        None,
+        AnswerLimits::default(),
+        type_bridge_core_lib::version::Version::new(3, 14, 0),
+    );
+    let request = staged(&fixture, &[count_plan(&fixture.declared)], TEST_NONCE);
+    let reply = verify(&fixture, &request, &post(&fixture, &request).await);
+    assert_eq!(
+        failure_code(&reply),
+        "query_remote_semantic_profile_mismatch"
+    );
+    assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
 }

@@ -178,28 +178,6 @@ fn schema_rejected() -> Diagnostic {
     )
 }
 
-const LIVE_AUTHORITY_REBUILD_CONCURRENCY: usize = 4;
-
-static LIVE_AUTHORITY_REBUILD_SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
-    Arc::new(tokio::sync::Semaphore::new(
-        LIVE_AUTHORITY_REBUILD_CONCURRENCY,
-    ))
-});
-
-/// Acquire one process-wide slot for bounded live-schema reconstruction.
-///
-/// The owned permit is moved into the blocking task, so deadline cancellation
-/// cannot detach an unbounded number of CPU- and memory-heavy parses.
-#[doc(hidden)]
-#[allow(clippy::result_unit_err)]
-pub async fn acquire_live_authority_rebuild_permit() -> Result<tokio::sync::OwnedSemaphorePermit, ()>
-{
-    Arc::clone(&LIVE_AUTHORITY_REBUILD_SLOTS)
-        .acquire_owned()
-        .await
-        .map_err(|_| ())
-}
-
 fn cancelled() -> Diagnostic {
     failure(
         DiagnosticCategory::Cancelled,

@@ -13,19 +13,16 @@ use axum::response::{IntoResponse, Response};
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding};
-use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
+use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::schema_delta::ManagedSchemaState;
 use type_bridge_orm::OwnedTransaction as Transaction;
-use type_bridge_orm::plan_authority::{
-    acquire_live_authority_rebuild_permit, verify_managed_query_control_scope,
-};
+use type_bridge_orm::plan_authority::verify_import_pending_query_control_scope;
 #[cfg(test)]
 use type_bridge_orm::remote_signing::Ed25519RemoteReplyVerifier;
 use type_bridge_orm::remote_signing::RemoteReplySigningKey;
-use type_bridge_orm::session::backend::{AnswerLimits, MAX_SCHEMA_FENCE_DURATION};
+use type_bridge_orm::session::backend::AnswerLimits;
 use type_bridge_orm::session::database::Database;
 use type_bridge_schema::ManagedDeltaContext;
-use type_bridge_schema_compat::{LiveQueryControlPresence, rebuild_live_query_authority};
 
 const DEFAULT_EXECUTION_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_REPLAY_CAPACITY: usize = 100_000;
@@ -177,12 +174,10 @@ pub struct StagedQueryState {
     pub(super) database: Database,
     pub(super) declared: Arc<DeclaredSchema>,
     delta_context: ManagedDeltaContext,
-    managed: ManagedSchemaState,
     pub(super) execution_timeout: Option<Duration>,
     pub(super) replay_store: Arc<dyn RemoteReplayStore>,
     pub(super) signer: RemoteReplySigningKey,
     control_policy: StagedQueryControlPolicy,
-    current_import_mirror_observed: std::sync::atomic::AtomicBool,
     pub(super) allow_unauthenticated_staged_writes: bool,
 }
 
@@ -243,7 +238,7 @@ impl StagedQueryState {
         database: Database,
         declared: DeclaredSchema,
         delta_context: ManagedDeltaContext,
-        managed: ManagedSchemaState,
+        _managed: ManagedSchemaState,
         control_policy: StagedQueryControlPolicy,
     ) -> Result<Self, Diagnostic> {
         let executor = standalone_executor_binding();
@@ -266,12 +261,10 @@ impl StagedQueryState {
             database,
             declared: Arc::new(declared),
             delta_context,
-            managed,
             execution_timeout: Some(DEFAULT_EXECUTION_TIMEOUT),
             replay_store: Arc::new(InMemoryReplayStore::new(DEFAULT_REPLAY_CAPACITY)),
             signer,
             control_policy,
-            current_import_mirror_observed: std::sync::atomic::AtomicBool::new(false),
             allow_unauthenticated_staged_writes: false,
         })
     }
@@ -454,75 +447,9 @@ impl StagedQueryState {
         self
     }
 
-    pub(super) async fn verify_live_authority(&self) -> Result<(), Diagnostic> {
-        self.verify_database_profile()?;
-        let rebuild_permit = acquire_live_authority_rebuild_permit().await.map_err(|_| {
-            diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_live_schema_unavailable",
-                "the executor could not reserve live-schema verification capacity",
-            )
-        })?;
-        let export = self.database.schema_text().await.map_err(|_| {
-            diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_live_schema_unavailable",
-                "the executor could not verify its live schema authority",
-            )
-        })?;
-        let live = self
-            .verify_live_authority_export_with_permit(export, rebuild_permit)
-            .await?;
-        if live.import_control_present()
-            && !self
-                .current_import_mirror_observed
-                .load(std::sync::atomic::Ordering::Acquire)
-        {
-            let mut transaction = self.database.read_transaction().await.map_err(|_| {
-                diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_provider_unavailable",
-                    "could not inspect pending migration import authority",
-                )
-            })?;
-            let verified = async {
-                let pending = type_bridge_orm::plan_authority::query_import_pending(
-                    &mut transaction,
-                    live.current_control_present(),
-                    None,
-                    &self.ceilings.answer.cancellation,
-                )
-                .await?;
-                if pending {
-                    type_bridge_orm::plan_authority::verify_import_pending_query_control_scope(
-                        &mut transaction,
-                        self.delta_context.scope_id(),
-                        false,
-                        None,
-                        &self.ceilings.answer.cancellation,
-                    )
-                    .await?;
-                } else {
-                    self.current_import_mirror_observed
-                        .store(true, std::sync::atomic::Ordering::Release);
-                }
-                Ok::<(), Diagnostic>(())
-            }
-            .await;
-            let closed = transaction.close().await;
-            verified?;
-            closed.map_err(|_| {
-                diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_transaction_close_failed",
-                    "could not close pending migration import authority transaction",
-                )
-            })?;
-        }
-        Ok(())
-    }
-
-    fn verify_database_profile(&self) -> Result<(), Diagnostic> {
+    /// Refuse when the connected server's semantic profile differs from the
+    /// declared authority's. In memory: the version was observed at connect.
+    pub(super) fn verify_database_profile(&self) -> Result<(), Diagnostic> {
         let server_version = self.database.server_version().ok_or_else(|| {
             diagnostic(
                 DiagnosticCategory::Integrity,
@@ -551,181 +478,62 @@ impl StagedQueryState {
         Ok(())
     }
 
-    async fn verify_live_authority_export_with_permit(
-        &self,
-        export: String,
-        rebuild_permit: tokio::sync::OwnedSemaphorePermit,
-    ) -> Result<type_bridge_schema_compat::LiveQueryAuthorityState, Diagnostic> {
-        let document = DocumentId::new("typebridge-staged-request-live-export.typeql")?;
-        let declared = self.declared.clone();
-        let context = self.delta_context.clone();
-        let live = tokio::task::spawn_blocking(move || {
-            let _rebuild_permit = rebuild_permit;
-            rebuild_live_query_authority(document, &export, &declared, &context)
-        })
-        .await
-        .map_err(|_| {
-            diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_live_schema_invalid",
-                "the executor live schema cannot form trusted query authority",
-            )
-        })?
-        .map_err(|_| {
-            diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_live_schema_invalid",
-                "the executor live schema cannot form trusted query authority",
-            )
-        })?;
-        if live.managed() != &self.managed {
-            return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_stale_schema",
-                "the executor live schema no longer matches its declared authority",
-            ));
-        }
-        match (self.control_policy, live.control_presence()) {
-            (StagedQueryControlPolicy::Managed, LiveQueryControlPresence::ManagedFence)
-            | (StagedQueryControlPolicy::QueryOnly, LiveQueryControlPresence::Absent) => {}
-            (StagedQueryControlPolicy::Managed, LiveQueryControlPresence::Absent) => {
-                return Err(diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_managed_control_missing",
-                    "the managed executor database has no migration control authority",
-                ));
-            }
-            (StagedQueryControlPolicy::QueryOnly, LiveQueryControlPresence::ManagedFence) => {
-                return Err(diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_query_only_control_present",
-                    "the query-only executor database unexpectedly has managed control authority",
-                ));
-            }
-            (_, LiveQueryControlPresence::ManagedFenceWithExtensions) => {
-                return Err(diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_live_schema_invalid",
-                    "the executor managed control schema carries unsupported released-only extensions",
-                ));
-            }
-        }
-        if matches!(self.control_policy, StagedQueryControlPolicy::QueryOnly)
-            && live.legacy_control_present()
-        {
-            return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_query_only_legacy_control_present",
-                "the query-only executor database unexpectedly has legacy migration control authority",
-            ));
-        }
-        Ok(live)
-    }
-
-    /// Prove the configured authority under one bounded schema fence before
-    /// exposing this state through a standalone server.
+    /// Check the configured authority once before exposing this state through
+    /// a standalone server.
+    ///
+    /// The executor trusts its configured authority: it never exports or
+    /// compares the live TypeDB schema. This checks only the connected
+    /// server's semantic profile and, for a managed database, the migration
+    /// control row (the imported legacy row while an import is pending).
+    /// Restart the server after a schema migration.
     pub async fn verify_startup_authority(&self) -> Result<(), Diagnostic> {
         let deadline = Instant::now()
             .checked_add(DEFAULT_EXECUTION_TIMEOUT)
-            .ok_or_else(|| {
-                diagnostic(
-                    DiagnosticCategory::ResourceLimit,
-                    "transaction_deadline_exceeded",
-                    "provider transaction deadline expired",
-                )
-            })?;
-        self.verify_authority_before(deadline).await
+            .ok_or_else(deadline_exceeded)?;
+        self.verify_database_profile()?;
+        if matches!(self.control_policy, StagedQueryControlPolicy::QueryOnly) {
+            return Ok(());
+        }
+        // Without a schema export the current control types may be absent
+        // (an imported database before its first migration); TypeDB then
+        // refuses the current-row read and only the legacy row can vouch.
+        match self.verify_control_row(deadline, true).await {
+            Err(error) if error.code().as_str() == "query_prepared_control_unavailable" => self
+                .verify_control_row(deadline, false)
+                .await
+                .map_err(|_| error),
+            verified => verified,
+        }
     }
 
-    async fn verify_authority_before(&self, deadline: Instant) -> Result<(), Diagnostic> {
-        match await_before_deadline(deadline, self.verify_live_authority()).await {
-            Some(result) => result?,
-            None => {
-                return Err(diagnostic(
-                    DiagnosticCategory::ResourceLimit,
-                    "transaction_deadline_exceeded",
-                    "provider transaction deadline expired",
-                ));
-            }
-        }
-        let rebuild_permit =
-            await_before_deadline(deadline, acquire_live_authority_rebuild_permit())
-                .await
-                .ok_or_else(|| {
-                    diagnostic(
-                        DiagnosticCategory::ResourceLimit,
-                        "transaction_deadline_exceeded",
-                        "provider transaction deadline expired",
-                    )
-                })?
-                .map_err(|_| {
-                    diagnostic(
-                        DiagnosticCategory::Integrity,
-                        "query_remote_live_schema_unavailable",
-                        "the executor could not reserve live-schema verification capacity",
-                    )
-                })?;
-        let fence_timeout = deadline
-            .saturating_duration_since(Instant::now())
-            .min(MAX_SCHEMA_FENCE_DURATION);
-        if fence_timeout.is_zero() {
-            return Err(diagnostic(
-                DiagnosticCategory::ResourceLimit,
-                "transaction_deadline_exceeded",
-                "provider transaction deadline expired",
-            ));
-        }
-        let open = self.database.schema_fenced_read_transaction(fence_timeout);
-        let (mut transaction, fenced_schema) = await_before_deadline(deadline, open)
+    async fn verify_control_row(
+        &self,
+        deadline: Instant,
+        current_schema_present: bool,
+    ) -> Result<(), Diagnostic> {
+        let mut transaction = await_before_deadline(deadline, self.database.read_transaction())
             .await
-            .ok_or_else(|| {
-                diagnostic(
-                    DiagnosticCategory::ResourceLimit,
-                    "transaction_deadline_exceeded",
-                    "provider transaction deadline expired",
-                )
-            })?
+            .ok_or_else(deadline_exceeded)?
             .map_err(|_| {
                 diagnostic(
                     DiagnosticCategory::Integrity,
                     "query_remote_provider_unavailable",
-                    "the executor could not open a schema-fenced startup transaction",
+                    "the executor could not open a startup read transaction",
                 )
             })?;
-        let verified = async {
-            let live = await_before_deadline(
-                deadline,
-                self.verify_live_authority_export_with_permit(fenced_schema, rebuild_permit),
-            )
-            .await
-            .ok_or_else(|| {
-                diagnostic(
-                    DiagnosticCategory::ResourceLimit,
-                    "transaction_deadline_exceeded",
-                    "provider transaction deadline expired",
-                )
-            })??;
-            if live.import_control_present() {
-                type_bridge_orm::plan_authority::verify_import_pending_query_control_scope(
-                    &mut transaction,
-                    self.delta_context.scope_id(),
-                    live.current_control_present(),
-                    Some(deadline),
-                    &self.ceilings.answer.cancellation,
-                )
-                .await?;
-            } else if matches!(self.control_policy, StagedQueryControlPolicy::Managed) {
-                verify_managed_query_control_scope(
-                    &mut transaction,
-                    self.delta_context.scope_id(),
-                    Some(deadline),
-                    &self.ceilings.answer.cancellation,
-                )
-                .await?;
-            }
-            Ok::<(), Diagnostic>(())
-        }
-        .await;
+        let verified = await_before_deadline(
+            deadline,
+            verify_import_pending_query_control_scope(
+                &mut transaction,
+                self.delta_context.scope_id(),
+                current_schema_present,
+                Some(deadline),
+                &self.ceilings.answer.cancellation,
+            ),
+        )
+        .await
+        .ok_or_else(deadline_exceeded)
+        .and_then(|verified| verified);
         let closed = close_staged_transaction(&mut transaction).await;
         verified?;
         if closed.is_err() {
@@ -876,7 +684,6 @@ pub(super) fn body_oversized(actual: u64, maximum: usize, lower_bound: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::interceptor::{PolicyOutcome, RequestContext};
@@ -896,8 +703,8 @@ mod tests {
     use type_bridge_contract::query_plan::QueryPattern;
     use type_bridge_contract::query_remote::decode_signed_staged_failure;
     use type_bridge_contract::schema::{
-        OwnsFact, OwnsFactId, SchemaFact, SourceSpan, SourcedSchemaFact, TypeFact, ValueFact,
-        ValueFactId,
+        DocumentId, OwnsFact, OwnsFactId, SchemaFact, SourceSpan, SourcedSchemaFact, TypeFact,
+        ValueFact, ValueFactId,
     };
     use type_bridge_contract::value::ValueTypeTag;
     use type_bridge_orm::error::OrmError;
@@ -911,7 +718,6 @@ mod tests {
 
     use super::*;
 
-    const CURRENT_SCHEMA: &str = "define\nattribute transport-name, value string;\nentity transport-person, owns transport-name;";
     const TEST_NONCE: &str = "server-route-nonce-000001";
 
     #[derive(Default)]
@@ -932,31 +738,21 @@ mod tests {
         release_commit: tokio::sync::Notify,
         /// Rows every query answers with; empty by default.
         rows: Mutex<Vec<serde_json::Value>>,
+        /// When nonzero, only this many first queries answer `rows`.
+        rows_for_first: AtomicUsize,
         documents: AtomicBool,
         staged_insert_rows: AtomicBool,
     }
 
     struct CountingBackend {
-        fallback_schema: String,
         metrics: Arc<BackendMetrics>,
-        observations: Mutex<VecDeque<String>>,
         server_version: type_bridge_core_lib::version::Version,
     }
 
     impl CountingBackend {
-        fn new(
-            observations: impl IntoIterator<Item = &'static str>,
-            metrics: Arc<BackendMetrics>,
-        ) -> Self {
+        fn new(metrics: Arc<BackendMetrics>) -> Self {
             Self {
-                fallback_schema: CURRENT_SCHEMA.to_owned(),
                 metrics,
-                observations: Mutex::new(
-                    observations
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect::<VecDeque<_>>(),
-                ),
                 server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
             }
         }
@@ -994,53 +790,70 @@ mod tests {
             Some(self.server_version)
         }
 
+        // A regression that exports fails loudly as well as by count.
         fn schema_text(&self, _database: &str) -> BoxFuture<'_, Result<String, OrmError>> {
             self.metrics.schema_exports.fetch_add(1, Ordering::SeqCst);
-            let schema = self
-                .observations
-                .lock()
-                .expect("schema observation lock")
-                .pop_front()
-                .unwrap_or_else(|| self.fallback_schema.clone());
-            Box::pin(async move { Ok(schema) })
+            Box::pin(async {
+                Err(OrmError::Connection(
+                    "the executor must not export the live schema".into(),
+                ))
+            })
         }
     }
 
     #[tokio::test]
-    async fn imported_authority_stops_opening_per_request_control_reads() {
-        use type_bridge_contract::reserved::{
-            IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL, MANAGED_FENCE_SCHEMA_TYPEQL,
-        };
+    async fn managed_startup_reads_control_without_exporting_the_schema() {
         let authority = authority_fixture(false);
         let metrics = Arc::new(BackendMetrics::default());
         let scalar = |value: &str| serde_json::json!({"kind":"value", "value":{"kind":"string", "value":value}});
         *metrics.rows.lock().unwrap() = vec![serde_json::json!({
             "scope": scalar(authority.delta_context.scope_id().as_str()),
-            "fence": scalar("2"), "state": scalar("held"),
+            "fence": scalar("2"), "state": scalar("free"),
         })];
-        let mut backend = CountingBackend::new([], Arc::clone(&metrics));
-        backend.fallback_schema = format!(
-            "{CURRENT_SCHEMA}\n{MANAGED_FENCE_SCHEMA_TYPEQL}\n{IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL}"
-        );
+        // The current row is read twice (import check, then the fence); the
+        // holder probe answers nothing.
+        metrics.rows_for_first.store(2, Ordering::SeqCst);
         let state = StagedQueryState::new(
             CapabilitySet::new(),
             AnswerLimits::default(),
-            Database::with_backend(Box::new(backend), "imported"),
+            Database::with_backend(
+                Box::new(CountingBackend::new(Arc::clone(&metrics))),
+                "managed-startup",
+            ),
             authority.declared,
             authority.delta_context,
             authority.managed,
         )
         .unwrap();
-        state.verify_live_authority().await.unwrap();
+        state
+            .verify_startup_authority()
+            .await
+            .expect("a valid control row admits managed startup");
+        assert_eq!(metrics.schema_exports.load(Ordering::SeqCst), 0);
         assert_eq!(metrics.transaction_opens.load(Ordering::SeqCst), 1);
-        assert_eq!(metrics.query_executions.load(Ordering::SeqCst), 1);
-        metrics.transaction_opens.store(0, Ordering::SeqCst);
-        metrics.query_executions.store(0, Ordering::SeqCst);
-        for _ in 0..3 {
-            state.verify_live_authority().await.unwrap();
-        }
+        assert_eq!(metrics.transaction_closes.load(Ordering::SeqCst), 1);
+        assert!(metrics.query_executions.load(Ordering::SeqCst) > 0);
+    }
+
+    #[tokio::test]
+    async fn query_only_startup_checks_only_the_profile() {
+        let authority = authority_fixture(false);
+        let metrics = Arc::new(BackendMetrics::default());
+        let state = StagedQueryState::new_query_only(
+            CapabilitySet::new(),
+            AnswerLimits::default(),
+            Database::with_backend(
+                Box::new(CountingBackend::new(Arc::clone(&metrics))),
+                "query-only-startup",
+            ),
+            authority.declared,
+            authority.delta_context,
+            authority.managed,
+        )
+        .unwrap();
+        state.verify_startup_authority().await.unwrap();
+        assert_eq!(metrics.schema_exports.load(Ordering::SeqCst), 0);
         assert_eq!(metrics.transaction_opens.load(Ordering::SeqCst), 0);
-        assert_eq!(metrics.query_executions.load(Ordering::SeqCst), 0);
     }
 
     struct CountingTransaction {
@@ -1057,7 +870,12 @@ mod tests {
                 .push(typeql.to_owned());
             let fail = self.metrics.fail_query.load(Ordering::SeqCst)
                 || self.metrics.fail_query_at.load(Ordering::SeqCst) == index;
-            let mut rows = self.metrics.rows.lock().expect("rows lock").clone();
+            let limit = self.metrics.rows_for_first.load(Ordering::SeqCst);
+            let mut rows = if limit == 0 || index <= limit {
+                self.metrics.rows.lock().expect("rows lock").clone()
+            } else {
+                Vec::new()
+            };
             if rows.is_empty()
                 && self.metrics.staged_insert_rows.load(Ordering::SeqCst)
                 && typeql.split_whitespace().any(|token| token == "insert")

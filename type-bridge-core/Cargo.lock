@@ -3497,7 +3497,6 @@ dependencies = [
  "type-bridge-core-lib",
  "type-bridge-orm",
  "type-bridge-schema",
- "type-bridge-schema-compat",
  "type-bridge-schema-migration",
  "type-bridge-schema-migration-typedb",
  "type-bridge-typedb-runtime",

@@ -523,8 +523,7 @@ async fn execute_inner(
     }
 
     // Plan policy authorizes every bound plan before any nonce or key
-    // reservation and before live-authority provider I/O. It sees only the
-    // decoded request.
+    // reservation and before provider I/O. It sees only the decoded request.
     let plans = match staged
         .plans()
         .iter()
@@ -797,10 +796,11 @@ async fn execute_staged(
     deadline: Option<Instant>,
 ) -> Result<Vec<StagedAnswer>, SdkExecutionDiagnostic> {
     let lower = lower_remote_query_diagnostic;
-    await_before_deadline(deadline, state.query.verify_live_authority())
-        .await
-        .ok_or_else(|| lower(deadline_exceeded()))?
-        .map_err(lower)?;
+    // The in-memory profile check also covers embedders that never call
+    // `verify_startup_authority`. The executor otherwise trusts its
+    // configured authority and never reads the live schema: a schema changed
+    // out of band fails at the provider, as over a direct connection.
+    state.query.verify_database_profile().map_err(lower)?;
     // Enforce the advertised answer ceilings, tightened by the request's
     // own budgets and deadline, while answers are read, not only once the
     // reply is built. The deadline binds as the answer timeout: a provider
