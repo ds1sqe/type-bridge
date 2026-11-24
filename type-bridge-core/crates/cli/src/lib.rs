@@ -29,7 +29,7 @@ use type_bridge_workspace::{
     ConfigOrigin, ExtensionRegistryService, ExtensionRequirement, SecretReference,
     SecretReferenceService, TypeBridgeConfigSpec, TypeBridgeWorkspace, TypeBridgeWorkspaceError,
     TypeBridgeWorkspaceServices, WorkspaceDirectoryAuthority, WorkspaceEnvironment, WorkspaceRoot,
-    WorkspaceServiceError, WorkspaceTransportPolicy, c_symbol_prefix_for_app_label,
+    WorkspaceServiceError, WorkspaceTransportPolicy,
 };
 
 mod build_identity {
@@ -274,7 +274,7 @@ fn run_with_escapes(
                         *target,
                         workspace.resolved_schema(),
                         &authority,
-                        workspace.config().app_label(),
+                        &workspace.config().c_symbol_prefix(),
                         workspace.config().type_name_overrides(*target),
                         escapes,
                     )?;
@@ -795,7 +795,7 @@ fn run_schema_generate_with_escapes(
             target,
             resolved,
             authority,
-            workspace.config().app_label(),
+            &workspace.config().c_symbol_prefix(),
             workspace.config().type_name_overrides(target),
             escapes,
         )
@@ -806,7 +806,7 @@ fn generate_binding_package(
     target: type_bridge_contract::projection::BindingTarget,
     resolved: &type_bridge_schema::ResolvedSchema,
     authority: &type_bridge_schema::VerifiedSchemaAuthority,
-    app_label: &type_bridge_contract::migration::MigrationAppLabel,
+    c_symbol_prefix: &type_bridge_contract::projection::CSymbolPrefix,
     type_names: &[type_bridge_contract::projection::TypeNameOverride],
     escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<type_bridge_schema_codegen::GeneratedPackage, String> {
@@ -872,9 +872,7 @@ fn generate_binding_package(
             let emitter = CEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let config = configure(ProjectionConfig::c(c_symbol_prefix_for_app_label(
-                app_label,
-            )))?;
+            let config = configure(ProjectionConfig::c(c_symbol_prefix.clone()))?;
             let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::C,
@@ -1212,7 +1210,7 @@ mod schema_generation_atomicity_tests {
                 target,
                 resolved,
                 authority,
-                changed.config().app_label(),
+                &changed.config().c_symbol_prefix(),
                 changed.config().type_name_overrides(target),
                 &mut Vec::new(),
             )

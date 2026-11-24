@@ -7,7 +7,7 @@ use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::migration::MigrationAppLabel;
-use type_bridge_contract::projection::BindingTarget;
+use type_bridge_contract::projection::{BindingTarget, CSymbolPrefix};
 use type_bridge_contract::schema::{
     DocumentFingerprint, DocumentId, SchemaDiagnostics, SourceSpan,
 };
@@ -136,6 +136,7 @@ struct BindingWire {
     target: BindingTarget,
     output: SpannedString,
     names: Vec<(TypeId, SpannedString)>,
+    prefix: Option<SpannedString>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -350,6 +351,7 @@ impl LocatedConfigSpec {
             target,
             output,
             names,
+            prefix,
         } in wire.outputs
         {
             let field = output_field(target)?;
@@ -359,6 +361,12 @@ impl LocatedConfigSpec {
             builder = builder.output(target, directory);
             for (type_id, name) in names {
                 builder = builder.type_name_override(target, type_id, name.value);
+            }
+            if let Some(prefix) = prefix {
+                let value = CSymbolPrefix::new(prefix.value).map_err(|error| {
+                    contract_value(error, "bindings.c.prefix", &prefix.span, &origin)
+                })?;
+                builder = builder.c_symbol_prefix(value);
             }
         }
         for secret in wire.secrets {
@@ -1106,9 +1114,13 @@ fn parse_bindings(
         let binding = mapping(entry.value(), field_name, origin)?;
         let mut output = None;
         let mut names = Vec::new();
+        let mut prefix = None;
         for field in binding.entries() {
             match field.key().value() {
                 "output" => output = Some(field.value()),
+                "prefix" if target == BindingTarget::C => {
+                    prefix = Some(scalar(field.value(), "bindings.c.prefix", origin)?);
+                }
                 "type-names" => {
                     for kind_entry in mapping(field.value(), "type-names", origin)?.entries() {
                         let kind = match kind_entry.key().value() {
@@ -1145,6 +1157,7 @@ fn parse_bindings(
                 origin,
             )?,
             names,
+            prefix,
         });
     }
     Ok(outputs)

@@ -597,6 +597,65 @@ fn binding_type_names_preserve_canonical_identity_and_validate_names() {
 }
 
 #[test]
+fn c_binding_prefix_overrides_the_app_label_prefix_and_validates() {
+    let source = CanonicalSource(Cell::new(0));
+    let secrets = AcceptSecrets(Cell::new(0));
+    let extensions = AcceptExtensions(Cell::new(0));
+    let service_set = services(&source, &secrets, &extensions);
+    let resolve = |yaml: &str| {
+        TypeBridgeConfigSpec::parse_yaml(yaml, origin()).and_then(|spec| spec.resolve(&service_set))
+    };
+
+    let derived = resolve(WORKSPACE_YAML).unwrap();
+    assert_eq!(derived.c_symbol_prefix().as_str(), "tb_example");
+
+    let with_prefix = |prefix: &str| {
+        WORKSPACE_YAML.replace(
+            "output: ../generated/c",
+            &format!("output: ../generated/c\n    prefix: {prefix}"),
+        )
+    };
+    let config = resolve(&with_prefix("acme_shop")).unwrap();
+    assert_eq!(config.c_symbol_prefix().as_str(), "acme_shop");
+
+    for invalid in [
+        "tb__shop",
+        "tb_shop_",
+        "Shop",
+        "type_bridge_shop",
+        "2shop",
+        &"a".repeat(64),
+    ] {
+        let error = resolve(&with_prefix(invalid)).unwrap_err();
+        assert_eq!(
+            error.code(),
+            WorkspaceConfigErrorCode::InvalidWorkspaceValue,
+            "{invalid}"
+        );
+        assert_eq!(
+            error.detail(),
+            Some("bindings.c.prefix:invalid_c_symbol_prefix"),
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        resolve(&with_prefix(&"a".repeat(63)))
+            .unwrap()
+            .c_symbol_prefix()
+            .as_str()
+            .len(),
+        63
+    );
+
+    let python_prefix = WORKSPACE_YAML.replace(
+        "output: ../generated/python",
+        "output: ../generated/python\n    prefix: acme_shop",
+    );
+    let error = TypeBridgeConfigSpec::parse_yaml(python_prefix, origin()).unwrap_err();
+    assert_eq!(error.code(), WorkspaceConfigErrorCode::UnknownWorkspaceKey);
+}
+
+#[test]
 fn omitted_migration_directory_defaults_relative_to_its_manifest() {
     let source = CanonicalSource(Cell::new(0));
     let secrets = AcceptSecrets(Cell::new(0));

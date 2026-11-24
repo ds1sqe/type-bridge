@@ -648,11 +648,12 @@ nor `< P3D`. Use equality or compare a derived numeric value.
 See [raw execution](queries.md#raw-typeql-execution) for transaction behavior.
 
 The C package prefix is `tb_` followed by the app label with hyphens written
-as underscores, so `my-shop` and `my_shop` both use `tb_my_shop`. Names are
-unique within one generated package. Packages generated separately can share
-a symbol (app `my` with entity `shop-item` and app `my-shop` with entity
-`item` both emit `tb_my_shop_item`); the linker reports it as a duplicate
-symbol. Resolve a model clash with a `type-names` override in one package and
-a package-wide clash with a distinct app label; see
-[the generator guide](generator.md#override-generated-type-names). An explicit
-override is used verbatim. Callers own its uniqueness across packages.
+as underscores, so `my-shop` and `my_shop` both use `tb_my_shop`. Set
+`prefix` in the C binding (`bindings.c.prefix`) to choose another prefix.
+Names are unique within one generated package. Packages generated separately
+can share a symbol, which the linker reports as a duplicate: resolve a
+package-wide clash (apps `my-shop` and `my_shop`) with a distinct `prefix`,
+and a model clash (app `my` with entity `shop-item` against app `my-shop` with
+entity `item`, both `tb_my_shop_item`) with a `type-names` override. See
+[the generator guide](generator.md#c-package-prefix). An explicit override is
+used verbatim. Callers own its uniqueness across packages.

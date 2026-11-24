@@ -95,11 +95,18 @@ fn extension() -> ExtensionRequirement {
 }
 
 fn workspace(directory: &TempDirectory) -> TypeBridgeWorkspace {
+    workspace_with_c_prefix(directory, None)
+}
+
+fn workspace_with_c_prefix(
+    directory: &TempDirectory,
+    c_symbol_prefix: Option<CSymbolPrefix>,
+) -> TypeBridgeWorkspace {
     let source = WorkspaceDirectoryAuthority::open(directory.root()).unwrap();
     let secrets = Secrets;
     let extensions = Extensions;
     let available = capabilities();
-    let config = TypeBridgeConfig::builder(directory.root())
+    let mut config = TypeBridgeConfig::builder(directory.root())
         .schema_set(SchemaSetPath::new("schema-set.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
@@ -122,7 +129,11 @@ fn workspace(directory: &TempDirectory) -> TypeBridgeWorkspace {
         .output(
             BindingTarget::C,
             OutputDirectory::new("generated/c").unwrap(),
-        )
+        );
+    if let Some(prefix) = c_symbol_prefix {
+        config = config.c_symbol_prefix(prefix);
+    }
+    let config = config
         .build(&TypeBridgeConfigServices::new(
             &source,
             &secrets,
@@ -261,6 +272,19 @@ fn bundle_creation_rejects_a_c_prefix_not_derived_from_the_workspace_app_label()
     let context = context_with_c_prefix(CSymbolPrefix::new("foreign").unwrap());
     let error = build_verified_schema_bundle(&workspace, &context)
         .expect_err("a foreign C link namespace must not enter the workspace bundle");
+    assert_eq!(error.code(), SchemaBundleErrorCode::ContextMismatch);
+}
+
+#[test]
+fn bundle_creation_requires_the_configured_c_prefix_override() {
+    let directory = TempDirectory::new();
+    let prefix = CSymbolPrefix::new("acme_shop").unwrap();
+    let workspace = workspace_with_c_prefix(&directory, Some(prefix.clone()));
+    assert_eq!(workspace.config().c_symbol_prefix(), prefix);
+    build_verified_schema_bundle(&workspace, &context_with_c_prefix(prefix))
+        .expect("the configured C prefix enters the workspace bundle");
+    let error = build_verified_schema_bundle(&workspace, &context())
+        .expect_err("the app-label prefix no longer matches an overridden workspace");
     assert_eq!(error.code(), SchemaBundleErrorCode::ContextMismatch);
 }
 

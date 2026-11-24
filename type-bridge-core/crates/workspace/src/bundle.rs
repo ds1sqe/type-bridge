@@ -862,11 +862,11 @@ fn verify_workspace_context(
         ));
     }
     if let Some(c_context) = context.projections.get(&BindingTarget::C) {
-        let expected = crate::c_symbol_prefix_for_app_label(workspace.config().app_label());
+        let expected = workspace.config().c_symbol_prefix();
         if c_context.config().c_symbol_prefix() != Some(&expected) {
             return Err(SchemaBundleError::new(
                 SchemaBundleErrorCode::ContextMismatch,
-                "C projection symbol prefix differs from the workspace app-label policy",
+                "C projection symbol prefix differs from the workspace C prefix policy",
             ));
         }
     }

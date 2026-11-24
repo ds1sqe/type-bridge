@@ -78,17 +78,45 @@ target conversion or keyword escaping. Use `type-names` for model-name
 conflicts in those targets or rename the conflicting field.
 
 
+## C package prefix
+
 The C package prefix is `tb_` followed by the app label with hyphens written
 as underscores: `my-shop` and `my_shop` both use `tb_my_shop`. A label longer
 than 60 bytes, or one that ends in or repeats a separator, uses a
-`tbh_sha256_` digest prefix instead. Names are unique within one generated
-package. Packages generated separately can clash: apps `my-shop` and
-`my_shop` share every package symbol, and app `my` with entity `shop-item`
-emits the same `tb_my_shop_item` names as app `my-shop` with entity `item`.
-The linker reports such a clash as a duplicate symbol. Resolve a model clash
-with a `type-names` override in one package (`shop-item: tb_my_stock_item`),
-and a package-wide clash by giving one application a distinct app label. An
-override is used verbatim; callers own its uniqueness across packages.
+`tbh_sha256_` digest prefix instead. Set `prefix` in the C binding to choose
+the prefix explicitly:
+
+```yaml
+bindings:
+  c:
+    output: generated/c
+    prefix: tb_my_shop2
+```
+
+The value must be a lowercase C identifier of at most 63 bytes (ASCII letters,
+digits and `_`, starting with a letter) with no `__` or trailing `_`, and
+outside the `type_bridge` runtime namespace. Generation and schema bundles
+use it in place of the app-label prefix.
+
+Names are unique within one generated package. Packages generated separately
+can clash, and the linker reports the clash as a duplicate symbol:
+
+- Package-wide: apps `my-shop` and `my_shop` share every package symbol. Give
+  one of them a distinct `prefix`.
+- Model: app `my` with entity `shop-item` emits the same `tb_my_shop_item`
+  names as app `my-shop` with entity `item`. Use a `type-names` override in
+  one package (`shop-item: tb_my_stock_item`).
+
+An override is used verbatim; callers own its uniqueness across packages.
+
+A prefix equal to a runtime plan-helper family (`tb_integer_64`,
+`tb_double_64`, `tb_string`, `tb_bool`, `tb_date`, `tb_datetime`,
+`tb_datetime_tz`, `tb_decimal`, `tb_duration`, from app labels such as
+`integer-64` or `string`) meets the runtime's own helpers when a model is
+named like a helper suffix (`t`, `column`, `eq`, `add`, ...). For example,
+app `integer-64` with entity `add` would emit `tb_integer_64_add`. Generation
+refuses it with `c_emitter_generated_symbol_collision`, naming the symbol; set
+a different `prefix`.
 
 C projects hyphens to underscores and preserves literal `z` and ordinary
 underscores. Bare C and C++ keyword members take a `zk` suffix, so `class`

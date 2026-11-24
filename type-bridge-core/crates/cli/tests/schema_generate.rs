@@ -742,7 +742,7 @@ fn c_generation_reports_projection_and_token_collisions() {
 }
 
 /// Generate a C-only workspace and return every `tb_my_` identifier it emits.
-fn generated_c_identifiers(app_label: &str, entity: &str, type_names: &str) -> BTreeSet<String> {
+fn generated_c_identifiers(app_label: &str, entity: &str, c_binding: &str) -> BTreeSet<String> {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     fs::create_dir(root.join("schema")).unwrap();
@@ -756,7 +756,7 @@ fn generated_c_identifiers(app_label: &str, entity: &str, type_names: &str) -> B
         format!("format: typebridge.schema/v2\nentities:\n  {entity}: {{}}\n"),
     )
     .unwrap();
-    fs::write(root.join("typebridge.yaml"), format!("format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: {app_label}\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: {app_label}\nbindings:\n  c:\n    output: generated/c\n{type_names}")).unwrap();
+    fs::write(root.join("typebridge.yaml"), format!("format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: {app_label}\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: {app_label}\nbindings:\n  c:\n    output: generated/c\n{c_binding}")).unwrap();
     assert_success(&run_cli(root, &["schema", "generate"]), app_label);
     let mut identifiers = BTreeSet::new();
     for contents in snapshot(&root.join("generated/c")).values() {
@@ -780,22 +780,34 @@ fn generated_c_identifiers(app_label: &str, entity: &str, type_names: &str) -> B
 }
 
 #[test]
-fn c_type_name_override_resolves_a_cross_package_prefix_clash() {
-    // Prefixes are the plain snake-cased app label, so app `my` with entity
-    // `shop-item` and app `my-shop` with entity `item` both emit
-    // `tb_my_shop_item`; the linker would report the duplicate symbols.
+fn c_prefix_and_type_name_overrides_resolve_cross_package_clashes() {
+    // Prefixes are the plain snake-cased app label, so apps `my-shop` and
+    // `my_shop` share every package symbol; the linker would report them.
     let other = generated_c_identifiers("my-shop", "item", "");
     assert!(
         other.contains("tb_my_shop_schema_package_open"),
         "{other:?}"
     );
+    let same_prefix = generated_c_identifiers("my_shop", "item", "");
+    assert!(
+        same_prefix.contains("tb_my_shop_schema_package_open"),
+        "{same_prefix:?}"
+    );
+    let prefixed = generated_c_identifiers("my_shop", "item", "    prefix: tb_my_shop2\n");
+    assert!(
+        prefixed.contains("tb_my_shop2_schema_package_open"),
+        "{prefixed:?}"
+    );
+    assert_eq!(prefixed.intersection(&other).count(), 0, "{prefixed:?}");
+
+    // App `my` with entity `shop-item` meets app `my-shop` with entity `item`
+    // at `tb_my_shop_item`; a model-name override resolves that clash.
     let clashing = generated_c_identifiers("my", "shop-item", "");
     let shared = clashing.intersection(&other).collect::<Vec<_>>();
     assert!(
         shared.iter().any(|name| *name == "tb_my_shop_item_model"),
         "{shared:?}"
     );
-
     let renamed = generated_c_identifiers(
         "my",
         "shop-item",

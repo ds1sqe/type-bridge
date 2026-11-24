@@ -38,8 +38,8 @@ but these wires never parse a future key and ignore it.
 | 11 | Schema lockfile key | Unsupported. Workspace V1 owns its fixed lock internally. |
 | 12 | TypeDB version range | Unsupported. The exact semantic profile is authoritative. |
 | 13 | Migration policies | Only `directory`, `app-label`, and optional `destructive`. |
-| 14 | Binding mode | Fixed by target key; each binding body contains `output` and optional `type-names`. |
-| 15 | Binding customization | Anything beyond `type-names` is rejected and deferred to a later workspace format. |
+| 14 | Binding mode | Fixed by target key; each binding body contains `output` and optional `type-names`; the C binding also accepts an optional `prefix`. |
+| 15 | Binding customization | Anything beyond `type-names` and the C `prefix` is rejected and deferred to a later workspace format. |
 | 16 | Environment URI | One or more comma-separated `host:port` or `[IPv6]:port` endpoints. No scheme, userinfo, path, query, whitespace, empty member, missing port, port 0, or port above 65535. |
 | 17 | Database | A nonempty string scalar. |
 | 18 | Credentials | Separate `username: env:VAR` and `password: env:VAR` references. |
@@ -55,7 +55,7 @@ They extend transport policy without changing any decision above.
 
 Errata: 3.0 drops the `v2` migration directory suffix of row 10 (see
 [Upgrading to 3.0](upgrade-3.0.md)), and rows 14 and 15 previously omitted
-the accepted `type-names` key. The format version is unchanged.
+the accepted `type-names` key and the 3.0 C `prefix` key. The format version is unchanged.
 
 ## Files and ownership
 

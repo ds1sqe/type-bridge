@@ -670,8 +670,9 @@ fn unsupported_binding_target(target: BindingTarget) -> WorkspaceConfigError {
 /// and `my_shop` share a prefix, and a prefix can meet another package's
 /// model root (`tb_my` + `shop_item`). Names stay unique within one
 /// generation; separately generated packages that clash surface as duplicate
-/// symbols at link time and are resolved with a `type-names` override or a
-/// different app label.
+/// symbols at link time. A package-wide clash is resolved with the
+/// `bindings.c.prefix` override ([`TypeBridgeConfig::c_symbol_prefix`]) and
+/// a model clash with a `type-names` override.
 ///
 /// A spelling longer than 63 bytes, or one that is not a valid prefix (a
 /// trailing or repeated separator), uses the disjoint `tbh_sha256_`
@@ -1124,6 +1125,7 @@ impl WorkspaceEnvironment {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypeBridgeConfig {
     app_label: MigrationAppLabel,
+    c_symbol_prefix: Option<CSymbolPrefix>,
     environments: BTreeMap<String, WorkspaceEnvironment>,
     extensions: BTreeSet<ExtensionRequirement>,
     managed_scope: ManagedScopeBinding,
@@ -1244,6 +1246,17 @@ impl TypeBridgeConfig {
         self.type_names.get(&target).map_or(&[], Vec::as_slice)
     }
 
+    /// Return the C global-symbol prefix for generated packages.
+    ///
+    /// This is the explicit `bindings.c.prefix` override when configured and
+    /// otherwise [`c_symbol_prefix_for_app_label`] of the app label.
+    #[must_use]
+    pub fn c_symbol_prefix(&self) -> CSymbolPrefix {
+        self.c_symbol_prefix
+            .clone()
+            .unwrap_or_else(|| c_symbol_prefix_for_app_label(&self.app_label))
+    }
+
     /// Return the configured generated server-authority artifact path.
     #[must_use]
     pub const fn schema_authority_output(&self) -> Option<&SchemaAuthorityOutputPath> {
@@ -1270,6 +1283,7 @@ impl TypeBridgeConfig {
 /// consulting any provider.
 pub struct TypeBridgeConfigBuilder {
     app_label: Option<MigrationAppLabel>,
+    c_symbol_prefix: Option<CSymbolPrefix>,
     environments: Vec<(String, WorkspaceEnvironment)>,
     duplicate_required_fields: BTreeSet<&'static str>,
     extensions: Vec<ExtensionRequirement>,
@@ -1290,6 +1304,7 @@ impl TypeBridgeConfigBuilder {
     fn new(workspace_root: WorkspaceRoot) -> Self {
         Self {
             app_label: None,
+            c_symbol_prefix: None,
             environments: Vec::new(),
             duplicate_required_fields: BTreeSet::new(),
             extensions: Vec::new(),
@@ -1432,6 +1447,21 @@ impl TypeBridgeConfigBuilder {
         self
     }
 
+    /// Replace the app-label-derived C package prefix (`bindings.c.prefix`).
+    ///
+    /// Use it when separately generated C packages clash package-wide, such as
+    /// apps `my-shop` and `my_shop` that both derive `tb_my_shop`.
+    #[must_use]
+    pub fn c_symbol_prefix(mut self, prefix: CSymbolPrefix) -> Self {
+        Self::mark_duplicate(
+            &mut self.c_symbol_prefix,
+            prefix,
+            "c_symbol_prefix",
+            &mut self.duplicate_required_fields,
+        );
+        self
+    }
+
     /// Select the generated server schema-authority artifact path.
     #[must_use]
     pub fn schema_authority_output(mut self, output: SchemaAuthorityOutputPath) -> Self {
@@ -1545,6 +1575,13 @@ impl TypeBridgeConfigBuilder {
                     "binding output target is configured more than once",
                 ));
             }
+        }
+
+        if self.c_symbol_prefix.is_some() && !outputs.contains_key(&BindingTarget::C) {
+            return Err(WorkspaceConfigError::new(
+                WorkspaceConfigErrorCode::InvalidWorkspaceValue,
+                "a C symbol prefix requires a configured C binding output",
+            ));
         }
 
         let mut name_configs = BTreeMap::new();
@@ -1744,6 +1781,7 @@ impl TypeBridgeConfigBuilder {
 
         Ok(TypeBridgeConfig {
             app_label,
+            c_symbol_prefix: self.c_symbol_prefix,
             environments,
             extensions,
             managed_scope,
