@@ -1424,6 +1424,29 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `typescript_naming_policy_requires_regeneration`.
 - Plan explanations report `integer` instead of `long` as the value type
   of an input.
+- Typed queries select their roots with `session.select(...)` in Python,
+  TypeScript and Rust; `session.query(...)` with a binding is removed.
+  Python and TypeScript export `query(db)` to open a session.
+- Generated bindings expose each field and role as a typed member, and
+  predicates take raw values: `person.name.eq("Ada")`. Rust reaches the
+  members through per-model traits; add
+  `use <package>::models::query_members::*;`.
+- Rust `db.query()`, `tx.query()`, `exact`, `subtypes`, `select`,
+  `matching`, `where_` and `allow_cross_join` no longer return `Result`.
+  The terminal (`fetch`, `page_by`, `count_by`, `exists_by`, ...) reports
+  the first composition error before any provider call.
+- Python field comparisons use operators (`person.age >= 18`). Truth
+  testing a predicate raises, and `field == None` / `field != None` are
+  type errors; use `is_missing()` / `is_present()`.
+- Typed queries in every SDK refuse an `exact` binding of an abstract
+  type with `query_plan_abstract_exact_read`. C result accessors refuse an
+  exact witness for an abstract model with
+  `c_query_result_contract_mismatch`; use the subtypes witness.
+- Generated member names escape collisions and reserved words across the
+  whole model, not only on bindings: a relation that owns and relates `x`
+  keeps field `x` and gets role `x_2`, and reserved words gain `_`
+  (Python `select_`, `model_`, `is_collection_`; Rust `binding_key_`).
+  Generation reports each escape. See the upgrade guide for the lists.
 
 <!-- --8<-- [end:breaking-3-0] -->
 
