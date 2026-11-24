@@ -33,7 +33,7 @@ function verifyInstalledPackage(installedRoot) {
     "Database",
     "TransactionContext",
     "ensureDatabase",
-    "long",
+    "integer64",
   ]) {
     assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
   }
@@ -61,7 +61,7 @@ function verifyInstalledPackage(installedRoot) {
   ]) {
     assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent`);
   }
-  assert.deepEqual(typeBridge.long(9223372036854775807n), {
+  assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
     value_type: "long",
     value: "9223372036854775807",
   });

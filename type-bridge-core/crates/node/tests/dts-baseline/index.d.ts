@@ -39,8 +39,8 @@ export type AttributeValue = {
     value: string;
 };
 export declare function string(value: string): AttributeValue;
-export declare function long(value: bigint): AttributeValue;
-export declare function longFromNumberUnsafe(value: number): AttributeValue;
+export declare function integer64(value: bigint): AttributeValue;
+export declare function integer64FromNumberUnsafe(value: number): AttributeValue;
 export declare function double(value: number): AttributeValue;
 export declare function boolean(value: boolean): AttributeValue;
 export declare function date(value: string): AttributeValue;

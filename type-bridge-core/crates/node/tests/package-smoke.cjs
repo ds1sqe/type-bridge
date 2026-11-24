@@ -19,19 +19,22 @@ const retainedFunctions = [
   "double",
   "duration",
   "ensureDatabase",
-  "long",
-  "longFromNumberUnsafe",
+  "integer64",
+  "integer64FromNumberUnsafe",
   "string",
 ];
 for (const name of retainedFunctions) {
   assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
 }
 
-assert.deepEqual(typeBridge.long(9223372036854775807n), {
+assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
   value_type: "long",
   value: "9223372036854775807",
 });
-assert.throws(() => typeBridge.long(1), /bigint/);
+assert.throws(() => typeBridge.integer64(1), /bigint/);
+for (const name of ["long", "longFromNumberUnsafe"]) {
+  assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
+}
 
 const removedAuthoringNames = [
   "AggregateSpec",

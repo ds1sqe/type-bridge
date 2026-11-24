@@ -62,7 +62,7 @@ and accepted types. Canonical duration text can supply months.
 TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) })`
 with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
 attribute wrappers. The low-level Node interface also accepts tagged values;
-its `long(5n)` factory constructs an integer `AttributeValue`. C recording
+its `integer64(5n)` factory (formerly `long(5n)`; `longFromNumberUnsafe` is now `integer64FromNumberUnsafe`) constructs an integer `AttributeValue`. C recording
 uses `tb_integer_64_t` and `tb_integer_64(5)` for integer operands (see [width-named integer helpers](#width-named-integer-helpers)). Typed-query predicates retain their existing operand types.
 
 | Schema type | TypeScript write input |
@@ -162,6 +162,7 @@ helper spellings change.
 | `TYPE_BRIDGE_VALUE_LONG`, `TYPE_BRIDGE_QUERY_REDUCED_LONG` | `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` |
 | Generated `<prefix>_query_reduced_long_{slot,slot_v1_t,metadata,value}` | `<prefix>_query_reduced_integer_64_{slot,slot_v1_t,metadata,value}` |
 | Generated `<field>_reduce_{sum,min,max}_long` | `<field>_reduce_{sum,min,max}_integer_64` |
+| Node `long()`, `longFromNumberUnsafe()` | Node `integer64()`, `integer64FromNumberUnsafe()` |
 
 Value-kind constants name the TypeDB value type, as
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does, so they take `INTEGER`

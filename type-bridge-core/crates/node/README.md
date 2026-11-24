@@ -172,10 +172,10 @@ for replacements for the removed V1/V2 entry points.
 
 ## BigInt Rule
 
-TypeDB `long` maps to Rust `i64`, so JavaScript `number` is not accepted by
-`long()`. Use `long(9223372036854775807n)`.
+TypeDB `integer` is a signed 64-bit value (Rust `i64`), so JavaScript `number`
+is not accepted by `integer64()`. Use `integer64(9223372036854775807n)`.
 
-`longFromNumberUnsafe()` exists only for explicit caller-owned conversions when
+`integer64FromNumberUnsafe()` exists only for explicit caller-owned conversions when
 the value is known to fit safely enough for that call site.
 
 Staged-plan rows, fetched documents and `Pending.documents()` always return

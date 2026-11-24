@@ -60,18 +60,18 @@ export function string(value: string): AttributeValue {
   return { value_type: "string", value };
 }
 
-export function long(value: bigint): AttributeValue {
+export function integer64(value: bigint): AttributeValue {
   if (typeof value !== "bigint") {
     throw new TypeError(
-      "long requires a bigint; use longFromNumberUnsafe for explicit number conversion",
+      "integer64 requires a bigint; use integer64FromNumberUnsafe for explicit number conversion",
     );
   }
   return { value_type: "long", value: value.toString() };
 }
 
-export function longFromNumberUnsafe(value: number): AttributeValue {
+export function integer64FromNumberUnsafe(value: number): AttributeValue {
   if (!Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new TypeError("longFromNumberUnsafe requires a finite integer number");
+    throw new TypeError("integer64FromNumberUnsafe requires a finite integer number");
   }
   return { value_type: "long", value: value.toString() };
 }
