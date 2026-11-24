@@ -62,6 +62,58 @@ pub trait ProxyExchange: Send + Sync + 'static {
         &'a self,
         request: &'a [u8],
     ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
+
+    /// Fetch the exact `GET /v3/authority/fingerprint` body. The default
+    /// refuses; exchanges opt in. No query path calls it.
+    fn authority_fingerprint(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Err(authority_route_unsupported()) })
+    }
+
+    /// Download the exact `GET /v3/authority` bytes. The default refuses;
+    /// exchanges opt in. No query path calls it.
+    fn schema_authority(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Err(authority_route_unsupported()) })
+    }
+}
+
+fn authority_route_unsupported() -> Error {
+    Error::classified(
+        crate::ErrorCategory::Capability,
+        None,
+        "proxy_authority_route_unsupported",
+        Vec::new(),
+        "The proxy route does not reach the schema authority endpoints",
+        None,
+    )
+}
+
+fn authority_response_invalid() -> Error {
+    Error::classified(
+        crate::ErrorCategory::Integrity,
+        None,
+        "proxy_authority_response_invalid",
+        Vec::new(),
+        "The proxy did not answer with its schema authority",
+        None,
+    )
+}
+
+/// Read a `GET /v3/authority/fingerprint` body:
+/// exactly `{"fingerprint":"<64 lowercase hex>"}`.
+fn decode_authority_fingerprint(body: &[u8]) -> Result<String> {
+    let decoded: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(body).map_err(|_| authority_response_invalid())?;
+    match (decoded.len(), decoded.get("fingerprint")) {
+        (1, Some(serde_json::Value::String(fingerprint)))
+            if fingerprint.len() == 64
+                && fingerprint
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            Ok(fingerprint.clone())
+        }
+        _ => Err(authority_response_invalid()),
+    }
 }
 
 enum ProxyRoute {
@@ -204,6 +256,9 @@ fn query_limits_error(error: QueryLimitsError) -> Error {
 
 struct RemoteRuntime {
     connection: ProxyQueryConnection,
+    /// The caller-owned exchange, kept so its own errors reach the caller.
+    exchange: Option<Arc<dyn ProxyExchange>>,
+    connection_limits: QueryExecutionResourceLimits,
 }
 
 struct ExchangeTransport(Arc<dyn ProxyExchange>);
@@ -242,6 +297,34 @@ impl StagedTransport for ExchangeTransport {
         Box::pin(async move {
             self.0
                 .exchange(bytes)
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
+
+    fn authority_fingerprint(
+        &self,
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        '_,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .authority_fingerprint()
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
+
+    fn schema_authority(
+        &self,
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        '_,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .schema_authority()
                 .await
                 .map_err(|error| QueryTargetError::Callback(Box::new(error)))
         })
@@ -411,13 +494,17 @@ impl ProxyDatabase<Unbound> {
                 .map_err(connect_error)?,
             None => connection,
         };
-        let connection = match exchange {
+        let connection = match &exchange {
             Some(exchange) => {
-                connection.with_staged_transport(Arc::new(ExchangeTransport(exchange)))
+                connection.with_staged_transport(Arc::new(ExchangeTransport(Arc::clone(exchange))))
             }
             None => connection,
         };
-        let runtime = Arc::new(RemoteRuntime { connection });
+        let runtime = Arc::new(RemoteRuntime {
+            connection,
+            exchange,
+            connection_limits: options.connection_limits,
+        });
         Ok(ProxyDatabase {
             options: None,
             runtime: Some(runtime),
@@ -479,6 +566,114 @@ impl<S: Schema> ProxyDatabase<S> {
         kind: crate::raw::TransactionKind,
     ) -> std::result::Result<serde_json::Value, crate::RawQueryError> {
         self.raw_transaction(kind).await?.execute_one(query).await
+    }
+
+    /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
+    /// digest of the bytes [`Self::schema_authority`] downloads.
+    ///
+    /// Compare it with [`SchemaPackage::authority_fingerprint`] or
+    /// [`SchemaAuthority::fingerprint`](crate::SchemaAuthority::fingerprint)
+    /// to ask "is my copy current?". It does not require a schema binding.
+    /// No query path calls it: queries never fetch or compare the authority,
+    /// they run and fail (for example with `stale_schema`) when the schema
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport, deadline or cancellation error,
+    /// `proxy_authority_route_unsupported` for an exchange that does not
+    /// opt in, or `proxy_authority_response_invalid` when the server does not
+    /// answer with a fingerprint.
+    pub async fn authority_fingerprint(&self) -> Result<String> {
+        self.authority_fingerprint_with_cancellation(AnswerCancellation::default())
+            .await
+    }
+
+    /// [`Self::authority_fingerprint`] with a cancellation owner.
+    pub async fn authority_fingerprint_with_cancellation(
+        &self,
+        cancellation: AnswerCancellation,
+    ) -> Result<String> {
+        if let Some(runtime) = self
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.exchange.is_none())
+        {
+            return runtime
+                .connection
+                .authority_fingerprint(runtime.connection_limits, &cancellation)
+                .await
+                .map_err(connect_error);
+        }
+        let body = self.authority_route(true, &cancellation).await?;
+        decode_authority_fingerprint(&body)
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand. Verify them with
+    /// [`SchemaAuthority::from_bytes`](crate::SchemaAuthority::from_bytes)
+    /// and the fingerprint before use; this call does not verify them. It
+    /// does not require a schema binding, and no query path calls it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::authority_fingerprint`], with the canonical
+    /// schema-authority byte ceiling.
+    pub async fn schema_authority(&self) -> Result<Vec<u8>> {
+        self.schema_authority_with_cancellation(AnswerCancellation::default())
+            .await
+    }
+
+    /// [`Self::schema_authority`] with a cancellation owner.
+    pub async fn schema_authority_with_cancellation(
+        &self,
+        cancellation: AnswerCancellation,
+    ) -> Result<Vec<u8>> {
+        self.authority_route(false, &cancellation).await
+    }
+
+    async fn authority_route(
+        &self,
+        fingerprint: bool,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>> {
+        let (exchange, http, limits) = match (&self.runtime, &self.options) {
+            (Some(runtime), _) => (runtime.exchange.clone(), None, runtime.connection_limits),
+            (None, Some(options)) => match &options.route {
+                ProxyRoute::Exchange(exchange) => {
+                    (Some(Arc::clone(exchange)), None, options.connection_limits)
+                }
+                ProxyRoute::Http(http) => (None, Some(http.clone()), options.connection_limits),
+                ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
+            },
+            (None, None) => return Err(remote_not_bound()),
+        };
+        let deadline = QueryExecutionDeadline::for_limits(limits);
+        if let Some(exchange) = exchange {
+            return if fingerprint {
+                await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await
+            } else {
+                await_proxy(exchange.schema_authority(), cancellation, deadline).await
+            };
+        }
+        if let Some(http) = http {
+            let fetched = if fingerprint {
+                http.authority_fingerprint(deadline, cancellation).await
+            } else {
+                http.schema_authority(deadline, cancellation).await
+            };
+            return fetched.map_err(connect_error);
+        }
+        // A bound built-in route: the fingerprint caller reads it parsed.
+        let runtime = self
+            .runtime
+            .as_ref()
+            .expect("bound proxy retains its runtime");
+        runtime
+            .connection
+            .schema_authority(limits, cancellation)
+            .await
+            .map_err(connect_error)
     }
 
     fn manager_target(&self) -> Option<crate::manager_target::ManagerTarget<'_>> {
@@ -1168,6 +1363,98 @@ mod tests {
             _request: &'a [u8],
         ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
             Box::pin(async { panic!("compatibility test performs no transport I/O") })
+        }
+    }
+
+    /// An exchange that answers only the on-demand authority routes and
+    /// counts how often they are called.
+    struct AuthorityTransport {
+        body: Vec<u8>,
+        bytes: Vec<u8>,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl ProxyExchange for AuthorityTransport {
+        fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            Box::pin(async { panic!("the authority test performs no capability I/O") })
+        }
+
+        fn exchange<'a>(
+            &'a self,
+            _request: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async { panic!("the authority test performs no staged I/O") })
+        }
+
+        fn authority_fingerprint(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            self.calls.lock().unwrap().push("fingerprint");
+            Box::pin(async { Ok(self.body.clone()) })
+        }
+
+        fn schema_authority(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            self.calls.lock().unwrap().push("authority");
+            Box::pin(async { Ok(self.bytes.clone()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn authority_accessors_fetch_on_demand_bound_or_not() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/plan_builder/purchase_authority.json"
+        )))
+        .unwrap();
+        let fingerprint = fixture["fingerprint"].as_str().unwrap();
+        let hex = fixture["authority_hex"].as_str().unwrap();
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect::<Vec<_>>();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let transport = |body: String| AuthorityTransport {
+            body: body.into_bytes(),
+            bytes: bytes.clone(),
+            calls: Arc::clone(&calls),
+        };
+        let unbound = unconnected_remote(
+            ProxyConnectionPolicy::with_exchange(transport(format!(
+                "{{\"fingerprint\":\"{fingerprint}\"}}"
+            )))
+            .authority("rust-client-test", "typedb-3.12.1/v1"),
+        );
+        assert_eq!(unbound.authority_fingerprint().await.unwrap(), fingerprint);
+        let downloaded = unbound.schema_authority().await.unwrap();
+        let verified = crate::SchemaAuthority::from_bytes(&downloaded, fingerprint).unwrap();
+        assert_eq!(verified.fingerprint(), fingerprint);
+        // Binding a package fetches nothing; the bound proxy still answers.
+        let bound = unbound.with_schema(package()).unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert_eq!(bound.authority_fingerprint().await.unwrap(), fingerprint);
+        assert_eq!(bound.schema_authority().await.unwrap(), bytes);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["fingerprint", "authority", "fingerprint", "authority"]
+        );
+
+        for body in [
+            "{}".to_owned(),
+            format!("{{\"fingerprint\":\"{}\"}}", fingerprint.to_uppercase()),
+            format!("{{\"fingerprint\":\"{fingerprint}\",\"extra\":1}}"),
+        ] {
+            let proxy = unconnected_remote(ProxyConnectionPolicy::with_exchange(transport(body)));
+            assert_eq!(
+                proxy.authority_fingerprint().await.unwrap_err().code(),
+                Some("proxy_authority_response_invalid")
+            );
+        }
+        let unsupported = unconnected_remote(ProxyConnectionPolicy::with_exchange(UnusedTransport));
+        for error in [
+            unsupported.authority_fingerprint().await.unwrap_err(),
+            unsupported.schema_authority().await.unwrap_err(),
+        ] {
+            assert_eq!(error.code(), Some("proxy_authority_route_unsupported"));
         }
     }
 

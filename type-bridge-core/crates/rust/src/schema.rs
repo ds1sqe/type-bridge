@@ -839,6 +839,21 @@ impl<S: Schema> SchemaPackage<S> {
         self.runtime_projection_json
     }
 
+    /// The 64-hex digest of this package's canonical schema-authority
+    /// bytes, comparable with
+    /// [`ProxyDatabase::authority_fingerprint`](crate::ProxyDatabase::authority_fingerprint)
+    /// to ask "is my copy current?". `None` for a package that embeds no
+    /// compiled authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns the package's authority verification error.
+    pub fn authority_fingerprint(&self) -> Result<Option<String>> {
+        Ok(self
+            .verify_embedded_authority()?
+            .map(|authority| authority.authority_fingerprint().digest().to_hex()))
+    }
+
     /// The verified compiled authority plans of this package are built under.
     pub(crate) fn plan_authority(&self) -> Result<Arc<VerifiedSchemaAuthority>> {
         self.verify_embedded_authority()?.ok_or_else(|| {
@@ -1132,6 +1147,83 @@ fn classify_admission_error(
         projection_evidence_error(semantic_fingerprint_presence)
     } else {
         error
+    }
+}
+
+/// A schema authority verified from its canonical bytes and fingerprint,
+/// without a generated package: the bytes a proxy serves at
+/// `GET /v3/authority` (see
+/// [`ProxyDatabase::schema_authority`](crate::ProxyDatabase::schema_authority))
+/// or a package embeds.
+///
+/// Plans decoded under it with [`Plan::decode`](crate::plan::Plan::decode)
+/// carry the same managed semantics as plans built under the package that
+/// embeds the same bytes.
+#[derive(Clone)]
+pub struct SchemaAuthority {
+    verified: Arc<VerifiedSchemaAuthority>,
+    fingerprint: String,
+}
+
+impl std::fmt::Debug for SchemaAuthority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SchemaAuthority")
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SchemaAuthority {
+    /// Decode canonical schema-authority `bytes` and verify they are the
+    /// ones `fingerprint` (64 lowercase hexadecimal characters) names.
+    ///
+    /// # Errors
+    ///
+    /// Returns `schema_authority_fingerprint_invalid` for a malformed
+    /// fingerprint, the authority decode error, or
+    /// `schema_authority_fingerprint_mismatch` when the bytes are not the
+    /// ones `fingerprint` names.
+    pub fn from_bytes(bytes: &[u8], fingerprint: &str) -> Result<Self> {
+        let verified = type_bridge_orm::plan_authority::verify_schema_authority(bytes, fingerprint)
+            .map_err(Error::from_contract_diagnostic)?;
+        Ok(Self {
+            verified: Arc::new(verified),
+            fingerprint: fingerprint.to_owned(),
+        })
+    }
+
+    /// The 64-hex digest of the canonical bytes this authority was verified
+    /// from.
+    #[must_use]
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// The managed scope the authority binds.
+    #[must_use]
+    pub fn managed_scope(&self) -> &str {
+        self.verified.managed_scope().id().as_str()
+    }
+
+    /// The semantic profile the authority binds.
+    #[must_use]
+    pub fn semantic_profile(&self) -> &str {
+        self.verified.semantic_profile().id().as_str()
+    }
+
+    /// The canonical declared-schema bytes plans validate against.
+    ///
+    /// # Errors
+    ///
+    /// Returns the declared-schema encoding error.
+    pub fn declared_schema_bytes(&self) -> Result<Vec<u8>> {
+        encode_declared_schema(self.verified.declared_schema())
+            .map_err(Error::from_contract_diagnostic)
+    }
+
+    pub(crate) fn verified(&self) -> &VerifiedSchemaAuthority {
+        &self.verified
     }
 }
 

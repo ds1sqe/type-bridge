@@ -36,6 +36,79 @@ impl type_bridge::ProxyExchange for RouterExchange {
     ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>> {
         Box::pin(async { Ok(call(&self.0, "POST", "/v3/staged", request.to_vec()).await) })
     }
+
+    fn authority_fingerprint(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Ok(call(&self.0, "GET", "/v3/authority/fingerprint", Vec::new()).await) })
+    }
+
+    fn schema_authority(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Ok(call(&self.0, "GET", "/v3/authority", Vec::new()).await) })
+    }
+}
+
+/// Authority on demand: the proxy's fingerprint names the purchase
+/// package's authority, the downloaded bytes verify without the package,
+/// and a purchase decoded under them commits over the proxy exactly like
+/// the package's purchase does directly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_downloaded_authority_plans_commit_like_package_plans_over_the_proxy() {
+    if !staged_live::given_rows_supported(
+        "sdk_downloaded_authority_plans_commit_like_package_plans_over_the_proxy",
+    )
+    .await
+    {
+        return;
+    }
+    use type_bridge::staged::{PlanAnswer, TransactionOptions};
+    let package = purchase_models::package();
+    let (proxy_name, proxied) = seeded("sdk-downloaded-authority").await;
+    let (declared, _) = purchase_models::authority();
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = proxy_with(&proxy_name, policy, false, declared, purchase_models::SCOPE).await;
+    let remote = type_bridge::ProxyDatabase::connect(
+        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
+    )
+    .await
+    .expect("proxy connect");
+
+    // Without a package: fetch, download and verify.
+    let fingerprint = remote.authority_fingerprint().await.expect("fingerprint");
+    let bytes = remote.schema_authority().await.expect("authority bytes");
+    let authority =
+        type_bridge::SchemaAuthority::from_bytes(&bytes, &fingerprint).expect("verified");
+    assert_eq!(authority.managed_scope(), purchase_models::SCOPE);
+    let decoded = type_bridge::plan::Plan::decode(
+        &purchase_models::hand_built_purchase("O1", "I1", "A1")
+            .canonical_bytes()
+            .expect("bytes"),
+        &authority,
+    )
+    .expect("decoded under the downloaded authority");
+
+    let remote = remote.with_schema(package).expect("proxy schema bound");
+    let mut tx = remote
+        .transaction(TransactionOptions::default())
+        .await
+        .expect("proxy transaction");
+    let pending = tx.stage(&decoded).expect("staged");
+    tx.commit().await.expect("proxy commit");
+    assert_eq!(*pending.get().expect("answer"), PlanAnswer::Matched(1));
+    assert_eq!(state(&proxied).await, (1, 1, 1, 1));
+    // The proxy never served the authority on the query path.
+    assert_eq!(
+        remote.authority_fingerprint().await.expect("again"),
+        fingerprint
+    );
+    drop(proxy);
+    drop_database(proxied).await;
 }
 
 /// The SDK plan builder's purchase equals the hand-built plan byte for

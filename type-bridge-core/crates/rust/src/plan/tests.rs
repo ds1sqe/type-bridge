@@ -1035,3 +1035,129 @@ fn checked_decimal_and_duration_preserve_their_recording_spelling() {
     };
     assert_eq!(recorded.as_str(), "P1D");
 }
+
+fn downloaded_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/plan_builder/purchase_authority.json"
+    )))
+    .unwrap()
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+fn downloaded_authority() -> crate::SchemaAuthority {
+    let fixture = downloaded_fixture();
+    crate::SchemaAuthority::from_bytes(
+        &unhex(fixture["authority_hex"].as_str().unwrap()),
+        fixture["fingerprint"].as_str().unwrap(),
+    )
+    .unwrap()
+}
+
+/// The parity fixture: downloaded purchase authority bytes verify against
+/// their fingerprint without a package and are the purchase package's.
+#[test]
+fn downloaded_authority_verifies_and_is_the_purchase_package_authority() {
+    let fixture = downloaded_fixture();
+    let text = |key: &str| fixture[key].as_str().unwrap().to_owned();
+    let bytes = unhex(&text("authority_hex"));
+    let authority = downloaded_authority();
+    assert_eq!(authority.fingerprint(), text("fingerprint"));
+    assert_eq!(
+        package().authority_fingerprint().unwrap().as_deref(),
+        Some(authority.fingerprint())
+    );
+    assert_eq!(authority.managed_scope(), text("scope"));
+    assert_eq!(authority.semantic_profile(), text("profile"));
+    assert_eq!(
+        authority.declared_schema_bytes().unwrap(),
+        type_bridge_contract::schema::encode_declared_schema(
+            package().plan_authority().unwrap().declared_schema()
+        )
+        .unwrap()
+    );
+    for (fingerprint, code) in [
+        (
+            text("mismatched_fingerprint"),
+            "schema_authority_fingerprint_mismatch",
+        ),
+        (String::new(), "schema_authority_fingerprint_invalid"),
+        (
+            text("fingerprint").to_uppercase(),
+            "schema_authority_fingerprint_invalid",
+        ),
+    ] {
+        assert_eq!(
+            crate::SchemaAuthority::from_bytes(&bytes, &fingerprint)
+                .unwrap_err()
+                .code(),
+            Some(code)
+        );
+    }
+    // The purchase plan decodes under the downloaded authority to its exact
+    // bytes, and is the purchase package's plan.
+    let purchase = unhex(&text("purchase_hex"));
+    let decoded = Plan::decode(&purchase, &authority).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), purchase);
+    decoded.brand::<Shop>().unwrap();
+}
+
+/// A plan decoded under the downloaded authority stages and executes exactly
+/// like the same plan built under the generated package; a plan of another
+/// authority does not decode under it.
+#[tokio::test]
+async fn plans_decoded_under_a_downloaded_authority_execute_like_package_plans() {
+    let authority = downloaded_authority();
+    let built: Plan<i64, Shop> = Plan::build(|p| {
+        p.matching::<Item>(false, None);
+        p.count()
+    })
+    .unwrap();
+    let packaged: Plan<PlanAnswer> = Plan {
+        inner: built.inner,
+        marker: std::marker::PhantomData,
+    };
+    let decoded = Plan::decode(&packaged.canonical_bytes().unwrap(), &authority).unwrap();
+    let mut answers = Vec::new();
+    let mut statements = Vec::new();
+    for staged in [packaged, decoded] {
+        let (db, log) = database();
+        let mut tx = db.transaction(TransactionOptions::default());
+        let pending = tx.stage(&staged).unwrap();
+        tx.commit().await.unwrap();
+        answers.push(pending.get().unwrap());
+        statements.push(log.lock().unwrap().0.clone());
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(statements[0], statements[1]);
+
+    let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+    builder.exact(
+        type_bridge_contract::id::TypeId::new(type_bridge_contract::id::TypeKind::Entity, "item")
+            .unwrap(),
+    );
+    builder.count();
+    let package_authority = package().plan_authority().unwrap();
+    let foreign = builder
+        .build(
+            package_authority.declared_schema(),
+            type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint::compute(
+                type_bridge_contract::fingerprint::SemanticProfileId::new(PROFILE).unwrap(),
+                b"another-authority",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        Plan::decode(&foreign.canonical_bytes().unwrap(), &authority)
+            .unwrap_err()
+            .code(),
+        Some("plan_schema_mismatch")
+    );
+}

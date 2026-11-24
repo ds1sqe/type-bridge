@@ -817,6 +817,36 @@ impl<R, S: Schema> Plan<R, S> {
     }
 }
 
+impl Plan<PlanAnswer> {
+    /// Decode canonical `query-plan/v3` bytes under a schema authority
+    /// verified without a generated package.
+    ///
+    /// The unbranded plan stages on any transaction; the executor admits it
+    /// only when it serves the same authority. [`Plan::brand`] checks it
+    /// against a generated package.
+    ///
+    /// # Errors
+    ///
+    /// Returns the plan decode or validation error, or `plan_schema_mismatch`
+    /// when the plan was authored under another authority.
+    pub fn decode(bytes: &[u8], authority: &crate::SchemaAuthority) -> Result<Self> {
+        let verified = authority.verified();
+        let plan =
+            type_bridge_contract::query_plan::decode_query_plan(bytes, verified.declared_schema())
+                .map_err(Error::from_contract_diagnostic)?;
+        if plan.managed_semantics() != verified.managed_state().managed_semantic_schema() {
+            return Err(Error::model_validation(
+                ModelValidationPhase::Input,
+                "plan_schema_mismatch",
+                vec![],
+                "the plan belongs to another semantic schema",
+                None,
+            ));
+        }
+        Ok(Self::from_core(plan))
+    }
+}
+
 impl<S: Schema> Plan<PlanAnswer, S> {
     /// Start an empty program.
     #[must_use]

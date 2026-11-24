@@ -77,7 +77,7 @@ pub use query::{
 pub use raw::{RawQueryError, RawTransaction};
 pub use relation_manager::{RelationManager, RelationSubtypeManager};
 pub use remote::{ProxyConnectionPolicy, ProxyDatabase, ProxyExchange};
-pub use schema::{Schema, SchemaPackage, Unbound};
+pub use schema::{Schema, SchemaAuthority, SchemaPackage, Unbound};
 pub use session::{ConnectionOptions, Database, DatabaseCreateOutcome, DatabaseDeleteOutcome};
 #[cfg(feature = "typedb")]
 pub use session::{
