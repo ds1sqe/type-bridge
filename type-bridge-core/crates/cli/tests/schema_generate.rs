@@ -765,7 +765,22 @@ fn reserved_member_names_check_and_generate_for_all_configured_targets() {
     let output = run_cli(root, &["schema", "generate"]);
     assert_success(&output, "reserved names generation");
     let messages = String::from_utf8(output.stderr).unwrap();
-    assert!(messages.contains("TypeScript model Sample: schema member kind projects to kind_"));
+    for notice in [
+        "TypeScript model Sample: schema member kind projects to kind_",
+        "TypeScript model Shared: schema member select projects to select_",
+        "TypeScript model Shared: schema member select projects to select__2",
+        "TypeScript model Shared: schema member x projects to x_2",
+        "Python model Sample: schema member is-collection projects to is_collection_",
+        "Python model Sample: schema member selected-model projects to selected_model_",
+        "Python model Shared: schema member select projects to select_",
+        "Python model Shared: schema member select projects to select__2",
+        "Python model Shared: schema member x projects to x_2",
+    ] {
+        assert!(
+            messages.contains(notice),
+            "missing {notice:?} in {messages}"
+        );
+    }
     assert!(root.join("generated/python/_models.py").is_file());
     assert!(root.join("generated/typescript/src/models.ts").is_file());
     assert!(root.join("generated/rust/src/read.rs").is_file());
@@ -972,10 +987,10 @@ fn names_that_collide_after_target_conversion_or_escaping_refuse_at_schema_check
 }
 
 #[test]
-fn rust_generation_reports_the_shared_role_escape_in_either_declaration_order() {
+fn generation_reports_the_shared_role_escape_in_either_declaration_order() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
-    fs::write(root.join("typebridge.yaml"), "format: typebridge.workspace/v1\nschema: { root: schema.yaml, ownership: exclusive, managed-scope: names }\ncompatibility: { semantic-profile: typedb-3.13.6/v1 }\nmigrations: { directory: migrations, app-label: names }\nbindings: { rust: { output: generated/rust } }\n").unwrap();
+    fs::write(root.join("typebridge.yaml"), "format: typebridge.workspace/v1\nschema: { root: schema.yaml, ownership: exclusive, managed-scope: names }\ncompatibility: { semantic-profile: typedb-3.13.6/v1 }\nmigrations: { directory: migrations, app-label: names }\nbindings: { python: { output: generated/python }, typescript: { output: generated/typescript }, rust: { output: generated/rust } }\n").unwrap();
     fs::write(
         root.join("schema.yaml"),
         "format: typebridge.schema-set/v1\nsources: [shared.yaml]\n",
@@ -984,10 +999,14 @@ fn rust_generation_reports_the_shared_role_escape_in_either_declaration_order() 
     for members in ["owns: [x], relates: [x]", "relates: [x], owns: [x]"] {
         fs::write(root.join("shared.yaml"), format!("format: typebridge.schema/v2\nattributes: {{ x: {{ value: string }} }}\nrelations: {{ shared: {{ {members} }} }}\n")).unwrap();
         let output = run_cli(root, &["schema", "generate"]);
-        assert_success(&output, "generate Rust");
-        assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("Rust model Shared: schema member x projects to x_2")
-        );
+        assert_success(&output, "generate Python, TypeScript and Rust");
+        let messages = String::from_utf8_lossy(&output.stderr);
+        for language in ["Python", "TypeScript", "Rust"] {
+            let notice = format!("{language} model Shared: schema member x projects to x_2");
+            assert!(
+                messages.contains(&notice),
+                "missing {notice:?} in {messages}"
+            );
+        }
     }
 }

@@ -16,6 +16,7 @@ const PLAN_NAMES = resolve(STAGE, "generated_plan_names");
 const FOREIGN = resolve(STAGE, "generated_foreign");
 const PROJECTED = resolve(STAGE, "generated_projected");
 const PROJECTED_FOREIGN = resolve(STAGE, "generated_projected_foreign");
+const RESERVED = resolve(STAGE, "generated_reserved");
 const NODE_PACKAGE = resolve(CORE, "crates/node");
 const TSC = resolve(NODE_PACKAGE, "node_modules/.bin/tsc");
 if (!existsSync(TSC)) {
@@ -48,6 +49,7 @@ for (const fixture of [
   "ordered_batch_negative.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
+  "reserved_runtime_check.mjs",
   "projected_parity_check.mjs",
 ]) {
   const source = readFileSync(resolve(HERE, fixture), "utf8");
@@ -117,6 +119,7 @@ command("cargo", [
   ORDERED,
 ]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../acceptance/schema-plan-idioms.yaml"), PLAN_IDIOMS]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../fixtures/reserved-member-names.yaml"), RESERVED]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "schema-plan-names.yaml"), PLAN_NAMES], ROOT, {
   ...process.env,
   TYPE_BRIDGE_ACCEPTANCE_TYPE_NAMES: JSON.stringify([[{ kind: "attribute", label: "set" }, "Setting"]]),
@@ -207,6 +210,7 @@ command(TSC, ["--project", resolve(PLAN_NAMES, "tsconfig.json")]);
 command(TSC, ["--project", resolve(FOREIGN, "tsconfig.json")]);
 command(TSC, ["--project", resolve(PROJECTED, "tsconfig.json")]);
 command(TSC, ["--project", resolve(PROJECTED_FOREIGN, "tsconfig.json")]);
+command(TSC, ["--project", resolve(RESERVED, "tsconfig.json")]);
 
 const unorderedRuntimeDts = readFileSync(resolve(GENERATED, "dist/runtime.d.ts"), "utf8");
 const unorderedModelsDts = readFileSync(resolve(GENERATED, "dist/models.d.ts"), "utf8");
@@ -239,6 +243,7 @@ for (const fixture of [
   "ordered_batch_negative.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
+  "reserved_runtime_check.mjs",
   "authority_rejection_check.mjs",
   "plan_idioms_positive.ts",
   "plan_idioms_negative.ts",
@@ -298,6 +303,7 @@ command(TSC, ["--project", resolve(STAGE, "tsconfig.json")]);
 command("node", [resolve(STAGE, "authority_rejection_check.mjs")]);
 command("node", [resolve(STAGE, "blockers_check.mjs")]);
 command("node", [resolve(STAGE, "runtime_check.mjs")]);
+command("node", [resolve(STAGE, "reserved_runtime_check.mjs")]);
 command("node", [resolve(STAGE, "plan_idioms_check.mjs")]);
 const externalProjectedReport = process.env.TYPE_BRIDGE_PROJECTED_PARITY_REPORT;
 const projectedReport = externalProjectedReport ?? resolve(STAGE, "projected-node-report.json");
