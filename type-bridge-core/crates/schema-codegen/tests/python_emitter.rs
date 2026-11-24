@@ -756,3 +756,52 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
         type_bridge_contract::projection::BindingTarget::Python,
     );
 }
+
+#[test]
+fn every_public_binding_attribute_is_a_reserved_member_name() {
+    use type_bridge_contract::projection::PYTHON_MODEL_RESERVED_NAMES;
+
+    // Generated binding classes add one property per field and role; a member
+    // sharing a public binding attribute's name would shadow that attribute.
+    let mut public = BTreeSet::new();
+    for (source, classes) in [
+        (
+            include_str!("../src/python/query.py"),
+            &["_Frozen", "BoundVar", "SubtypeBoundVar"][..],
+        ),
+        (
+            include_str!("../src/python/query.pyi"),
+            &["Selection", "_MatchBinding", "BoundVar", "SubtypeBoundVar"][..],
+        ),
+    ] {
+        for class in classes {
+            let body = source
+                .split(&format!("\nclass {class}"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("class {class} is missing"));
+            let body = body.split("\nclass ").next().unwrap();
+            let body = body.split("\ndef ").next().unwrap();
+            for line in body.lines() {
+                let Some(rest) = line.strip_prefix("    def ") else {
+                    continue;
+                };
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.starts_with('_') {
+                    public.insert(name);
+                }
+            }
+        }
+    }
+    assert!(public.contains("is_collection") && public.contains("model"));
+    let missing: Vec<_> = public
+        .iter()
+        .filter(|name| !PYTHON_MODEL_RESERVED_NAMES.contains(&name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "unreserved binding attributes: {missing:?}"
+    );
+}

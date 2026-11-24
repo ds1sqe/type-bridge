@@ -19,9 +19,11 @@ attributes:
   subtypes: {value: string}
   none: {value: string}
   query: {value: string}
+  is-collection: {value: boolean}
+  selected-model: {value: string}
 entities:
   sample:
-    owns: [count, type, value, where, default, self, kind, number, ref, crate, deleted, subtypes, none, query]
+    owns: [count, type, value, where, default, self, kind, number, ref, crate, deleted, subtypes, none, query, is-collection, selected-model]
 relations:
   shared:
     owns: [eq, x, select, field, Links]

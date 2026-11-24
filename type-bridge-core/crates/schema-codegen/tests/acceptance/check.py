@@ -98,6 +98,7 @@ def main() -> None:
         HERE / "runtime_check.py",
         HERE / "fingerprint_check.py",
         HERE / "projected_parity_check.py",
+        HERE / "reserved_runtime_check.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -122,6 +123,7 @@ def main() -> None:
         "fingerprint_check.py",
         "authority_rejection_check.py",
         "projected_parity_check.py",
+        "reserved_runtime_check.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
@@ -179,6 +181,22 @@ def main() -> None:
             "--",
             str(HERE / "schema-ordered.yaml"),
             str(STAGE / "generated_ordered"),
+        ]
+    )
+    command(
+        [
+            "cargo",
+            "run",
+            "--quiet",
+            "--manifest-path",
+            str(CORE / "Cargo.toml"),
+            "--package",
+            "type-bridge-schema-codegen",
+            "--example",
+            "emit_python_acceptance",
+            "--",
+            str(HERE.parent / "fixtures" / "reserved-member-names.yaml"),
+            str(STAGE / "generated_reserved"),
         ]
     )
     ordered = pyright(STAGE / "generated_ordered", expected_exit=0)
@@ -340,6 +358,7 @@ def main() -> None:
     check_negative(negative, negative_path)
 
     command([sys.executable, str(STAGE / "runtime_check.py")])
+    command([sys.executable, str(STAGE / "reserved_runtime_check.py")])
     print("schema-codegen Python acceptance passed")
 
 

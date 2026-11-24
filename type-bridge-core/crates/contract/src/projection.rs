@@ -166,6 +166,8 @@ pub const PYTHON_MODEL_RESERVED_NAMES: &[&str] = &[
     "native_handle",
     "projection_identity",
     "model_domain_labels",
+    "selected_model",
+    "is_collection",
 ];
 
 /// Generated C identifiers that collide with field/role getter suffixes.
