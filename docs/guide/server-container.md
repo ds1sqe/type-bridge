@@ -152,6 +152,15 @@ schema_authority_file = "/run/type-bridge/schema-authority.json"
 authority_mode = "managed"
 ```
 
+The server trusts this authority and does not verify the live TypeDB schema,
+at startup or per request. After a schema migration, deploy the regenerated
+authority file and restart the server. A schema changed out of band makes
+queries fail at TypeDB or answer differently; clients catch that failure
+(see [Schema changes](typed-queries.md#schema-changes-fail-then-catch)). The
+server serves the loaded authority at `GET /v3/authority` and its fingerprint
+at `GET /v3/authority/fingerprint` for clients that ask; no query path
+fetches them.
+
 To accept queries beyond the default query limits, or to hold clients to
 stricter ones, name the limits to change under `[staged.query_limits]`:
 

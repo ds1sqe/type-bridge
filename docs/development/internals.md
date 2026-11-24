@@ -41,9 +41,14 @@ When configured for a generic-server deployment, the same generation snapshot
 writes a byte-equivalent `typebridge.schema-authority/v1` artifact. Canonical
 JSON is only its bounded language-neutral codec: it is never parsed as authored
 schema or maintained independently. The server reconstructs all authority
-through Rust constructors, then compares it with a schema-fenced live TypeDB
-view. Generated Python and TypeScript remote sessions instead reconstruct their
-authority from private package evidence and accept no authority-file argument.
+through Rust constructors and trusts it: it does not export or compare the
+live TypeDB schema, so a schema migration requires a server restart. Per
+request it compares only, in memory, the connected server's semantic profile
+and each plan's managed semantic fingerprint with that authority. It serves
+the artifact and its fingerprint on demand at `GET /v3/authority` and
+`GET /v3/authority/fingerprint`. Generated Python and TypeScript remote
+sessions instead reconstruct their authority from private package evidence
+and accept no authority-file argument.
 
 Generated integration uses exact, projection-owned nominal classes. Package
 registration, model ownership and role tokens retain that identity through

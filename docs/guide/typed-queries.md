@@ -1067,6 +1067,79 @@ In-budget reads retain one fetch. An explicit statement ceiling still applies;
 an unset ceiling accommodates the prepared fetch stack. Shapes that cannot fit
 even a single role within the limits are still refused.
 
+## Schema changes: fail, then catch
+
+Neither a direct connection nor a proxy verifies the live TypeDB schema per
+query. Both trust their schema authority: the generated package's, or the
+proxy server's authority file. Plans are validated against that authority
+before they leave the client, so a query that matches it runs without any
+schema read, export or comparison. A proxy compares, in memory only, the
+connected TypeDB's semantic profile and each plan's 32-byte managed semantic
+fingerprint with its own authority.
+
+If the schema is changed out of band, a query fails at TypeDB or returns
+different types or values. After a schema migration, deploy the regenerated
+package, and restart or redeploy any proxy server so that it serves the
+matching authority.
+
+Do not add a pre-flight check: run the query and catch the failure. These
+codes mean the schema and the authority disagree:
+
+| Code | Raised when | Do |
+| --- | --- | --- |
+| `stale_schema` | TypeDB refused a statement naming a type, role, attribute, ownership or function its schema lacks (TypeDB codes `INF2`, `INF3`, `INF11`, `QUA7`, `QUA8`, `REP4`, kept in the failure details) | Refresh the package or authority, then retry |
+| `query_plan_managed_semantic_mismatch` | A proxy received a plan built under another authority than the one it serves | Use the proxy's authority, or restart the proxy with the migrated one |
+| `provider_hydration_failed`, `runtime_projection_mismatch` | TypeDB answered, but the answer does not fit the package's models (for example a changed value type) | Refresh the package or authority |
+| `provider_operation_failed` | TypeDB refused the statement for another reason, or the provider was unreachable | Inspect the failure details before retrying |
+
+`query_remote_semantic_profile_mismatch` means the proxy's TypeDB server
+version moved to another semantic profile; `query_remote_advertisement_mismatch`
+means the proxy restarted and the advertisement must be fetched again, not
+the schema.
+
+```python
+SCHEMA_MOVED = {
+    "stale_schema",
+    "query_plan_managed_semantic_mismatch",
+    "provider_hydration_failed",
+    "runtime_projection_mismatch",
+}
+
+try:
+    rows = await session.select(person).rows(limit=50)
+except Exception as error:
+    if getattr(error, "code", None) not in SCHEMA_MOVED:
+        raise
+    ...  # deploy the regenerated package or refresh the downloaded authority
+```
+
+### Authority on demand
+
+A proxy serves its authority to clients that ask: `GET /v3/authority/fingerprint`
+answers the 64-hex digest of the canonical schema-authority bytes, and
+`GET /v3/authority` the bytes themselves. Ask "is my copy current?" by
+comparing fingerprints, and build a verified plan authority from downloaded
+bytes without a generated package. The entry verifies the bytes against the
+fingerprint and refuses others with `schema_authority_fingerprint_mismatch`
+(a malformed fingerprint is `schema_authority_fingerprint_invalid`). No
+query path calls these: queries never fetch or compare the authority.
+
+| SDK | Proxy fingerprint | Download | Plan authority from bytes | Package fingerprint |
+| --- | --- | --- | --- | --- |
+| Python | `proxy.authority_fingerprint()` | `proxy.schema_authority()` | `PlanAuthority.from_schema_authority(data, fingerprint)` | `package.schema_authority().authority_fingerprint` |
+| TypeScript | `await proxy.authorityFingerprint()` | `await proxy.schemaAuthority()` | `PlanAuthority.fromSchemaAuthority(bytes, fingerprint)` | `authority.authorityFingerprint` |
+| Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?`, then `Plan::decode(&plan, &authority)?` | `package.authority_fingerprint()?` |
+| C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open`, then `type_bridge_schema_authority_declared_schema` for `type_bridge_plan_decode` | `type_bridge_schema_package_authority_fingerprint` |
+
+Python and TypeScript stage plans built under such an authority on any
+staged transaction. Rust decodes canonical plan bytes into an unbound plan;
+opening a Rust proxy transaction still binds a generated package. C decodes
+plans under the downloaded declared schema.
+
+A plan built under the downloaded authority has the same canonical bytes,
+managed semantics and answers as the same plan built under the generated
+package that embeds those bytes.
+
 ## Safety contract
 
 - Schema and projection fingerprints are verified at package installation.
@@ -1075,6 +1148,8 @@ even a single role within the limits are still refused.
 - Disconnected selections fail unless cross joins are explicit.
 - Result evidence is revalidated before hydration.
 - Remote limits and capability advertisements fail closed.
+- No query reads the live schema; a changed schema fails at TypeDB, and a
+  proxy refuses plans of another authority in memory.
 
 The normative cross-language behavior is maintained in the
 [unified typed-query contract](../development/typed-query-contract.md).

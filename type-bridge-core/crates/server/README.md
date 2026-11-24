@@ -133,12 +133,22 @@ regular-file target no larger than 1 MiB; special targets and oversized input
 are rejected before parsing.
 
 The staged surface fails startup unless `schema_authority_file` is canonical and
-constructor-verified, its embedded semantic profile matches the connected
-server, and the selected live authority is valid. `managed` requires the
-complete staged migration-control schema and its free singleton for the embedded
-scope. `query_only` requires both staged and legacy migration controls to be absent.
-It is not an automatic fallback. Scope and profile are intentionally absent
-from server configuration because the generated artifact already binds them.
+constructor-verified and its embedded semantic profile matches the connected
+server. `managed` also requires the free migration-control row for the
+embedded scope (the imported legacy row while a journal import is pending).
+`query_only` does not read migration control; it is not an automatic
+fallback. Scope and profile are intentionally absent from server
+configuration because the generated artifact already binds them.
+
+The server trusts its configured authority. It does not export, parse, or
+compare the live TypeDB schema, at startup or per request; each request
+checks only, in memory, that the connected server's semantic profile and
+every plan's managed semantic fingerprint match the authority. If the
+schema is changed out of band, queries fail at TypeDB (`stale_schema` when
+TypeDB names an unknown type, role, attribute or function) or return
+different types or values, as they would over a direct connection. Restart
+or redeploy the server after every schema migration so that it serves the
+matching authority.
 
 A relative `schema_authority_file` is resolved against the configuration-file
 directory. Every path component and the final target must be free of symbolic
@@ -148,11 +158,9 @@ file twice, retains the verified bytes as an immutable snapshot, and does not
 reopen it while serving requests. After replacing the file, reload the complete
 configuration; changing the public path field on a loaded value is rejected.
 
-Staged plan execution captures the exact schema export under a bounded
-TypeDB schema-exclusion fence. That fence uses a `WRITE`
-transaction even though emitted staged TypeQL is read-only, so the server
-credential needs that transaction permission and an executing request can
-delay concurrent schema work. The default execution deadline is 60 seconds. A nonpositive configured
+Staged plan execution runs in an ordinary TypeDB transaction of the
+request's kind; nothing reads the schema first. The default execution
+deadline is 60 seconds. A nonpositive configured
 `timeout_milliseconds` disables that deadline; positive values are not
 capped at five minutes. The finite admission window remains independent.
 
@@ -168,6 +176,16 @@ applied and requires reconciliation before retrying.
 policy admission. Clients must obtain it over authenticated TLS for the
 intended server or pin its bytes or fingerprint out of band. Plain HTTP
 discovery does not authenticate that trust input.
+
+`GET /v3/authority/fingerprint` returns `{"fingerprint":"<64 hex>"}`, the
+SHA-256 digest of the canonical schema-authority bytes the executor runs
+under, and `GET /v3/authority` returns those exact bytes. Both admit the
+caller through the same transport policy as `/v3/capabilities`; an
+embedded executor built without `StagedQueryState::with_published_authority`
+answers a signed `query_remote_authority_unpublished` refusal. They serve
+clients that ask "is my copy current?" or fetch the authority at runtime;
+no query path calls them. Verify downloaded bytes against the fingerprint
+before use (every SDK's from-bytes entry does).
 
 `GET /health` returns
 `{"status":"ok","version":"3.0.0","typedb_connected":true}` for an open
