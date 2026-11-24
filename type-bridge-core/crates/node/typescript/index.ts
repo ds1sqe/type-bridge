@@ -659,8 +659,8 @@ export class PlanAuthority {
   }
 
   /**
-   * The 64-hex authority fingerprint embedded in the schema-authority bytes this authority was
-   * verified from (a generated package's or downloaded ones), comparable
+   * The 64-hex authority fingerprint embedded in the schema-authority
+   * bytes this authority was verified from (a generated package's or downloaded ones), comparable
    * with `ProxyConnection.authorityFingerprint()`; `undefined` for an
    * authority built from declared-schema bytes alone.
    */
