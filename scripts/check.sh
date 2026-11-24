@@ -95,6 +95,14 @@ run_rust() {
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-schema-codegen --test rust_acceptance
 
+    # The live Rust consumer otherwise compiles only in TypeDB-backed runs.
+    run_step "generated Rust live consumer check without TypeDB" \
+        env TYPE_BRIDGE_RUST_PROJECTION_PREFLIGHT_ONLY=1 \
+        ACCEPTANCE_TARGET_DIR="$PWD/type-bridge-core/target/rust-projection-live-preflight" \
+        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-schema-codegen --test rust_projection_live \
+        generated_rust_projection_round_trips_exact_live_models -- --exact --ignored
+
     run_step "generated Rust projection acceptance on MSRV 1.88" \
         cargo +1.88.0 test --locked \
         --manifest-path type-bridge-core/Cargo.toml \

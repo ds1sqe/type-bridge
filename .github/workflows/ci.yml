@@ -112,6 +112,17 @@ jobs:
           -p type-bridge-schema-codegen --test rust_acceptance
           generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
 
+      # The live Rust consumer otherwise compiles only in TypeDB-backed runs.
+      - name: Check the generated Rust live consumer without TypeDB
+        working-directory: type-bridge-core
+        env:
+          TYPE_BRIDGE_RUST_PROJECTION_PREFLIGHT_ONLY: "1"
+          ACCEPTANCE_TARGET_DIR: ${{ github.workspace }}/type-bridge-core/target/rust-projection-live-preflight
+        run: >-
+          cargo test --locked
+          -p type-bridge-schema-codegen --test rust_projection_live
+          generated_rust_projection_round_trips_exact_live_models -- --exact --ignored
+
   rust-check:
     name: Rust ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

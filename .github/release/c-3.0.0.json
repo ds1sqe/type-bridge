@@ -1063,6 +1063,7 @@
     "Rust MSRV 1.88": {
       "Check C foundation on MSRV 1.88": "success",
       "Check generated Rust projection on MSRV 1.88": "success",
+      "Check the generated Rust live consumer without TypeDB": "success",
       "Checkout code": "success",
       "Fetch every locked crate": "success",
       "Install Rust toolchain": "success",
@@ -1419,7 +1420,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "fb88789eabbc4c0d1efb09ed1832ed66f54adcf43940c79e7aafc14b34062b26",
+  "ci_workflow_sha256": "1d8ecba925f4bd875d324452e8a50304673779a9e5c18dbc21f0555b377f8d4e",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
