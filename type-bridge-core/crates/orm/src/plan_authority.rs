@@ -137,7 +137,9 @@ impl QueryAuthority {
 
     /// Build an authority from canonical schema-authority bytes, such as a
     /// generated package embeds or `GET /v3/authority` serves, verified
-    /// against `fingerprint`, the 64-hex digest of those bytes.
+    /// against `fingerprint`, the 64-hex authority fingerprint they embed (the
+    /// domain-separated `typebridge.fingerprint/v1` digest of the authority
+    /// content, not a hash of the bytes).
     ///
     /// No generated package is needed: plans built under the result carry
     /// the same managed semantics as plans built under the package that
@@ -163,19 +165,33 @@ impl QueryAuthority {
     pub fn from_verified_schema_authority(
         verified: &type_bridge_schema::VerifiedSchemaAuthority,
     ) -> Result<Self, Diagnostic> {
-        let declared =
-            type_bridge_contract::schema::encode_declared_schema(verified.declared_schema())?;
-        let mut authority = Self::from_declared_bytes(
-            &declared,
-            verified.managed_scope().id().as_str(),
-            verified.semantic_profile().id().as_str(),
-        )?;
-        authority.authority_fingerprint =
-            Some(verified.authority_fingerprint().digest().to_hex().into());
-        Ok(authority)
+        // The verified views are reused as they are, not recomputed.
+        let declared = verified.shared_declared_schema();
+        let delta_context = ManagedDeltaContext::new(
+            verified.managed_scope().id().clone(),
+            verified.semantic_profile().id().clone(),
+            declared.required_capabilities().clone(),
+        );
+        debug_assert_eq!(
+            type_bridge_schema::managed_schema_state(&declared, &delta_context)
+                .ok()
+                .as_ref(),
+            Some(verified.managed_state()),
+            "a verified authority's managed state is the one its declaration derives"
+        );
+        Ok(Self {
+            declared,
+            delta_context,
+            identity: QueryAuthorityIdentity::fresh(),
+            limits: QueryLimits::CANONICAL,
+            managed: Arc::new(verified.managed_state().clone()),
+            resolved: Arc::new(verified.resolved_schema().clone()),
+            adapter_authority: OnceLock::new(),
+            authority_fingerprint: Some(verified.authority_fingerprint().digest().to_hex().into()),
+        })
     }
 
-    /// The 64-hex digest of the canonical schema-authority bytes this
+    /// The 64-hex authority fingerprint embedded in the canonical bytes this
     /// authority was built from, comparable with a proxy's
     /// `GET /v3/authority/fingerprint`; `None` when it was built from
     /// declared-schema bytes alone.
@@ -285,8 +301,9 @@ pub fn verify_schema_authority(
 }
 
 /// Read a `GET /v3/authority/fingerprint` body: exactly
-/// `{"fingerprint":"<64 lowercase hex>"}`.
-pub(crate) fn decode_authority_fingerprint(body: &[u8]) -> Option<String> {
+/// `{"fingerprint":"<64 lowercase hex>"}`, with no other or repeated key.
+#[must_use]
+pub fn decode_authority_fingerprint(body: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Body {

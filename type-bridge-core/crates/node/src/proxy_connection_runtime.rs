@@ -185,7 +185,7 @@ impl NodeProxyConnection {
         let connection = Arc::clone(&self.connection);
         settle(&env, &self.runtime, async move {
             connection
-                .authority_fingerprint(connection.answer_limits(), &cancellation)
+                .authority_fingerprint(&cancellation)
                 .await
                 .map_err(napi_sdk_diagnostic)
         })
@@ -205,7 +205,7 @@ impl NodeProxyConnection {
         let connection = Arc::clone(&self.connection);
         settle(&env, &self.runtime, async move {
             connection
-                .schema_authority(connection.answer_limits(), &cancellation)
+                .schema_authority(&cancellation)
                 .await
                 .map(napi::bindgen_prelude::Buffer::from)
                 .map_err(napi_sdk_diagnostic)

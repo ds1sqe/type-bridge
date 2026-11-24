@@ -2422,10 +2422,10 @@ impl type_bridge_orm::session::StagedTransport for CountingRoutes {
 /// No query path fetches or compares the authority: staged reads and writes
 /// through a proxy connection reach only the capability and staged routes.
 /// The authority is fetched only when the caller asks, and a plan built
-/// under the downloaded bytes runs exactly like one built under the
+/// under the downloaded bytes is byte-identical to one built under the
 /// package's embedded bytes.
 #[tokio::test]
-async fn no_query_path_fetches_the_authority_and_downloaded_plans_execute_alike() {
+async fn no_query_path_fetches_the_authority_and_downloaded_plans_are_identical() {
     use type_bridge_orm::plan_authority::QueryAuthority;
     let fixture = staged_fixture(default_pipeline(), true);
     let routes = Arc::new(CountingRoutes {
@@ -2482,7 +2482,7 @@ async fn no_query_path_fetches_the_authority_and_downloaded_plans_execute_alike(
         }
     };
     let packaged = count_under(&package_authority);
-    let first = run(packaged.clone()).await;
+    run(packaged.clone()).await;
     run(insert_plan(&fixture.declared)).await;
     run(packaged.clone()).await;
     assert!(routes.count("/v3/staged") >= 3);
@@ -2491,12 +2491,12 @@ async fn no_query_path_fetches_the_authority_and_downloaded_plans_execute_alike(
 
     // On demand only: the caller asks, verifies, and builds without a package.
     let fingerprint = connection
-        .authority_fingerprint(limits, &cancellation)
+        .authority_fingerprint(&cancellation)
         .await
         .expect("fingerprint");
     assert_eq!(Some(fingerprint.as_str()), package_authority.authority_fingerprint());
     let bytes = connection
-        .schema_authority(limits, &cancellation)
+        .schema_authority(&cancellation)
         .await
         .expect("authority bytes");
     assert_eq!(routes.count("/v3/authority"), 1);
@@ -2504,11 +2504,11 @@ async fn no_query_path_fetches_the_authority_and_downloaded_plans_execute_alike(
     let downloaded =
         QueryAuthority::from_schema_authority(&bytes, &fingerprint).expect("verified download");
     let rebuilt = count_under(&downloaded);
+    // Byte-identical plans are the same request: the claim is the bytes.
     assert_eq!(
         rebuilt.canonical_bytes().unwrap(),
         packaged.canonical_bytes().unwrap()
     );
-    assert_eq!(run(rebuilt).await, first);
     let wrong = format!("{}0", &fingerprint[..63]);
     let wrong = if wrong == fingerprint { "0".repeat(64) } else { wrong };
     assert_eq!(

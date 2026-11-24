@@ -316,7 +316,9 @@ impl ProxyQueryConnection {
     }
 
     /// Fetch the server's schema-authority fingerprint on demand: the
-    /// 64-hex digest of the bytes [`Self::schema_authority`] downloads.
+    /// 64-hex `typebridge.fingerprint/v1` digest embedded in the bytes
+    /// [`Self::schema_authority`] downloads. It runs under this connection's
+    /// answer limits.
     ///
     /// Compare it with a held authority's fingerprint to ask "is my copy
     /// current?". No query path calls this: queries never fetch or compare
@@ -324,32 +326,20 @@ impl ProxyQueryConnection {
     ///
     /// # Errors
     ///
-    /// Returns the transport, deadline or cancellation diagnostic,
+    /// Returns the transport, deadline or cancellation diagnostic, the
+    /// server's signed refusal (such as `query_remote_authority_unpublished`),
     /// `proxy_authority_route_unsupported` on a caller-owned exchange, or
-    /// `proxy_authority_response_invalid` when the server does not answer
-    /// with a fingerprint (an older or refusing server).
+    /// `proxy_authority_response_invalid` when the body is not a fingerprint.
     pub async fn authority_fingerprint(
         &self,
-        limits: QueryExecutionResourceLimits,
         cancellation: &AnswerCancellation,
     ) -> Result<String, SdkExecutionDiagnostic> {
-        let body = self.authority_route(true, limits, cancellation).await?;
-        crate::plan_authority::decode_authority_fingerprint(&body).ok_or_else(|| {
-            SdkExecutionDiagnostic::integrity(
-                type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-                    "proxy_authority_response_invalid",
-                )
-                .expect("static code"),
-                type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
-                    "The proxy did not answer with its schema authority",
-                )
-                .expect("static message"),
-            )
-        })
+        let body = self.authority_route(true, cancellation).await?;
+        decode_authority_fingerprint_reply(&body)
     }
 
     /// Download the server's exact canonical schema-authority bytes on
-    /// demand. Verify them with
+    /// demand, under this connection's answer limits. Verify them with
     /// [`QueryAuthority::from_schema_authority`] and the fingerprint before
     /// use; this call does not verify them.
     ///
@@ -359,27 +349,29 @@ impl ProxyQueryConnection {
     /// `MAX_SCHEMA_AUTHORITY_BYTES`.
     pub async fn schema_authority(
         &self,
-        limits: QueryExecutionResourceLimits,
         cancellation: &AnswerCancellation,
     ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
-        self.authority_route(false, limits, cancellation).await
+        self.authority_route(false, cancellation).await
     }
 
     async fn authority_route(
         &self,
         fingerprint: bool,
-        limits: QueryExecutionResourceLimits,
         cancellation: &AnswerCancellation,
     ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
         let route = self
             .route
             .as_ref()
             .ok_or_else(crate::session::staged_proxy::authority_route_unsupported)?;
-        let deadline = QueryExecutionDeadline::for_limits(limits.effective());
-        route
+        let deadline = QueryExecutionDeadline::for_limits(self.answer_limits);
+        let body = route
             .authority(fingerprint, deadline, cancellation)
             .await
-            .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read))
+            .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read))?;
+        let advertisement = self
+            .staged_advertisement()
+            .unwrap_or_else(|| Arc::clone(&self.advertisement));
+        authority_route_reply(body, &advertisement)
     }
 
     /// Configure the finite request delivery window (default 60000 ms).
@@ -1349,6 +1341,59 @@ fn caller_owned_exchange() -> SdkExecutionDiagnostic {
         )
         .expect("static proxy diagnostic message is valid"),
     )
+}
+
+/// Read an authority route's reply: the server's signed refusal (an
+/// executor that does not publish its authority answers one) becomes its
+/// diagnostic; any other body is returned as is. Every SDK's authority
+/// accessor reads replies through this.
+///
+/// # Errors
+///
+/// Returns the refusal's lowered diagnostic.
+pub fn authority_route_reply(
+    body: Vec<u8>,
+    staged_advertisement: &[u8],
+) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+    let Ok(advertisement) = RemoteCapabilities::decode(staged_advertisement) else {
+        return Ok(body);
+    };
+    let Ok(fingerprint) = advertisement.fingerprint() else {
+        return Ok(body);
+    };
+    match type_bridge_contract::query_remote::decode_signed_staged_failure(
+        &body,
+        &fingerprint,
+        advertisement.reply_key(),
+        u64::try_from(type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES).unwrap_or(u64::MAX),
+        &crate::remote_signing::Ed25519RemoteReplyVerifier,
+    ) {
+        Ok(failure) => Err(failure
+            .diagnostic()
+            .map_or_else(lower_remote_query_diagnostic, lower_remote_query_diagnostic)),
+        Err(_) => Ok(body),
+    }
+}
+
+/// Read a `GET /v3/authority/fingerprint` body, exactly
+/// `{"fingerprint":"<64 lowercase hex>"}`.
+///
+/// # Errors
+///
+/// Returns `proxy_authority_response_invalid` for any other body.
+pub fn decode_authority_fingerprint_reply(body: &[u8]) -> Result<String, SdkExecutionDiagnostic> {
+    crate::plan_authority::decode_authority_fingerprint(body).ok_or_else(|| {
+        SdkExecutionDiagnostic::integrity(
+            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
+                "proxy_authority_response_invalid",
+            )
+            .expect("static code"),
+            type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
+                "The proxy did not answer with its schema authority",
+            )
+            .expect("static message"),
+        )
+    })
 }
 
 #[cfg(test)]

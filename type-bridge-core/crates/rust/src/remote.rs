@@ -87,35 +87,6 @@ fn authority_route_unsupported() -> Error {
     )
 }
 
-fn authority_response_invalid() -> Error {
-    Error::classified(
-        crate::ErrorCategory::Integrity,
-        None,
-        "proxy_authority_response_invalid",
-        Vec::new(),
-        "The proxy did not answer with its schema authority",
-        None,
-    )
-}
-
-/// Read a `GET /v3/authority/fingerprint` body:
-/// exactly `{"fingerprint":"<64 lowercase hex>"}`.
-fn decode_authority_fingerprint(body: &[u8]) -> Result<String> {
-    let decoded: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_slice(body).map_err(|_| authority_response_invalid())?;
-    match (decoded.len(), decoded.get("fingerprint")) {
-        (1, Some(serde_json::Value::String(fingerprint)))
-            if fingerprint.len() == 64
-                && fingerprint
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-        {
-            Ok(fingerprint.clone())
-        }
-        _ => Err(authority_response_invalid()),
-    }
-}
-
 enum ProxyRoute {
     Endpoint(ProxyEndpoint),
     Http(ProxyHttpTransport),
@@ -258,7 +229,9 @@ struct RemoteRuntime {
     connection: ProxyQueryConnection,
     /// The caller-owned exchange, kept so its own errors reach the caller.
     exchange: Option<Arc<dyn ProxyExchange>>,
-    connection_limits: QueryExecutionResourceLimits,
+    /// The executor's staged advertisement, which signs its refusals.
+    advertisement: Option<Arc<[u8]>>,
+    answer_limits: QueryExecutionResourceLimits,
 }
 
 struct ExchangeTransport(Arc<dyn ProxyExchange>);
@@ -501,9 +474,10 @@ impl ProxyDatabase<Unbound> {
             None => connection,
         };
         let runtime = Arc::new(RemoteRuntime {
+            advertisement: connection.staged_advertisement(),
             connection,
             exchange,
-            connection_limits: options.connection_limits,
+            answer_limits: options.answer_limits,
         });
         Ok(ProxyDatabase {
             options: None,
@@ -569,7 +543,8 @@ impl<S: Schema> ProxyDatabase<S> {
     }
 
     /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
-    /// digest of the bytes [`Self::schema_authority`] downloads.
+    /// authority fingerprint embedded in the bytes
+    /// [`Self::schema_authority`] downloads.
     ///
     /// Compare it with [`SchemaPackage::authority_fingerprint`] or
     /// [`SchemaAuthority::fingerprint`](crate::SchemaAuthority::fingerprint)
@@ -601,12 +576,12 @@ impl<S: Schema> ProxyDatabase<S> {
         {
             return runtime
                 .connection
-                .authority_fingerprint(runtime.connection_limits, &cancellation)
+                .authority_fingerprint(&cancellation)
                 .await
                 .map_err(connect_error);
         }
         let body = self.authority_route(true, &cancellation).await?;
-        decode_authority_fingerprint(&body)
+        type_bridge_orm::decode_authority_fingerprint_reply(&body).map_err(connect_error)
     }
 
     /// Download the server's exact canonical schema-authority bytes on
@@ -632,48 +607,61 @@ impl<S: Schema> ProxyDatabase<S> {
         self.authority_route(false, &cancellation).await
     }
 
+    /// Fetch one authority route under the connection's answer limits and
+    /// read the server's signed refusal as its diagnostic.
     async fn authority_route(
         &self,
         fingerprint: bool,
         cancellation: &AnswerCancellation,
     ) -> Result<Vec<u8>> {
-        let (exchange, http, limits) = match (&self.runtime, &self.options) {
-            (Some(runtime), _) => (runtime.exchange.clone(), None, runtime.connection_limits),
-            (None, Some(options)) => match &options.route {
-                ProxyRoute::Exchange(exchange) => {
-                    (Some(Arc::clone(exchange)), None, options.connection_limits)
-                }
-                ProxyRoute::Http(http) => (None, Some(http.clone()), options.connection_limits),
-                ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
-            },
-            (None, None) => return Err(remote_not_bound()),
-        };
-        let deadline = QueryExecutionDeadline::for_limits(limits);
-        if let Some(exchange) = exchange {
-            return if fingerprint {
-                await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await
+        if let Some(runtime) = &self.runtime {
+            let Some(exchange) = runtime.exchange.clone() else {
+                return runtime
+                    .connection
+                    .schema_authority(cancellation)
+                    .await
+                    .map_err(connect_error);
+            };
+            let deadline = QueryExecutionDeadline::for_limits(runtime.answer_limits);
+            let body = if fingerprint {
+                await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await?
             } else {
-                await_proxy(exchange.schema_authority(), cancellation, deadline).await
+                await_proxy(exchange.schema_authority(), cancellation, deadline).await?
+            };
+            return match &runtime.advertisement {
+                Some(advertisement) => type_bridge_orm::authority_route_reply(body, advertisement)
+                    .map_err(connect_error),
+                None => Ok(body),
             };
         }
-        if let Some(http) = http {
-            let fetched = if fingerprint {
+        let options = self.options.as_ref().ok_or_else(remote_not_bound)?;
+        let deadline = QueryExecutionDeadline::for_limits(options.answer_limits);
+        let body = match &options.route {
+            ProxyRoute::Exchange(exchange) => {
+                if fingerprint {
+                    await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await?
+                } else {
+                    await_proxy(exchange.schema_authority(), cancellation, deadline).await?
+                }
+            }
+            ProxyRoute::Http(http) => if fingerprint {
                 http.authority_fingerprint(deadline, cancellation).await
             } else {
                 http.schema_authority(deadline, cancellation).await
-            };
-            return fetched.map_err(connect_error);
+            }
+            .map_err(connect_error)?,
+            ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
+        };
+        match options
+            .staged_advertisement
+            .as_deref()
+            .or(options.advertisement.as_deref())
+        {
+            Some(advertisement) => {
+                type_bridge_orm::authority_route_reply(body, advertisement).map_err(connect_error)
+            }
+            None => Ok(body),
         }
-        // A bound built-in route: the fingerprint caller reads it parsed.
-        let runtime = self
-            .runtime
-            .as_ref()
-            .expect("bound proxy retains its runtime");
-        runtime
-            .connection
-            .schema_authority(limits, cancellation)
-            .await
-            .map_err(connect_error)
     }
 
     fn manager_target(&self) -> Option<crate::manager_target::ManagerTarget<'_>> {
@@ -1442,12 +1430,42 @@ mod tests {
             "{}".to_owned(),
             format!("{{\"fingerprint\":\"{}\"}}", fingerprint.to_uppercase()),
             format!("{{\"fingerprint\":\"{fingerprint}\",\"extra\":1}}"),
+            format!("{{\"fingerprint\":\"{fingerprint}\",\"fingerprint\":\"{fingerprint}\"}}"),
         ] {
             let proxy = unconnected_remote(ProxyConnectionPolicy::with_exchange(transport(body)));
             assert_eq!(
                 proxy.authority_fingerprint().await.unwrap_err().code(),
                 Some("proxy_authority_response_invalid")
             );
+        }
+        // An executor that publishes nothing answers a signed refusal; both
+        // accessors surface its code instead of treating it as a body.
+        let advertisement =
+            RemoteCapabilities::decode(&sdk_queries_transport(0x70).0.advertisement).unwrap();
+        let refusal = type_bridge_orm::remote_signing::encode_unbound_staged_failure(
+            None,
+            &type_bridge_contract::diagnostic::Diagnostic::new(
+                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+                type_bridge_contract::diagnostic::DiagnosticCode::new(
+                    "query_remote_authority_unpublished",
+                )
+                .unwrap(),
+                "the executor does not publish its schema authority",
+            ),
+            &advertisement.fingerprint().unwrap(),
+            &type_bridge_orm::remote_signing::RemoteReplySigningKey::from_secret_bytes([0x70; 32]),
+        );
+        let unpublished =
+            unconnected_remote(ProxyConnectionPolicy::with_exchange(AuthorityTransport {
+                body: refusal.clone(),
+                bytes: refusal,
+                calls: Arc::clone(&calls),
+            }));
+        for error in [
+            unpublished.authority_fingerprint().await.unwrap_err(),
+            unpublished.schema_authority().await.unwrap_err(),
+        ] {
+            assert_eq!(error.code(), Some("query_remote_authority_unpublished"));
         }
         let unsupported = unconnected_remote(ProxyConnectionPolicy::with_exchange(UnusedTransport));
         for error in [

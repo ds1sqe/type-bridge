@@ -230,7 +230,8 @@ impl PyProxyConnection {
     }
 
     /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
-    /// digest of the bytes `schema_authority()` downloads. Compare it with
+    /// authority fingerprint embedded in the bytes `schema_authority()`
+    /// downloads. Compare it with
     /// `PlanAuthority.authority_fingerprint` to ask "is my copy current?".
     /// No query path calls this; queries never fetch or compare the
     /// authority, they run and fail when the schema changed.
@@ -245,8 +246,7 @@ impl PyProxyConnection {
         provider_block_on(
             py,
             self.runtime.as_ref(),
-            self.connection
-                .authority_fingerprint(self.connection.answer_limits(), &cancellation),
+            self.connection.authority_fingerprint(&cancellation),
         )
         .map_err(py_sdk_diagnostic)
     }
@@ -265,8 +265,7 @@ impl PyProxyConnection {
         let bytes = provider_block_on(
             py,
             self.runtime.as_ref(),
-            self.connection
-                .schema_authority(self.connection.answer_limits(), &cancellation),
+            self.connection.schema_authority(&cancellation),
         )
         .map_err(py_sdk_diagnostic)?;
         Ok(pyo3::types::PyBytes::new(py, &bytes))

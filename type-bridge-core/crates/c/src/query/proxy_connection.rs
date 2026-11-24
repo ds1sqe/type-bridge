@@ -751,17 +751,16 @@ unsafe fn proxy_authority(
             // SAFETY: the complete cancellation handle was preflighted.
             unsafe { &*cancellation }.answer_cancellation()
         };
-        let limits = QueryExecutionResourceLimits::default();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             proxy.runtime.block_on(async {
                 if fingerprint {
                     proxy
                         .connection
-                        .authority_fingerprint(limits, &answer)
+                        .authority_fingerprint(&answer)
                         .await
                         .map(String::into_bytes)
                 } else {
-                    proxy.connection.schema_authority(limits, &answer).await
+                    proxy.connection.schema_authority(&answer).await
                 }
             })
         }));
