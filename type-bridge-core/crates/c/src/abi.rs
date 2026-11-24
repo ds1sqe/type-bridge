@@ -221,7 +221,7 @@ pub(crate) struct SchemaPackageState {
     pub(crate) binding_fingerprint_json: Vec<u8>,
     pub(crate) managed_scope: Vec<u8>,
     pub(crate) semantic_profile: Vec<u8>,
-    /// 64 lowercase-hex digest of `authority_json`.
+    /// 64 lowercase-hex authority fingerprint embedded in `authority_json`.
     pub(crate) authority_fingerprint: Vec<u8>,
     pub(crate) _authority: VerifiedSchemaAuthority,
     pub(crate) _projection: RuntimeProjection,

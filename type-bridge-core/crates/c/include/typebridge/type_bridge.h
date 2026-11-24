@@ -949,8 +949,9 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_package_authority_json(
     const type_bridge_schema_package_t *package,
     type_bridge_byte_view_t *out_value);
-/* 64 lowercase hexadecimal ASCII bytes, not NUL-terminated: the digest of
- * schema_package_authority_json, comparable with
+/* 64 lowercase hexadecimal ASCII bytes, not NUL-terminated: the authority
+ * fingerprint embedded in schema_package_authority_json (the
+ * typebridge.fingerprint/v1 digest of its content), comparable with
  * type_bridge_proxy_connection_authority_fingerprint. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_package_authority_fingerprint(
@@ -2465,11 +2466,15 @@ type_bridge_proxy_connection_transaction(
     type_bridge_staged_transaction_t **out_transaction,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 /* On-demand schema authority. The fingerprint call returns the server's 64
- * lowercase hexadecimal ASCII digest (GET /v3/authority/fingerprint); the
+ * lowercase hexadecimal ASCII authority fingerprint, the
+ * typebridge.fingerprint/v1 digest of the authority content embedded in its
+ * bytes (GET /v3/authority/fingerprint); the
  * schema_authority call returns its exact canonical schema-authority bytes
  * (GET /v3/authority), unverified: open them with
  * type_bridge_schema_authority_open and the fingerprint before use. No query
- * path calls either; queries never fetch or compare the authority. Close the
+ * path calls either; queries never fetch or compare the authority. Bytes and
+ * fingerprint fetched from the same proxy prove integrity, not authenticity:
+ * pin the fingerprint or use authenticated TLS. Close the
  * returned buffer with type_bridge_canonical_bytes_close. Cancellation may be
  * NULL. */
 typedef struct type_bridge_canonical_bytes type_bridge_canonical_bytes_t;
@@ -2512,6 +2517,16 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_authority_bytes(
     const type_bridge_schema_authority_t *authority,
     type_bridge_byte_view_t *out_value);
+/* Decode canonical plan bytes under the authority, as type_bridge_plan_decode
+ * does under its declared schema, and refuse a plan built under another
+ * authority with query_plan_managed_semantic_mismatch. Free the plan with
+ * type_bridge_plan_free. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_decode_plan(
+    const type_bridge_schema_authority_t *authority,
+    const uint8_t *plan, size_t plan_len,
+    type_bridge_plan_t **out_plan,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_authority_close(type_bridge_schema_authority_t **authority);
 

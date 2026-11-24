@@ -587,6 +587,7 @@
       "type_bridge_schema_authority_bytes",
       "type_bridge_schema_authority_close",
       "type_bridge_schema_authority_declared_schema",
+      "type_bridge_schema_authority_decode_plan",
       "type_bridge_schema_authority_fingerprint",
       "type_bridge_schema_authority_open",
       "type_bridge_schema_package_authority_fingerprint",
@@ -636,7 +637,7 @@
       "type_bridge_write_transaction_rollback_keep"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "b0e16a8d41aa6b7fc673a3586f8dabb5feee5f5adf8ac67e418cb374447dab1e"
+    "header_sha256": "3190e5a808d05f067d07a815e735408c8890151d0c6e1bfdcad7342f6d90f64f"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

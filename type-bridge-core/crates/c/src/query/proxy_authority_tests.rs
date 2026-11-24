@@ -141,6 +141,74 @@ unsafe fn decode(schema: &[u8], plan: &[u8]) -> Vec<u8> {
     canonical
 }
 
+unsafe fn decode_under(
+    authority: *const TypeBridgeSchemaAuthority,
+    plan: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut decoded = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: a live authority, retained plan bytes and independent outputs.
+    let status = unsafe {
+        type_bridge_schema_authority_decode_plan(
+            authority,
+            plan.as_ptr(),
+            plan.len(),
+            &mut decoded,
+            &mut diagnostics,
+        )
+    };
+    if status != TypeBridgeStatus::Ok {
+        // SAFETY: a failure returns one owned diagnostics handle.
+        return Err(unsafe { take_code(&mut diagnostics) });
+    }
+    let mut length = 0usize;
+    // SAFETY: a null buffer is a length query on the live plan.
+    unsafe {
+        crate::staged::type_bridge_plan_canonical_bytes(decoded, ptr::null_mut(), 0, &mut length)
+    };
+    let mut canonical = vec![0u8; length];
+    // SAFETY: the buffer holds exactly the reported length.
+    unsafe {
+        crate::staged::type_bridge_plan_canonical_bytes(
+            decoded,
+            canonical.as_mut_ptr(),
+            canonical.len(),
+            &mut length,
+        )
+    };
+    // SAFETY: the slot uniquely owns the plan.
+    unsafe { crate::staged::type_bridge_plan_free(&mut decoded) };
+    Ok(canonical)
+}
+
+/// A TypeDB rejection naming a type the schema lacks reaches C callers as
+/// `stale_schema`, with the provider code kept.
+#[test]
+fn unknown_schema_rejections_surface_as_stale_schema() {
+    for (message, code) in [
+        ("Query failed: [INF2] TypeDB query rejected", "stale_schema"),
+        (
+            "Query failed: [DVL15] TypeDB query rejected",
+            "stale_schema",
+        ),
+        (
+            "Query failed: [INF11] TypeDB query rejected",
+            "provider_operation_failed",
+        ),
+    ] {
+        let mut diagnostics = ptr::null_mut();
+        crate::execution_diagnostic::return_execution_error(
+            type_bridge_orm::lower_execution_error(
+                type_bridge_orm::OrmError::QueryExecution(message.into()),
+                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+            ),
+            &mut diagnostics,
+        );
+        // SAFETY: a returned error fills the diagnostics slot.
+        assert_eq!(unsafe { take_code(&mut diagnostics) }, code, "{message}");
+    }
+}
+
 /// The parity fixture: downloaded purchase-authority bytes verify against
 /// their fingerprint without a package, and the purchase plan decodes under
 /// their declared schema to the package plan's exact bytes.
@@ -167,6 +235,16 @@ fn downloaded_authority_verifies_and_decodes_the_package_plan() {
         let packaged = decode(&unhex(&text(&purchase, "declared_hex")), &plan);
         assert_eq!(decode(&declared, &plan), packaged);
         assert_eq!(packaged, plan);
+        assert_eq!(decode_under(handle, &plan).unwrap(), plan);
+        // A plan built under another authority is refused, as the server
+        // and the Rust SDK refuse it.
+        let mut foreign: serde_json::Value = serde_json::from_slice(&plan).unwrap();
+        foreign["managed_semantics"]["digest"] = "0".repeat(64).into();
+        let foreign = type_bridge_contract::codec::to_canonical_json(&foreign).unwrap();
+        assert_eq!(
+            decode_under(handle, &foreign).unwrap_err(),
+            "query_plan_managed_semantic_mismatch"
+        );
         assert_eq!(
             type_bridge_schema_authority_close(&mut handle),
             TypeBridgeStatus::Ok
@@ -197,6 +275,17 @@ fn serve(
     fingerprint: String,
     bytes: Vec<u8>,
 ) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+    serve_bodies(
+        format!("{{\"fingerprint\":\"{fingerprint}\"}}").into_bytes(),
+        bytes,
+    )
+}
+
+/// The stand-in with exact bodies for both routes.
+fn serve_bodies(
+    fingerprint: Vec<u8>,
+    bytes: Vec<u8>,
+) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -216,9 +305,7 @@ fn serve(
             let line = String::from_utf8_lossy(&request).into_owned();
             let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
             let body = match path.as_str() {
-                "/v3/authority/fingerprint" => {
-                    format!("{{\"fingerprint\":\"{fingerprint}\"}}").into_bytes()
-                }
+                "/v3/authority/fingerprint" => fingerprint.clone(),
                 "/v3/authority" => bytes.clone(),
                 _ => Vec::new(),
             };
@@ -345,4 +432,72 @@ fn proxy_authority_is_fetched_only_on_demand_and_matches_the_package() {
         *seen.lock().unwrap(),
         ["/v3/authority/fingerprint", "/v3/authority"]
     );
+}
+
+/// An executor that publishes nothing answers both routes with a signed
+/// refusal; the C accessors return its code, never the envelope as bytes.
+#[test]
+fn unpublished_proxy_authority_surfaces_the_signed_refusal() {
+    let package = crate::entity_crud::tests::package("proxyunpublished");
+    let signer = type_bridge_orm::remote_signing::RemoteReplySigningKey::from_secret_bytes([9; 32]);
+    let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
+    capabilities.insert(
+        CapabilityId::new(type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED).unwrap(),
+    );
+    let advertisement = RemoteCapabilities::new(
+        capabilities,
+        RemoteExecutorBinding::new("c-proxy-unpublished", "epoch-00000000001").unwrap(),
+        signer.public_key(),
+    );
+    let refusal = type_bridge_orm::remote_signing::encode_unbound_staged_failure(
+        None,
+        &type_bridge_contract::diagnostic::Diagnostic::new(
+            type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+            type_bridge_contract::diagnostic::DiagnosticCode::new(
+                "query_remote_authority_unpublished",
+            )
+            .unwrap(),
+            "the executor does not publish its schema authority",
+        ),
+        &advertisement.fingerprint().unwrap(),
+        &signer,
+    );
+    let advertisement = advertisement.encode().unwrap();
+    let (endpoint, _, _) = serve_bodies(refusal.clone(), refusal);
+    let mut options = crate::query::tests::proxy_options(Box::leak(endpoint.into_boxed_str()));
+    options.pinned_advertisement = TypeBridgeByteView {
+        data: advertisement.as_ptr(),
+        length: advertisement.len(),
+    };
+    let mut connection = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: retained descriptors and independent output slots.
+    let status = unsafe {
+        type_bridge_proxy_connection_open_v1(
+            &package,
+            &options,
+            ptr::null(),
+            &mut connection,
+            &mut diagnostics,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    for getter in [
+        type_bridge_proxy_connection_authority_fingerprint as ProxyGetter,
+        type_bridge_proxy_connection_schema_authority,
+    ] {
+        let mut bytes = ptr::null_mut();
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: a live connection and independent outputs.
+        let status = unsafe { getter(connection, ptr::null(), &mut bytes, &mut diagnostics) };
+        assert_ne!(status, TypeBridgeStatus::Ok);
+        assert!(bytes.is_null());
+        // SAFETY: the failure filled the diagnostics slot.
+        assert_eq!(
+            unsafe { take_code(&mut diagnostics) },
+            "query_remote_authority_unpublished"
+        );
+    }
+    // SAFETY: the slot uniquely owns the connection.
+    unsafe { type_bridge_proxy_connection_close(&mut connection) };
 }

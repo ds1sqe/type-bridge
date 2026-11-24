@@ -153,6 +153,9 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_view_fn)(
     const type_bridge_schema_authority_t *, type_bridge_byte_view_t *);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_close_fn)(
     type_bridge_schema_authority_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_decode_plan_fn)(
+    const type_bridge_schema_authority_t *, const uint8_t *, size_t,
+    type_bridge_plan_t **, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *package_view_fn)(
     const type_bridge_schema_package_t *, type_bridge_byte_view_t *);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *read_open_fn)(
@@ -584,6 +587,7 @@ void type_bridge_abi_probe(void) {
   TAKE(schema_authority_view_fn, type_bridge_schema_authority_fingerprint);
   TAKE(schema_authority_view_fn, type_bridge_schema_authority_declared_schema);
   TAKE(schema_authority_view_fn, type_bridge_schema_authority_bytes);
+  TAKE(schema_authority_decode_plan_fn, type_bridge_schema_authority_decode_plan);
   TAKE(schema_authority_close_fn, type_bridge_schema_authority_close);
   TAKE(package_view_fn, type_bridge_schema_package_authority_fingerprint);
 }
