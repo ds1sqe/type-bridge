@@ -3369,8 +3369,9 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         window: Window,
         include_total: bool,
     ) -> Result<ValidatedMatchRequest> {
-        let root = self.session.handle_by_key(root.binding_key())?;
+        // The first composition diagnostic wins over a foreign root.
         let lineage = self.lineage()?;
+        let root = self.session.handle_by_key(root.binding_key())?;
         let mut lowered_orders = Vec::with_capacity(order.len());
         for term in order {
             lowered_orders.push(self.session.lower_order(term)?);
@@ -3384,20 +3385,18 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         &self,
         root: R,
     ) -> Result<ValidatedMatchRequest> {
+        let lineage = self.lineage()?;
         let root = self.session.handle_by_key(root.binding_key())?;
-        self.lineage()?
-            .validate_count_by(root)
-            .map_err(Error::from_orm)
+        lineage.validate_count_by(root).map_err(Error::from_orm)
     }
 
     pub(crate) fn validated_exists_by<R: Selectable<S>>(
         &self,
         root: R,
     ) -> Result<ValidatedMatchRequest> {
+        let lineage = self.lineage()?;
         let root = self.session.handle_by_key(root.binding_key())?;
-        self.lineage()?
-            .validate_exists_by(root)
-            .map_err(Error::from_orm)
+        lineage.validate_exists_by(root).map_err(Error::from_orm)
     }
 
     fn materialize_rows(

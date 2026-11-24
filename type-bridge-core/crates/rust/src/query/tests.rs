@@ -2098,6 +2098,29 @@ async fn query_facade_rejects_cross_owner_fields_and_zero_limits_before_io() {
         "cross_session_handle",
     );
 
+    // A rooted terminal reports the composition diagnostic before checking
+    // that its root belongs to this session.
+    let bad_step = session.select(record).allow_cross_join(record, record);
+    assert_model_error(
+        bad_step.count_by(foreign).await.unwrap_err(),
+        "self_cross_join",
+    );
+    assert_model_error(
+        bad_step.exists_by(foreign).await.unwrap_err(),
+        "self_cross_join",
+    );
+    assert_model_error(
+        bad_step
+            .page_by(foreign, crate::query::PageOptions::new(1))
+            .await
+            .unwrap_err(),
+        "self_cross_join",
+    );
+    assert_model_error(
+        session.select(record).count_by(foreign).await.unwrap_err(),
+        "cross_session_handle",
+    );
+
     let plain = session.select(record);
     assert_model_error(
         plain.rows(RowsOptions::new(0)).await.unwrap_err(),
