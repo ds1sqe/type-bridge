@@ -57,8 +57,8 @@ export interface PlanRoleToken<Owner extends string = string> {
 export type PlanValueType = "iid" | "string" | "integer" | "double" | "boolean" | "date" | "datetime" | "datetime_tz" | "decimal" | "duration";
 /**
  * A literal: a `string`, a `bigint` (integer) or a `boolean`, or a typed
- * value from `integer64()`, `double()`, `decimal()`, `date()` and the other
- * value helpers. Plain numbers are not literals; use `double()` or a
+ * value from `integer64()`, `double64()`, `decimal()`, `date()` and the other
+ * value helpers. Plain numbers are not literals; use `double64()` or a
  * `bigint`.
  */
 export type PlanLiteral = Iid | string | bigint | boolean | AttributeValue;

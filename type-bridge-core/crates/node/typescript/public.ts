@@ -25,7 +25,7 @@ export {
   datetime,
   datetimetz,
   decimal,
-  double,
+  double64,
   duration,
   ensureDatabase,
   integer64,

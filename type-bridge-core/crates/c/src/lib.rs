@@ -125,8 +125,8 @@ pub use staged::{TypeBridgeStagedTransactionOptionsV1, type_bridge_plan_explain}
 
 pub use plan_builder::idioms::{
     TypeBridgePlanBoolean, TypeBridgePlanCondition, TypeBridgePlanDate, TypeBridgePlanDateTime,
-    TypeBridgePlanDateTimeTz, TypeBridgePlanDecimal, TypeBridgePlanDouble, TypeBridgePlanDuration,
-    TypeBridgePlanInteger64, TypeBridgePlanString,
+    TypeBridgePlanDateTimeTz, TypeBridgePlanDecimal, TypeBridgePlanDouble64,
+    TypeBridgePlanDuration, TypeBridgePlanInteger64, TypeBridgePlanString,
 };
 
 pub use plan_builder::bulk::{

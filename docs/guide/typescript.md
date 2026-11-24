@@ -443,7 +443,7 @@ works too. Builder calls never throw on content: `build` throws the first
 invalid call (an invalid literal, a reused name, a field the thing does not
 own, a key update) as a `PlanError`. Nothing is checked against TypeDB
 until commit. Literals are `string`, `bigint` (integer) and `boolean` values,
-or the typed helpers (`double(1.5)`, `decimal("1.25")`, `date(...)`); a
+or the typed helpers (`double64(1.5)`, `decimal("1.25")`, `date(...)`); a
 plain `number` is not a literal.
 
 - **Reads.** A plan without writes answers `{ kind: "rows" }` of the columns

@@ -133,7 +133,7 @@ text as a view.
 | --- | --- | --- |
 | string | UTF-8 `type_bridge_byte_view_t` | `tb_string` |
 | integer | `int64_t` | `tb_integer_64` |
-| double | Finite `double` | `tb_double` |
+| double | Finite `double` | `tb_double_64` |
 | decimal | Canonical decimal view | `tb_decimal` |
 | boolean | `uint8_t` boolean | `tb_bool` |
 | date | Canonical date view | `tb_date` |
@@ -167,6 +167,13 @@ helper spellings change.
 Value-kind constants name the TypeDB value type, as
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does, so they take `INTEGER`
 without a width. Argument and result layouts are unchanged.
+
+The plan-recording `double` helpers carry the same width: `tb_double_t`,
+`tb_double()` and `tb_double_<op>` become `tb_double_64_t`, `tb_double_64()`
+and `tb_double_64_<op>`, `type_bridge_plan_double_<op>` becomes
+`type_bridge_plan_double_64_<op>`, and Node `double()` becomes `double64()`.
+Accessors that read a TypeDB `double` (`type_bridge_row_value_double`,
+`<field>_reduce_mean_double` and similar) keep the TypeDB type name.
 
 ## Migrations in 3.0
 

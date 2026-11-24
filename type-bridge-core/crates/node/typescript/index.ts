@@ -76,9 +76,9 @@ export function integer64FromNumberUnsafe(value: number): AttributeValue {
   return { value_type: "long", value: value.toString() };
 }
 
-export function double(value: number): AttributeValue {
+export function double64(value: number): AttributeValue {
   if (!Number.isFinite(value)) {
-    throw new TypeError("double requires a finite number");
+    throw new TypeError("double64 requires a finite number");
   }
   return { value_type: "double", value };
 }

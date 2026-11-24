@@ -20,7 +20,7 @@
     ABI_ASSERT(_Generic(&tb_##name, tb_##other##_t (*)(host): 0, default: 1), #name " operand domain")
 CHECK_LITERAL(string, type_bridge_byte_view_t, date);
 CHECK_LITERAL(integer_64, int64_t, bool);
-CHECK_LITERAL(double, double, decimal);
+CHECK_LITERAL(double_64, double, decimal);
 CHECK_LITERAL(decimal, type_bridge_byte_view_t, string);
 CHECK_LITERAL(bool, uint8_t, integer_64);
 CHECK_LITERAL(date, type_bridge_byte_view_t, datetime);

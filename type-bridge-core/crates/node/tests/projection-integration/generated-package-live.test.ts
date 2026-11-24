@@ -4601,7 +4601,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
       const score = rowsPlan.field(rowPerson, Person.score);
       const double = rowsPlan.field(rowPerson, Person.valDouble);
       rowsPlan.returning([score, double,
-        rowsPlan.let("computed_double", double.add(publicRuntime.double(0))),
+        rowsPlan.let("computed_double", double.add(publicRuntime.double64(0))),
         rowsPlan.let("computed_integer", score.add(1n))]);
       const fetchPlan = publicRuntime.Plan.builder();
       const fetched = fetchPlan.exact(Person);

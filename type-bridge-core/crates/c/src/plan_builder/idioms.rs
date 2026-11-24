@@ -45,10 +45,10 @@ const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
     "tb_integer_64_sub",
     "tb_integer_64_mul",
     "tb_integer_64_div",
-    "tb_double_add",
-    "tb_double_sub",
-    "tb_double_mul",
-    "tb_double_div",
+    "tb_double_64_add",
+    "tb_double_64_sub",
+    "tb_double_64_mul",
+    "tb_double_64_div",
     "typed field",
     "tb_integer_64_eq",
     "tb_integer_64_ne",
@@ -56,12 +56,12 @@ const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
     "tb_integer_64_le",
     "tb_integer_64_gt",
     "tb_integer_64_ge",
-    "tb_double_eq",
-    "tb_double_ne",
-    "tb_double_lt",
-    "tb_double_le",
-    "tb_double_gt",
-    "tb_double_ge",
+    "tb_double_64_eq",
+    "tb_double_64_ne",
+    "tb_double_64_lt",
+    "tb_double_64_le",
+    "tb_double_64_gt",
+    "tb_double_64_ge",
     "tb_bool_eq",
     "tb_bool_ne",
     "tb_bool_lt",
@@ -492,10 +492,10 @@ scalar!(
     Long
 );
 scalar!(
-    TypeBridgePlanDouble,
+    TypeBridgePlanDouble64,
     f64,
-    type_bridge_plan_double_literal,
-    type_bridge_plan_double_field,
+    type_bridge_plan_double_64_literal,
+    type_bridge_plan_double_64_field,
     Double
 );
 
@@ -534,36 +534,36 @@ arithmetic!(
 );
 arithmetic!(
     TypeBridgePlanInteger64,
-    TypeBridgePlanDouble,
+    TypeBridgePlanDouble64,
     type_bridge_plan_integer_64_div,
     Div,
     4
 );
 arithmetic!(
-    TypeBridgePlanDouble,
-    TypeBridgePlanDouble,
-    type_bridge_plan_double_add,
+    TypeBridgePlanDouble64,
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_add,
     Add,
     5
 );
 arithmetic!(
-    TypeBridgePlanDouble,
-    TypeBridgePlanDouble,
-    type_bridge_plan_double_sub,
+    TypeBridgePlanDouble64,
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_sub,
     Sub,
     6
 );
 arithmetic!(
-    TypeBridgePlanDouble,
-    TypeBridgePlanDouble,
-    type_bridge_plan_double_mul,
+    TypeBridgePlanDouble64,
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_mul,
     Mul,
     7
 );
 arithmetic!(
-    TypeBridgePlanDouble,
-    TypeBridgePlanDouble,
-    type_bridge_plan_double_div,
+    TypeBridgePlanDouble64,
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_div,
     Div,
     8
 );
@@ -662,10 +662,10 @@ comparisons!(TypeBridgePlanInteger64;
     type_bridge_plan_integer_64_eq => Equal, 10; type_bridge_plan_integer_64_ne => NotEqual, 11;
     type_bridge_plan_integer_64_lt => Less, 12; type_bridge_plan_integer_64_le => LessOrEqual, 13;
     type_bridge_plan_integer_64_gt => Greater, 14; type_bridge_plan_integer_64_ge => GreaterOrEqual, 15);
-comparisons!(TypeBridgePlanDouble;
-    type_bridge_plan_double_eq => Equal, 16; type_bridge_plan_double_ne => NotEqual, 17;
-    type_bridge_plan_double_lt => Less, 18; type_bridge_plan_double_le => LessOrEqual, 19;
-    type_bridge_plan_double_gt => Greater, 20; type_bridge_plan_double_ge => GreaterOrEqual, 21);
+comparisons!(TypeBridgePlanDouble64;
+    type_bridge_plan_double_64_eq => Equal, 16; type_bridge_plan_double_64_ne => NotEqual, 17;
+    type_bridge_plan_double_64_lt => Less, 18; type_bridge_plan_double_64_le => LessOrEqual, 19;
+    type_bridge_plan_double_64_gt => Greater, 20; type_bridge_plan_double_64_ge => GreaterOrEqual, 21);
 
 /// Apply a typed condition, reporting any earlier sticky constructor fault.
 #[unsafe(no_mangle)]
@@ -810,7 +810,7 @@ setter!(
     type_bridge_plan_integer_64_set,
     Set
 );
-setter!(TypeBridgePlanDouble, type_bridge_plan_double_set, Set);
+setter!(TypeBridgePlanDouble64, type_bridge_plan_double_64_set, Set);
 
 #[cfg(test)]
 mod tests {
@@ -1090,11 +1090,11 @@ mod tests {
                 TypeBridgeStatus::Ok
             );
             assert_eq!(
-                type_bridge_plan_double_set(
+                type_bridge_plan_double_64_set(
                     &mut builder,
                     owner,
                     field,
-                    type_bridge_plan_double_literal(f64::NAN)
+                    type_bridge_plan_double_64_literal(f64::NAN)
                 ),
                 TypeBridgeStatus::InvalidArgument
             );
@@ -1360,11 +1360,11 @@ setter!(
 );
 
 setter!(
-    TypeBridgePlanDouble,
-    type_bridge_plan_double_create_field,
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_create_field,
     Create
 );
-setter!(TypeBridgePlanDouble, type_bridge_plan_double_key, Key);
+setter!(TypeBridgePlanDouble64, type_bridge_plan_double_64_key, Key);
 
 setter!(
     TypeBridgePlanBoolean,
@@ -1438,7 +1438,7 @@ column!(
     type_bridge_plan_integer_64_column,
     2
 );
-column!(TypeBridgePlanDouble, type_bridge_plan_double_column, 3);
+column!(TypeBridgePlanDouble64, type_bridge_plan_double_64_column, 3);
 column!(TypeBridgePlanBoolean, type_bridge_plan_bool_column, 4);
 column!(TypeBridgePlanDate, type_bridge_plan_date_column, 5);
 column!(TypeBridgePlanDateTime, type_bridge_plan_datetime_column, 6);

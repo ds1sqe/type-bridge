@@ -16,7 +16,7 @@ const retainedFunctions = [
   "datetime",
   "datetimetz",
   "decimal",
-  "double",
+  "double64",
   "duration",
   "ensureDatabase",
   "integer64",
@@ -32,7 +32,7 @@ assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
   value: "9223372036854775807",
 });
 assert.throws(() => typeBridge.integer64(1), /bigint/);
-for (const name of ["long", "longFromNumberUnsafe"]) {
+for (const name of ["double", "long", "longFromNumberUnsafe"]) {
   assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
 }
 
