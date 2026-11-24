@@ -771,6 +771,20 @@ impl SdkExecutionDiagnostic {
         )
     }
 
+    /// Construct the diagnostic for a provider that refused a query naming
+    /// a type, role, attribute or function its schema lacks
+    /// ([`crate::failure::Failure::names_unknown_schema`]).
+    ///
+    /// The query category and code are `stale_schema`: the caller's schema
+    /// authority no longer describes the provider's schema.
+    #[must_use]
+    pub fn stale_schema() -> Self {
+        Self::query_failure(
+            SdkQueryDiagnosticCategory::StaleSchema,
+            static_code("stale_schema"),
+        )
+    }
+
     /// Construct the released diagnostic for a typed provider failure.
     ///
     /// The code stays on the released vocabulary: an indeterminate commit is
@@ -781,6 +795,7 @@ impl SdkExecutionDiagnostic {
     pub fn from_failure(failure: &crate::failure::Failure, context: FailureContext) -> Self {
         use crate::failure::{Failure, Phase};
         let released = match failure {
+            _ if failure.names_unknown_schema() => Self::stale_schema(),
             Failure::Indeterminate { .. } => Self::commit_failure(SdkCommitFailureOutcome::Unknown),
             Failure::Rejected {
                 phase: Phase::Commit,
@@ -950,7 +965,7 @@ impl SdkExecutionDiagnostic {
             ),
             SdkQueryDiagnosticCategory::StaleSchema => (
                 SdkDiagnosticCategory::Integrity,
-                "The typed query schema authority changed after request validation",
+                "The provider schema no longer matches the typed query schema authority",
             ),
             SdkQueryDiagnosticCategory::ResourceLimit => (
                 SdkDiagnosticCategory::ResourceLimit,
@@ -1543,6 +1558,41 @@ mod tests {
                     .released_details()
                     .all(|(name, _)| name.as_str() != "phase" && name.as_str() != "retry_safe")
             );
+        }
+    }
+
+    #[test]
+    fn unknown_schema_query_rejections_are_stale_schema_with_their_failure() {
+        use crate::failure::{Code, Failure, Phase, Reason};
+        let rejected = |phase, code: &str| Failure::Rejected {
+            phase,
+            reason: Reason::Other {
+                code: Code::new(code).expect("code"),
+            },
+            op_index: Some(1),
+        };
+        for code in ["INF2", "INF3", "INF11", "QUA7", "QUA8", "REP4"] {
+            let failure = rejected(Phase::Query, code);
+            let diagnostic =
+                SdkExecutionDiagnostic::from_failure(&failure, FailureContext::default());
+            assert_eq!(diagnostic.code().as_str(), "stale_schema");
+            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+            assert_eq!(diagnostic.failure(), Some(&failure));
+            let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
+            assert_eq!(
+                SdkExecutionDiagnostic::failure_from_host_json(&host),
+                Some(failure)
+            );
+        }
+        // Other rejections, and the same codes at commit, keep their codes.
+        for failure in [
+            rejected(Phase::Query, "DVL15"),
+            rejected(Phase::Query, "REP40"),
+            rejected(Phase::Commit, "INF2"),
+        ] {
+            let diagnostic =
+                SdkExecutionDiagnostic::from_failure(&failure, FailureContext::default());
+            assert_ne!(diagnostic.code().as_str(), "stale_schema");
         }
     }
 

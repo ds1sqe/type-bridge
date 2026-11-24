@@ -141,6 +141,13 @@ pub enum Reason {
         code: Code,
     },
 }
+/// TypeDB root codes of a query naming something its schema lacks, as
+/// measured on 3.12-3.14: an unknown type label (`INF2`) or role label
+/// (`INF3`), no type compatible with an ownership or role constraint
+/// (`INF11`), an undefined or unowned fetched attribute (`QUA7`, `QUA8`),
+/// and an unresolved function (`REP4`).
+const UNKNOWN_SCHEMA_CODES: &[&str] = &["INF2", "INF3", "INF11", "QUA7", "QUA8", "REP4"];
+
 /// Provider outcome without values, transaction identities, or raw prose.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -190,6 +197,23 @@ impl Failure {
                 Reason::Other { code } => code.as_str(),
             }),
         }
+    }
+    /// Whether the provider refused a query because its schema does not
+    /// define a type, role, attribute, ownership or function the query
+    /// names. Plans are validated against the caller's schema authority
+    /// before they reach the provider, so this means the provider's schema
+    /// changed out of band: refresh the authority (or the generated
+    /// package) and retry.
+    #[must_use]
+    pub fn names_unknown_schema(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected {
+                phase: Phase::Query,
+                reason: Reason::Other { code },
+                ..
+            } if UNKNOWN_SCHEMA_CODES.contains(&code.as_str())
+        )
     }
     /// Attach the executing staged item without parsing provider text.
     #[must_use]

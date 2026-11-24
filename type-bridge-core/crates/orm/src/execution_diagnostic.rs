@@ -28,6 +28,9 @@ pub(crate) fn lower_orm_error(
     }
     let base = lower_orm_error_base(error, provider_operation);
     crate::execution_phases::annotate(match error.failure() {
+        Some(failure) if failure.names_unknown_schema() => {
+            SdkExecutionDiagnostic::from_failure(&failure, Default::default())
+        }
         Some(failure) => base.with_failure(&failure, Default::default()),
         None => base,
     })

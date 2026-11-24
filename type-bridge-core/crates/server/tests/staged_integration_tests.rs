@@ -2744,3 +2744,48 @@ async fn keyless_put_over_the_proxy_refuses_before_commit() {
     drop(proxy);
     drop_database(database).await;
 }
+
+/// Fail-then-catch: a plan naming a type the live schema lacks (the schema
+/// changed out of band) runs, TypeDB refuses it, and both the direct
+/// transaction and the proxy report `stale_schema`, never a pre-flight check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB"]
+async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    use type_bridge_contract::query_plan::PlanBuilder;
+    let (name, db) = seeded("stale_schema").await;
+    // The authority knows `doctor-report`; the live schema never defined it.
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy::default(),
+        false,
+        race::deletion_subtype_schema(),
+        race::SCOPE,
+    )
+    .await;
+    let mut builder = PlanBuilder::new();
+    builder.exact(TypeId::new(TypeKind::Entity, "doctor-report").unwrap());
+    builder.count();
+    let plan = builder
+        .build(&proxy.declared, proxy.semantics.clone())
+        .expect("plan valid under the caller's authority");
+
+    let mut direct = db.transaction(TransactionOptions::default());
+    let pending = direct.stage_plan(&plan).unwrap();
+    let error = direct.commit().await.unwrap_err();
+    let diagnostic = error.diagnostic();
+    assert_eq!(diagnostic.code().as_str(), "stale_schema");
+    // The provider code stays available for diagnosis.
+    assert_eq!(
+        diagnostic.failure().and_then(|failure| failure.code()),
+        Some("INF2")
+    );
+    assert!(pending.get().is_err());
+
+    let request = request(&proxy, vec![plain_entry(&proxy, &plan)]);
+    let reply = verify(&proxy, &request, &post(&proxy, &request).await);
+    assert!(!reply.committed());
+    assert_eq!(failure_code(&reply), "stale_schema");
+    drop(proxy);
+    drop_database(db).await;
+}
