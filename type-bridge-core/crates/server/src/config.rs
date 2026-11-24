@@ -230,6 +230,11 @@ pub struct StagedSection {
     /// Enable the raw, unchecked `/v3/raw` escape hatch. Defaults to false.
     #[serde(default)]
     pub raw_enabled: bool,
+    /// Serve the schema authority at `GET /v3/authority` and its fingerprint
+    /// at `GET /v3/authority/fingerprint`. Unset publishes; `false` answers
+    /// both with a signed `query_remote_authority_unpublished` refusal.
+    #[serde(default)]
+    pub publish_authority: Option<bool>,
     /// Path to the source-free authority emitted by `schema generate`.
     #[serde(default)]
     pub schema_authority_file: String,
@@ -711,6 +716,8 @@ struct RuntimeStagedSectionWire {
     #[serde(default)]
     raw_enabled: bool,
     #[serde(default)]
+    publish_authority: Option<bool>,
+    #[serde(default)]
     schema_authority_file: String,
     #[serde(default)]
     authority_mode: StagedAuthorityMode,
@@ -758,6 +765,7 @@ impl From<RuntimeStagedSectionWire> for StagedSection {
         Self {
             enabled: wire.enabled,
             raw_enabled: wire.raw_enabled,
+            publish_authority: wire.publish_authority,
             schema_authority_file: wire.schema_authority_file,
             authority_mode: wire.authority_mode,
             query_limits: wire.query_limits,
@@ -1904,6 +1912,22 @@ password = "password"
 
             RuntimeServerConfig::from_file_with_env(path.to_str().unwrap(), |_| None)
                 .expect_err("removed staged authority fields must fail closed");
+        }
+    }
+
+    #[test]
+    fn staged_authority_publishing_defaults_on_and_can_be_disabled() {
+        for (line, expected) in [("", None), ("publish_authority = false\n", Some(false))] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("server.toml");
+            std::fs::write(
+                &path,
+                format!("{MINIMAL_CONFIG}\n[staged]\nenabled = false\n{line}"),
+            )
+            .unwrap();
+            let config =
+                RuntimeServerConfig::from_file_with_env(path.to_str().unwrap(), |_| None).unwrap();
+            assert_eq!(config.staged.publish_authority, expected);
         }
     }
 

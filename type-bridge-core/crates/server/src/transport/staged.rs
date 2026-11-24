@@ -350,7 +350,7 @@ async fn serve_authority(
     state: &StagedExecutor,
     request: Request,
     endpoint: &'static str,
-    view: impl FnOnce(&super::staged_state::PublishedAuthority) -> Vec<u8>,
+    view: impl FnOnce(&super::staged_state::PublishedAuthority) -> Bytes,
 ) -> Response {
     let received_at = Instant::now();
     let deadline = state.query.execution_deadline(received_at);
@@ -361,16 +361,17 @@ async fn serve_authority(
     };
     let outcome = match &state.query.published {
         Some(published) => {
-            finish(
-                state,
-                deadline,
-                &ctx,
-                None,
-                StagedOutcomeKind::Committed,
-                "ok",
-                view(published),
-            )
-            .await
+            // A shared body: the published bytes are served without a copy.
+            let body = view(published);
+            tracing::debug!(target: "type_bridge.io", bytes_out = body.len(), outcome = "ok", "type_bridge.io.reply");
+            match police(state, deadline, &ctx, true, "ok", body.len()).await {
+                None => return envelope_response(body),
+                Some(refusal) => StagedOutcome::new(
+                    state.refusal(None, &refusal),
+                    StagedOutcomeKind::Failed,
+                    refusal.code().as_str(),
+                ),
+            }
         }
         None => {
             let diagnostic = super::staged_state::diagnostic(

@@ -186,8 +186,9 @@ pub struct StagedQueryState {
 /// The schema authority an executor serves on demand: its exact canonical
 /// bytes and the `GET /v3/authority/fingerprint` body naming them.
 pub(super) struct PublishedAuthority {
-    pub(super) bytes: Vec<u8>,
-    pub(super) fingerprint: Vec<u8>,
+    // Shared with every response body: up to 16 MiB is never copied.
+    pub(super) bytes: axum::body::Bytes,
+    pub(super) fingerprint: axum::body::Bytes,
 }
 
 #[derive(Clone, Copy)]
@@ -308,8 +309,8 @@ impl StagedQueryState {
             "fingerprint": authority.authority_fingerprint().digest().to_hex(),
         }))?;
         self.published = Some(PublishedAuthority {
-            bytes: type_bridge_schema::encode_schema_authority(authority),
-            fingerprint,
+            bytes: type_bridge_schema::encode_schema_authority(authority).into(),
+            fingerprint: fingerprint.into(),
         });
         Ok(self)
     }
@@ -649,7 +650,8 @@ pub(super) fn staged_request_metadata(
     ])
 }
 
-pub(super) fn envelope_response(bytes: Vec<u8>) -> Response {
+pub(super) fn envelope_response(bytes: impl Into<axum::body::Bytes>) -> Response {
+    let bytes: axum::body::Bytes = bytes.into();
     ([(CONTENT_TYPE, "application/json")], bytes).into_response()
 }
 
