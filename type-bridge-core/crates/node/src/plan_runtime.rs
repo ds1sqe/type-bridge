@@ -68,7 +68,7 @@ impl NodePlanAuthority {
         }
     }
 
-    /// The 64-hex digest of the canonical schema-authority bytes this
+    /// The 64-hex authority fingerprint embedded in the canonical bytes this
     /// authority was verified from, or `undefined` when it was built from
     /// declared-schema bytes alone.
     #[napi(getter, js_name = "authorityFingerprint")]

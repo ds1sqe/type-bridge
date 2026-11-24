@@ -839,8 +839,8 @@ impl<S: Schema> SchemaPackage<S> {
         self.runtime_projection_json
     }
 
-    /// The 64-hex digest of this package's canonical schema-authority
-    /// bytes, comparable with
+    /// The 64-hex authority fingerprint embedded in this package's canonical
+    /// schema-authority bytes, comparable with
     /// [`ProxyDatabase::authority_fingerprint`](crate::ProxyDatabase::authority_fingerprint)
     /// to ask "is my copy current?". `None` for a package that embeds no
     /// compiled authority.
@@ -1193,8 +1193,8 @@ impl SchemaAuthority {
         })
     }
 
-    /// The 64-hex digest of the canonical bytes this authority was verified
-    /// from.
+    /// The 64-hex authority fingerprint embedded in the canonical bytes this
+    /// authority was verified from.
     #[must_use]
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint

@@ -159,7 +159,9 @@ queries fail at TypeDB or answer differently; clients catch that failure
 (see [Schema changes](typed-queries.md#schema-changes-fail-then-catch)). The
 server serves the loaded authority at `GET /v3/authority` and its fingerprint
 at `GET /v3/authority/fingerprint` for clients that ask; no query path
-fetches them.
+fetches them. Set `publish_authority = false` under `[staged]` to stop
+publishing; both routes then answer a signed
+`query_remote_authority_unpublished` refusal.
 
 To accept queries beyond the default query limits, or to hold clients to
 stricter ones, name the limits to change under `[staged.query_limits]`:

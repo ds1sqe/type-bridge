@@ -178,14 +178,19 @@ intended server or pin its bytes or fingerprint out of band. Plain HTTP
 discovery does not authenticate that trust input.
 
 `GET /v3/authority/fingerprint` returns `{"fingerprint":"<64 hex>"}`, the
-SHA-256 digest of the canonical schema-authority bytes the executor runs
-under, and `GET /v3/authority` returns those exact bytes. Both admit the
-caller through the same transport policy as `/v3/capabilities`; an
-embedded executor built without `StagedQueryState::with_published_authority`
-answers a signed `query_remote_authority_unpublished` refusal. They serve
+authority fingerprint embedded in the canonical schema-authority bytes the
+executor runs under (the domain-separated `typebridge.fingerprint/v1` digest
+of the authority content, not a hash of the bytes), and `GET /v3/authority`
+returns those exact bytes. Both admit the caller through the same transport
+policy as `/v3/capabilities`. `[staged].publish_authority = false` stops
+publishing (default true); both routes then answer a signed
+`query_remote_authority_unpublished` refusal, as does an embedded executor
+built without `StagedQueryState::with_published_authority`. They serve
 clients that ask "is my copy current?" or fetch the authority at runtime;
 no query path calls them. Verify downloaded bytes against the fingerprint
-before use (every SDK's from-bytes entry does).
+before use (every SDK's from-bytes entry does). Bytes and a fingerprint from
+the same proxy prove integrity, not authenticity: pin the fingerprint out of
+band or fetch both over authenticated TLS.
 
 `GET /health` returns
 `{"status":"ok","version":"3.0.0","typedb_connected":true}` for an open
