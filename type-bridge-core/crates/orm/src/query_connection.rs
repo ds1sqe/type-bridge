@@ -315,6 +315,73 @@ impl ProxyQueryConnection {
         })
     }
 
+    /// Fetch the server's schema-authority fingerprint on demand: the
+    /// 64-hex digest of the bytes [`Self::schema_authority`] downloads.
+    ///
+    /// Compare it with a held authority's fingerprint to ask "is my copy
+    /// current?". No query path calls this: queries never fetch or compare
+    /// the authority, they run and fail when the schema changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport, deadline or cancellation diagnostic,
+    /// `proxy_authority_route_unsupported` on a caller-owned exchange, or
+    /// `proxy_authority_response_invalid` when the server does not answer
+    /// with a fingerprint (an older or refusing server).
+    pub async fn authority_fingerprint(
+        &self,
+        limits: QueryExecutionResourceLimits,
+        cancellation: &AnswerCancellation,
+    ) -> Result<String, SdkExecutionDiagnostic> {
+        let body = self.authority_route(true, limits, cancellation).await?;
+        crate::plan_authority::decode_authority_fingerprint(&body).ok_or_else(|| {
+            SdkExecutionDiagnostic::integrity(
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
+                    "proxy_authority_response_invalid",
+                )
+                .expect("static code"),
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
+                    "The proxy did not answer with its schema authority",
+                )
+                .expect("static message"),
+            )
+        })
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand. Verify them with
+    /// [`QueryAuthority::from_schema_authority`] and the fingerprint before
+    /// use; this call does not verify them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::authority_fingerprint`], with the byte ceiling
+    /// `MAX_SCHEMA_AUTHORITY_BYTES`.
+    pub async fn schema_authority(
+        &self,
+        limits: QueryExecutionResourceLimits,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+        self.authority_route(false, limits, cancellation).await
+    }
+
+    async fn authority_route(
+        &self,
+        fingerprint: bool,
+        limits: QueryExecutionResourceLimits,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+        let route = self
+            .route
+            .as_ref()
+            .ok_or_else(crate::session::staged_proxy::authority_route_unsupported)?;
+        let deadline = QueryExecutionDeadline::for_limits(limits.effective());
+        route
+            .authority(fingerprint, deadline, cancellation)
+            .await
+            .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read))
+    }
+
     /// Configure the finite request delivery window (default 60000 ms).
     /// The advertised server ceiling may tighten it; execution is independent.
     #[must_use]

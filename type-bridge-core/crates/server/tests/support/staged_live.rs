@@ -331,6 +331,7 @@ pub async fn proxy_with_database(
         CapabilitySet::new(),
     );
     let managed = managed_schema_state(&declared, &delta_context).expect("managed");
+    let published = published_authority(&declared, &delta_context);
     let semantics = managed.managed_semantic_schema().clone();
     let constructor = if policy.managed_control {
         StagedQueryState::new
@@ -348,7 +349,9 @@ pub async fn proxy_with_database(
     .expect("executor advertisement")
     .with_query_limits(policy.query_limits.unwrap_or_default())
     .expect("query limits")
-    .with_unauthenticated_staged_writes(allow_unauthenticated);
+    .with_unauthenticated_staged_writes(allow_unauthenticated)
+    .with_published_authority(&published)
+    .expect("the proxy publishes its own authority");
     let answer_limits = policy
         .answer_limits
         .map(|mut limits| {
@@ -391,6 +394,24 @@ pub async fn proxy_with_database(
         commits,
         executor,
     }
+}
+
+/// The verified, source-free authority a proxy over `declared` serves at
+/// `GET /v3/authority`, as a generated package embeds it.
+pub fn published_authority(
+    declared: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+) -> type_bridge_schema::VerifiedSchemaAuthority {
+    type_bridge_schema::build_schema_authority(
+        declared,
+        declared.required_capabilities(),
+        &ManagedDeltaContext::new(
+            context.scope_id().clone(),
+            context.semantic_profile().clone(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        ),
+    )
+    .expect("verified proxy authority")
 }
 
 pub async fn call(router: &Router, method: &str, uri: &str, body: Vec<u8>) -> Vec<u8> {

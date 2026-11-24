@@ -44,6 +44,32 @@ pub trait StagedTransport: Send + Sync + 'static {
         &'a self,
         request: &'a [u8],
     ) -> BoxFuture<'a, Result<Vec<u8>, crate::QueryTargetError>>;
+
+    /// Fetch the exact `/v3/authority/fingerprint` body. Custom transports
+    /// opt in; no query path calls it.
+    fn authority_fingerprint(&self) -> BoxFuture<'_, Result<Vec<u8>, crate::QueryTargetError>> {
+        Box::pin(async { Err(authority_route_unsupported().into()) })
+    }
+
+    /// Download the exact `/v3/authority` bytes. Custom transports opt in;
+    /// no query path calls it.
+    fn schema_authority(&self) -> BoxFuture<'_, Result<Vec<u8>, crate::QueryTargetError>> {
+        Box::pin(async { Err(authority_route_unsupported().into()) })
+    }
+}
+
+/// The connection's route cannot reach the on-demand authority routes.
+pub(crate) fn authority_route_unsupported() -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::unsupported_capability(
+        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
+            "proxy_authority_route_unsupported",
+        )
+        .expect("static code"),
+        type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
+            "The proxy route does not reach the schema authority endpoints",
+        )
+        .expect("static message"),
+    )
 }
 
 /// How long the built-in route waits past the commit deadline for the
@@ -77,6 +103,37 @@ impl Route {
                 type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Connect,
             )
             .into()),
+        }
+    }
+
+    /// Fetch the `/v3/authority/fingerprint` body or the `/v3/authority`
+    /// bytes. Only an explicit SDK accessor calls this.
+    pub(crate) async fn authority(
+        &self,
+        fingerprint: bool,
+        deadline: QueryExecutionDeadline,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>, crate::QueryTargetError> {
+        match self {
+            Self::Http(http) if fingerprint => http
+                .authority_fingerprint(deadline, cancellation)
+                .await
+                .map_err(Into::into),
+            Self::Http(http) => http
+                .schema_authority(deadline, cancellation)
+                .await
+                .map_err(Into::into),
+            Self::Transport(transport) => {
+                super::proxy_connection::bounded_exchange(deadline, cancellation, async {
+                    if fingerprint {
+                        transport.authority_fingerprint().await
+                    } else {
+                        transport.schema_authority().await
+                    }
+                })
+                .await
+            }
+            Self::Exchange(_) => Err(authority_route_unsupported().into()),
         }
     }
 

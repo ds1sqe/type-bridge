@@ -86,7 +86,9 @@ fn staged_fixture_on_server(
         authority.managed,
     )
     .expect("executor advertisement is canonical")
-    .with_unauthenticated_staged_writes(allow_unauthenticated_writes);
+    .with_unauthenticated_staged_writes(allow_unauthenticated_writes)
+    .with_published_authority(&verified_fixture_authority(false))
+    .expect("the fixture publishes its own authority");
     let query = Arc::new(match timeout {
         Some(timeout) => query.with_execution_timeout(timeout),
         None => query,
@@ -185,6 +187,22 @@ fn spec(operation: Operation, pipeline: Vec<Stage>, columns: Vec<BindingId>) -> 
         managed_semantics: executor_semantics(),
         functions: vec![],
     }
+}
+
+/// The fixture authority as the verified, source-free artifact a generated
+/// package embeds and a server loads.
+fn verified_fixture_authority(include_unexpected: bool) -> type_bridge_schema::VerifiedSchemaAuthority {
+    let authority = authority_fixture(include_unexpected);
+    type_bridge_schema::build_schema_authority(
+        &authority.declared,
+        authority.declared.required_capabilities(),
+        &type_bridge_schema::ManagedDeltaContext::new(
+            authority.delta_context.scope_id().clone(),
+            authority.delta_context.semantic_profile().clone(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        ),
+    )
+    .expect("verified fixture authority")
 }
 
 /// The managed semantics of the fixture executor's authority, which every
@@ -2265,5 +2283,241 @@ async fn plans_from_another_schema_are_refused_without_provider_io() {
         "query_plan_managed_semantic_mismatch"
     );
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn authority_routes_serve_the_published_bytes_and_their_fingerprint() {
+    let fixture = staged_fixture(default_pipeline(), false);
+    let published = verified_fixture_authority(false);
+    let bytes = call(&fixture.router, "GET", "/v3/authority", Vec::new()).await;
+    assert_eq!(bytes, type_bridge_schema::encode_schema_authority(&published));
+    let fingerprint = call(&fixture.router, "GET", "/v3/authority/fingerprint", Vec::new()).await;
+    let expected = published.authority_fingerprint().digest().to_hex();
+    assert_eq!(
+        fingerprint,
+        format!("{{\"fingerprint\":\"{expected}\"}}").into_bytes()
+    );
+    // The downloaded bytes verify against the fingerprint, without a package.
+    let downloaded =
+        type_bridge_orm::plan_authority::QueryAuthority::from_schema_authority(&bytes, &expected)
+            .expect("downloaded authority verifies");
+    assert_eq!(downloaded.authority_fingerprint(), Some(expected.as_str()));
+    assert_eq!(
+        downloaded.declared().declared_identity_fingerprint(),
+        fixture.declared.declared_identity_fingerprint()
+    );
+    // Serving the authority is not provider work.
+    assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_unpublished_or_foreign_authority_is_refused() {
+    let authority = authority_fixture(false);
+    let state = StagedQueryState::new_query_only(
+        CapabilitySet::new(),
+        AnswerLimits::default(),
+        Database::with_backend(
+            Box::new(CountingBackend::new(Arc::new(BackendMetrics::default()))),
+            "server-staged-route",
+        ),
+        authority.declared,
+        authority.delta_context,
+        authority.managed,
+    )
+    .expect("executor advertisement");
+    let foreign = verified_fixture_authority(true);
+    let refused = match state.with_published_authority(&foreign) {
+        Err(diagnostic) => diagnostic,
+        Ok(_) => panic!("another schema's authority is refused"),
+    };
+    assert_eq!(refused.code().as_str(), "query_remote_authority_mismatch");
+
+    let authority = authority_fixture(false);
+    let state = Arc::new(
+        StagedQueryState::new_query_only(
+            CapabilitySet::new(),
+            AnswerLimits::default(),
+            Database::with_backend(
+                Box::new(CountingBackend::new(Arc::new(BackendMetrics::default()))),
+                "server-staged-route",
+            ),
+            authority.declared,
+            authority.delta_context,
+            authority.managed,
+        )
+        .expect("executor advertisement"),
+    );
+    let executor = StagedExecutor::new(Arc::new(default_pipeline()), Arc::clone(&state));
+    let router = create_router(Arc::new(default_pipeline()), state);
+    for route in ["/v3/authority", "/v3/authority/fingerprint"] {
+        let reply = call(&router, "GET", route, Vec::new()).await;
+        let failure = decode_signed_staged_failure(
+            &reply,
+            &executor.advertisement().fingerprint().expect("fingerprint"),
+            executor.advertisement().reply_key(),
+            u64::try_from(type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES)
+                .expect("wire ceiling"),
+            &Ed25519RemoteReplyVerifier,
+        )
+        .expect("signed refusal");
+        assert_eq!(
+            failure.diagnostic().expect("failure diagnostic").code().as_str(),
+            "query_remote_authority_unpublished",
+            "{route}"
+        );
+    }
+}
+
+/// A route-forwarding transport recording which server routes a client hit.
+struct CountingRoutes {
+    router: Router,
+    routes: std::sync::Mutex<Vec<&'static str>>,
+}
+
+impl CountingRoutes {
+    async fn forward(&self, method: &str, route: &'static str, body: Vec<u8>) -> Vec<u8> {
+        self.routes.lock().unwrap().push(route);
+        call(&self.router, method, route, body).await
+    }
+    fn count(&self, route: &str) -> usize {
+        self.routes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| **seen == route)
+            .count()
+    }
+}
+
+impl type_bridge_orm::session::StagedTransport for CountingRoutes {
+    fn staged_capabilities(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<u8>, type_bridge_orm::QueryTargetError>> {
+        Box::pin(async { Ok(self.forward("GET", "/v3/capabilities", Vec::new()).await) })
+    }
+    fn exchange_staged<'a>(
+        &'a self,
+        request: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, type_bridge_orm::QueryTargetError>> {
+        Box::pin(async { Ok(self.forward("POST", "/v3/staged", request.to_vec()).await) })
+    }
+    fn authority_fingerprint(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<u8>, type_bridge_orm::QueryTargetError>> {
+        Box::pin(async {
+            Ok(self
+                .forward("GET", "/v3/authority/fingerprint", Vec::new())
+                .await)
+        })
+    }
+    fn schema_authority(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<u8>, type_bridge_orm::QueryTargetError>> {
+        Box::pin(async { Ok(self.forward("GET", "/v3/authority", Vec::new()).await) })
+    }
+}
+
+/// No query path fetches or compares the authority: staged reads and writes
+/// through a proxy connection reach only the capability and staged routes.
+/// The authority is fetched only when the caller asks, and a plan built
+/// under the downloaded bytes runs exactly like one built under the
+/// package's embedded bytes.
+#[tokio::test]
+async fn no_query_path_fetches_the_authority_and_downloaded_plans_execute_alike() {
+    use type_bridge_orm::plan_authority::QueryAuthority;
+    let fixture = staged_fixture(default_pipeline(), true);
+    let routes = Arc::new(CountingRoutes {
+        router: fixture.router.clone(),
+        routes: std::sync::Mutex::new(Vec::new()),
+    });
+    let embedded = verified_fixture_authority(false);
+    let package_authority = Arc::new(
+        QueryAuthority::from_verified_schema_authority(&embedded).expect("package authority"),
+    );
+    let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
+    let connection = type_bridge_orm::ProxyQueryConnection::with_exchange(
+        fixture.advertisement.encode().unwrap(),
+        Arc::clone(&package_authority),
+        limits,
+    )
+    .expect("connection")
+    .with_staged_transport(routes.clone());
+    let cancellation = type_bridge_orm::AnswerCancellation::default();
+    let semantics = |authority: &QueryAuthority| {
+        authority
+            .context()
+            .managed_state()
+            .managed_semantic_schema()
+            .clone()
+    };
+    let count_under = |authority: &QueryAuthority| {
+        let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+        builder.exact(person());
+        builder.count();
+        builder
+            .build(authority.declared(), semantics(authority))
+            .expect("count plan")
+    };
+    let run = |plan: QueryPlan| {
+        let connection = &connection;
+        let cancellation = &cancellation;
+        async move {
+            let mut transaction = connection
+                .staged_transaction(
+                    type_bridge_orm::session::staged::TransactionOptions::default()
+                        .with_kind(if plan.writes() {
+                            type_bridge_orm::session::staged::TransactionKind::Write
+                        } else {
+                            type_bridge_orm::session::staged::TransactionKind::Read
+                        }),
+                    cancellation,
+                )
+                .await
+                .expect("staged transaction");
+            let pending = transaction.stage_plan(&plan).expect("staged");
+            transaction.commit().await.expect("committed");
+            pending.get().expect("answer").to_staged(&plan).expect("answer")
+        }
+    };
+    let packaged = count_under(&package_authority);
+    let first = run(packaged.clone()).await;
+    run(insert_plan(&fixture.declared)).await;
+    run(packaged.clone()).await;
+    assert!(routes.count("/v3/staged") >= 3);
+    assert_eq!(routes.count("/v3/authority"), 0);
+    assert_eq!(routes.count("/v3/authority/fingerprint"), 0);
+
+    // On demand only: the caller asks, verifies, and builds without a package.
+    let fingerprint = connection
+        .authority_fingerprint(limits, &cancellation)
+        .await
+        .expect("fingerprint");
+    assert_eq!(Some(fingerprint.as_str()), package_authority.authority_fingerprint());
+    let bytes = connection
+        .schema_authority(limits, &cancellation)
+        .await
+        .expect("authority bytes");
+    assert_eq!(routes.count("/v3/authority"), 1);
+    assert_eq!(routes.count("/v3/authority/fingerprint"), 1);
+    let downloaded =
+        QueryAuthority::from_schema_authority(&bytes, &fingerprint).expect("verified download");
+    let rebuilt = count_under(&downloaded);
+    assert_eq!(
+        rebuilt.canonical_bytes().unwrap(),
+        packaged.canonical_bytes().unwrap()
+    );
+    assert_eq!(run(rebuilt).await, first);
+    let wrong = format!("{}0", &fingerprint[..63]);
+    let wrong = if wrong == fingerprint { "0".repeat(64) } else { wrong };
+    assert_eq!(
+        QueryAuthority::from_schema_authority(&bytes, &wrong)
+            .err()
+            .expect("a wrong fingerprint is refused")
+            .code()
+            .as_str(),
+        "schema_authority_fingerprint_mismatch"
+    );
     assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
 }

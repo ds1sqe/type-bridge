@@ -53,6 +53,9 @@ pub struct QueryAuthority {
     pub(crate) managed: Arc<ManagedSchemaState>,
     resolved: Arc<ResolvedSchema>,
     adapter_authority: OnceLock<Arc<crate::_registry::InstalledSchemaAuthority>>,
+    /// Digest of the canonical schema-authority bytes this authority was
+    /// verified from, when it was built from them.
+    authority_fingerprint: Option<Arc<str>>,
 }
 
 impl QueryAuthority {
@@ -128,7 +131,57 @@ impl QueryAuthority {
             managed: Arc::new(managed),
             resolved: Arc::new(resolved),
             adapter_authority: OnceLock::new(),
+            authority_fingerprint: None,
         })
+    }
+
+    /// Build an authority from canonical schema-authority bytes, such as a
+    /// generated package embeds or `GET /v3/authority` serves, verified
+    /// against `fingerprint`, the 64-hex digest of those bytes.
+    ///
+    /// No generated package is needed: plans built under the result carry
+    /// the same managed semantics as plans built under the package that
+    /// embeds the same bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `schema_authority_fingerprint_invalid` for a malformed
+    /// fingerprint, the authority decode diagnostic, or
+    /// `schema_authority_fingerprint_mismatch` when the bytes are not the
+    /// ones `fingerprint` names.
+    pub fn from_schema_authority(bytes: &[u8], fingerprint: &str) -> Result<Self, Diagnostic> {
+        let verified = verify_schema_authority(bytes, fingerprint)?;
+        Self::from_verified_schema_authority(&verified)
+    }
+
+    /// Build an authority from an already verified schema authority,
+    /// retaining its fingerprint.
+    ///
+    /// # Errors
+    ///
+    /// Returns the declared-schema reconstruction diagnostic.
+    pub fn from_verified_schema_authority(
+        verified: &type_bridge_schema::VerifiedSchemaAuthority,
+    ) -> Result<Self, Diagnostic> {
+        let declared =
+            type_bridge_contract::schema::encode_declared_schema(verified.declared_schema())?;
+        let mut authority = Self::from_declared_bytes(
+            &declared,
+            verified.managed_scope().id().as_str(),
+            verified.semantic_profile().id().as_str(),
+        )?;
+        authority.authority_fingerprint =
+            Some(verified.authority_fingerprint().digest().to_hex().into());
+        Ok(authority)
+    }
+
+    /// The 64-hex digest of the canonical schema-authority bytes this
+    /// authority was built from, comparable with a proxy's
+    /// `GET /v3/authority/fingerprint`; `None` when it was built from
+    /// declared-schema bytes alone.
+    #[must_use]
+    pub fn authority_fingerprint(&self) -> Option<&str> {
+        self.authority_fingerprint.as_deref()
     }
 
     /// Author, decode, and validate every plan of this authority under
@@ -157,6 +210,7 @@ impl QueryAuthority {
             managed: Arc::clone(&self.managed),
             resolved: Arc::clone(&self.resolved),
             adapter_authority: self.adapter_authority.clone(),
+            authority_fingerprint: self.authority_fingerprint.clone(),
         }
     }
 
@@ -177,6 +231,76 @@ impl QueryAuthority {
     pub fn identity(&self) -> QueryAuthorityIdentity {
         self.identity.clone()
     }
+}
+
+/// Decode canonical schema-authority bytes and verify they are the ones
+/// `fingerprint` (64 lowercase hex characters) names.
+///
+/// Every SDK entry that builds a plan authority from downloaded bytes uses
+/// this one check.
+///
+/// # Errors
+///
+/// Returns `schema_authority_fingerprint_invalid`, the authority decode
+/// diagnostic, or `schema_authority_fingerprint_mismatch`.
+pub fn verify_schema_authority(
+    bytes: &[u8],
+    fingerprint: &str,
+) -> Result<type_bridge_schema::VerifiedSchemaAuthority, Diagnostic> {
+    if !is_authority_fingerprint(fingerprint) {
+        return Err(failure(
+            DiagnosticCategory::InvalidContract,
+            "schema_authority_fingerprint_invalid",
+            "a schema authority fingerprint is 64 lowercase hexadecimal characters",
+        ));
+    }
+    if bytes.len() > type_bridge_schema::MAX_SCHEMA_AUTHORITY_BYTES {
+        return Err(failure(
+            DiagnosticCategory::ResourceLimit,
+            "schema_authority_too_large",
+            "schema authority exceeds the canonical byte ceiling",
+        ));
+    }
+    let verified = type_bridge_schema::decode_schema_authority(
+        bytes,
+        &type_bridge_schema::schema_authority_capability_vocabulary(),
+    )
+    .map_err(|error| {
+        error.contract().cloned().unwrap_or_else(|| {
+            failure(
+                DiagnosticCategory::InvalidContract,
+                "schema_authority_invalid",
+                "the bytes are not a verifiable canonical schema authority",
+            )
+        })
+    })?;
+    if verified.authority_fingerprint().digest().to_hex() != fingerprint {
+        return Err(failure(
+            DiagnosticCategory::Integrity,
+            "schema_authority_fingerprint_mismatch",
+            "the schema authority bytes do not match the expected fingerprint",
+        ));
+    }
+    Ok(verified)
+}
+
+/// Read a `GET /v3/authority/fingerprint` body: exactly
+/// `{"fingerprint":"<64 lowercase hex>"}`.
+pub(crate) fn decode_authority_fingerprint(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        fingerprint: String,
+    }
+    let decoded: Body = serde_json::from_slice(body).ok()?;
+    is_authority_fingerprint(&decoded.fingerprint).then_some(decoded.fingerprint)
+}
+
+fn is_authority_fingerprint(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn schema_rejected() -> Diagnostic {

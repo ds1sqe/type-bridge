@@ -257,7 +257,9 @@ async fn build_staged_state(
             ),
         ))
         .map_err(|error| format!("request admission window rejected: {error:?}"))?
-        .with_unauthenticated_staged_writes(config.staged.allow_unauthenticated_staged_writes);
+        .with_unauthenticated_staged_writes(config.staged.allow_unauthenticated_staged_writes)
+        .with_published_authority(&authority)
+        .map_err(|error| format!("staged schema authority rejected: {error:?}"))?;
     let state = if config.staged.raw_enabled {
         state.with_raw_executor(outbound_transport.connect_raw_runtime().await?)
     } else {

@@ -1,5 +1,5 @@
-//! Blocking HTTP client for the standalone server's `/v3/capabilities` and
-//! `/v3/staged` routes.
+//! Blocking HTTP client for the standalone server's `/v3/capabilities`,
+//! `/v3/staged`, `/v3/raw` and on-demand `/v3/authority` routes.
 //!
 //! The client follows no redirects and ignores ambient proxy variables, like
 //! the TypeDB version probe: a redirect or an intermediary could otherwise
@@ -199,6 +199,35 @@ impl ProxyHttpClient {
             Some(timeout.map_or(CONNECT_TIMEOUT, |timeout| timeout.min(CONNECT_TIMEOUT))),
         );
         read_response(ROUTE, request.call(), max_bytes)
+    }
+
+    /// Fetch the executor's `/v3/authority/fingerprint` body.
+    ///
+    /// # Errors
+    ///
+    /// Returns transport, non-200 status, or response-size errors.
+    pub fn authority_fingerprint(
+        &self,
+        timeout: Option<Duration>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ProxyHttpError> {
+        const ROUTE: &str = "/v3/authority/fingerprint";
+        read_response(ROUTE, self.request("GET", ROUTE, timeout).call(), max_bytes)
+    }
+
+    /// Download the executor's exact canonical schema-authority bytes from
+    /// `/v3/authority`.
+    ///
+    /// # Errors
+    ///
+    /// Returns transport, non-200 status, or response-size errors.
+    pub fn schema_authority(
+        &self,
+        timeout: Option<Duration>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ProxyHttpError> {
+        const ROUTE: &str = "/v3/authority";
+        read_response(ROUTE, self.request("GET", ROUTE, timeout).call(), max_bytes)
     }
 
     /// Send one canonical staged request to `/v3/staged` and return the

@@ -257,7 +257,9 @@ pub(super) fn staged_advertisement_for_profile(
         .with_admission_window_milliseconds(base.admission_window_milliseconds())
 }
 
-/// Build `POST /v3/staged` and `GET /v3/capabilities` over one staged executor.
+/// Build `POST /v3/staged`, `GET /v3/capabilities` and the on-demand
+/// `GET /v3/authority` and `GET /v3/authority/fingerprint` over one staged
+/// executor.
 pub fn create_router(pipeline: Arc<QueryPipeline>, query: Arc<StagedQueryState>) -> Router {
     #[cfg(not(feature = "typedb"))]
     let disabled_pipeline = Arc::clone(&pipeline);
@@ -265,6 +267,11 @@ pub fn create_router(pipeline: Arc<QueryPipeline>, query: Arc<StagedQueryState>)
     let router = Router::new()
         .route("/v3/staged", post(handle_staged))
         .route("/v3/capabilities", get(handle_capabilities))
+        .route("/v3/authority", get(handle_authority))
+        .route(
+            "/v3/authority/fingerprint",
+            get(handle_authority_fingerprint),
+        )
         .route("/health", get(handle_health))
         .fallback(super::http::route_removed);
     #[cfg(feature = "typedb")]
@@ -312,6 +319,67 @@ async fn handle_capabilities(
             .await
         }
         Err(diagnostic) => refuse(&state, deadline, &ctx, None, diagnostic).await,
+    };
+    envelope_response(outcome.reply)
+}
+
+/// `GET /v3/authority`: the exact canonical schema-authority bytes this
+/// executor runs under, for a client that chooses to refresh its copy.
+async fn handle_authority(State(state): State<Arc<StagedExecutor>>, request: Request) -> Response {
+    serve_authority(&state, request, "authority", |published| {
+        published.bytes.clone()
+    })
+    .await
+}
+
+/// `GET /v3/authority/fingerprint`: `{"fingerprint":"<64 hex>"}`, the digest
+/// of the bytes `GET /v3/authority` serves.
+async fn handle_authority_fingerprint(
+    State(state): State<Arc<StagedExecutor>>,
+    request: Request,
+) -> Response {
+    serve_authority(&state, request, "authority_fingerprint", |published| {
+        published.fingerprint.clone()
+    })
+    .await
+}
+
+/// Admit the caller like `/v3/capabilities` and answer one view of the
+/// published authority, or a signed refusal when none is published.
+async fn serve_authority(
+    state: &StagedExecutor,
+    request: Request,
+    endpoint: &'static str,
+    view: impl FnOnce(&super::staged_state::PublishedAuthority) -> Vec<u8>,
+) -> Response {
+    let received_at = Instant::now();
+    let deadline = state.query.execution_deadline(received_at);
+    let admission = state.query.admission_deadline(received_at, deadline);
+    let ctx = match admit_transport(state, request.headers(), endpoint, Some(admission)).await {
+        Ok(ctx) => ctx,
+        Err(response) => return *response,
+    };
+    let outcome = match &state.query.published {
+        Some(published) => {
+            finish(
+                state,
+                deadline,
+                &ctx,
+                None,
+                StagedOutcomeKind::Committed,
+                "ok",
+                view(published),
+            )
+            .await
+        }
+        None => {
+            let diagnostic = super::staged_state::diagnostic(
+                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+                "query_remote_authority_unpublished",
+                "the executor does not publish its schema authority",
+            );
+            refuse(state, deadline, &ctx, None, diagnostic).await
+        }
     };
     envelope_response(outcome.reply)
 }

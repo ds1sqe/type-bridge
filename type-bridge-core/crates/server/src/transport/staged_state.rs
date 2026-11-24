@@ -180,6 +180,14 @@ pub struct StagedQueryState {
     pub(super) signer: RemoteReplySigningKey,
     control_policy: StagedQueryControlPolicy,
     pub(super) allow_unauthenticated_staged_writes: bool,
+    pub(super) published: Option<PublishedAuthority>,
+}
+
+/// The schema authority an executor serves on demand: its exact canonical
+/// bytes and the `GET /v3/authority/fingerprint` body naming them.
+pub(super) struct PublishedAuthority {
+    pub(super) bytes: Vec<u8>,
+    pub(super) fingerprint: Vec<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -268,7 +276,42 @@ impl StagedQueryState {
             signer,
             control_policy,
             allow_unauthenticated_staged_writes: false,
+            published: None,
         })
+    }
+
+    /// Serve `authority` on demand at `GET /v3/authority` and its
+    /// fingerprint at `GET /v3/authority/fingerprint`.
+    ///
+    /// The authority must be the one this state executes under: the same
+    /// declaration, managed state, scope and profile. Nothing on a query
+    /// path reads it; clients fetch it only when they choose to.
+    pub fn with_published_authority(
+        mut self,
+        authority: &type_bridge_schema::VerifiedSchemaAuthority,
+    ) -> Result<Self, Diagnostic> {
+        // Identity, not value: a source-free authority carries no provenance.
+        if authority.declared_schema().declared_identity_fingerprint()
+            != self.declared.declared_identity_fingerprint()
+            || authority.managed_state().managed_semantic_schema()
+                != self.managed.managed_semantic_schema()
+            || authority.managed_scope().id() != self.delta_context.scope_id()
+            || authority.semantic_profile().id() != self.delta_context.semantic_profile()
+        {
+            return Err(diagnostic(
+                DiagnosticCategory::Integrity,
+                "query_remote_authority_mismatch",
+                "the published schema authority is not the executor's authority",
+            ));
+        }
+        let fingerprint = type_bridge_contract::codec::to_canonical_json(&serde_json::json!({
+            "fingerprint": authority.authority_fingerprint().digest().to_hex(),
+        }))?;
+        self.published = Some(PublishedAuthority {
+            bytes: type_bridge_schema::encode_schema_authority(authority),
+            fingerprint,
+        });
+        Ok(self)
     }
 
     /// Enable raw TypeQL using this provider boundary. Disabled by default.

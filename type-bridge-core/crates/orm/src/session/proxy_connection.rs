@@ -1,7 +1,8 @@
 //! Built-in HTTP transport for a proxy connection.
 //!
-//! Every binding reaches the standalone server's `/v3/capabilities` and
-//! `/v3/staged` routes through this one transport. Callers with their own
+//! Every binding reaches the standalone server's `/v3/capabilities`,
+//! `/v3/staged` and on-demand `/v3/authority` routes through this one
+//! transport. Callers with their own
 //! route or authentication keep supplying an exchange instead.
 
 use std::fmt;
@@ -146,6 +147,48 @@ impl ProxyHttpTransport {
         .await
     }
 
+    /// Fetch the executor's schema-authority fingerprint body.
+    ///
+    /// # Errors
+    ///
+    /// Returns cancellation, deadline, transport, or non-200 status errors.
+    pub async fn authority_fingerprint(
+        &self,
+        deadline: QueryExecutionDeadline,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+        let client = Arc::clone(&self.client);
+        run(
+            deadline,
+            cancellation,
+            SdkProviderOperation::Read,
+            move |timeout| client.authority_fingerprint(timeout, AUTHORITY_FINGERPRINT_BYTES),
+        )
+        .await
+    }
+
+    /// Download the executor's exact canonical schema-authority bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns cancellation, deadline, size, transport, or status errors.
+    pub async fn schema_authority(
+        &self,
+        deadline: QueryExecutionDeadline,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+        let client = Arc::clone(&self.client);
+        run(
+            deadline,
+            cancellation,
+            SdkProviderOperation::Read,
+            move |timeout| {
+                client.schema_authority(timeout, type_bridge_schema::MAX_SCHEMA_AUTHORITY_BYTES)
+            },
+        )
+        .await
+    }
+
     /// Send one canonical staged request to `/v3/staged`.
     ///
     /// # Errors
@@ -170,6 +213,10 @@ impl ProxyHttpTransport {
 }
 
 const BLOCKING_GRACE: Duration = Duration::from_secs(1);
+
+/// Ceiling of a `/v3/authority/fingerprint` body; the canonical body is 81
+/// bytes, and a signed refusal stays well below this.
+const AUTHORITY_FINGERPRINT_BYTES: usize = 64 * 1024;
 
 async fn run(
     deadline: QueryExecutionDeadline,
