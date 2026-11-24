@@ -1231,12 +1231,16 @@ fn validate_generated_symbols(
 ) -> Result<BTreeSet<String>, Diagnostic> {
     let mut symbols = projected_nominal_names(projection, ordered)?;
     for name in plan::runtime_symbols() {
-        if !symbols.insert(name) {
+        if symbols.contains(&name) {
             return Err(invalid(
                 "c_emitter_generated_symbol_collision",
-                "generated C names collide with a runtime plan identifier",
+                format!(
+                    "generated C name {name} collides with a runtime plan identifier; \
+                     choose another package prefix (bindings.c.prefix) or model name"
+                ),
             ));
         }
+        symbols.insert(name);
     }
     let mut insert = |symbol: String| {
         if !symbols.insert(symbol.clone()) {

@@ -780,6 +780,58 @@ fn generated_c_identifiers(app_label: &str, entity: &str, c_binding: &str) -> BT
 }
 
 #[test]
+fn c_runtime_helper_collision_names_the_symbol_and_c_prefix_resolves_it() {
+    // App label `integer-64` derives `tb_integer_64`, the runtime helper family,
+    // so entity `add` would emit the runtime's `tb_integer_64_add`.
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("schema")).unwrap();
+    fs::write(
+        root.join("schema/schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [model.yaml]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("schema/model.yaml"),
+        "format: typebridge.schema/v2\nentities:\n  add: {}\n",
+    )
+    .unwrap();
+    let manifest = |c_binding: &str| {
+        format!(
+            "format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: integer-64\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: integer-64\nbindings:\n  c:\n    output: generated/c\n{c_binding}"
+        )
+    };
+    fs::write(root.join("typebridge.yaml"), manifest("")).unwrap();
+    let output = run_cli(root, &["schema", "generate"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("c_emitter_generated_symbol_collision"),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .contains("generated C name tb_integer_64_add collides with a runtime plan identifier"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("bindings.c.prefix"), "{stderr}");
+
+    fs::write(
+        root.join("typebridge.yaml"),
+        manifest("    prefix: tb_counter\n"),
+    )
+    .unwrap();
+    assert_success(
+        &run_cli(root, &["schema", "generate"]),
+        "prefixed generation",
+    );
+    assert!(
+        root.join("generated/c/include/tb_counter/models.h")
+            .is_file()
+    );
+}
+
+#[test]
 fn c_prefix_and_type_name_overrides_resolve_cross_package_clashes() {
     // Prefixes are the plain snake-cased app label, so apps `my-shop` and
     // `my_shop` share every package symbol; the linker would report them.
