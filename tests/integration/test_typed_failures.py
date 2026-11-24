@@ -136,6 +136,7 @@ def test_python_unknown_schema_type_fails_as_stale_schema(clean_db) -> None:
         tx.commit()
     tx.close()
     assert getattr(raised.value, "code", None) == "stale_schema", raised.value
-    assert raised.value.failure.code == "INF2"
+    failure = getattr(raised.value, "failure", None)
+    assert failure is not None and failure.code == "INF2"
     with pytest.raises(Exception):
         pending.result()
