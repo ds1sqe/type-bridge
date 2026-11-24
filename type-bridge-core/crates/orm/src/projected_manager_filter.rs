@@ -1925,11 +1925,10 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         ),
         SdkExecutionDiagnostic,
     > {
-        let registry = Arc::new(
-            self.installed
-                .match_registry()
-                .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?,
-        );
+        let registry = self
+            .installed
+            .shared_match_registry()
+            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
         let session = SessionHandle::new(Arc::clone(&registry));
         let root = match filter.match_mode {
             MatchMode::Exact => session.exact(filter.model.label().as_str()),

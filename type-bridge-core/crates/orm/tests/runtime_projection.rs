@@ -95,6 +95,19 @@ fn installed_projection_derives_exact_provider_descriptors_without_registry_stat
 }
 
 #[test]
+fn each_installation_builds_one_shared_match_registry() {
+    let package = installed();
+    let first = package.shared_match_registry().unwrap();
+    let second = package.shared_match_registry().unwrap();
+    // Sessions, plans and queries on one installation share one registry.
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(first.snapshot().len(), 3);
+    // Another installation, even of the same projection, builds its own.
+    let other = installed().shared_match_registry().unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &other));
+}
+
+#[test]
 fn installed_projection_builds_its_exact_match_registry() {
     let installed = installed();
     let semantic_fingerprint = installed.projection().semantic_fingerprint().clone();

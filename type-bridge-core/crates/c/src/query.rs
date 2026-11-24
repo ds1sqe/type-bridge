@@ -1149,8 +1149,8 @@ pub unsafe extern "C" fn type_bridge_query_session_open_with_limits(
         };
         // SAFETY: caller retains the immutable package through this call.
         let package = unsafe { &*package };
-        let registry = match package.state().installed_projection.match_registry() {
-            Ok(value) => Arc::new(value),
+        let registry = match package.state().installed_projection.shared_match_registry() {
+            Ok(value) => value,
             Err(error) => return return_execution_error(lower(error), out_diagnostics),
         };
         let state = Arc::new(QuerySessionState {

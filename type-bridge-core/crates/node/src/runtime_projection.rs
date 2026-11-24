@@ -2050,12 +2050,11 @@ impl NodeRuntimeProjection {
     ) -> napi::Result<AuthoredPlanProjection> {
         let declared = type_bridge_contract::codec::from_canonical_json(declared.as_bytes())
             .map_err(|error| crate::plan_runtime::napi_error(&error))?;
-        let registry = Arc::new(
-            self.package
-                .projection
-                .match_registry()
-                .map_err(orm_error)?,
-        );
+        let registry = self
+            .package
+            .projection
+            .shared_match_registry()
+            .map_err(orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -2096,12 +2095,11 @@ impl NodeRuntimeProjection {
             .first()
             .cloned()
             .ok_or_else(|| invalid_error("model tuple requires model bindings"))?;
-        let registry = Arc::new(
-            self.package
-                .projection
-                .match_registry()
-                .map_err(orm_error)?,
-        );
+        let registry = self
+            .package
+            .projection
+            .shared_match_registry()
+            .map_err(orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -2472,11 +2470,11 @@ impl NodeRuntimeProjection {
         let registry = self
             .package
             .projection
-            .match_registry()
+            .shared_match_registry()
             .map_err(orm_error)?;
         Ok(NodeMatchSessionHandle::from_installed(
             Arc::clone(&self.package.projection),
-            Arc::new(registry),
+            registry,
             resources.inner(),
             cancellation.inner(),
             query_limits.map_or(
@@ -3395,7 +3393,7 @@ impl NodeRuntimeProjection {
         let registry = self
             .package
             .projection
-            .match_registry()
+            .shared_match_registry()
             .map_err(orm_error)?;
         revalidate_diagnostic(&registry, &diagnostic)
     }
@@ -3409,7 +3407,7 @@ impl NodeRuntimeProjection {
         let registry = self
             .package
             .projection
-            .match_registry()
+            .shared_match_registry()
             .map_err(orm_error)?;
         let concrete = registry
             .descriptor_type_name(thing.hydrated_descriptor())

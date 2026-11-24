@@ -315,7 +315,7 @@ impl ProxyDatabase<Unbound> {
     /// Verify and bind one generated schema package and its remote authority.
     pub fn with_schema<S: Schema>(mut self, schema: SchemaPackage<S>) -> Result<ProxyDatabase<S>> {
         let (installed, embedded_authority) = schema.verify_and_install_with_authority()?;
-        let registry = Arc::new(installed.match_registry().map_err(Error::from_orm)?);
+        let registry = installed.shared_match_registry().map_err(Error::from_orm)?;
         let options = self.options.take().ok_or_else(|| Error::Other {
             message: "proxy connection policy is unavailable".into(),
             source: None,

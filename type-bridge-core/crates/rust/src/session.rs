@@ -233,10 +233,7 @@ impl<S: Schema> Database<S> {
 pub(crate) fn build_match_registry(
     installed: &type_bridge_orm::InstalledRuntimeProjection,
 ) -> Result<Arc<DescriptorRegistry>> {
-    installed
-        .match_registry()
-        .map(Arc::new)
-        .map_err(Error::from_orm)
+    installed.shared_match_registry().map_err(Error::from_orm)
 }
 
 impl Database<Unbound> {

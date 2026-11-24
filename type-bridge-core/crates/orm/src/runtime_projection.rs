@@ -43,6 +43,8 @@ pub struct InstalledRuntimeProjection {
     plan_authority: OnceLock<Arc<PlanAuthority>>,
     manager_registry:
         OnceLock<std::result::Result<Arc<DescriptorRegistry>, crate::match_request::MatchError>>,
+    /// The exact match registry, built on first use and shared.
+    match_registry: OnceLock<Arc<DescriptorRegistry>>,
 }
 
 impl InstalledRuntimeProjection {
@@ -66,6 +68,7 @@ impl InstalledRuntimeProjection {
             descriptors,
             plan_authority: OnceLock::new(),
             manager_registry: OnceLock::new(),
+            match_registry: OnceLock::new(),
         })
     }
 
@@ -101,6 +104,7 @@ impl InstalledRuntimeProjection {
             OnceLock::from(Arc::new(InstalledSchemaAuthority::from_verified(authority)));
         self.plan_authority = OnceLock::from(Arc::new(PlanAuthority::from_verified(authority)));
         self.manager_registry = OnceLock::new();
+        self.match_registry = OnceLock::new();
         self
     }
 
@@ -207,6 +211,19 @@ impl InstalledRuntimeProjection {
     /// descriptors.
     pub fn match_registry(&self) -> Result<DescriptorRegistry> {
         self.registry_with_authority(self.schema_authority.get().cloned())
+    }
+
+    /// The exact match registry of [`Self::match_registry`], built once per
+    /// installation and shared by every session, plan and query on it.
+    ///
+    /// The installation is immutable, so one registry serves all of them; a
+    /// failed build is not kept and fails again on the next call.
+    pub fn shared_match_registry(&self) -> Result<Arc<DescriptorRegistry>> {
+        if let Some(registry) = self.match_registry.get() {
+            return Ok(Arc::clone(registry));
+        }
+        let built = Arc::new(self.match_registry()?);
+        Ok(Arc::clone(self.match_registry.get_or_init(|| built)))
     }
 
     fn registry_with_authority(

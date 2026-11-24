@@ -128,8 +128,7 @@ impl TypeBridgePlanBuilder {
                 .get_or_init(|| {
                     package
                         .installed_projection
-                        .match_registry()
-                        .map(Arc::new)
+                        .shared_match_registry()
                         .map_err(|_| {
                             invalid(
                                 "plan_model_registry_invalid",

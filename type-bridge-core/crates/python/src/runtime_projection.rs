@@ -1502,12 +1502,11 @@ impl PyRuntimeProjection {
     ) -> PyResult<AuthoredPlanProjection> {
         let declared = type_bridge_contract::codec::from_canonical_json(declared.as_bytes())
             .map_err(|error| crate::plan_runtime::value_error(&error))?;
-        let registry = Arc::new(
-            self.package
-                .projection
-                .match_registry()
-                .map_err(py_orm_error)?,
-        );
+        let registry = self
+            .package
+            .projection
+            .shared_match_registry()
+            .map_err(py_orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -1542,12 +1541,11 @@ impl PyRuntimeProjection {
             .first()
             .cloned()
             .ok_or_else(|| py_runtime_error("model tuple requires model bindings"))?;
-        let registry = Arc::new(
-            self.package
-                .projection
-                .match_registry()
-                .map_err(py_orm_error)?,
-        );
+        let registry = self
+            .package
+            .projection
+            .shared_match_registry()
+            .map_err(py_orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -1567,11 +1565,11 @@ impl PyRuntimeProjection {
         let registry = self
             .package
             .projection
-            .match_registry()
+            .shared_match_registry()
             .map_err(py_orm_error)?;
         Ok(PyMatchSessionHandle::from_installed(
             Arc::clone(&self.package.projection),
-            Arc::new(registry),
+            registry,
             resources,
             cancellation,
             query_limits,
