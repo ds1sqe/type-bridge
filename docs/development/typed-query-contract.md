@@ -45,9 +45,10 @@ behaviors reopens model or schema declaration in the base SDK.
 
 `QuerySession.var(Model)` returns one `BoundVar[Model]`. Two calls for the same
 model have the same static type and different opaque runtime identities. New
-bindings match concrete declared types exactly by default. Abstract declared
-types are normalized to subtype-inclusive reads, since abstract types cannot
-have exact instances. Subtype-inclusive matching on a concrete type must be
+bindings match concrete declared types exactly by default. An exact binding
+of an abstract declared type is refused with `query_plan_abstract_exact_read`,
+since abstract types cannot have exact instances; bind it with subtype
+matching instead. Subtype-inclusive matching on a concrete type must also be
 requested explicitly on that binding.
 
 `QuerySession.select(selection, ...)` requires between 1 and 16 selections. The

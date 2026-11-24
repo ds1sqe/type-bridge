@@ -1155,13 +1155,18 @@ descriptor and token API unchanged.
 Python, TypeScript and Rust reserve `select`, `field`, `role`, `links`,
 `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `collect`, and `iid` on bindings.
 Python also reserves `where`, `iid_in`, `model`, `selection_handle`,
-`native_handle`, `projection_identity`, and `model_domain_labels`. TypeScript
-reserves `where` and `iidIn`. Rust reserves `where_`, `iid_in` and `try_into`.
+`native_handle`, `projection_identity`, `model_domain_labels`,
+`selected_model`, and `is_collection`. TypeScript reserves `where` and
+`iidIn`. Rust reserves `where_`, `iid_in`, `try_into` and `binding_key`.
 
-Generation reports the escaped member name. For example, a relation that
-both owns an attribute named `x` and relates a role named `x` exposes the
-field as `x` and the role as `x_2`. The C descriptor API uses the same
-field-first ordering with its configured symbol prefix.
+Generation reports the escaped member name. The escape renames the member
+on the model as well as on its bindings: Python model attributes and
+constructor keyword arguments, TypeScript model tokens and create fields
+(for example a field named `role` or `links` becomes `role_` or `links_`),
+and Rust struct fields and accessors. A relation that both owns an
+attribute named `x` and relates a role named `x` exposes the field as `x`
+and the role as `x_2`. The C descriptor API uses the same field-first
+ordering with its configured symbol prefix.
 
 ## Exact reads of abstract types
 
