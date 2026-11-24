@@ -329,7 +329,7 @@ static int create_long_is(const projected_person_create *create,
           (const type_bridge_projected_create_t *)create, field, 0u, &value,
           &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
       value != NULL && diagnostics == NULL &&
-      type_bridge_projected_value_long(value, &actual) ==
+      type_bridge_projected_value_integer_64(value, &actual) ==
           TYPE_BRIDGE_STATUS_OK &&
       actual == expected;
   if (value != NULL && type_bridge_projected_value_close(&value) !=
@@ -972,14 +972,14 @@ static int run_role_and_package_evidence(
     REQUIRE(type_bridge_projected_reference_key(
                 REFERENCE(robot), &projected_robot_robot_id_field, &key, &diagnostics) ==
                 TYPE_BRIDGE_STATUS_OK &&
-            type_bridge_projected_value_long(key, &actual) ==
+            type_bridge_projected_value_integer_64(key, &actual) ==
                 TYPE_BRIDGE_STATUS_OK &&
             actual == 7 &&
             type_bridge_projected_value_close(&key) == TYPE_BRIDGE_STATUS_OK);
     REQUIRE(type_bridge_projected_reference_key(
                 REFERENCE(negative_robot), &projected_robot_robot_id_field, &key,
                 &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            type_bridge_projected_value_long(key, &actual) ==
+            type_bridge_projected_value_integer_64(key, &actual) ==
                 TYPE_BRIDGE_STATUS_OK &&
             actual == -7 &&
             type_bridge_projected_value_close(&key) == TYPE_BRIDGE_STATUS_OK);
@@ -1285,7 +1285,7 @@ static int run_role_and_package_evidence(
               type_bridge_projected_reference_key(
                   reference, &projected_robot_robot_id_field, &key, &diagnostics) ==
                   TYPE_BRIDGE_STATUS_OK &&
-              type_bridge_projected_value_long(key, &actual) ==
+              type_bridge_projected_value_integer_64(key, &actual) ==
                   TYPE_BRIDGE_STATUS_OK &&
               actual == 7 &&
               type_bridge_projected_value_close(&key) ==

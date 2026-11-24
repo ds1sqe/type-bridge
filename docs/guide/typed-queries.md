@@ -536,13 +536,13 @@ continues to measure affected rows.
     tb_writes_purchase_plan_t order;
     item_match.item_id = tb_string(view("I1"));
     CHECK(tb_writes_item_match_by(p, &item_match, &item));
-    CHECK(tb_writes_item_where(p, item, tb_long_gt(tb_writes_item_plan_stock(p, item), tb_long(0))));
+    CHECK(tb_writes_item_where(p, item, tb_integer_64_gt(tb_writes_item_plan_stock(p, item), tb_integer_64(0))));
     account_match.account_id = tb_string(view("A1"));
     CHECK(tb_writes_account_match_by(p, &account_match, &buyer));
-    CHECK(tb_writes_account_where(p, buyer, tb_long_le(tb_writes_item_plan_price(p, item), tb_writes_account_plan_balance(p, buyer))));
-    stock.stock = tb_long_sub(tb_writes_item_plan_stock(p, item), tb_long(1));
+    CHECK(tb_writes_account_where(p, buyer, tb_integer_64_le(tb_writes_item_plan_price(p, item), tb_writes_account_plan_balance(p, buyer))));
+    stock.stock = tb_integer_64_sub(tb_writes_item_plan_stock(p, item), tb_integer_64(1));
     CHECK(tb_writes_item_set(p, item, &stock));
-    balance.balance = tb_long_sub(tb_writes_account_plan_balance(p, buyer), tb_writes_item_plan_price(p, item));
+    balance.balance = tb_integer_64_sub(tb_writes_account_plan_balance(p, buyer), tb_writes_item_plan_price(p, item));
     CHECK(tb_writes_account_set(p, buyer, &balance));
     values.order_id = "O1"; values.has_order_id = true;
     values.buyer = buyer; values.item = item;

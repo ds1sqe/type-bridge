@@ -24,7 +24,7 @@ int main(void) {
   (void)type_bridge_document_attribute_##suffix(doc, name, 0u, output); \
   (void)type_bridge_row_value_##suffix(row, name, output)
   READ(string, &text);
-  READ(long, &integer);
+  READ(integer_64, &integer);
   READ(double, &bits);
   READ(boolean, &boolean);
   READ(date, &text);

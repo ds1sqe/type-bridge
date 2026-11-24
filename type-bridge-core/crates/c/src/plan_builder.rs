@@ -1199,7 +1199,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_string(
 
 /// Register a signed 64-bit value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_plan_builder_value_long(
+pub unsafe extern "C" fn type_bridge_plan_builder_value_integer_64(
     builder: *mut TypeBridgePlanBuilder,
     input: i64,
     out_value: *mut u32,

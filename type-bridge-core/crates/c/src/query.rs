@@ -6559,7 +6559,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_value_count(
 
 /// Return one present long-domain reducer cell.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_query_result_reduction_value_long(
+pub unsafe extern "C" fn type_bridge_query_result_reduction_value_integer_64(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
     row_index: usize,

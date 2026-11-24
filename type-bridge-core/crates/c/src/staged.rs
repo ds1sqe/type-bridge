@@ -2143,7 +2143,7 @@ mod tests {
                 length: 5,
             };
             assert_eq!(
-                type_bridge_document_attribute_long(doc, label, 0, &mut value),
+                type_bridge_document_attribute_integer_64(doc, label, 0, &mut value),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(value, 1);
@@ -2201,7 +2201,12 @@ mod tests {
             assert_eq!(count, 2);
             let mut long = 0;
             assert_eq!(
-                type_bridge_document_attribute_long(player, label(b"measure-long"), 0, &mut long),
+                type_bridge_document_attribute_integer_64(
+                    player,
+                    label(b"measure-long"),
+                    0,
+                    &mut long
+                ),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(long, i64::MIN);

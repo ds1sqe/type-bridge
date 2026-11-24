@@ -2093,13 +2093,13 @@ static int check_sdk_reducers(
   observation->count = count;
   for (index = 0u; index < 3u; ++index) {
     int64_t value = 0;
-    fixture_query_reduced_long_slot_v1_t slot =
-        fixture_query_reduced_long_slot(result, index + 1u);
-    CHECK(fixture_query_reduced_long_metadata(
+    fixture_query_reduced_integer_64_slot_v1_t slot =
+        fixture_query_reduced_integer_64_slot(result, index + 1u);
+    CHECK(fixture_query_reduced_integer_64_metadata(
               slot, 0u, &metadata, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_LONG &&
+    CHECK(metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_INTEGER &&
           metadata.present == 1u);
-    CHECK(fixture_query_reduced_long_value(
+    CHECK(fixture_query_reduced_integer_64_value(
               slot, 0u, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(value == expected_longs[index]);
     if (index == 0u) {
@@ -4096,9 +4096,9 @@ static int run_typed_query_function_and_remote(
               person_binding, &score_gte_field, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     reducers[0] = fixture_query_reducer_count();
-    reducers[1] = fixture_person_score_query_field_reduce_sum_long(score_field);
-    reducers[2] = fixture_person_score_query_field_reduce_min_long(score_field);
-    reducers[3] = fixture_person_score_query_field_reduce_max_long(score_field);
+    reducers[1] = fixture_person_score_query_field_reduce_sum_integer_64(score_field);
+    reducers[2] = fixture_person_score_query_field_reduce_min_integer_64(score_field);
+    reducers[3] = fixture_person_score_query_field_reduce_max_integer_64(score_field);
     reducers[4] =
         fixture_person_score_query_field_reduce_mean_double(score_field);
     reducers[5] =
@@ -4359,7 +4359,7 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     reducers[0] = fixture_query_reducer_count();
     reducers[1] =
-        fixture_person_score_query_field_reduce_sum_long(member_score_field);
+        fixture_person_score_query_field_reduce_sum_integer_64(member_score_field);
     CHECK(fixture_query_reduce_grouped(
               fixture_membership_query_exact_binding_root(
                   filtered_role_query, relation),
@@ -4393,13 +4393,13 @@ static int run_typed_query_function_and_remote(
                 fixture_query_reduced_count_slot(reduction_ref, 0u), 0u,
                 &reduced_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       CHECK(reduced_count == 1u);
-      CHECK(fixture_query_reduced_long_metadata(
-                fixture_query_reduced_long_slot(reduction_ref, 1u), 0u,
+      CHECK(fixture_query_reduced_integer_64_metadata(
+                fixture_query_reduced_integer_64_slot(reduction_ref, 1u), 0u,
                 &sum_metadata, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(sum_metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_LONG &&
+      CHECK(sum_metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_INTEGER &&
             sum_metadata.present == 1u);
-      CHECK(fixture_query_reduced_long_value(
-                fixture_query_reduced_long_slot(reduction_ref, 1u), 0u,
+      CHECK(fixture_query_reduced_integer_64_value(
+                fixture_query_reduced_integer_64_slot(reduction_ref, 1u), 0u,
                 &reduced_sum, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       CHECK(reduced_sum == 38);
     }
@@ -4418,8 +4418,8 @@ static int run_typed_query_function_and_remote(
       CHECK(fixture_query_reduced_count_value(
                 fixture_query_reduced_count_slot(reduction_ref, 0u), 0u,
                 &reduced_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_query_reduced_long_value(
-                fixture_query_reduced_long_slot(reduction_ref, 1u), 0u,
+      CHECK(fixture_query_reduced_integer_64_value(
+                fixture_query_reduced_integer_64_slot(reduction_ref, 1u), 0u,
                 &reduced_sum, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       CHECK(reduced_count == 1u && reduced_sum == 38);
     }

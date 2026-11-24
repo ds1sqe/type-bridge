@@ -846,8 +846,8 @@ scalar_getters!(
     |scalar: Scalar<'_>| scalar.text(TypeBridgeValueKind::String)
 );
 scalar_getters!(
-    type_bridge_document_attribute_long,
-    type_bridge_row_value_long,
+    type_bridge_document_attribute_integer_64,
+    type_bridge_row_value_integer_64,
     i64,
     0,
     |scalar: Scalar<'_>| scalar.long()
@@ -1089,7 +1089,12 @@ plays:
             assert_eq!(text(result), "Grace");
             let mut long = 0;
             assert_eq!(
-                type_bridge_document_attribute_long(player, view("measure-long"), 0, &mut long),
+                type_bridge_document_attribute_integer_64(
+                    player,
+                    view("measure-long"),
+                    0,
+                    &mut long
+                ),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(long, i64::MIN);
@@ -1162,7 +1167,7 @@ plays:
             }
             long = 99;
             assert_eq!(
-                type_bridge_document_attribute_long(player, view("key"), 0, &mut long),
+                type_bridge_document_attribute_integer_64(player, view("key"), 0, &mut long),
                 INVALID
             );
             assert_eq!(long, 0);
@@ -1182,7 +1187,7 @@ plays:
             assert_eq!(count, 0);
             // All root/player handles and borrowed strings remain immutable.
             assert_eq!(
-                type_bridge_document_attribute_long(
+                type_bridge_document_attribute_integer_64(
                     player,
                     view("measure-long"),
                     0,
@@ -1259,7 +1264,7 @@ plays:
             );
             let mut unaligned = [0xffu8; 9];
             assert_eq!(
-                type_bridge_document_attribute_long(
+                type_bridge_document_attribute_integer_64(
                     player,
                     view("measure-long"),
                     0,
@@ -1304,7 +1309,7 @@ plays:
                 assert_eq!(text(text_value), "Ada");
                 let mut long = 0;
                 assert_eq!(
-                    type_bridge_row_value_long(row, view("long"), &mut long),
+                    type_bridge_row_value_integer_64(row, view("long"), &mut long),
                     TypeBridgeStatus::Ok
                 );
                 assert_eq!(long, -7);
@@ -1409,7 +1414,7 @@ plays:
                 );
 
                 assert_eq!(
-                    type_bridge_row_value_long(row, view("text"), &mut long),
+                    type_bridge_row_value_integer_64(row, view("text"), &mut long),
                     INVALID
                 );
                 assert_eq!(

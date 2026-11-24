@@ -104,8 +104,8 @@ type_bridge_status_t purchase_build(const type_bridge_schema_package_t *package,
   PURCHASE_CHECK(type_bridge_plan_builder_field(plan, item, stock_field, &stock));
   PURCHASE_CHECK(type_bridge_plan_builder_field(plan, item, price_field, &price));
   PURCHASE_CHECK(type_bridge_plan_builder_field(plan, account, balance_field, &balance));
-  PURCHASE_CHECK(type_bridge_plan_builder_value_long(plan, 0, &zero));
-  PURCHASE_CHECK(type_bridge_plan_builder_value_long(plan, 1, &one));
+  PURCHASE_CHECK(type_bridge_plan_builder_value_integer_64(plan, 0, &zero));
+  PURCHASE_CHECK(type_bridge_plan_builder_value_integer_64(plan, 1, &one));
   PURCHASE_CHECK(type_bridge_plan_builder_compare(
       plan, TYPE_BRIDGE_PLAN_OPERAND_BINDING, item_key,
       TYPE_BRIDGE_PLAN_COMPARE_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_INPUT, item_input));

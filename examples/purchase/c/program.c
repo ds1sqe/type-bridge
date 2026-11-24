@@ -112,10 +112,10 @@ static type_bridge_status_t seed(type_bridge_plan_builder_t *plan, const identit
   CHECK(type_bridge_plan_builder_thing_field(plan, doctor_thing, id->on_call,
                                              TYPE_BRIDGE_PLAN_OPERAND_INPUT, on_call));
   CHECK(type_bridge_plan_builder_value_string(plan, view("I1"), &row[0]));
-  CHECK(type_bridge_plan_builder_value_long(plan, 1, &row[1]));
-  CHECK(type_bridge_plan_builder_value_long(plan, 40, &row[2]));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 1, &row[1]));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 40, &row[2]));
   CHECK(type_bridge_plan_builder_value_string(plan, view("A1"), &row[3]));
-  CHECK(type_bridge_plan_builder_value_long(plan, 100, &row[4]));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 100, &row[4]));
   CHECK(type_bridge_plan_builder_value_string(plan, view("D1"), &row[5]));
   CHECK(type_bridge_plan_builder_value_boolean(plan, 1u, &row[6]));
   CHECK(type_bridge_plan_builder_row(plan, row, 7u));
@@ -138,13 +138,13 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *plan, const ide
   (void)id;
   item_match.item_id = tb_string(view("I1"));
   CHECK(tb_writes_item_match_by(plan, &item_match, &item));
-  CHECK(tb_writes_item_where(plan, item, tb_long_gt(tb_writes_item_plan_stock(plan, item), tb_long(0))));
+  CHECK(tb_writes_item_where(plan, item, tb_integer_64_gt(tb_writes_item_plan_stock(plan, item), tb_integer_64(0))));
   account_match.account_id = tb_string(view("A1"));
   CHECK(tb_writes_account_match_by(plan, &account_match, &buyer));
-  CHECK(tb_writes_account_where(plan, buyer, tb_long_le(tb_writes_item_plan_price(plan, item), tb_writes_account_plan_balance(plan, buyer))));
-  stock.stock = tb_long_sub(tb_writes_item_plan_stock(plan, item), tb_long(1));
+  CHECK(tb_writes_account_where(plan, buyer, tb_integer_64_le(tb_writes_item_plan_price(plan, item), tb_writes_account_plan_balance(plan, buyer))));
+  stock.stock = tb_integer_64_sub(tb_writes_item_plan_stock(plan, item), tb_integer_64(1));
   CHECK(tb_writes_item_set(plan, item, &stock));
-  balance.balance = tb_long_sub(tb_writes_account_plan_balance(plan, buyer), tb_writes_item_plan_price(plan, item));
+  balance.balance = tb_integer_64_sub(tb_writes_account_plan_balance(plan, buyer), tb_writes_item_plan_price(plan, item));
   CHECK(tb_writes_account_set(plan, buyer, &balance));
   order.order_id = "O1";
 #ifndef TYPE_BRIDGE_WRITES_CONSTRAINTS
@@ -210,7 +210,7 @@ static type_bridge_status_t sold_out(type_bridge_plan_builder_t *plan, const ide
   CHECK(type_bridge_plan_builder_value_string(plan, view("I1"), &key_value));
   CHECK(equals(plan, key, key_value));
   CHECK(type_bridge_plan_builder_field(plan, item, id->stock, &stock));
-  CHECK(type_bridge_plan_builder_value_long(plan, 0, &zero));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 0, &zero));
   CHECK(equals(plan, stock, zero));
   CHECK(type_bridge_plan_builder_count(plan));
 done:
@@ -225,7 +225,7 @@ static type_bridge_status_t charged(type_bridge_plan_builder_t *plan, const iden
   CHECK(type_bridge_plan_builder_value_string(plan, view("A1"), &key_value));
   CHECK(equals(plan, key, key_value));
   CHECK(type_bridge_plan_builder_field(plan, account, id->balance, &balance));
-  CHECK(type_bridge_plan_builder_value_long(plan, 60, &sixty));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 60, &sixty));
   CHECK(equals(plan, balance, sixty));
   CHECK(type_bridge_plan_builder_count(plan));
 done:
@@ -306,14 +306,14 @@ static type_bridge_status_t refer(type_bridge_plan_builder_t *plan, const identi
   CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));
   CHECK(type_bridge_plan_builder_value_string(plan, view("I2"), &value));
   CHECK(set_value(plan, item, id->item_id, value));
-  CHECK(type_bridge_plan_builder_value_long(plan, 3, &value));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 3, &value));
   CHECK(set_value(plan, item, id->stock, value));
-  CHECK(type_bridge_plan_builder_value_long(plan, 10, &value));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 10, &value));
   CHECK(set_value(plan, item, id->price, value));
   CHECK(type_bridge_plan_builder_insert(plan, id->account, &buyer));
   CHECK(type_bridge_plan_builder_value_string(plan, view("A2"), &value));
   CHECK(set_value(plan, buyer, id->account_id, value));
-  CHECK(type_bridge_plan_builder_value_long(plan, 50, &value));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, 50, &value));
   CHECK(set_value(plan, buyer, id->balance, value));
   CHECK(type_bridge_plan_builder_insert(plan, id->purchase, &order));
   CHECK(type_bridge_plan_builder_value_string(plan, view("R1"), &value));

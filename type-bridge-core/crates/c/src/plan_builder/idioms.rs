@@ -41,21 +41,21 @@ macro_rules! constructor_messages {
 }
 const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
     "typed value",
-    "tb_long_add",
-    "tb_long_sub",
-    "tb_long_mul",
-    "tb_long_div",
+    "tb_integer_64_add",
+    "tb_integer_64_sub",
+    "tb_integer_64_mul",
+    "tb_integer_64_div",
     "tb_double_add",
     "tb_double_sub",
     "tb_double_mul",
     "tb_double_div",
     "typed field",
-    "tb_long_eq",
-    "tb_long_ne",
-    "tb_long_lt",
-    "tb_long_le",
-    "tb_long_gt",
-    "tb_long_ge",
+    "tb_integer_64_eq",
+    "tb_integer_64_ne",
+    "tb_integer_64_lt",
+    "tb_integer_64_le",
+    "tb_integer_64_gt",
+    "tb_integer_64_ge",
     "tb_double_eq",
     "tb_double_ne",
     "tb_double_lt",
@@ -485,10 +485,10 @@ macro_rules! scalar {
     };
 }
 scalar!(
-    TypeBridgePlanLong,
+    TypeBridgePlanInteger64,
     i64,
-    type_bridge_plan_long_literal,
-    type_bridge_plan_long_field,
+    type_bridge_plan_integer_64_literal,
+    type_bridge_plan_integer_64_field,
     Long
 );
 scalar!(
@@ -512,30 +512,30 @@ macro_rules! arithmetic {
     };
 }
 arithmetic!(
-    TypeBridgePlanLong,
-    TypeBridgePlanLong,
-    type_bridge_plan_long_add,
+    TypeBridgePlanInteger64,
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_add,
     Add,
     1
 );
 arithmetic!(
-    TypeBridgePlanLong,
-    TypeBridgePlanLong,
-    type_bridge_plan_long_sub,
+    TypeBridgePlanInteger64,
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_sub,
     Sub,
     2
 );
 arithmetic!(
-    TypeBridgePlanLong,
-    TypeBridgePlanLong,
-    type_bridge_plan_long_mul,
+    TypeBridgePlanInteger64,
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_mul,
     Mul,
     3
 );
 arithmetic!(
-    TypeBridgePlanLong,
+    TypeBridgePlanInteger64,
     TypeBridgePlanDouble,
-    type_bridge_plan_long_div,
+    type_bridge_plan_integer_64_div,
     Div,
     4
 );
@@ -658,10 +658,10 @@ macro_rules! comparisons {
         }
     )*};
 }
-comparisons!(TypeBridgePlanLong;
-    type_bridge_plan_long_eq => Equal, 10; type_bridge_plan_long_ne => NotEqual, 11;
-    type_bridge_plan_long_lt => Less, 12; type_bridge_plan_long_le => LessOrEqual, 13;
-    type_bridge_plan_long_gt => Greater, 14; type_bridge_plan_long_ge => GreaterOrEqual, 15);
+comparisons!(TypeBridgePlanInteger64;
+    type_bridge_plan_integer_64_eq => Equal, 10; type_bridge_plan_integer_64_ne => NotEqual, 11;
+    type_bridge_plan_integer_64_lt => Less, 12; type_bridge_plan_integer_64_le => LessOrEqual, 13;
+    type_bridge_plan_integer_64_gt => Greater, 14; type_bridge_plan_integer_64_ge => GreaterOrEqual, 15);
 comparisons!(TypeBridgePlanDouble;
     type_bridge_plan_double_eq => Equal, 16; type_bridge_plan_double_ne => NotEqual, 17;
     type_bridge_plan_double_lt => Less, 18; type_bridge_plan_double_le => LessOrEqual, 19;
@@ -805,7 +805,11 @@ macro_rules! setter {
         }
     };
 }
-setter!(TypeBridgePlanLong, type_bridge_plan_long_set, Set);
+setter!(
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_set,
+    Set
+);
 setter!(TypeBridgePlanDouble, type_bridge_plan_double_set, Set);
 
 #[cfg(test)]
@@ -855,9 +859,9 @@ mod tests {
         let mut builder = TypeBridgePlanBuilder::new();
         // SAFETY: two literal values borrow no builder.
         let poison = unsafe {
-            type_bridge_plan_long_sub(
-                type_bridge_plan_long_literal(2),
-                type_bridge_plan_long_literal(1),
+            type_bridge_plan_integer_64_sub(
+                type_bridge_plan_integer_64_literal(2),
+                type_bridge_plan_integer_64_literal(1),
             )
         };
         assert!(poison.base.builder.is_null());
@@ -865,31 +869,31 @@ mod tests {
         assert!(builder.exprs.is_empty());
         // SAFETY: builder is live and exclusively borrowed for the statement.
         assert_eq!(
-            unsafe { type_bridge_plan_long_set(&mut builder, 0, 0, poison) },
+            unsafe { type_bridge_plan_integer_64_set(&mut builder, 0, 0, poison) },
             TypeBridgeStatus::InvalidArgument
         );
         let error = builder.error.as_ref().unwrap();
         assert_eq!(error.code().as_str(), "c_plan_constructor_missing_builder");
         assert_eq!(
             error.message().as_str(),
-            "tb_long_sub: no operand carried a builder"
+            "tb_integer_64_sub: no operand carried a builder"
         );
         // A later statement keeps the first error, including its constructor.
         let (owner, field) = item(&mut builder);
         assert_eq!(
             unsafe {
-                type_bridge_plan_long_set(
+                type_bridge_plan_integer_64_set(
                     &mut builder,
                     owner,
                     field,
-                    type_bridge_plan_long_literal(2),
+                    type_bridge_plan_integer_64_literal(2),
                 )
             },
             TypeBridgeStatus::InvalidArgument
         );
         assert_eq!(
             builder.error.as_ref().unwrap().message().as_str(),
-            "tb_long_sub: no operand carried a builder"
+            "tb_integer_64_sub: no operand carried a builder"
         );
     }
     #[test]
@@ -898,23 +902,25 @@ mod tests {
         let (owner, field) = item(&mut builder);
         // SAFETY: every value borrows this live builder until the statement finishes.
         unsafe {
-            let first = type_bridge_plan_long_field(&mut builder, owner, field);
-            let second = type_bridge_plan_long_field(&mut builder, owner, field);
+            let first = type_bridge_plan_integer_64_field(&mut builder, owner, field);
+            let second = type_bridge_plan_integer_64_field(&mut builder, owner, field);
             assert_eq!(first.base.kind, FIELD);
             assert_eq!(second.base.kind, FIELD);
             assert_eq!(first.base.owner, second.base.owner);
             assert_eq!(first.base.field, second.base.field);
             assert!(!builder.core.contains_binding(BindingId::new(1).unwrap()));
-            let condition = type_bridge_plan_long_gt(first, type_bridge_plan_long_literal(0));
+            let condition =
+                type_bridge_plan_integer_64_gt(first, type_bridge_plan_integer_64_literal(0));
             assert_eq!(
                 type_bridge_plan_require(&mut builder, condition),
                 TypeBridgeStatus::Ok
             );
             assert!(builder.core.contains_binding(BindingId::new(1).unwrap()));
             assert!(!builder.core.contains_binding(BindingId::new(2).unwrap()));
-            let expression = type_bridge_plan_long_sub(second, type_bridge_plan_long_literal(1));
+            let expression =
+                type_bridge_plan_integer_64_sub(second, type_bridge_plan_integer_64_literal(1));
             assert_eq!(
-                type_bridge_plan_long_set(&mut builder, owner, field, expression),
+                type_bridge_plan_integer_64_set(&mut builder, owner, field, expression),
                 TypeBridgeStatus::Ok
             );
         }
@@ -930,15 +936,15 @@ mod tests {
         let (other_owner, other_field) = item(&mut second);
         // SAFETY: both independently owned builders remain live for these calls.
         unsafe {
-            let left = type_bridge_plan_long_field(&mut first, owner, field);
-            let right = type_bridge_plan_long_field(&mut second, other_owner, other_field);
-            let _ = type_bridge_plan_long_sub(left, right);
+            let left = type_bridge_plan_integer_64_field(&mut first, owner, field);
+            let right = type_bridge_plan_integer_64_field(&mut second, other_owner, other_field);
+            let _ = type_bridge_plan_integer_64_sub(left, right);
             assert_eq!(
-                type_bridge_plan_long_set(
+                type_bridge_plan_integer_64_set(
                     &mut first,
                     owner,
                     field,
-                    type_bridge_plan_long_literal(1)
+                    type_bridge_plan_integer_64_literal(1)
                 ),
                 TypeBridgeStatus::InvalidArgument
             );
@@ -953,7 +959,7 @@ mod tests {
         let (_, field) = item(&mut invalid);
         // SAFETY: the builder is live; the unknown binding is an invalid content value.
         unsafe {
-            type_bridge_plan_long_field(&mut invalid, 123, field);
+            type_bridge_plan_integer_64_field(&mut invalid, 123, field);
         }
         assert_eq!(
             invalid.error.as_ref().unwrap().code().as_str(),
@@ -1070,7 +1076,7 @@ mod tests {
     fn zero_values_omit_sets_and_invalid_double_literals_are_sticky() {
         let mut builder = TypeBridgePlanBuilder::new();
         let (owner, field) = item(&mut builder);
-        let omitted = TypeBridgePlanLong {
+        let omitted = TypeBridgePlanInteger64 {
             base: ValueBase {
                 kind: NULL,
                 ..ValueBase::LITERAL
@@ -1080,7 +1086,7 @@ mod tests {
         // SAFETY: the builder and arguments remain live throughout each statement.
         unsafe {
             assert_eq!(
-                type_bridge_plan_long_set(&mut builder, owner, field, omitted),
+                type_bridge_plan_integer_64_set(&mut builder, owner, field, omitted),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(
@@ -1343,11 +1349,15 @@ comparisons!(TypeBridgePlanDuration;
 setter!(TypeBridgePlanDuration, type_bridge_plan_duration_set, Set);
 
 setter!(
-    TypeBridgePlanLong,
-    type_bridge_plan_long_create_field,
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_create_field,
     Create
 );
-setter!(TypeBridgePlanLong, type_bridge_plan_long_key, Key);
+setter!(
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_key,
+    Key
+);
 
 setter!(
     TypeBridgePlanDouble,
@@ -1423,7 +1433,11 @@ macro_rules! column {
     };
 }
 column!(TypeBridgePlanString, type_bridge_plan_string_column, 1);
-column!(TypeBridgePlanLong, type_bridge_plan_long_column, 2);
+column!(
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_column,
+    2
+);
 column!(TypeBridgePlanDouble, type_bridge_plan_double_column, 3);
 column!(TypeBridgePlanBoolean, type_bridge_plan_bool_column, 4);
 column!(TypeBridgePlanDate, type_bridge_plan_date_column, 5);

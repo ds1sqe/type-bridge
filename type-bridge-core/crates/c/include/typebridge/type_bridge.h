@@ -299,7 +299,7 @@ typedef uint32_t type_bridge_query_reduction_group_kind_t;
 typedef uint32_t type_bridge_query_reduced_value_kind_t;
 #define TYPE_BRIDGE_QUERY_REDUCED_COUNT                                     \
   ((type_bridge_query_reduced_value_kind_t)1)
-#define TYPE_BRIDGE_QUERY_REDUCED_LONG                                      \
+#define TYPE_BRIDGE_QUERY_REDUCED_INTEGER                                      \
   ((type_bridge_query_reduced_value_kind_t)2)
 #define TYPE_BRIDGE_QUERY_REDUCED_DOUBLE                                    \
   ((type_bridge_query_reduced_value_kind_t)3)
@@ -1303,7 +1303,7 @@ typedef struct type_bridge_row type_bridge_row_t;
 typedef uint32_t type_bridge_value_kind_t;
 #define TYPE_BRIDGE_VALUE_ABSENT ((type_bridge_value_kind_t)0)
 #define TYPE_BRIDGE_VALUE_STRING ((type_bridge_value_kind_t)1)
-#define TYPE_BRIDGE_VALUE_LONG ((type_bridge_value_kind_t)2)
+#define TYPE_BRIDGE_VALUE_INTEGER ((type_bridge_value_kind_t)2)
 #define TYPE_BRIDGE_VALUE_DOUBLE ((type_bridge_value_kind_t)3)
 #define TYPE_BRIDGE_VALUE_BOOLEAN ((type_bridge_value_kind_t)4)
 #define TYPE_BRIDGE_VALUE_DATE ((type_bridge_value_kind_t)5)
@@ -1339,9 +1339,9 @@ type_bridge_document_attribute_string(const type_bridge_document_t *doc, type_br
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_row_value_string(const type_bridge_row_t *row, type_bridge_byte_view_t variable, type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_document_attribute_long(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, int64_t *out_value);
+type_bridge_document_attribute_integer_64(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_row_value_long(const type_bridge_row_t *row, type_bridge_byte_view_t variable, int64_t *out_value);
+type_bridge_row_value_integer_64(const type_bridge_row_t *row, type_bridge_byte_view_t variable, int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_document_attribute_double(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, uint64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1510,7 +1510,7 @@ type_bridge_plan_builder_value_string(type_bridge_plan_builder_t *builder,
                                       type_bridge_byte_view_t input,
                                       uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_long(type_bridge_plan_builder_t *builder,
+type_bridge_plan_builder_value_integer_64(type_bridge_plan_builder_t *builder,
                                     int64_t input, uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_builder_value_double(type_bridge_plan_builder_t *builder,
@@ -1639,7 +1639,7 @@ type_bridge_plan_builder_check_handle(type_bridge_plan_builder_t *builder,
 /* Generated bulk calls pass ownership metadata once and consume scalar cells
  * directly. value_type uses type_bridge_projected_value_kind_t. Cells are
  * row-major; present is 0 or 1. Present cells initialize the union member selected
- * by their column (integer for long, double_value for double, boolean for bool,
+ * by their column (integer for integer_64, double_value for double, boolean for bool,
  * text for other domains). All arrays/views remain readable for this call.
  * Absent cells do not read their union. No literal registry entry is created.
  * Present text requires non-NULL data, even for an empty string. NULL/zero
@@ -1830,7 +1830,7 @@ type_bridge_plan_result_view(const type_bridge_plan_result_t *result, size_t row
  * the private carrier fields. Arithmetic/conditions take their builder from a
  * builder-bearing operand; two literal operands return an allocation-free
  * poison sentinel. Applying poison records a sticky constructor diagnostic.
- * Write literal-only constants with tb_long(), tb_double(), etc. directly.
+ * Write literal-only constants with tb_integer_64(), tb_double(), etc. directly.
  */
 typedef struct type_bridge_plan_value_base {
   type_bridge_plan_builder_t *_builder;
@@ -1844,23 +1844,23 @@ typedef struct tb_cond {
   uint32_t _kind;
   uint32_t _id;
 } tb_cond_t;
-typedef struct tb_long { type_bridge_plan_value_base_t _value; int64_t _literal; } tb_long_t;
-TYPE_BRIDGE_API tb_long_t TYPE_BRIDGE_CALL type_bridge_plan_long_literal(int64_t value);
-static inline tb_long_t tb_long(int64_t value) { return type_bridge_plan_long_literal(value); }
-TYPE_BRIDGE_API tb_long_t TYPE_BRIDGE_CALL type_bridge_plan_long_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_long_set(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_long_t value);
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_eq(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_eq(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_eq(left, right); }
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_ne(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_ne(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_ne(left, right); }
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_lt(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_lt(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_lt(left, right); }
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_le(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_le(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_le(left, right); }
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_gt(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_gt(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_gt(left, right); }
-TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_long_ge(tb_long_t left, tb_long_t right);
-static inline tb_cond_t tb_long_ge(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_ge(left, right); }
+typedef struct tb_integer_64 { type_bridge_plan_value_base_t _value; int64_t _literal; } tb_integer_64_t;
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_literal(int64_t value);
+static inline tb_integer_64_t tb_integer_64(int64_t value) { return type_bridge_plan_integer_64_literal(value); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_set(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_integer_64_t value);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_ne(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_ne(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_lt(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_lt(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_le(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_le(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_gt(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_gt(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_ge(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_ge(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_ge(left, right); }
 typedef struct tb_double { type_bridge_plan_value_base_t _value; double _literal; } tb_double_t;
 TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_double_literal(double value);
 static inline tb_double_t tb_double(double value) { return type_bridge_plan_double_literal(value); }
@@ -2005,14 +2005,14 @@ TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_gt(tb_durat
 static inline tb_cond_t tb_duration_gt(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_gt(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_ge(tb_duration_t left, tb_duration_t right);
 static inline tb_cond_t tb_duration_ge(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_ge(left, right); }
-TYPE_BRIDGE_API tb_long_t TYPE_BRIDGE_CALL type_bridge_plan_long_add(tb_long_t left, tb_long_t right);
-static inline tb_long_t tb_long_add(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_add(left, right); }
-TYPE_BRIDGE_API tb_long_t TYPE_BRIDGE_CALL type_bridge_plan_long_sub(tb_long_t left, tb_long_t right);
-static inline tb_long_t tb_long_sub(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_sub(left, right); }
-TYPE_BRIDGE_API tb_long_t TYPE_BRIDGE_CALL type_bridge_plan_long_mul(tb_long_t left, tb_long_t right);
-static inline tb_long_t tb_long_mul(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_mul(left, right); }
-TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_long_div(tb_long_t left, tb_long_t right);
-static inline tb_double_t tb_long_div(tb_long_t left, tb_long_t right) { return type_bridge_plan_long_div(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_add(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_add(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_add(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_sub(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_sub(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_sub(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_mul(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_mul(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_mul(left, right); }
+TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_div(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_double_t tb_integer_64_div(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_div(left, right); }
 TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_double_add(tb_double_t left, tb_double_t right);
 static inline tb_double_t tb_double_add(tb_double_t left, tb_double_t right) { return type_bridge_plan_double_add(left, right); }
 TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_double_sub(tb_double_t left, tb_double_t right);
@@ -2021,8 +2021,8 @@ TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_double_mul(tb_doub
 static inline tb_double_t tb_double_mul(tb_double_t left, tb_double_t right) { return type_bridge_plan_double_mul(left, right); }
 TYPE_BRIDGE_API tb_double_t TYPE_BRIDGE_CALL type_bridge_plan_double_div(tb_double_t left, tb_double_t right);
 static inline tb_double_t tb_double_div(tb_double_t left, tb_double_t right) { return type_bridge_plan_double_div(left, right); }
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_long_create_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_long_t value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_long_key(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_long_t value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_create_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_integer_64_t value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_key(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_integer_64_t value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_double_create_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_double_t value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_double_key(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_double_t value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_bool_create_field(type_bridge_plan_builder_t *builder, uint32_t owner, uint32_t field, tb_bool_t value);
@@ -2064,8 +2064,8 @@ _Static_assert(_Alignof(type_bridge_rows_plan_t) == 8u, "rows marker alignment")
 TYPE_BRIDGE_API type_bridge_plan_column_t TYPE_BRIDGE_CALL
 type_bridge_plan_model_column(type_bridge_plan_builder_t *recording, uint32_t binding, uint32_t model_ordinal);
 TYPE_BRIDGE_API type_bridge_plan_column_t TYPE_BRIDGE_CALL
-type_bridge_plan_long_column(tb_long_t value);
-static inline type_bridge_plan_column_t tb_long_column(tb_long_t value) { return type_bridge_plan_long_column(value); }
+type_bridge_plan_integer_64_column(tb_integer_64_t value);
+static inline type_bridge_plan_column_t tb_integer_64_column(tb_integer_64_t value) { return type_bridge_plan_integer_64_column(value); }
 TYPE_BRIDGE_API type_bridge_plan_column_t TYPE_BRIDGE_CALL
 type_bridge_plan_double_column(tb_double_t value);
 static inline type_bridge_plan_column_t tb_double_column(tb_double_t value) { return type_bridge_plan_double_column(value); }
@@ -2104,7 +2104,7 @@ type_bridge_rows_result_count(const type_bridge_rows_result_t *result, size_t *o
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_column_count(const type_bridge_rows_result_t *result, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_rows_result_long(const type_bridge_rows_result_t *result, size_t row, size_t column, int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_integer_64(const type_bridge_rows_result_t *result, size_t row, size_t column, int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_double(const type_bridge_rows_result_t *result, size_t row, size_t column, double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -2685,7 +2685,7 @@ type_bridge_query_result_reduction_value_count(
     size_t value_index, uint64_t *out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_long(
+type_bridge_query_result_reduction_value_integer_64(
     const type_bridge_query_result_t *result,
     type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
     size_t value_index, int64_t *out_value,
@@ -2757,7 +2757,7 @@ type_bridge_projected_value_string_open(
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_long_open(
+type_bridge_projected_value_integer_64_open(
     const type_bridge_schema_package_t *package,
     const type_bridge_projected_token_v1_t *attribute_token,
     int64_t input,
@@ -2827,9 +2827,9 @@ type_bridge_projected_value_text(
     const type_bridge_projected_value_t *value,
     type_bridge_byte_view_t *out_text);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_long(
+type_bridge_projected_value_integer_64(
     const type_bridge_projected_value_t *value,
-    int64_t *out_long);
+    int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_double_bits(
     const type_bridge_projected_value_t *value,
@@ -4287,7 +4287,7 @@ type_bridge_projected_struct_member_text(
     const type_bridge_projected_struct_member_t *value,
     type_bridge_byte_view_t *out_text);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_struct_member_long(
+type_bridge_projected_struct_member_integer_64(
     const type_bridge_projected_struct_member_t *value,
     int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL

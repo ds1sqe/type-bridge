@@ -121,7 +121,7 @@ static type_bridge_status_t seed_accounts(type_bridge_plan_builder_t *plan,
   for (index = 0u; index < 3u; ++index) {
     uint32_t row[2];
     CHECK(type_bridge_plan_builder_value_string(plan, view(KEYS[index]), &row[0]));
-    CHECK(type_bridge_plan_builder_value_long(plan, BALANCES[index], &row[1]));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, BALANCES[index], &row[1]));
     CHECK(type_bridge_plan_builder_row(plan, row, 2u));
   }
 done:
@@ -149,8 +149,8 @@ static type_bridge_status_t seed_items(type_bridge_plan_builder_t *plan, const i
   for (index = 0u; index < 4u; ++index) {
     uint32_t row[3];
     CHECK(type_bridge_plan_builder_value_string(plan, view(SKUS[index]), &row[0]));
-    CHECK(type_bridge_plan_builder_value_long(plan, PRICES[index], &row[1]));
-    CHECK(type_bridge_plan_builder_value_long(plan, STOCKS[index], &row[2]));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, PRICES[index], &row[1]));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, STOCKS[index], &row[2]));
     CHECK(type_bridge_plan_builder_row(plan, row, 3u));
   }
 done:
@@ -187,7 +187,7 @@ static type_bridge_status_t checkout(type_bridge_plan_builder_t *plan, const ide
     CHECK(type_bridge_plan_builder_field(plan, items[index], id->sku, &key));
     CHECK(type_bridge_plan_builder_value_string(plan, view(lines[index].sku), &value));
     CHECK(against(plan, key, TYPE_BRIDGE_PLAN_COMPARE_EQUAL, value));
-    CHECK(type_bridge_plan_builder_value_long(plan, lines[index].quantity, &value));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, lines[index].quantity, &value));
     CHECK(against(plan, stocks[index], TYPE_BRIDGE_PLAN_COMPARE_GE, value));
     /* cost = price * quantity; total = cost, or total + cost. */
     CHECK(type_bridge_plan_builder_field(plan, items[index], id->price, &price));
@@ -210,7 +210,7 @@ static type_bridge_status_t checkout(type_bridge_plan_builder_t *plan, const ide
 
   for (index = 0u; index < count; ++index) {
     snprintf(name, sizeof(name), "stock_%u", (unsigned)(index + 1u));
-    CHECK(type_bridge_plan_builder_value_long(plan, lines[index].quantity, &value));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, lines[index].quantity, &value));
     CHECK(type_bridge_plan_builder_expr_arith(plan, TYPE_BRIDGE_PLAN_ARITH_SUB,
                                               TYPE_BRIDGE_PLAN_OPERAND_BINDING, stocks[index],
                                               TYPE_BRIDGE_PLAN_OPERAND_VALUE, value, &expr));
@@ -230,7 +230,7 @@ static type_bridge_status_t checkout(type_bridge_plan_builder_t *plan, const ide
     CHECK(type_bridge_plan_builder_insert(plan, id->order_line, &order));
     CHECK(type_bridge_plan_builder_value_string(plan, view(order_id), &value));
     CHECK(set_value(plan, order, id->order_id, value));
-    CHECK(type_bridge_plan_builder_value_long(plan, lines[index].quantity, &value));
+    CHECK(type_bridge_plan_builder_value_integer_64(plan, lines[index].quantity, &value));
     CHECK(set_value(plan, order, id->quantity, value));
     CHECK(type_bridge_plan_builder_thing_player(plan, order, id->buyer, buyer));
     CHECK(type_bridge_plan_builder_thing_player(plan, order, id->item_role, items[index]));
@@ -251,7 +251,7 @@ static type_bridge_status_t count_where(type_bridge_plan_builder_t *plan, uint32
   CHECK(type_bridge_plan_builder_value_string(plan, view(key_value), &literal));
   CHECK(against(plan, binding, TYPE_BRIDGE_PLAN_COMPARE_EQUAL, literal));
   CHECK(type_bridge_plan_builder_field(plan, thing, field, &binding));
-  CHECK(type_bridge_plan_builder_value_long(plan, value, &literal));
+  CHECK(type_bridge_plan_builder_value_integer_64(plan, value, &literal));
   CHECK(against(plan, binding, TYPE_BRIDGE_PLAN_COMPARE_EQUAL, literal));
   CHECK(type_bridge_plan_builder_count(plan));
 done:

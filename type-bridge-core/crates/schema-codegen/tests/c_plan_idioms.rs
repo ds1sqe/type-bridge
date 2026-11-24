@@ -78,8 +78,8 @@ void author(type_bridge_plan_builder_t *p) {
   (void)created;
   (void)acme_purchase_link(p, purchase, &players);
   (void)acme_purchase_unlink(p, purchase, &players);
-  (void)acme_item_where(p, item, tb_long_gt(acme_item_plan_stock(p, item), tb_long(0)));
-  updated.stock = tb_long_sub(acme_item_plan_stock(p, item), tb_long(1));
+  (void)acme_item_where(p, item, tb_integer_64_gt(acme_item_plan_stock(p, item), tb_integer_64(0)));
+  updated.stock = tb_integer_64_sub(acme_item_plan_stock(p, item), tb_integer_64(1));
   (void)acme_item_set(p, item, &updated);
   (void)acme_item_unset(p, item, &removed);
   { acme_item_plan_t held; type_bridge_matched_plan_t deleted;
@@ -93,7 +93,7 @@ void author(type_bridge_plan_builder_t *p) {
     (void)acme_purchase_insert(p, &created, &held);
     (void)acme_purchase_put(p, &created, &held);
   }
-  named.stock = tb_long(0);
+  named.stock = tb_integer_64(0);
   (void)acme_item_match_by(p, &named, &item);
   (void)acme_item_subtypes(p, &item);
   (void)acme_item_subtypes_by(p, &named, &item);
@@ -279,7 +279,7 @@ fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
     let stage = Stage::new();
     write_package(&generated, stage.path());
     let consumer = stage.path().join("keywords.c");
-    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; v.SIZE_MAXzk = 1; v.INT64_MAXzk = 1; v.NULLzk = 1; v.boolzk = 1; v.offsetofzk = 1; v.typeofzk = 1; v.char8_tzk = 1;  s.classzk = tb_long(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
+    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; v.SIZE_MAXzk = 1; v.INT64_MAXzk = 1; v.NULLzk = 1; v.boolzk = 1; v.offsetofzk = 1; v.typeofzk = 1; v.char8_tzk = 1;  s.classzk = tb_integer_64(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
             .args([
@@ -313,8 +313,8 @@ fn runtime_short_aliases_refuse_only_actual_generated_collisions() {
     let prefix = || ProjectionConfig::c(CSymbolPrefix::new("tb").unwrap());
     assert!(package(source, prefix()).is_ok());
     for name in [
-        "tb_long",
-        "tb_long_t",
+        "tb_integer_64",
+        "tb_integer_64_t",
         "tb_cond",
         "tb_string_contains",
         "tb_string_starts_with",
@@ -493,9 +493,9 @@ fn cross_binding_comparisons_check_the_scalar_type() {
     write_package(&generated, stage.path());
     let header = "#include <acme/models.h>\n";
     let positive = stage.path().join("price-left.c");
-    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ (void)acme_item_plan_item_id(p, item); return tb_long_le(acme_item_plan_price(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
+    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ (void)acme_item_plan_item_id(p, item); return tb_integer_64_le(acme_item_plan_price(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
     let negative = stage.path().join("wrong-scalar.c");
-    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ return tb_long_le(acme_item_plan_item_id(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
+    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ return tb_integer_64_le(acme_item_plan_item_id(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let check = |source: &Path| {
             Command::new(compiler)
@@ -528,7 +528,7 @@ fn cross_binding_comparisons_check_the_scalar_type() {
             "{compiler} compared a string field with an integer field"
         );
         assert!(
-            String::from_utf8_lossy(&refused.stderr).contains("tb_long_le"),
+            String::from_utf8_lossy(&refused.stderr).contains("tb_integer_64_le"),
             "{compiler}: {}",
             String::from_utf8_lossy(&refused.stderr)
         );

@@ -416,15 +416,15 @@ static void abstract_read_matrix(tb_complex_query_session *session, uint64_t siz
 
 
 static void attribute_self_comparisons_fail_before_connect(void) {
-  tb_cond_t (*comparators[])(tb_long_t, tb_long_t) = {
-      tb_long_eq, tb_long_ne, tb_long_lt, tb_long_le, tb_long_gt, tb_long_ge};
+  tb_cond_t (*comparators[])(tb_integer_64_t, tb_integer_64_t) = {
+      tb_integer_64_eq, tb_integer_64_ne, tb_integer_64_lt, tb_integer_64_le, tb_integer_64_gt, tb_integer_64_ge};
   for (size_t i = 0; i < sizeof(comparators) / sizeof(comparators[0]); ++i) {
     type_bridge_plan_builder_t *builder = NULL;
     type_bridge_plan_t *plan = NULL;
     tb_complex_party_handle_t owner;
     OK(tb_complex_plan_open(NULL, &builder, &diagnostics));
     OK(tb_complex_party_subtypes(builder, &owner));
-    tb_long_t value = tb_complex_party_plan_score(builder, owner);
+    tb_integer_64_t value = tb_complex_party_plan_score(builder, owner);
     OK(tb_complex_party_where(builder, owner, comparators[i](value, value)));
     OK(type_bridge_plan_builder_count(builder));
     assert(type_bridge_plan_builder_build(builder, package, &plan, &diagnostics) != TYPE_BRIDGE_STATUS_OK);

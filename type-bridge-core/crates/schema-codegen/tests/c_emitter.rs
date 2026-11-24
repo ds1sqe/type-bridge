@@ -1264,8 +1264,8 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         ),
         (
             "acme_count_value",
-            "type_bridge_projected_value_long_open",
-            "type_bridge_projected_value_long",
+            "type_bridge_projected_value_integer_64_open",
+            "type_bridge_projected_value_integer_64",
         ),
         (
             "acme_ratio_value",
@@ -3521,7 +3521,7 @@ int main(void) {
     (void)acme_query_exists_by(root, &exists_terminal, &diagnostics);
     reducers[0] = acme_query_reducer_count();
     reducers[1] =
-        acme_person_record_count_value_query_field_reduce_sum_long(count_field);
+        acme_person_record_count_value_query_field_reduce_sum_integer_64(count_field);
     field_groups[0] =
         acme_person_record_count_value_query_field_reduction_group_slot_v1_t_from(
             count_field);
@@ -3616,11 +3616,11 @@ int main(void) {
     (void)acme_query_reduced_count_value(
         acme_query_reduced_count_slot(reduction, 0u), 0u,
         &count_value, &diagnostics);
-    (void)acme_query_reduced_long_metadata(
-        acme_query_reduced_long_slot(reduction, 1u), 0u,
+    (void)acme_query_reduced_integer_64_metadata(
+        acme_query_reduced_integer_64_slot(reduction, 1u), 0u,
         &reduced_metadata, &diagnostics);
-    (void)acme_query_reduced_long_value(
-        acme_query_reduced_long_slot(reduction, 1u), 0u,
+    (void)acme_query_reduced_integer_64_value(
+        acme_query_reduced_integer_64_slot(reduction, 1u), 0u,
         &long_value, &diagnostics);
     (void)acme_query_reduced_double_metadata(
         acme_query_reduced_double_slot(reduction, 1u), 0u,
@@ -5785,7 +5785,7 @@ int main(void) {
 int main(void) {
   const acme_actor_display_name_query_field *wrong = 0;
   acme_query_reducer_ref_v1_t reducer =
-      acme_person_record_count_value_query_field_reduce_sum_long(wrong);
+      acme_person_record_count_value_query_field_reduce_sum_integer_64(wrong);
   (void)reducer;
   return 0;
 }

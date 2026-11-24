@@ -118,19 +118,19 @@ tb_walkthrough_account_handle_t buyer;
 OK(tb_walkthrough_item_match(p, "I1", &item));
 OK(tb_walkthrough_item_where(
     p, item,
-    tb_long_gt(tb_walkthrough_item_plan_stock(p, item), tb_long(0))));
+    tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));
 OK(tb_walkthrough_account_match(p, "A1", &buyer));
-tb_long_t price = tb_walkthrough_item_plan_price(p, item);
+tb_integer_64_t price = tb_walkthrough_item_plan_price(p, item);
 OK(tb_walkthrough_account_where(
     p, buyer,
-    tb_long_ge(tb_walkthrough_account_plan_balance(p, buyer), price)));
+    tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer), price)));
 tb_walkthrough_item_set_t stock = {
     .stock =
-        tb_long_sub(tb_walkthrough_item_plan_stock(p, item), tb_long(1))};
+        tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};
 OK(tb_walkthrough_item_set(p, item, &stock));
 tb_walkthrough_account_set_t balance = {
     .balance =
-        tb_long_sub(tb_walkthrough_account_plan_balance(p, buyer), price)};
+        tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer), price)};
 OK(tb_walkthrough_account_set(p, buyer, &balance));
 tb_walkthrough_order_line_insert_t order = {.order_id = "O1",
                                              .has_order_id = true,

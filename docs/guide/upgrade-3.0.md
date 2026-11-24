@@ -63,7 +63,7 @@ TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stoc
 with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
 attribute wrappers. The low-level Node interface also accepts tagged values;
 its `long(5n)` factory constructs an integer `AttributeValue`. C recording
-uses `tb_long_t` and `tb_long(5)` for integer operands. Typed-query predicates retain their existing operand types.
+uses `tb_integer_64_t` and `tb_integer_64(5)` for integer operands (see [width-named integer helpers](#width-named-integer-helpers)). Typed-query predicates retain their existing operand types.
 
 | Schema type | TypeScript write input |
 | --- | --- |
@@ -132,7 +132,7 @@ text as a view.
 | Schema type | C literal input | Recording constructor |
 | --- | --- | --- |
 | string | UTF-8 `type_bridge_byte_view_t` | `tb_string` |
-| integer | `int64_t` | `tb_long` |
+| integer | `int64_t` | `tb_integer_64` |
 | double | Finite `double` | `tb_double` |
 | decimal | Canonical decimal view | `tb_decimal` |
 | boolean | `uint8_t` boolean | `tb_bool` |
@@ -140,6 +140,32 @@ text as a view.
 | datetime | Canonical datetime view | `tb_datetime` |
 | datetime-tz | Canonical timezone-aware view | `tb_datetime_tz` |
 | duration | Canonical duration view | `tb_duration` |
+
+### Width-named integer helpers
+
+C helpers that carried a TypeDB `integer` as `long` now name the type and
+its width. The schema value type is still `integer`; only the C and Node
+helper spellings change.
+
+| Previous name | 3.0 name |
+| --- | --- |
+| `tb_long_t`, `tb_long()` | `tb_integer_64_t`, `tb_integer_64()` |
+| `tb_long_<op>` (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `div`, `column`) | `tb_integer_64_<op>` |
+| `type_bridge_plan_long_<op>` | `type_bridge_plan_integer_64_<op>` |
+| `type_bridge_plan_builder_value_long` | `type_bridge_plan_builder_value_integer_64` |
+| `type_bridge_document_attribute_long` | `type_bridge_document_attribute_integer_64` |
+| `type_bridge_row_value_long` | `type_bridge_row_value_integer_64` |
+| `type_bridge_rows_result_long` | `type_bridge_rows_result_integer_64` |
+| `type_bridge_projected_value_long`, `type_bridge_projected_value_long_open` | `type_bridge_projected_value_integer_64`, `type_bridge_projected_value_integer_64_open` |
+| `type_bridge_projected_struct_member_long` | `type_bridge_projected_struct_member_integer_64` |
+| `type_bridge_query_result_reduction_value_long` | `type_bridge_query_result_reduction_value_integer_64` |
+| `TYPE_BRIDGE_VALUE_LONG`, `TYPE_BRIDGE_QUERY_REDUCED_LONG` | `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` |
+| Generated `<prefix>_query_reduced_long_{slot,slot_v1_t,metadata,value}` | `<prefix>_query_reduced_integer_64_{slot,slot_v1_t,metadata,value}` |
+| Generated `<field>_reduce_{sum,min,max}_long` | `<field>_reduce_{sum,min,max}_integer_64` |
+
+Value-kind constants name the TypeDB value type, as
+`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does, so they take `INTEGER`
+without a width. Argument and result layouts are unchanged.
 
 ## Migrations in 3.0
 

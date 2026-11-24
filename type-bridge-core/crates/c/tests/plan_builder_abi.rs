@@ -14,7 +14,7 @@ use std::ptr;
 
 use type_bridge_c::{
     TypeBridgeByteView, TypeBridgeExecutionDiagnosticCategory, TypeBridgeExecutionDiagnosticViewV1,
-    TypeBridgePlanCondition, TypeBridgePlanLong, TypeBridgePlanString,
+    TypeBridgePlanCondition, TypeBridgePlanInteger64, TypeBridgePlanString,
     TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus,
 };
 
@@ -115,7 +115,7 @@ unsafe extern "C" {
         iid: TypeBridgeByteView,
     ) -> TypeBridgeStatus;
 
-    fn type_bridge_plan_long_literal(value: i64) -> TypeBridgePlanLong;
+    fn type_bridge_plan_integer_64_literal(value: i64) -> TypeBridgePlanInteger64;
     fn type_bridge_plan_string_literal(value: TypeBridgeByteView) -> TypeBridgePlanString;
     fn type_bridge_plan_string_key(
         b: *mut Builder,
@@ -123,32 +123,36 @@ unsafe extern "C" {
         field: u32,
         value: TypeBridgePlanString,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_long_field(b: *mut Builder, owner: u32, field: u32) -> TypeBridgePlanLong;
-    fn type_bridge_plan_long_ge(
-        left: TypeBridgePlanLong,
-        right: TypeBridgePlanLong,
-    ) -> TypeBridgePlanCondition;
-    fn type_bridge_plan_long_gt(
-        left: TypeBridgePlanLong,
-        right: TypeBridgePlanLong,
-    ) -> TypeBridgePlanCondition;
-    fn type_bridge_plan_long_add(
-        left: TypeBridgePlanLong,
-        right: TypeBridgePlanLong,
-    ) -> TypeBridgePlanLong;
-    fn type_bridge_plan_long_mul(
-        left: TypeBridgePlanLong,
-        right: TypeBridgePlanLong,
-    ) -> TypeBridgePlanLong;
-    fn type_bridge_plan_long_sub(
-        left: TypeBridgePlanLong,
-        right: TypeBridgePlanLong,
-    ) -> TypeBridgePlanLong;
-    fn type_bridge_plan_long_set(
+    fn type_bridge_plan_integer_64_field(
         b: *mut Builder,
         owner: u32,
         field: u32,
-        value: TypeBridgePlanLong,
+    ) -> TypeBridgePlanInteger64;
+    fn type_bridge_plan_integer_64_ge(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_integer_64_gt(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_integer_64_add(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanInteger64;
+    fn type_bridge_plan_integer_64_mul(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanInteger64;
+    fn type_bridge_plan_integer_64_sub(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanInteger64;
+    fn type_bridge_plan_integer_64_set(
+        b: *mut Builder,
+        owner: u32,
+        field: u32,
+        value: TypeBridgePlanInteger64,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_require(
         b: *mut Builder,
@@ -215,7 +219,7 @@ unsafe extern "C" {
         input: TypeBridgeByteView,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_value_long(
+    fn type_bridge_plan_builder_value_integer_64(
         b: *mut Builder,
         input: i64,
         out: *mut u32,
@@ -544,8 +548,8 @@ fn built_purchase(package: &OpenPackage, order: &str, item_id: &str, account_id:
         let stock = field(item, stock_field);
         let price = field(item, price_field);
         let balance = field(account, balance_field);
-        let zero = p.id(|b, out| type_bridge_plan_builder_value_long(b, 0, out));
-        let one = p.id(|b, out| type_bridge_plan_builder_value_long(b, 1, out));
+        let zero = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, 0, out));
+        let one = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, 1, out));
         let compare =
             |lk, l, c, rk, r| p.ok(|b| type_bridge_plan_builder_compare(b, lk, l, c, rk, r));
         compare(BINDING, item_key, EQUAL, INPUT, item_input);
@@ -703,7 +707,7 @@ fn reads_count_and_return_rows_and_typed_values_register() {
     let ids = unsafe {
         [
             p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text("text"), out)),
-            p.id(|b, out| type_bridge_plan_builder_value_long(b, -7, out)),
+            p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, -7, out)),
             p.id(|b, out| type_bridge_plan_builder_value_double(b, 1.5f64.to_bits(), out)),
             p.id(|b, out| type_bridge_plan_builder_value_boolean(b, 1, out)),
             p.id(|b, out| type_bridge_plan_builder_value_date(b, p.text("2026-08-11"), out)),
@@ -1060,12 +1064,12 @@ fn typed_constructor_poison_reaches_build_with_one_named_diagnostic() {
     let p = B::new();
     // SAFETY: the builder and all output slots remain live, and the two literals borrow no memory.
     unsafe {
-        let poison = type_bridge_plan_long_sub(
-            type_bridge_plan_long_literal(2),
-            type_bridge_plan_long_literal(1),
+        let poison = type_bridge_plan_integer_64_sub(
+            type_bridge_plan_integer_64_literal(2),
+            type_bridge_plan_integer_64_literal(1),
         );
         assert_eq!(
-            type_bridge_plan_long_set(p.0, 0, 0, poison),
+            type_bridge_plan_integer_64_set(p.0, 0, 0, poison),
             TypeBridgeStatus::InvalidArgument
         );
         let mut plan = ptr::null_mut();
@@ -1097,7 +1101,7 @@ fn typed_constructor_poison_reaches_build_with_one_named_diagnostic() {
         );
         assert_eq!(
             std::slice::from_raw_parts(item.message.data, item.message.length),
-            b"tb_long_sub: no operand carried a builder"
+            b"tb_integer_64_sub: no operand carried a builder"
         );
         assert_eq!(item.path_count, 0);
         type_bridge_execution_diagnostics_close(&mut diagnostics);
@@ -1125,19 +1129,19 @@ fn typed_fields_key_and_expression_match_explicit_core_bytes() {
         p.ok(|b| {
             type_bridge_plan_string_key(b, item, key, type_bridge_plan_string_literal(p.text("I1")))
         });
-        let value = type_bridge_plan_long_field(p.0, item, stock);
+        let value = type_bridge_plan_integer_64_field(p.0, item, stock);
         p.ok(|b| {
             type_bridge_plan_require(
                 b,
-                type_bridge_plan_long_gt(value, type_bridge_plan_long_literal(0)),
+                type_bridge_plan_integer_64_gt(value, type_bridge_plan_integer_64_literal(0)),
             )
         });
         p.ok(|b| {
-            type_bridge_plan_long_set(
+            type_bridge_plan_integer_64_set(
                 b,
                 item,
                 stock,
-                type_bridge_plan_long_sub(value, type_bridge_plan_long_literal(1)),
+                type_bridge_plan_integer_64_sub(value, type_bridge_plan_integer_64_literal(1)),
             )
         });
     }
@@ -1297,22 +1301,22 @@ fn typed_lazy_fields_ignore_getter_order_and_unused_carriers() {
             let account = p.id(|b, out| type_bridge_plan_builder_exact(b, account_type, out));
             let item = p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out));
             let condition = match mode {
-                0 => type_bridge_plan_long_ge(
-                    type_bridge_plan_long_field(p.0, account, balance_field),
-                    type_bridge_plan_long_field(p.0, item, price_field),
+                0 => type_bridge_plan_integer_64_ge(
+                    type_bridge_plan_integer_64_field(p.0, account, balance_field),
+                    type_bridge_plan_integer_64_field(p.0, item, price_field),
                 ),
                 1 | 3 => {
                     if mode == 3 {
-                        let _unused = type_bridge_plan_long_field(p.0, item, stock_field);
+                        let _unused = type_bridge_plan_integer_64_field(p.0, item, stock_field);
                     }
-                    let left = type_bridge_plan_long_field(p.0, account, balance_field);
-                    let right = type_bridge_plan_long_field(p.0, item, price_field);
-                    type_bridge_plan_long_ge(left, right)
+                    let left = type_bridge_plan_integer_64_field(p.0, account, balance_field);
+                    let right = type_bridge_plan_integer_64_field(p.0, item, price_field);
+                    type_bridge_plan_integer_64_ge(left, right)
                 }
                 _ => {
-                    let right = type_bridge_plan_long_field(p.0, item, price_field);
-                    let left = type_bridge_plan_long_field(p.0, account, balance_field);
-                    type_bridge_plan_long_ge(left, right)
+                    let right = type_bridge_plan_integer_64_field(p.0, item, price_field);
+                    let left = type_bridge_plan_integer_64_field(p.0, account, balance_field);
+                    type_bridge_plan_integer_64_ge(left, right)
                 }
             };
             p.ok(|b| type_bridge_plan_require(b, condition));
@@ -1422,45 +1426,49 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
                 let account = p.id(|b, out| type_bridge_plan_builder_exact(b, account_type, out));
                 let item = p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out));
                 let left = || {
-                    let mut expression = type_bridge_plan_long_sub(
-                        type_bridge_plan_long_field(p.0, account, balance),
-                        type_bridge_plan_long_literal(1),
+                    let mut expression = type_bridge_plan_integer_64_sub(
+                        type_bridge_plan_integer_64_field(p.0, account, balance),
+                        type_bridge_plan_integer_64_literal(1),
                     );
                     if depth == 3 {
-                        expression =
-                            type_bridge_plan_long_mul(expression, type_bridge_plan_long_literal(2));
-                        expression =
-                            type_bridge_plan_long_add(expression, type_bridge_plan_long_literal(3));
+                        expression = type_bridge_plan_integer_64_mul(
+                            expression,
+                            type_bridge_plan_integer_64_literal(2),
+                        );
+                        expression = type_bridge_plan_integer_64_add(
+                            expression,
+                            type_bridge_plan_integer_64_literal(3),
+                        );
                     }
                     expression
                 };
                 let right = || {
-                    type_bridge_plan_long_sub(
-                        type_bridge_plan_long_field(p.0, item, stock),
-                        type_bridge_plan_long_literal(2),
+                    type_bridge_plan_integer_64_sub(
+                        type_bridge_plan_integer_64_field(p.0, item, stock),
+                        type_bridge_plan_integer_64_literal(2),
                     )
                 };
                 let condition = match mode {
-                    0 => type_bridge_plan_long_ge(left(), right()),
+                    0 => type_bridge_plan_integer_64_ge(left(), right()),
                     1 | 3 => {
                         if mode == 3 {
-                            let _unused = type_bridge_plan_long_sub(
-                                type_bridge_plan_long_field(p.0, item, price),
-                                type_bridge_plan_long_literal(999),
+                            let _unused = type_bridge_plan_integer_64_sub(
+                                type_bridge_plan_integer_64_field(p.0, item, price),
+                                type_bridge_plan_integer_64_literal(999),
                             );
                         }
                         let a = left();
                         let b = right();
-                        type_bridge_plan_long_ge(a, b)
+                        type_bridge_plan_integer_64_ge(a, b)
                     }
                     2 => {
                         let b = right();
                         let a = left();
-                        type_bridge_plan_long_ge(a, b)
+                        type_bridge_plan_integer_64_ge(a, b)
                     }
                     _ => {
                         let a = left();
-                        type_bridge_plan_long_ge(a, a)
+                        type_bridge_plan_integer_64_ge(a, a)
                     }
                 };
                 p.ok(|b| type_bridge_plan_require(b, condition));
@@ -1690,11 +1698,11 @@ void *__wrap_realloc(void *p, size_t n) { ++generated_allocations; return __real
 }
 #endif
 #define OK(call) do { type_bridge_status_t status = (call); if (status != TYPE_BRIDGE_STATUS_OK) { fprintf(stderr, "line %d status %d\n", __LINE__, (int)status); return 2; } } while (0)
-static tb_long_t left(type_bridge_plan_builder_t *p, shop_account_handle_t account) {
-  return tb_long_add(tb_long_mul(tb_long_sub(shop_account_plan_balance(p, account), tb_long(1)), tb_long(2)), tb_long(3));
+static tb_integer_64_t left(type_bridge_plan_builder_t *p, shop_account_handle_t account) {
+  return tb_integer_64_add(tb_integer_64_mul(tb_integer_64_sub(shop_account_plan_balance(p, account), tb_integer_64(1)), tb_integer_64(2)), tb_integer_64(3));
 }
-static tb_long_t right(type_bridge_plan_builder_t *p, shop_item_handle_t item) {
-  return tb_long_sub(shop_item_plan_stock(p, item), tb_long(2));
+static tb_integer_64_t right(type_bridge_plan_builder_t *p, shop_item_handle_t item) {
+  return tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(2));
 }
 int main(int argc, char **argv) {
   type_bridge_plan_builder_t *p = NULL;
@@ -1816,9 +1824,9 @@ int main(int argc, char **argv) {
     }
     else { OK(type_bridge_plan_builder_count(p)); }
   } else {
-  if (mode == 1) { tb_long_t a = left(p, account); tb_long_t b = right(p, item); condition = tb_long_ge(a, b); }
-  else if (mode == 2) { tb_long_t b = right(p, item); tb_long_t a = left(p, account); condition = tb_long_ge(a, b); }
-  else { if (mode == 3) { (void)tb_long_sub(shop_item_plan_price(p, item), tb_long(999)); } condition = tb_long_ge(left(p, account), right(p, item)); }
+  if (mode == 1) { tb_integer_64_t a = left(p, account); tb_integer_64_t b = right(p, item); condition = tb_integer_64_ge(a, b); }
+  else if (mode == 2) { tb_integer_64_t b = right(p, item); tb_integer_64_t a = left(p, account); condition = tb_integer_64_ge(a, b); }
+  else { if (mode == 3) { (void)tb_integer_64_sub(shop_item_plan_price(p, item), tb_integer_64(999)); } condition = tb_integer_64_ge(left(p, account), right(p, item)); }
   OK(type_bridge_plan_require(p, condition)); OK(type_bridge_plan_builder_count(p));
   }
 emit_plan:
@@ -2199,7 +2207,7 @@ fn model_metadata_is_reused_and_field_getters_allocate_and_record_nothing() {
                 type_bridge_plan_builder_model_field(builder.0, token.ordinal, 0),
                 field
             );
-            std::hint::black_box(type_bridge_plan_long_field(builder.0, owner, field));
+            std::hint::black_box(type_bridge_plan_integer_64_field(builder.0, owner, field));
         }
         let allocations = ALLOCATIONS.with(|count| count.replace(None).unwrap());
         assert_eq!(

@@ -1261,7 +1261,7 @@ pub unsafe extern "C" fn type_bridge_projected_struct_member_text(
 
 /// Return one exact signed 64-bit struct member.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_struct_member_long(
+pub unsafe extern "C" fn type_bridge_projected_struct_member_integer_64(
     value: *const TypeBridgeProjectedStructMember,
     out_value: *mut i64,
 ) -> TypeBridgeStatus {

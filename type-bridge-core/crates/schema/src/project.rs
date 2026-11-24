@@ -664,7 +664,7 @@ impl NameRegistry {
                     );
                     for op in ["sum", "min", "max", "mean", "median", "std"] {
                         family.extend(
-                            ["long", "double"]
+                            ["integer_64", "double"]
                                 .map(|domain| format!("{query}_reduce_{op}_{domain}")),
                         );
                     }

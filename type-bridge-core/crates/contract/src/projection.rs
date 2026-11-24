@@ -407,7 +407,7 @@ pub fn c_package_query_suffixes() -> Vec<String> {
             names.push(format!("{scope}_query_execute_{family}"));
         }
     }
-    for kind in ["count", "long", "double"] {
+    for kind in ["count", "integer_64", "double"] {
         for suffix in [
             "slot",
             "slot_v1_t",

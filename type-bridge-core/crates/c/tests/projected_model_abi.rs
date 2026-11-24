@@ -150,7 +150,7 @@ unsafe extern "C" {
         out_value: *mut *mut TypeBridgeProjectedValue,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_long_open(
+    fn type_bridge_projected_value_integer_64_open(
         package: *const TypeBridgeSchemaPackage,
         token: *const TypeBridgeProjectedTokenV1,
         input: i64,
@@ -219,7 +219,7 @@ unsafe extern "C" {
         value: *const TypeBridgeProjectedValue,
         out_text: *mut TypeBridgeByteView,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_long(
+    fn type_bridge_projected_value_integer_64(
         value: *const TypeBridgeProjectedValue,
         out_long: *mut i64,
     ) -> TypeBridgeStatus;
@@ -358,7 +358,7 @@ unsafe extern "C" {
         out_member: *mut *mut TypeBridgeProjectedStructMember,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_struct_member_long(
+    fn type_bridge_projected_struct_member_integer_64(
         value: *const TypeBridgeProjectedStructMember,
         out_value: *mut i64,
     ) -> TypeBridgeStatus;
@@ -773,7 +773,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     // SAFETY: inputs and outputs satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &attribute_tokens[1],
                 -10,
@@ -1746,7 +1746,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     let mut score = 0;
     // SAFETY: member handle and scalar output remain live.
     assert_eq!(
-        unsafe { type_bridge_projected_struct_member_long(score_member, &mut score) },
+        unsafe { type_bridge_projected_struct_member_integer_64(score_member, &mut score) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(score, 42);
@@ -2220,7 +2220,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     let mut actual_long = 0;
     // SAFETY: the retained value is live and output is writable.
     assert_eq!(
-        unsafe { type_bridge_projected_value_long(values[1], &mut actual_long) },
+        unsafe { type_bridge_projected_value_integer_64(values[1], &mut actual_long) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(actual_long, -10);
@@ -2851,7 +2851,7 @@ fn generated_create_graph_rejects_null_cycle_and_nested_alias_without_writes() {
     // SAFETY: all constructor inputs and outputs remain live.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -2977,7 +2977,7 @@ fn generated_create_graph_rejects_malformed_layouts_offsets_and_direct_aliases_r
     // SAFETY: all constructor inputs and outputs remain live.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -3144,7 +3144,7 @@ fn generated_create_graph_matches_exact_value_and_reference_resource_boundaries(
     // SAFETY: retained package/token and output slots satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -3675,7 +3675,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         diagnostics = ptr::null_mut();
         // SAFETY: inputs and outputs satisfy the constructor contract.
         let status = unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 input,

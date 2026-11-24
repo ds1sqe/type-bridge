@@ -467,7 +467,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_string_open(
 
 /// Construct a package-branded canonical signed 64-bit scalar.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_long_open(
+pub unsafe extern "C" fn type_bridge_projected_value_integer_64_open(
     package: *const TypeBridgeSchemaPackage,
     attribute_token: *const TypeBridgeProjectedTokenV1,
     input: i64,
@@ -758,21 +758,22 @@ pub unsafe extern "C" fn type_bridge_projected_value_text(
 
 /// Return a canonical signed 64-bit scalar.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_long(
+pub unsafe extern "C" fn type_bridge_projected_value_integer_64(
     value: *const TypeBridgeProjectedValue,
-    out_long: *mut i64,
+    out_value: *mut i64,
 ) -> TypeBridgeStatus {
     // SAFETY: this is a read-only complete-range check before caller writes.
-    if let Err(status) = unsafe { preflight_value_output(value, out_long.cast(), size_of::<i64>()) }
+    if let Err(status) =
+        unsafe { preflight_value_output(value, out_value.cast(), size_of::<i64>()) }
     {
         return status;
     }
     guarded(|| {
-        if out_long.is_null() {
+        if out_value.is_null() {
             return TypeBridgeStatus::InvalidArgument;
         }
         // SAFETY: caller supplied a writable output slot.
-        unsafe { out_long.write_unaligned(0) };
+        unsafe { out_value.write_unaligned(0) };
         if value.is_null() {
             return TypeBridgeStatus::InvalidArgument;
         }
@@ -780,7 +781,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_long(
         match unsafe { (*value).value.value() } {
             CanonicalValue::Long(value) => {
                 // SAFETY: output was validated above.
-                unsafe { out_long.write_unaligned(*value) };
+                unsafe { out_value.write_unaligned(*value) };
                 TypeBridgeStatus::Ok
             }
             _ => TypeBridgeStatus::InvalidArgument,

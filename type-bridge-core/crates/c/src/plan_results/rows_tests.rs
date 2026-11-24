@@ -158,10 +158,10 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
                 .unwrap();
             let field =
                 type_bridge_plan_builder_model_field(builder, token.ordinal, stock_index as u32);
-            let stock = type_bridge_plan_long_field(builder, binding, field);
+            let stock = type_bridge_plan_integer_64_field(builder, binding, field);
             let columns = [
                 type_bridge_plan_model_column(builder, binding, token.ordinal),
-                type_bridge_plan_long_column(stock),
+                type_bridge_plan_integer_64_column(stock),
             ];
             let mut mixed = std::mem::MaybeUninit::<TypeBridgeHeldPlan>::uninit();
             assert_eq!(
@@ -174,7 +174,7 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
                 TypeBridgeStatus::Ok
             );
             let mixed = mixed.assume_init();
-            let scalar_column = type_bridge_plan_long_column(stock);
+            let scalar_column = type_bridge_plan_integer_64_column(stock);
             let mut scalar = std::mem::MaybeUninit::<TypeBridgeHeldPlan>::uninit();
             assert_eq!(
                 type_bridge_plan_returning(builder, &scalar_column, 1, scalar.as_mut_ptr()),
@@ -325,24 +325,30 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
             let mut output = 99;
             if empty {
                 error(
-                    type_bridge_rows_result_long(rows, 0, 1, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(rows, 0, 1, &mut output, &mut diagnostics),
                     &mut diagnostics,
                     "plan_row_out_of_range",
                 );
                 assert_eq!(output, 0);
             } else {
                 assert_eq!(
-                    type_bridge_rows_result_long(rows, 0, 1, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(rows, 0, 1, &mut output, &mut diagnostics),
                     TypeBridgeStatus::Ok
                 );
                 assert_eq!(output, 2);
                 assert_eq!(
-                    type_bridge_rows_result_long(scalar_rows, 1, 0, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(
+                        scalar_rows,
+                        1,
+                        0,
+                        &mut output,
+                        &mut diagnostics
+                    ),
                     TypeBridgeStatus::Ok
                 );
                 assert_eq!(output, 2);
                 error(
-                    type_bridge_rows_result_long(rows, 0, 0, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(rows, 0, 0, &mut output, &mut diagnostics),
                     &mut diagnostics,
                     "plan_cell_kind_mismatch",
                 );
@@ -355,12 +361,12 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
                 );
                 assert!(text.is_null());
                 error(
-                    type_bridge_rows_result_long(rows, 2, 1, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(rows, 2, 1, &mut output, &mut diagnostics),
                     &mut diagnostics,
                     "plan_row_out_of_range",
                 );
                 error(
-                    type_bridge_rows_result_long(rows, 0, 2, &mut output, &mut diagnostics),
+                    type_bridge_rows_result_integer_64(rows, 0, 2, &mut output, &mut diagnostics),
                     &mut diagnostics,
                     "plan_column_out_of_range",
                 );
@@ -478,7 +484,7 @@ fn all_scalar_getters(source: Arc<CompiledSelection>) {
     // SAFETY: the result and all output slots stay live and disjoint during each read.
     unsafe {
         assert_eq!(
-            type_bridge_rows_result_long(&result, 0, 0, &mut integer, &mut diagnostics),
+            type_bridge_rows_result_integer_64(&result, 0, 0, &mut integer, &mut diagnostics),
             TypeBridgeStatus::Ok
         );
         assert_eq!(integer, 7);
@@ -595,7 +601,9 @@ fn repeated_model_rows_use_proof_ordinals_after_materialization() {
             type_bridge_plan_builder_model_field(builder, token.ordinal, stock_index as u32);
         let columns = [
             type_bridge_plan_model_column(builder, binding, token.ordinal),
-            type_bridge_plan_long_column(type_bridge_plan_long_field(builder, binding, field)),
+            type_bridge_plan_integer_64_column(type_bridge_plan_integer_64_field(
+                builder, binding, field,
+            )),
         ];
         let mut held = std::mem::MaybeUninit::<TypeBridgeHeldPlan>::uninit();
         assert_eq!(
@@ -706,7 +714,7 @@ fn repeated_model_rows_use_proof_ordinals_after_materialization() {
             pointers.push(view);
             let mut scalar = 0;
             assert_eq!(
-                type_bridge_rows_result_long(rows, row, 1, &mut scalar, &mut diagnostics),
+                type_bridge_rows_result_integer_64(rows, row, 1, &mut scalar, &mut diagnostics),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(scalar, number * 10);

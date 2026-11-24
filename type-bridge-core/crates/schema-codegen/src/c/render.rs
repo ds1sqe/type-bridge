@@ -715,9 +715,9 @@ fn attribute_abi(value_type: ValueTypeTag) -> AttributeAbi {
         },
         ValueTypeTag::Long => AttributeAbi {
             input_type: "int64_t",
-            open_function: "type_bridge_projected_value_long_open",
+            open_function: "type_bridge_projected_value_integer_64_open",
             output_type: "int64_t",
-            value_function: "type_bridge_projected_value_long",
+            value_function: "type_bridge_projected_value_integer_64",
         },
         ValueTypeTag::Double => AttributeAbi {
             input_type: "uint64_t",

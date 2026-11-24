@@ -31,9 +31,9 @@ static type_bridge_status_t purchase_explicit(type_bridge_plan_builder_t *p, con
   CHECK(type_bridge_plan_builder_thing_player(p, order, id->buyer, buyer));
   CHECK(type_bridge_plan_builder_thing_player(p, order, id->item_role, item));
   CHECK(type_bridge_plan_builder_value_string(p, view("I1"), &row[0]));
-  CHECK(type_bridge_plan_builder_value_long(p, 0, &row[1]));
+  CHECK(type_bridge_plan_builder_value_integer_64(p, 0, &row[1]));
   CHECK(type_bridge_plan_builder_value_string(p, view("A1"), &row[2]));
-  CHECK(type_bridge_plan_builder_value_long(p, 1, &row[3]));
+  CHECK(type_bridge_plan_builder_value_integer_64(p, 1, &row[3]));
   CHECK(type_bridge_plan_builder_value_string(p, view("O1"), &row[4]));
   CHECK(type_bridge_plan_builder_row(p, row, 5u));
 done:

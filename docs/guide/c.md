@@ -245,8 +245,8 @@ type_bridge_plan_builder_field(b, account, account_key, &akey);
 type_bridge_plan_builder_field(b, item, stock_f, &stock);
 type_bridge_plan_builder_field(b, item, price_f, &price);
 type_bridge_plan_builder_field(b, account, balance_f, &balance);
-type_bridge_plan_builder_value_long(b, 0, &zero);
-type_bridge_plan_builder_value_long(b, 1, &one);
+type_bridge_plan_builder_value_integer_64(b, 0, &zero);
+type_bridge_plan_builder_value_integer_64(b, 1, &one);
 type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, key,
     TYPE_BRIDGE_PLAN_COMPARE_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_INPUT, item_in);
 type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, akey,
@@ -325,7 +325,7 @@ package opener. Raw `type_bridge_plan_builder_new` and explicit-package `build`
 remain available for the core-builder escape hatch.
 
 Generated plan-value getters use `<model>_plan_<field>`. For example,
-`shop_item_plan_stock(builder, item)` returns `tb_long_t`. The authoring
+`shop_item_plan_stock(builder, item)` returns `tb_integer_64_t`. The authoring
 specification's `shop_item_stock(p, h)` maps to this name because
 `shop_item_stock` already reads an attribute from a hydrated `shop_item`.
 Match, set, and insert helpers keep their model names, such as
@@ -348,7 +348,7 @@ a model marker.
 
 ```c
 shop_item_plan_t updated;
-shop_item_set_t changes = { .stock = tb_long(0) };
+shop_item_set_t changes = { .stock = tb_integer_64(0) };
 CHECK(shop_item_set(p, item, &changes));
 CHECK(shop_item_row(p, item, &updated));
 ```
@@ -368,7 +368,7 @@ array in order, so argument evaluation order cannot reorder the projection.
 
 ```c
 type_bridge_plan_column_t columns[] = {
-  shop_item_column(item), tb_long_column(shop_item_plan_stock(p, item))
+  shop_item_column(item), tb_integer_64_column(shop_item_plan_stock(p, item))
 };
 type_bridge_rows_plan_t plan;
 CHECK(type_bridge_plan_returning(p, columns, 2u, &plan));
@@ -384,7 +384,7 @@ const shop_item_plan_view_t *model = NULL;
 int64_t stock = 0;
 CHECK(shop_item_rows_model_at(rows, 0u, 0u, &model, &diagnostics));
 type_bridge_execution_diagnostics_close(&diagnostics);
-CHECK(type_bridge_rows_result_long(rows, 0u, 1u, &stock, &diagnostics));
+CHECK(type_bridge_rows_result_integer_64(rows, 0u, 1u, &stock, &diagnostics));
 type_bridge_execution_diagnostics_close(&diagnostics);
 /* model and all its pointers borrow rows. */
 type_bridge_rows_result_free(&rows);
@@ -392,7 +392,7 @@ type_bridge_rows_pending_free(&pending);
 ```
 
 Each cell getter checks its column's kind and scalar domain. A model through a
-scalar getter, a long through a string getter, or an out-of-range row or column
+scalar getter, an integer through a string getter, or an out-of-range row or column
 returns a typed diagnostic. Empty results retain their declared column count.
 Model cells use the same precommit proof and core ordinals as per-model results.
 
@@ -549,7 +549,7 @@ return `INVALID_ARGUMENT`. Before commit, pending cursors return `IN_USE`;
 failed or discarded answers return `EXECUTION_FAILED`. Disjoint outputs are
 zeroed on failure; overlapping outputs are rejected without changing inputs.
 
-Both cursor types have string, long, double, boolean, date, datetime,
+Both cursor types have string, integer_64, double, boolean, date, datetime,
 datetime_tz, decimal and duration getters. Doubles return IEEE-754 bits,
 booleans return 0/1, and temporal/decimal getters borrow canonical UTF-8
 text. Row names are projected variables without `$`; absent, thing and list

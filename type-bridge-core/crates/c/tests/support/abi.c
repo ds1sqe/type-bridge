@@ -19,10 +19,10 @@
     ABI_ASSERT(_Generic(&tb_##name, tb_##name##_t (*)(host): 1, default: 0), #name " host type"); \
     ABI_ASSERT(_Generic(&tb_##name, tb_##other##_t (*)(host): 0, default: 1), #name " operand domain")
 CHECK_LITERAL(string, type_bridge_byte_view_t, date);
-CHECK_LITERAL(long, int64_t, bool);
+CHECK_LITERAL(integer_64, int64_t, bool);
 CHECK_LITERAL(double, double, decimal);
 CHECK_LITERAL(decimal, type_bridge_byte_view_t, string);
-CHECK_LITERAL(bool, uint8_t, long);
+CHECK_LITERAL(bool, uint8_t, integer_64);
 CHECK_LITERAL(date, type_bridge_byte_view_t, datetime);
 CHECK_LITERAL(datetime, type_bridge_byte_view_t, datetime_tz);
 CHECK_LITERAL(datetime_tz, type_bridge_byte_view_t, datetime);

@@ -35,7 +35,7 @@ fn domain(
 ) -> Result<&'static str, Diagnostic> {
     Ok(match query::field_domain(projection, field)? {
         ValueTypeTag::Boolean => "bool",
-        ValueTypeTag::Long => "long",
+        ValueTypeTag::Long => "integer_64",
         ValueTypeTag::Double => "double",
         ValueTypeTag::String => "string",
         ValueTypeTag::Date => "date",
@@ -100,7 +100,7 @@ fn host_type(
 pub(super) fn runtime_symbols() -> BTreeSet<String> {
     let mut names = BTreeSet::from(["tb_cond".to_owned(), "tb_cond_t".to_owned()]);
     for domain in [
-        "long",
+        "integer_64",
         "double",
         "bool",
         "string",
@@ -116,7 +116,7 @@ pub(super) fn runtime_symbols() -> BTreeSet<String> {
         for comparison in ["eq", "ne", "lt", "le", "gt", "ge"] {
             names.insert(format!("tb_{domain}_{comparison}"));
         }
-        if matches!(domain, "long" | "double") {
+        if matches!(domain, "integer_64" | "double") {
             for operation in ["add", "sub", "mul", "div"] {
                 names.insert(format!("tb_{domain}_{operation}"));
             }

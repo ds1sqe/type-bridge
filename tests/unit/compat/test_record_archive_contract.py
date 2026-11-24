@@ -138,13 +138,17 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         }
     )
     previous_exports = {opener_names.get(name, name) for name in previous_exports}
+    # ABI 2.0 names integer accessors by TypeDB type and width (`_integer_64`).
+    previous_exports = {
+        re.sub(r"_long(_open)?$", r"_integer_64\1", name) for name in previous_exports
+    }
     builder = {
         f"type_bridge_plan_builder_{name}"
         for name in (
             "new free type owns role exact subtypes field links compare input let "
             "expr_arith expr_call update update_player insert put thing_field "
             "thing_player delete delete_field delete_player row returning count "
-            "exists fetch build value_string value_long value_double value_boolean "
+            "exists fetch build value_string value_integer_64 value_double value_boolean "
             "value_date value_datetime value_datetime_tz value_decimal value_duration"
         ).split()
     }
@@ -153,7 +157,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         for prefix in ("document_attribute", "row_value")
         for suffix in (
             "string",
-            "long",
+            "integer_64",
             "double",
             "boolean",
             "date",
