@@ -1448,9 +1448,29 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   (Python `select_`, `model_`, `is_collection_`; Rust `binding_key_`).
   Generation reports each escape. See the upgrade guide for the lists.
 
+- TypeDB rejections of unknown types, labels or functions and of changed
+  value types (INF2, INF3, QUA7, QUA8, REP4, DVL15) report
+  `stale_schema` instead of `provider_operation_failed`; the provider code
+  stays in the failure details. Rust `Plan::decode` refuses a plan from
+  another schema with `query_plan_managed_semantic_mismatch` instead of
+  `plan_schema_mismatch` (still used by `brand()`). The typed-query
+  contract case `preflight.stale-schema` is now `execution.stale-schema`.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
+
+- The proxy serves its schema authority on demand: `GET /v3/authority`
+  returns the canonical authority bytes and `GET /v3/authority/fingerprint`
+  returns `{"fingerprint": "<hex>"}`. Python `proxy.schema_authority()` /
+  `authority_fingerprint()`, TypeScript `schemaAuthority()` /
+  `authorityFingerprint()`, Rust `schema_authority()` /
+  `authority_fingerprint()` and C `type_bridge_proxy_connection_*` fetch
+  them; `PlanAuthority.from_schema_authority(bytes, fingerprint)`
+  (`fromSchemaAuthority`, Rust `SchemaAuthority::from_bytes`, C
+  `type_bridge_schema_authority_open`) builds a verified plan authority
+  without a generated package. No query path calls them.
+  `[staged].publish_authority = false` withholds the authority.
 
 - C held typed selections expose their exact executable plan through
   `type_bridge_plan_builder_selection_plan` for canonical bytes and explain.
@@ -1638,6 +1658,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- The proxy no longer exports and re-verifies the live TypeDB schema per
+  request; it checks the profile and validates each plan against its
+  loaded schema in memory. Restart the proxy after a migration. Staged
+  execute p50 on a 2,000-fact schema drops from 339 ms to 2.1 ms. Rust
+  verifies each package's projection once (277 ms per codec call before)
+  and C builds each package's remote authority once (about 210 ms per open
+  before). Callers catch failures instead of pre-checking; see the
+  fail-then-catch section of the typed-query guide.
 - C typed-IID update/delete exports now redirect to canonical filter terminals.
   Insert/put exports also use the shared controlled single-write path.
 - C entity/relation get-by-IID exports now redirect to an IID filter and the
