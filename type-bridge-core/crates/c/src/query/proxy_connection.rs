@@ -676,6 +676,113 @@ pub unsafe extern "C" fn type_bridge_proxy_query_execute(
     })
 }
 
+/// Fetch the server's schema-authority fingerprint on demand.
+///
+/// # Safety
+/// Inputs are live; output slots are writable, distinct, and overlap no input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_proxy_connection_authority_fingerprint(
+    proxy: *const TypeBridgeProxyConnection,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe { proxy_authority(proxy, cancellation, true, out_bytes, out_diagnostics) }
+}
+
+/// Download the server's exact canonical schema-authority bytes on demand.
+///
+/// # Safety
+/// Inputs are live; output slots are writable, distinct, and overlap no input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_proxy_connection_schema_authority(
+    proxy: *const TypeBridgeProxyConnection,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe { proxy_authority(proxy, cancellation, false, out_bytes, out_diagnostics) }
+}
+
+/// The one explicit caller of the connection's authority routes; no query
+/// path reaches it.
+unsafe fn proxy_authority(
+    proxy: *const TypeBridgeProxyConnection,
+    cancellation: *const TypeBridgeCancellation,
+    fingerprint: bool,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let preflight = match preflight_outputs(out_bytes, out_diagnostics) {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
+    for result in [
+        // SAFETY: only complete outer objects are inspected before initialization.
+        unsafe { preflight_handle(&preflight, proxy) },
+        // SAFETY: as above.
+        unsafe { preflight_handle(&preflight, cancellation) },
+    ] {
+        if let Err(status) = result {
+            return status;
+        }
+    }
+    if !proxy.is_null()
+        // SAFETY: caller retains the live connection.
+        && let Err(status) = unsafe { &*proxy }.check_borrowed_ranges(&preflight)
+    {
+        return status;
+    }
+    // SAFETY: complete graph preflight precedes output initialization.
+    if let Err(status) = unsafe { initialize_execution_outputs(out_bytes, out_diagnostics) } {
+        return status;
+    }
+    guarded(|| {
+        if proxy.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller retains the immutable connection for the call.
+        let proxy = unsafe { &*proxy };
+        let answer = if cancellation.is_null() {
+            type_bridge_orm::AnswerCancellation::default()
+        } else {
+            // SAFETY: the complete cancellation handle was preflighted.
+            unsafe { &*cancellation }.answer_cancellation()
+        };
+        let limits = QueryExecutionResourceLimits::default();
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            proxy.runtime.block_on(async {
+                if fingerprint {
+                    proxy
+                        .connection
+                        .authority_fingerprint(limits, &answer)
+                        .await
+                        .map(String::into_bytes)
+                } else {
+                    proxy.connection.schema_authority(limits, &answer).await
+                }
+            })
+        }));
+        let bytes = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return return_execution_error(error, out_diagnostics),
+            Err(_) => return TypeBridgeStatus::Panic,
+        };
+        let handle = match try_box(
+            AllocationSite::CanonicalBytesHandle,
+            crate::canonical_archive::TypeBridgeCanonicalBytes { bytes },
+        ) {
+            Ok(value) => value,
+            Err(_) => return return_execution_error(allocation_exhausted(), out_diagnostics),
+        };
+        // SAFETY: the output slot was preflighted and initialized.
+        unsafe { out_bytes.write_unaligned(Box::into_raw(handle)) };
+        TypeBridgeStatus::Ok
+    })
+}
+
 #[cfg(test)]
 mod query_policy_tests {
     use super::*;
@@ -802,3 +909,7 @@ mod admission_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "proxy_authority_tests.rs"]
+mod authority_tests;

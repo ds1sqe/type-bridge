@@ -1,0 +1,348 @@
+//! On-demand schema authority: package-less verification and the proxy
+//! accessors, with no fetch on open or any query path.
+
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
+use std::sync::atomic::AtomicUsize;
+
+use super::*;
+use crate::canonical_archive::{
+    TypeBridgeCanonicalBytes, type_bridge_canonical_bytes_close, type_bridge_canonical_bytes_view,
+};
+use crate::execution_diagnostic::{
+    TypeBridgeExecutionDiagnosticViewV1, type_bridge_execution_diagnostics_close,
+    type_bridge_execution_diagnostics_get_v1,
+};
+use crate::schema_authority::*;
+use type_bridge_contract::capability::CapabilityId;
+use type_bridge_contract::query_remote::{
+    RemoteCapabilities, RemoteExecutorBinding, RemoteSigningPublicKey,
+};
+
+const ROOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/plan_builder"
+);
+
+type AuthorityGetter = unsafe extern "C" fn(
+    *const TypeBridgeSchemaAuthority,
+    *mut TypeBridgeByteView,
+) -> TypeBridgeStatus;
+type ProxyGetter = unsafe extern "C" fn(
+    *const TypeBridgeProxyConnection,
+    *const TypeBridgeCancellation,
+    *mut *mut TypeBridgeCanonicalBytes,
+    *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus;
+
+fn fixture(name: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(format!("{ROOT}/{name}")).unwrap()).unwrap()
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+fn view_of(view: TypeBridgeByteView) -> Vec<u8> {
+    // SAFETY: the view borrows a handle that is live for this call.
+    unsafe { std::slice::from_raw_parts(view.data, view.length) }.to_vec()
+}
+
+unsafe fn take_code(diagnostics: &mut *mut TypeBridgeExecutionDiagnostics) -> String {
+    let mut view = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
+    // SAFETY: the handle and the output slot are live and distinct.
+    let status =
+        unsafe { type_bridge_execution_diagnostics_get_v1(*diagnostics, 0, view.as_mut_ptr()) };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    // SAFETY: success initialized the view, which borrows the live handle.
+    let view = unsafe { view.assume_init() };
+    let code = String::from_utf8(view_of(view.code)).unwrap();
+    // SAFETY: the slot uniquely owns the handle.
+    unsafe { type_bridge_execution_diagnostics_close(diagnostics) };
+    code
+}
+
+unsafe fn open(bytes: &[u8], fingerprint: &[u8]) -> Result<*mut TypeBridgeSchemaAuthority, String> {
+    let mut authority = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: retained inputs and independent outputs.
+    let status = unsafe {
+        type_bridge_schema_authority_open(
+            bytes.as_ptr(),
+            bytes.len(),
+            fingerprint.as_ptr(),
+            fingerprint.len(),
+            &mut authority,
+            &mut diagnostics,
+        )
+    };
+    if status == TypeBridgeStatus::Ok {
+        assert!(diagnostics.is_null());
+        Ok(authority)
+    } else {
+        assert!(authority.is_null());
+        // SAFETY: a refusal returns one owned diagnostics handle.
+        Err(unsafe { take_code(&mut diagnostics) })
+    }
+}
+
+unsafe fn authority_view(
+    authority: *const TypeBridgeSchemaAuthority,
+    getter: AuthorityGetter,
+) -> Vec<u8> {
+    let mut view = TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0,
+    };
+    // SAFETY: live handle and a distinct output slot.
+    assert_eq!(
+        unsafe { getter(authority, &mut view) },
+        TypeBridgeStatus::Ok
+    );
+    view_of(view)
+}
+
+unsafe fn decode(schema: &[u8], plan: &[u8]) -> Vec<u8> {
+    let mut decoded = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: retained inputs and independent outputs.
+    let status = unsafe {
+        crate::staged::type_bridge_plan_decode(
+            schema.as_ptr(),
+            schema.len(),
+            plan.as_ptr(),
+            plan.len(),
+            &mut decoded,
+            &mut diagnostics,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    let mut length = 0usize;
+    // SAFETY: a null buffer is a length query on the live plan.
+    unsafe {
+        crate::staged::type_bridge_plan_canonical_bytes(decoded, ptr::null_mut(), 0, &mut length)
+    };
+    let mut canonical = vec![0u8; length];
+    // SAFETY: the buffer holds exactly the reported length.
+    let status = unsafe {
+        crate::staged::type_bridge_plan_canonical_bytes(
+            decoded,
+            canonical.as_mut_ptr(),
+            canonical.len(),
+            &mut length,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    // SAFETY: the slot uniquely owns the plan.
+    unsafe { crate::staged::type_bridge_plan_free(&mut decoded) };
+    canonical
+}
+
+/// The parity fixture: downloaded purchase-authority bytes verify against
+/// their fingerprint without a package, and the purchase plan decodes under
+/// their declared schema to the package plan's exact bytes.
+#[test]
+fn downloaded_authority_verifies_and_decodes_the_package_plan() {
+    let authority_fixture = fixture("purchase_authority.json");
+    let purchase = fixture("purchase.json");
+    let text = |value: &serde_json::Value, key: &str| value[key].as_str().unwrap().to_owned();
+    let bytes = unhex(&text(&authority_fixture, "authority_hex"));
+    let fingerprint = text(&authority_fixture, "fingerprint");
+    let plan = unhex(&text(&purchase, "purchase_hex"));
+    // SAFETY: every input is retained for each call.
+    unsafe {
+        let mut handle = open(&bytes, fingerprint.as_bytes()).expect("verified authority");
+        assert_eq!(
+            authority_view(handle, type_bridge_schema_authority_fingerprint),
+            fingerprint.as_bytes()
+        );
+        assert_eq!(
+            authority_view(handle, type_bridge_schema_authority_bytes),
+            bytes
+        );
+        let declared = authority_view(handle, type_bridge_schema_authority_declared_schema);
+        let packaged = decode(&unhex(&text(&purchase, "declared_hex")), &plan);
+        assert_eq!(decode(&declared, &plan), packaged);
+        assert_eq!(packaged, plan);
+        assert_eq!(
+            type_bridge_schema_authority_close(&mut handle),
+            TypeBridgeStatus::Ok
+        );
+        assert!(handle.is_null());
+        assert_eq!(
+            type_bridge_schema_authority_close(&mut handle),
+            TypeBridgeStatus::Ok
+        );
+
+        let mismatched = text(&authority_fixture, "mismatched_fingerprint");
+        assert_eq!(
+            open(&bytes, mismatched.as_bytes()).unwrap_err(),
+            "schema_authority_fingerprint_mismatch"
+        );
+        for invalid in [String::new(), fingerprint.to_uppercase()] {
+            assert_eq!(
+                open(&bytes, invalid.as_bytes()).unwrap_err(),
+                "schema_authority_fingerprint_invalid"
+            );
+        }
+        assert!(open(b"{}", fingerprint.as_bytes()).is_err());
+    }
+}
+
+/// An HTTP stand-in for the authority routes, recording every request path.
+fn serve(
+    fingerprint: String,
+    bytes: Vec<u8>,
+) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let served = Arc::new(AtomicUsize::new(0));
+    let (log, count) = (Arc::clone(&seen), Arc::clone(&served));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&buffer[..read]),
+                }
+            }
+            let line = String::from_utf8_lossy(&request).into_owned();
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let body = match path.as_str() {
+                "/v3/authority/fingerprint" => {
+                    format!("{{\"fingerprint\":\"{fingerprint}\"}}").into_bytes()
+                }
+                "/v3/authority" => bytes.clone(),
+                _ => Vec::new(),
+            };
+            log.lock().unwrap().push(path);
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    (endpoint, seen, served)
+}
+
+unsafe fn fetched(proxy: *const TypeBridgeProxyConnection, getter: ProxyGetter) -> Vec<u8> {
+    let mut bytes = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: live connection and independent outputs.
+    let status = unsafe { getter(proxy, ptr::null(), &mut bytes, &mut diagnostics) };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    assert!(diagnostics.is_null());
+    let mut view = TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0,
+    };
+    // SAFETY: the bytes handle is live; its view is copied before close.
+    unsafe {
+        assert_eq!(
+            type_bridge_canonical_bytes_view(bytes, &mut view),
+            TypeBridgeStatus::Ok
+        );
+        let copied = view_of(view);
+        assert_eq!(
+            type_bridge_canonical_bytes_close(&mut bytes),
+            TypeBridgeStatus::Ok
+        );
+        copied
+    }
+}
+
+/// Opening a connection with a pinned advertisement fetches nothing; the
+/// authority is fetched only through the explicit accessors, and the
+/// downloaded bytes open as the package's own authority.
+#[test]
+fn proxy_authority_is_fetched_only_on_demand_and_matches_the_package() {
+    let package = crate::entity_crud::tests::package("proxyauthority");
+    let state = package.state();
+    let bytes = state.authority_json.clone();
+    let fingerprint = String::from_utf8(state.authority_fingerprint.clone()).unwrap();
+    let (endpoint, seen, served) = serve(fingerprint.clone(), bytes.clone());
+    let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
+    capabilities.insert(
+        CapabilityId::new(type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED).unwrap(),
+    );
+    let advertisement = RemoteCapabilities::new(
+        capabilities,
+        RemoteExecutorBinding::new("c-proxy-authority-tests", "epoch-00000000001").unwrap(),
+        RemoteSigningPublicKey::from_bytes([6; 32]),
+    )
+    .encode()
+    .unwrap();
+    let mut options = crate::query::tests::proxy_options(Box::leak(endpoint.into_boxed_str()));
+    options.pinned_advertisement = TypeBridgeByteView {
+        data: advertisement.as_ptr(),
+        length: advertisement.len(),
+    };
+    let mut connection = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: retained descriptors and independent output slots.
+    let status = unsafe {
+        type_bridge_proxy_connection_open_v1(
+            &package,
+            &options,
+            ptr::null(),
+            &mut connection,
+            &mut diagnostics,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    assert_eq!(
+        served.load(Ordering::SeqCst),
+        0,
+        "open fetches no authority"
+    );
+
+    // SAFETY: the connection and package stay live throughout.
+    unsafe {
+        let remote = fetched(
+            connection,
+            type_bridge_proxy_connection_authority_fingerprint,
+        );
+        assert_eq!(remote, fingerprint.as_bytes());
+        let mut package_view = TypeBridgeByteView {
+            data: ptr::null(),
+            length: 0,
+        };
+        assert_eq!(
+            crate::abi::type_bridge_schema_package_authority_fingerprint(
+                &package,
+                &mut package_view
+            ),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(view_of(package_view), remote, "the package copy is current");
+        let downloaded = fetched(connection, type_bridge_proxy_connection_schema_authority);
+        assert_eq!(downloaded, bytes);
+        let mut authority = open(&downloaded, &remote).expect("downloaded authority");
+        assert_eq!(
+            authority_view(authority, type_bridge_schema_authority_declared_schema),
+            encode_declared_schema(state._authority.declared_schema()).unwrap()
+        );
+        assert_eq!(
+            type_bridge_schema_authority_close(&mut authority),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(
+            type_bridge_proxy_connection_close(&mut connection),
+            TypeBridgeStatus::Ok
+        );
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["/v3/authority/fingerprint", "/v3/authority"]
+    );
+}

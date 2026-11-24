@@ -949,6 +949,13 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_package_authority_json(
     const type_bridge_schema_package_t *package,
     type_bridge_byte_view_t *out_value);
+/* 64 lowercase hexadecimal ASCII bytes, not NUL-terminated: the digest of
+ * schema_package_authority_json, comparable with
+ * type_bridge_proxy_connection_authority_fingerprint. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_package_authority_fingerprint(
+    const type_bridge_schema_package_t *package,
+    type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_package_projection_json(
     const type_bridge_schema_package_t *package,
@@ -2457,6 +2464,57 @@ type_bridge_proxy_connection_transaction(
     const type_bridge_proxy_connection_t *proxy, uint32_t kind,
     type_bridge_staged_transaction_t **out_transaction,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* On-demand schema authority. The fingerprint call returns the server's 64
+ * lowercase hexadecimal ASCII digest (GET /v3/authority/fingerprint); the
+ * schema_authority call returns its exact canonical schema-authority bytes
+ * (GET /v3/authority), unverified: open them with
+ * type_bridge_schema_authority_open and the fingerprint before use. No query
+ * path calls either; queries never fetch or compare the authority. Close the
+ * returned buffer with type_bridge_canonical_bytes_close. Cancellation may be
+ * NULL. */
+typedef struct type_bridge_canonical_bytes type_bridge_canonical_bytes_t;
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_authority_fingerprint(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_schema_authority(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+
+/* A package-less verified schema authority. Open verifies canonical
+ * schema-authority bytes against their 64 lowercase hexadecimal fingerprint
+ * (schema_authority_fingerprint_invalid, _mismatch, or the decode
+ * diagnostic otherwise) and copies them. Its declared_schema view is the
+ * canonical declared-schema input of type_bridge_plan_decode; plans decoded
+ * under it are those decoded under the package embedding the same bytes.
+ * Views borrow the handle until close; close is idempotent for a NULL slot. */
+typedef struct type_bridge_schema_authority type_bridge_schema_authority_t;
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_open(
+    const uint8_t *authority, size_t authority_len,
+    const uint8_t *fingerprint, size_t fingerprint_len,
+    type_bridge_schema_authority_t **out_authority,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_fingerprint(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_declared_schema(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_bytes(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_authority_close(type_bridge_schema_authority_t **authority);
+
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_proxy_query_execute(const type_bridge_proxy_connection_t *proxy,
     const type_bridge_query_terminal_t *terminal,
@@ -4098,7 +4156,6 @@ type_bridge_migration_verification_finding_close(type_bridge_migration_verificat
 #define TYPE_BRIDGE_GENERATED_INPUT_PLAN_OPTIONS \
   ((type_bridge_generated_opaque_input_kind_t)44u)
 
-typedef struct type_bridge_canonical_bytes type_bridge_canonical_bytes_t;
 /* ABI 1.9: exact executed program as owned canonical JSON. Caller values
  * carried in given rows are omitted; embedded plan constants remain visible.
  * Close the buffer with type_bridge_canonical_bytes_close. */

@@ -35,6 +35,7 @@ mod projected_value;
 mod query;
 mod raw;
 mod runtime;
+mod schema_authority;
 mod schema_package;
 #[cfg(test)]
 #[path = "../../../../tests/support/sdk_profile_matrix.rs"]

@@ -221,6 +221,8 @@ pub(crate) struct SchemaPackageState {
     pub(crate) binding_fingerprint_json: Vec<u8>,
     pub(crate) managed_scope: Vec<u8>,
     pub(crate) semantic_profile: Vec<u8>,
+    /// 64 lowercase-hex digest of `authority_json`.
+    pub(crate) authority_fingerprint: Vec<u8>,
     pub(crate) _authority: VerifiedSchemaAuthority,
     pub(crate) _projection: RuntimeProjection,
     pub(crate) installed_projection: type_bridge_orm::InstalledRuntimeProjection,
@@ -777,6 +779,11 @@ package_view!(
     type_bridge_schema_package_authority_json,
     authority_json,
     "Borrow exact canonical schema-authority bytes from a live package."
+);
+package_view!(
+    type_bridge_schema_package_authority_fingerprint,
+    authority_fingerprint,
+    "Borrow the 64 lowercase-hex fingerprint of the package's schema authority."
 );
 package_view!(
     type_bridge_schema_package_projection_json,

@@ -374,6 +374,11 @@ fn open_owned(
             binding_fingerprint_json: binding_bytes,
             managed_scope: scope_bytes,
             semantic_profile: profile_bytes,
+            authority_fingerprint: authority
+                .authority_fingerprint()
+                .digest()
+                .to_hex()
+                .into_bytes(),
             _authority: authority,
             _projection: projection,
             installed_projection,

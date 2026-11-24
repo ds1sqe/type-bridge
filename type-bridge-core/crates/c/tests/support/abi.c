@@ -143,6 +143,18 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_query_limits_open_fn)(
     const type_bridge_query_limit_override_v1_t *, size_t,
     const type_bridge_cancellation_t *, type_bridge_proxy_connection_t **,
     type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_authority_fn)(
+    const type_bridge_proxy_connection_t *, const type_bridge_cancellation_t *,
+    type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_open_fn)(
+    const uint8_t *, size_t, const uint8_t *, size_t,
+    type_bridge_schema_authority_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_view_fn)(
+    const type_bridge_schema_authority_t *, type_bridge_byte_view_t *);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *schema_authority_close_fn)(
+    type_bridge_schema_authority_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *package_view_fn)(
+    const type_bridge_schema_package_t *, type_bridge_byte_view_t *);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *read_open_fn)(
     const type_bridge_database_t *,
     const type_bridge_query_execution_limits_v1_t *,
@@ -566,4 +578,12 @@ void type_bridge_abi_probe(void) {
   TAKE(batch_result_close_fn, type_bridge_projected_batch_result_close);
   TAKE(migration_register_fn, type_bridge_migration_catalog_register);
   TAKE(migration_raw_fn, type_bridge_migration_transaction_execute_query);
+  TAKE(proxy_authority_fn, type_bridge_proxy_connection_authority_fingerprint);
+  TAKE(proxy_authority_fn, type_bridge_proxy_connection_schema_authority);
+  TAKE(schema_authority_open_fn, type_bridge_schema_authority_open);
+  TAKE(schema_authority_view_fn, type_bridge_schema_authority_fingerprint);
+  TAKE(schema_authority_view_fn, type_bridge_schema_authority_declared_schema);
+  TAKE(schema_authority_view_fn, type_bridge_schema_authority_bytes);
+  TAKE(schema_authority_close_fn, type_bridge_schema_authority_close);
+  TAKE(package_view_fn, type_bridge_schema_package_authority_fingerprint);
 }

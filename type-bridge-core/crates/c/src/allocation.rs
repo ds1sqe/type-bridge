@@ -58,6 +58,7 @@ pub(crate) enum AllocationSite {
     QueryRemoteContextHandle,
     ProxyConnectionHandle,
     ProxyConnectionBytes,
+    SchemaAuthorityHandle,
     QueryRemoteAdvertisementBytes,
     QueryRemotePendingHandle,
     QueryRemoteClaimHandle,
