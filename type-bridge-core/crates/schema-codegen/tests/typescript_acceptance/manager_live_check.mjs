@@ -859,7 +859,7 @@ async function runManagerJourney(package_, database) {
     try {
       const person = session.exact(package_.Person);
       const sibling_query = session
-        .query(person)
+        .select(person)
         .where(
           person
             .field(package_.Person.identifier)

@@ -2086,8 +2086,7 @@ async fn sdk_queries_remote_cancellation(
     before_cancellation.cancel();
     let exchanges_before = exchange_count.load(Ordering::SeqCst);
     let mut before_session = remote
-        .query_with_resources(QueryExecutionResourceLimits::default(), before_cancellation)
-        .expect("queries cancelled remote session");
+        .query_with_resources(QueryExecutionResourceLimits::default(), before_cancellation);
     let before_person = before_session
         .exact::<Person>();
     let before_result = before_session
@@ -2120,8 +2119,7 @@ async fn sdk_queries_remote_cancellation(
     .with_schema(SCHEMA)
     .expect("queries decode-cancel remote schema binds");
     let mut decode_session = decode_remote
-        .query_with_resources(QueryExecutionResourceLimits::default(), decode_cancellation)
-        .expect("queries decode-cancel session");
+        .query_with_resources(QueryExecutionResourceLimits::default(), decode_cancellation);
     let decode_person = decode_session
         .exact::<Person>();
     let decode_result = decode_session
@@ -2535,8 +2533,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     );
 
     let mut direct_session = db
-        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default())
-        .expect("queries direct query session");
+        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
     let direct_observations = sdk_queries_query_observations(
         &mut direct_session,
         records,
@@ -2579,8 +2576,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         .with_schema(SCHEMA)
         .expect("queries remote schema binds");
     let mut remote_session = remote
-        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default())
-        .expect("queries remote query session");
+        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
     let remote_observations = sdk_queries_query_observations(
         &mut remote_session,
         records,
@@ -2614,8 +2610,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
 
     let structured_query_diagnostic = {
         let mut session = db
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default())
-            .expect("queries structured diagnostic session");
+            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
         let person = session
             .exact::<Person>();
         let identifier = person.field(Person::IDENTIFIER);
@@ -2656,14 +2651,12 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     };
     let direct_enforced = {
         let mut session = db
-            .query_with_resources(limited, AnswerCancellation::default())
-            .expect("queries direct limited session");
+            .query_with_resources(limited, AnswerCancellation::default());
         sdk_queries_enforced_role_player_limit(&mut session, &ada_key, limited_dimension).await
     };
     let remote_enforced = {
         let mut session = remote
-            .query_with_resources(limited, AnswerCancellation::default())
-            .expect("queries remote limited session");
+            .query_with_resources(limited, AnswerCancellation::default());
         sdk_queries_enforced_role_player_limit(&mut session, &ada_key, limited_dimension).await
     };
     assert_eq!(direct_enforced, remote_enforced);
@@ -2675,15 +2668,13 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let direct_lane = "direct";
     let (direct_lifecycle, direct_result_survives) = {
         let mut session = db
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default())
-            .expect("queries direct lifecycle session");
+            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
         sdk_queries_lifecycle_lane(&mut session, &ada_key, None).await
     };
     let remote_lane = "remote";
     let (remote_lifecycle, remote_result_survives) = {
         let mut session = remote
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default())
-            .expect("queries remote lifecycle session");
+            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
         sdk_queries_lifecycle_lane(&mut session, &ada_key, Some(&exchange_count)).await
     };
     assert_eq!(direct_lifecycle, remote_lifecycle);
@@ -3085,7 +3076,7 @@ async fn generated_entity_crud_batches_and_scalar_domains() {
     );
 
     {
-        let mut session = db.query().expect("scalar-domain query session");
+        let mut session = db.query();
         let binding = session
             .exact::<Person>();
         let queried = session
@@ -3751,7 +3742,7 @@ async fn generated_inheritance_exact_and_subtype_reads() {
 
     // F3-06A: generated subtype/exact expressions and singular terminals.
     {
-        let mut session = db.query().expect("query session");
+        let mut session = db.query();
         let party_binding = session.subtypes::<Party>();
         let employee_binding = session.exact::<Employee>();
         let party_name = party_binding.field(type_bridge_generated_schema::Party::PARTY_NAME);
@@ -4112,7 +4103,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
 
     // Keep query scopes in separate polling frames in this large fixture.
     Box::pin(async {
-        let mut session = db.query().expect("F5 reachability session");
+        let mut session = db.query();
         let source = session.exact::<Person>();
         let target = session.exact::<Person>();
         let source_identifier = source.field(Person::IDENTIFIER);
@@ -4282,7 +4273,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
     // F3-06B: reusable generated queries, all reducers, and role-grouped
     // materialization over the live relation lifecycle.
     Box::pin(async {
-        let mut session = db.query().expect("query session");
+        let mut session = db.query();
         let person_binding = session.exact::<Person>();
         let employment_binding = session.exact::<Employment>();
         let network_binding = session.exact::<NetworkLink>();
@@ -4469,7 +4460,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
     // F4: named collected pages, reusable read contexts, and identical
     // generated materialization through the released one-exchange server.
     let expected_page = Box::pin(async {
-        let mut session = db.query().expect("F4 local query session");
+        let mut session = db.query();
         let person_binding = session.exact::<Person>();
         let member_binding = session.exact::<Person>();
         let identifier = person_binding.field(Person::IDENTIFIER);
@@ -4538,7 +4529,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
         .expect("F4 remote database connects")
         .with_schema(SCHEMA)
         .expect("F4 remote schema authority binds");
-        let mut session = remote.query().expect("F4 remote query session");
+        let mut session = remote.query();
         let person_binding = session.exact::<Person>();
         let member_binding = session.exact::<Person>();
         let identifier = person_binding.field(Person::IDENTIFIER);
@@ -4901,7 +4892,7 @@ fn direct_connection_policy() -> DirectConnectionPolicy {
 
 /// One query program; the connection is the only thing that differs.
 async fn one_program(connection: &Connection<AppSchema>) -> Value {
-    let mut session = connection.query().expect("one-program session");
+    let mut session = connection.query();
     let person = session.exact::<Person>();
     let member = session.exact::<Person>();
     let employment = session
@@ -4966,8 +4957,7 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
     // A limit refusal belongs to the program too: its category, code, path,
     // and details are the same on every connection.
     let mut limited = connection
-        .query_with_resources(zero_role_players(), AnswerCancellation::default())
-        .expect("one-program limited session");
+        .query_with_resources(zero_role_players(), AnswerCancellation::default());
     let mut observed = observed;
     observed["limit_refusal"] = role_player_refusal(&mut limited, employed.iid().as_str()).await;
     observed
@@ -5061,7 +5051,7 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
         let write = builder.build(&SCHEMA).expect("staged update plan");
         tx.stage(&write).expect("queue write");
         let pending: type_bridge::query::Pending<Person> = {
-            let mut session = tx.query().expect("staged query session");
+            let mut session = tx.query();
             let person = session.exact::<Person>();
             session
                 .select(person)
@@ -5098,7 +5088,7 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
             .expect("ceilinged proxy connection opens"),
     ];
     for connection in &ceilinged {
-        let mut session = connection.query().expect("ceilinged session");
+        let mut session = connection.query();
         assert_eq!(
             role_player_refusal(&mut session, employment.iid().as_str()).await,
             direct_observed["limit_refusal"],
@@ -5485,7 +5475,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     );
 
     {
-        let mut session = db.query().expect("integer-key query session");
+        let mut session = db.query();
         let robot = session.exact::<Robot>();
         let robot_id = robot.field(Robot::ROBOT_ID);
         let exact = session
@@ -5512,7 +5502,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     }
 
     {
-        let mut session = db.query().expect("polymorphic role query session");
+        let mut session = db.query();
         let actor = session.subtypes::<Actor>();
         let interaction = session.exact::<Interaction>();
         let identifiers = session
@@ -5539,7 +5529,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     }
 
     {
-        let mut session = db.query().expect("concrete role query session");
+        let mut session = db.query();
         let interaction = session.exact::<Interaction>();
         let robot = session.exact::<Robot>();
         let person = session.exact::<Person>();
@@ -5566,7 +5556,7 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
     }
 
     let filtered_interactions = {
-        let mut session = db.query().expect("filtered delete query session");
+        let mut session = db.query();
         let interaction = session.exact::<Interaction>();
         session
             .select(interaction)
@@ -5689,7 +5679,7 @@ async fn generated_plain_inherited_abstract_role_parity() {
     assert_eq!(stored.participant().iid().as_str(), person.iid().as_str());
 
     {
-        let mut session = db.query().expect("plain activity query session");
+        let mut session = db.query();
         let activity_binding = session.exact::<PlainActivity>();
         let participant = session.exact::<Person>();
         let (queried_activity, queried_participant) = session
@@ -5758,7 +5748,7 @@ async fn generated_unkeyed_entity_iid_lifecycle_and_singular_query() {
     assert_eq!(stored.counter_value().value(), &42);
 
     {
-        let mut session = db.query().expect("counter query session");
+        let mut session = db.query();
         let binding = session.exact::<Counter>();
         let query = session
             .select(binding)
@@ -6190,7 +6180,7 @@ async fn sdk_serialization_live() {
     );
 
     let (direct_employment, direct_person) = {
-        let mut session = db.query().expect("Serialization direct query session");
+        let mut session = db.query();
         let relation = session
             .exact::<Employment>();
         let person_binding = session
@@ -6229,7 +6219,7 @@ async fn sdk_serialization_live() {
     .with_schema(SCHEMA)
     .expect("Serialization remote schema binds");
     let (remote_employment, remote_person) = {
-        let mut session = remote.query().expect("Serialization remote query session");
+        let mut session = remote.query();
         let relation = session
             .exact::<Employment>();
         let person_binding = session
@@ -6271,7 +6261,7 @@ async fn sdk_serialization_live() {
     assert_eq!(detached_error.code(), Some("projected_snapshot_detached"));
 
     let rebound = {
-        let mut session = db.query().expect("Serialization rebound query session");
+        let mut session = db.query();
         let binding = session
             .exact::<Person>();
         session
