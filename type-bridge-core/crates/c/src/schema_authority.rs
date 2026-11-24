@@ -190,7 +190,8 @@ authority_view!(
 
 /// Decode one canonical plan under the authority, refusing a plan built
 /// under another authority (`query_plan_managed_semantic_mismatch`), as the
-/// server and the Rust `Plan::decode` do.
+/// Rust `Plan::decode` does. An opt-in client check: a proxy does not
+/// compare authority fingerprints.
 ///
 /// # Safety
 /// The authority is live; the plan range is readable for the call; output

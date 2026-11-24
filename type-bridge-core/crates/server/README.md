@@ -142,8 +142,9 @@ configuration because the generated artifact already binds them.
 
 The server trusts its configured authority. It does not export, parse, or
 compare the live TypeDB schema, at startup or per request; each request
-checks only, in memory, that the connected server's semantic profile and
-every plan's managed semantic fingerprint match the authority. If the
+checks only, in memory, that the connected server's semantic profile
+matches the authority, and validates its plans against the authority's
+schema (no authority fingerprint is compared). If the
 schema is changed out of band, queries fail at TypeDB (`stale_schema` when
 TypeDB names an unknown type, role, attribute or function) or return
 different types or values, as they would over a direct connection. Restart

@@ -1073,9 +1073,10 @@ Neither a direct connection nor a proxy verifies the live TypeDB schema per
 query. Both trust their schema authority: the generated package's, or the
 proxy server's authority file. Plans are validated against that authority
 before they leave the client, so a query that matches it runs without any
-schema read, export or comparison. A proxy compares, in memory only, the
-connected TypeDB's semantic profile and each plan's 32-byte managed semantic
-fingerprint with its own authority.
+schema read, export or comparison. A proxy validates each plan against its
+own authority and checks, in memory, the connected TypeDB's semantic profile;
+it does not compare authority fingerprints, so a package with the same
+schema but another managed scope or profile runs.
 
 If the schema is changed out of band, a query fails at TypeDB or returns
 different types or values. After a schema migration, deploy the regenerated
@@ -1088,15 +1089,14 @@ codes mean the schema and the authority disagree:
 | Code | Raised when | Do |
 | --- | --- | --- |
 | `stale_schema` | TypeDB refused a statement naming a type, role, attribute or function its schema lacks, or a value of a type an attribute no longer declares (TypeDB codes `INF2`, `INF3`, `QUA7`, `QUA8`, `REP4`, `DVL15`, kept in the failure details) | Refresh the package or authority, then retry |
-| `query_plan_managed_semantic_mismatch` | A proxy received a plan built under another authority than the one it serves | Use the proxy's authority, or restart the proxy with the migrated one |
+| `query_plan_unknown_type`, `query_plan_undeclared_owns`, `query_plan_undeclared_plays`, `query_plan_undeclared_relates`, `query_plan_unknown_function`, `query_plan_abstract_insert`, `query_plan_abstract_exact_read` | A proxy's authority lacks or declares differently a type, ownership, role, function or abstractness the plan uses (a newer package against a proxy not yet restarted) | Restart the proxy with the migrated authority, or use its authority |
 | `provider_hydration_failed`, `runtime_projection_mismatch` | TypeDB answered, but the answer does not fit the package's models (for example a changed value type) | Refresh the package or authority |
 | `provider_operation_failed` | TypeDB refused the statement for another reason, or the provider was unreachable | Inspect the failure details before retrying |
 
-A proxy validates every plan against its own authority before running it,
-so a plan naming a type, field or role the proxy's authority lacks (a newer
-package against a proxy not yet restarted) is refused by that validation
-with its `query_plan_*` code, such as `query_plan_unknown_type`, before the
-fingerprint comparison. TypeDB's `INF11` (no compatible types) stays
+A proxy refuses such a plan while validating it against its own
+authority, before any transaction opens; everything the proxy's authority
+admits runs, and a schema that moved under the proxy fails at TypeDB as
+`stale_schema`. TypeDB's `INF11` (no compatible types) stays
 `provider_operation_failed`: it also fires for plans that are valid under an
 unchanged schema, so it does not prove the schema moved.
 
@@ -1108,7 +1108,11 @@ the schema.
 ```python
 SCHEMA_MOVED = {
     "stale_schema",
-    "query_plan_managed_semantic_mismatch",
+    "query_plan_unknown_type",
+    "query_plan_undeclared_owns",
+    "query_plan_undeclared_plays",
+    "query_plan_undeclared_relates",
+    "query_plan_unknown_function",
     "provider_hydration_failed",
     "runtime_projection_mismatch",
 }
@@ -1150,7 +1154,8 @@ staged transaction. Rust decodes canonical plan bytes into an unbound plan;
 opening a Rust proxy transaction still binds a generated package. Rust's
 `Plan::decode` and C's `type_bridge_schema_authority_decode_plan` refuse a
 plan built under another authority with
-`query_plan_managed_semantic_mismatch`, as a proxy does.
+`query_plan_managed_semantic_mismatch`. These are opt-in client checks: a
+proxy does not compare fingerprints.
 
 A plan built under the downloaded authority has the same canonical bytes,
 managed semantics and answers as the same plan built under the generated
@@ -1164,8 +1169,8 @@ package that embeds those bytes.
 - Disconnected selections fail unless cross joins are explicit.
 - Result evidence is revalidated before hydration.
 - Remote limits and capability advertisements fail closed.
-- No query reads the live schema; a changed schema fails at TypeDB, and a
-  proxy refuses plans of another authority in memory.
+- No query reads the live schema or compares authority fingerprints; a
+  changed schema fails at TypeDB or at the proxy's plan validation.
 
 The normative cross-language behavior is maintained in the
 [unified typed-query contract](../development/typed-query-contract.md).

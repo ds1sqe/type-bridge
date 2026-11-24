@@ -828,7 +828,8 @@ impl Plan<PlanAnswer> {
     /// # Errors
     ///
     /// Returns the plan decode or validation error, or
-    /// `query_plan_managed_semantic_mismatch` (the code a proxy and C use)
+    /// `query_plan_managed_semantic_mismatch` (the code C's
+    /// `type_bridge_schema_authority_decode_plan` uses)
     /// when the plan was authored under another authority.
     pub fn decode(bytes: &[u8], authority: &crate::SchemaAuthority) -> Result<Self> {
         let verified = authority.verified();

@@ -44,7 +44,7 @@ schema or maintained independently. The server reconstructs all authority
 through Rust constructors and trusts it: it does not export or compare the
 live TypeDB schema, so a schema migration requires a server restart. Per
 request it compares only, in memory, the connected server's semantic profile
-and each plan's managed semantic fingerprint with that authority. It serves
+with that authority and validates plans against its schema. It serves
 the artifact and its fingerprint on demand at `GET /v3/authority` and
 `GET /v3/authority/fingerprint`. Generated Python and TypeScript remote
 sessions instead reconstruct their authority from private package evidence
