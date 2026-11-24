@@ -43,7 +43,9 @@ def command(
     return completed
 
 
-def pyright(path: Path, *, expected_exit: int) -> dict[str, object]:
+def pyright(
+    path: Path, *, expected_exit: int, config: str = "pyrightconfig.json"
+) -> dict[str, object]:
     completed = command(
         [
             "uv",
@@ -51,7 +53,7 @@ def pyright(path: Path, *, expected_exit: int) -> dict[str, object]:
             "pyright",
             "--outputjson",
             "--project",
-            str(STAGE / "pyrightconfig.json"),
+            str(STAGE / config),
             str(path),
             str(STAGE / "generated_package"),
         ],
@@ -99,6 +101,7 @@ def main() -> None:
         HERE / "fingerprint_check.py",
         HERE / "projected_parity_check.py",
         HERE / "reserved_runtime_check.py",
+        HERE / "negative_standard.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -124,9 +127,13 @@ def main() -> None:
         "authority_rejection_check.py",
         "projected_parity_check.py",
         "reserved_runtime_check.py",
+        "negative_standard.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
+    standard_config = json.loads((HERE / "pyrightconfig.json").read_text())
+    standard_config["typeCheckingMode"] = "standard"
+    (STAGE / "pyrightconfig-standard.json").write_text(json.dumps(standard_config))
     parity = json.loads((HERE.parent / "operator_parity.json").read_text())
     for accepted, name in ((True, "positive.py"), (False, "negative.py")):
         with (STAGE / name).open("a") as fixture:
@@ -356,6 +363,18 @@ def main() -> None:
     negative_path = STAGE / "negative.py"
     negative = pyright(negative_path, expected_exit=1)
     check_negative(negative, negative_path)
+    deprecations = {
+        diagnostic["message"]
+        for diagnostic in negative["generalDiagnostics"]
+        if diagnostic.get("rule") == "reportDeprecated"
+    }
+    for replacement in ("is_missing()", "is_present()"):
+        if not any(replacement in message for message in deprecations):
+            raise AssertionError(f"no None comparison points to {replacement}: {deprecations}")
+
+    standard_path = STAGE / "negative_standard.py"
+    standard = pyright(standard_path, expected_exit=1, config="pyrightconfig-standard.json")
+    check_negative(standard, standard_path)
 
     command([sys.executable, str(STAGE / "runtime_check.py")])
     command([sys.executable, str(STAGE / "reserved_runtime_check.py")])

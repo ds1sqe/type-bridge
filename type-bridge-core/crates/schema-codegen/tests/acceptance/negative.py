@@ -264,3 +264,7 @@ Person(
 def reject_abstract_and_null() -> None:
     query_session.exact(Actor)  # E: abstract_exact:reportArgumentType
     _ = person_var.score == None  # noqa: E711  # E: absence_uses_is_missing:reportDeprecated
+    _ = person_var.score != None  # noqa: E711  # E: presence_uses_is_present:reportDeprecated
+    query_session.select(person_var).where(
+        person_var.score == None  # noqa: E711  # E: absence_in_where:reportDeprecated,reportArgumentType
+    )
