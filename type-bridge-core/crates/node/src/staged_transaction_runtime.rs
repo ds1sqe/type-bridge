@@ -435,7 +435,7 @@ impl NodeStagedTransaction {
             .lock()?
             .stage_plan_stack(
                 plans.iter().map(|plan| plan.entry.clone()).collect(),
-                Arc::new(first.authority.declared().clone()),
+                first.authority.shared_declared(),
             )
             .map_err(|error| pending_error(&error))?;
         Ok(plans

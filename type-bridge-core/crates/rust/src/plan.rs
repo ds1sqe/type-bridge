@@ -1106,7 +1106,7 @@ impl<S: Schema> StagedPlan<S> {
         };
         let answers = transaction.stage_plan_stack(
             plans.iter().map(|plan| plan.entry.clone()).collect(),
-            Arc::new(first.authority.declared_schema().clone()),
+            first.authority.shared_declared_schema(),
         )?;
         Ok(plans
             .iter()

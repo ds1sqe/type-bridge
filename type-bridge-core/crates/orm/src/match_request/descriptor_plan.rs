@@ -94,7 +94,9 @@ impl MatchRequestAdapterAuthority {
             )
         })?;
         Ok(Self(Arc::new(InstalledSchemaAuthority::new(
-            declared, resolved, managed,
+            Arc::new(declared),
+            resolved,
+            managed,
         ))))
     }
 

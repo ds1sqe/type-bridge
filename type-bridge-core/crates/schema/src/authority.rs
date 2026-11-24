@@ -269,7 +269,7 @@ struct SchemaAuthorityWire {
 pub struct VerifiedSchemaAuthority {
     authority_fingerprint: Fingerprint,
     canonical_bytes: Vec<u8>,
-    declared: DeclaredSchema,
+    declared: std::sync::Arc<DeclaredSchema>,
     managed_scope: ManagedScopeBinding,
     managed_state: ManagedSchemaState,
     required_capabilities: CapabilitySet,
@@ -286,8 +286,15 @@ impl VerifiedSchemaAuthority {
 
     /// Return the constructor-validated direct declaration.
     #[must_use]
-    pub const fn declared_schema(&self) -> &DeclaredSchema {
+    pub fn declared_schema(&self) -> &DeclaredSchema {
         &self.declared
+    }
+
+    /// Return the direct declaration as a share, for holders that keep it
+    /// beside this authority instead of copying it.
+    #[must_use]
+    pub fn shared_declared_schema(&self) -> std::sync::Arc<DeclaredSchema> {
+        std::sync::Arc::clone(&self.declared)
     }
 
     /// Return independently reconstructed effective schema semantics.
@@ -457,7 +464,7 @@ pub fn decode_schema_authority(
     Ok(VerifiedSchemaAuthority {
         authority_fingerprint,
         canonical_bytes: bytes.to_vec(),
-        declared,
+        declared: std::sync::Arc::new(declared),
         managed_scope,
         managed_state: rebuilt_managed_state,
         required_capabilities,

@@ -377,3 +377,29 @@ async fn callback_fence_read_observes_inflight_cancellation_and_deadline() {
         assert_eq!(evidence.lock().unwrap().canonical_calls, 1);
     }
 }
+
+#[test]
+fn rebound_authorities_and_staged_stacks_share_the_schema_views() {
+    let declared = type_bridge_schema_compat::typeql_to_declared(
+        type_bridge_contract::schema::DocumentId::new("shared-views.typeql").unwrap(),
+        "define attribute name, value string; entity person, owns name;",
+    )
+    .unwrap();
+    let bytes = type_bridge_contract::schema::encode_declared_schema(&declared).unwrap();
+    let authority =
+        QueryAuthority::from_declared_bytes(&bytes, "shared-views", "typedb-3.13.6/v1").unwrap();
+    // Each staged transaction or stack takes this share, not a copy.
+    let first = authority.shared_declared();
+    assert!(Arc::ptr_eq(&first, &authority.shared_declared()));
+    let rebound = authority.rebound_with_limits(QueryLimits::PLAN);
+    assert!(Arc::ptr_eq(&first, &rebound.shared_declared()));
+    assert!(Arc::ptr_eq(&authority.managed, &rebound.managed));
+    assert!(std::ptr::eq(
+        authority.context().resolved_schema(),
+        rebound.context().resolved_schema()
+    ));
+    // A separately built authority keeps its own views.
+    let other =
+        QueryAuthority::from_declared_bytes(&bytes, "shared-views", "typedb-3.13.6/v1").unwrap();
+    assert!(!Arc::ptr_eq(&first, &other.shared_declared()));
+}

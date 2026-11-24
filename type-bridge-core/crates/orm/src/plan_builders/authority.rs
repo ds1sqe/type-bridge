@@ -39,7 +39,7 @@ impl PlanAuthority {
     /// A package's verified authority, used as is.
     pub(crate) fn from_verified(authority: &VerifiedSchemaAuthority) -> Self {
         Self {
-            declared: Arc::new(authority.declared_schema().clone()),
+            declared: authority.shared_declared_schema(),
             managed_semantics: authority.managed_state().managed_semantic_schema().clone(),
             verified: true,
             query_limits: None,

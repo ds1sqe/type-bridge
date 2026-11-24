@@ -44,12 +44,14 @@ impl fmt::Debug for QueryAuthorityIdentity {
 
 /// One owned schema authority prepared plans validate against.
 pub struct QueryAuthority {
-    pub(crate) declared: DeclaredSchema,
+    // The schema views are shared, not copied, by rebound authorities and
+    // by every staged transaction or stack prepared under this authority.
+    pub(crate) declared: Arc<DeclaredSchema>,
     pub(crate) delta_context: ManagedDeltaContext,
     identity: QueryAuthorityIdentity,
     limits: QueryLimits,
-    pub(crate) managed: ManagedSchemaState,
-    resolved: ResolvedSchema,
+    pub(crate) managed: Arc<ManagedSchemaState>,
+    resolved: Arc<ResolvedSchema>,
     adapter_authority: OnceLock<Arc<crate::_registry::InstalledSchemaAuthority>>,
 }
 
@@ -57,9 +59,9 @@ impl QueryAuthority {
     pub(crate) fn adapter_authority(&self) -> Arc<crate::_registry::InstalledSchemaAuthority> {
         Arc::clone(self.adapter_authority.get_or_init(|| {
             Arc::new(crate::_registry::InstalledSchemaAuthority::new(
-                self.declared.clone(),
-                self.resolved.clone(),
-                self.managed.clone(),
+                Arc::clone(&self.declared),
+                self.resolved.as_ref().clone(),
+                self.managed.as_ref().clone(),
             ))
         }))
     }
@@ -72,6 +74,13 @@ impl QueryAuthority {
     #[must_use]
     pub fn declared(&self) -> &DeclaredSchema {
         &self.declared
+    }
+
+    /// The declared schema as a share, for a staged transaction or stack
+    /// that keeps it for its lifetime.
+    #[must_use]
+    pub fn shared_declared(&self) -> Arc<DeclaredSchema> {
+        Arc::clone(&self.declared)
     }
 }
 
@@ -112,12 +121,12 @@ impl QueryAuthority {
             },
         )?;
         Ok(Self {
-            declared,
+            declared: Arc::new(declared),
             delta_context,
             identity: QueryAuthorityIdentity::fresh(),
             limits: QueryLimits::CANONICAL,
-            managed,
-            resolved,
+            managed: Arc::new(managed),
+            resolved: Arc::new(resolved),
             adapter_authority: OnceLock::new(),
         })
     }
@@ -141,12 +150,12 @@ impl QueryAuthority {
     #[must_use]
     pub fn rebound_with_limits(&self, limits: QueryLimits) -> Self {
         Self {
-            declared: self.declared.clone(),
+            declared: Arc::clone(&self.declared),
             delta_context: self.delta_context.clone(),
             identity: QueryAuthorityIdentity::fresh(),
             limits,
-            managed: self.managed.clone(),
-            resolved: self.resolved.clone(),
+            managed: Arc::clone(&self.managed),
+            resolved: Arc::clone(&self.resolved),
             adapter_authority: self.adapter_authority.clone(),
         }
     }

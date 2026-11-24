@@ -93,7 +93,7 @@ impl InstalledSchemaAuthority {
     #[must_use]
     pub fn from_verified(authority: &VerifiedSchemaAuthority) -> Self {
         Self {
-            declared: Arc::new(authority.declared_schema().clone()),
+            declared: authority.shared_declared_schema(),
             plan_authority: std::sync::OnceLock::new(),
             resolved: authority.resolved_schema().clone(),
             managed: authority.managed_state().clone(),
@@ -101,12 +101,12 @@ impl InstalledSchemaAuthority {
     }
 
     pub(crate) fn new(
-        declared: type_bridge_contract::schema::DeclaredSchema,
+        declared: Arc<type_bridge_contract::schema::DeclaredSchema>,
         resolved: ResolvedSchema,
         managed: ManagedSchemaState,
     ) -> Self {
         Self {
-            declared: Arc::new(declared),
+            declared,
             plan_authority: std::sync::OnceLock::new(),
             resolved,
             managed,
