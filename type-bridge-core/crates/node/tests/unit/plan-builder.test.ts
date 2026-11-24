@@ -81,7 +81,7 @@ const PurchaseTokens = {
 };
 
 /** The purchase as the guide writes it, in the Rust SDK's call order. */
-function purchase(order: string, itemId: string, accountId: string): Plan {
+function purchase(order: string, itemId: string, accountId: string, under: PlanAuthority = authority()): Plan {
   const plan = Plan.builder();
   const item = plan.exact(Item);
   const buyer = plan.exact(Account);
@@ -107,7 +107,7 @@ function purchase(order: string, itemId: string, accountId: string): Plan {
     .player(PurchaseTokens.buyer, buyer)
     .player(PurchaseTokens.item, item);
   plan.row([orderInput.value(order), itemInput.value(itemId), accountInput.value(accountId)]);
-  return plan.build(authority());
+  return plan.build(under);
 }
 
 function buildError(build: () => unknown): PlanError {
@@ -351,4 +351,44 @@ test("untyped callers cannot declare long plan inputs", () => {
   Reflect.apply(plan.input, plan, ["quantity", "long"]);
   plan.count();
   assert.equal(buildError(() => plan.build(authority())).code, "query_builder_value_type");
+});
+
+// Written and checked by the Rust test
+// `downloaded_purchase_authority_fixture_matches_the_package`: the purchase
+// package's canonical authority bytes as a proxy serves them.
+interface AuthorityFixture {
+  readonly authority_hex: string;
+  readonly fingerprint: string;
+  readonly mismatched_fingerprint: string;
+  readonly purchase_hex: string;
+}
+
+const authorityFixture = JSON.parse(
+  fs.readFileSync(
+    path.resolve(process.cwd(), "../../../tests/fixtures/plan_builder/purchase_authority.json"),
+    "utf8",
+  ),
+) as AuthorityFixture;
+
+test("an authority from downloaded bytes builds the package's purchase byte for byte", () => {
+  const bytes = Buffer.from(authorityFixture.authority_hex, "hex");
+  const downloaded = PlanAuthority.fromSchemaAuthority(bytes, authorityFixture.fingerprint);
+  assert.equal(downloaded.authorityFingerprint, authorityFixture.fingerprint);
+  assert.equal(authority().authorityFingerprint, undefined);
+  const { order, item_id, account_id } = fixture.purchase;
+  assert.equal(
+    Buffer.from(purchase(order, item_id, account_id, downloaded).canonicalBytes()).toString("hex"),
+    authorityFixture.purchase_hex,
+  );
+  for (const [wrong, code] of [
+    [authorityFixture.mismatched_fingerprint, "schema_authority_fingerprint_mismatch"],
+    ["", "schema_authority_fingerprint_invalid"],
+    [authorityFixture.fingerprint.toUpperCase(), "schema_authority_fingerprint_invalid"],
+  ] as const) {
+    assert.equal(buildError(() => PlanAuthority.fromSchemaAuthority(bytes, wrong)).code, code);
+  }
+  assert.throws(
+    () => PlanAuthority.fromSchemaAuthority(bytes, 7 as unknown as string),
+    TypeError,
+  );
 });

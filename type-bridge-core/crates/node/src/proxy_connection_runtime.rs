@@ -171,6 +171,47 @@ impl NodeProxyConnection {
         })
     }
 
+    /// Fetch the server's schema-authority fingerprint (64 hex) on demand.
+    /// No query path calls this.
+    #[napi(ts_return_type = "Promise<string>")]
+    pub fn authority_fingerprint(
+        &self,
+        env: Env,
+        cancellation: Option<&NodeQueryCancellation>,
+    ) -> napi::Result<Object<'static>> {
+        let cancellation = cancellation
+            .map(NodeQueryCancellation::inner)
+            .unwrap_or_default();
+        let connection = Arc::clone(&self.connection);
+        settle(&env, &self.runtime, async move {
+            connection
+                .authority_fingerprint(connection.answer_limits(), &cancellation)
+                .await
+                .map_err(napi_sdk_diagnostic)
+        })
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand, unverified. No query path calls this.
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn schema_authority(
+        &self,
+        env: Env,
+        cancellation: Option<&NodeQueryCancellation>,
+    ) -> napi::Result<Object<'static>> {
+        let cancellation = cancellation
+            .map(NodeQueryCancellation::inner)
+            .unwrap_or_default();
+        let connection = Arc::clone(&self.connection);
+        settle(&env, &self.runtime, async move {
+            connection
+                .schema_authority(connection.answer_limits(), &cancellation)
+                .await
+                .map(napi::bindgen_prelude::Buffer::from)
+                .map_err(napi_sdk_diagnostic)
+        })
+    }
+
     /// The ceiling every terminal on this connection is constrained by.
     #[napi(getter)]
     pub fn answer_limits(&self) -> NodeQueryExecutionResources {

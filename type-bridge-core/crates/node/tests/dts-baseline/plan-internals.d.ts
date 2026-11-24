@@ -5,6 +5,7 @@ declare const nativePlanAuthorityKind: unique symbol;
 export interface NativePlanAuthority {
     readonly [nativePlanAuthorityKind]: "plan-authority";
     withQueryLimits(queryLimits: NativeQueryLimits): NativePlanAuthority;
+    readonly authorityFingerprint: string | null | undefined;
 }
 export declare function registerPlanAuthorityHandle(authority: object, native: NativePlanAuthority): void;
 export declare function planAuthorityHandle(authority: object): NativePlanAuthority | undefined;

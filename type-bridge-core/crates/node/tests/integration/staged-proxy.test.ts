@@ -139,3 +139,24 @@ test("the native staged transaction takes Uint8Array bytes and refuses shared st
   tx.close();
   db.close();
 });
+
+test("the schema authority is fetched only on demand and verifies without a package", { skip }, async () => {
+  const live = fixture();
+  const proxy = live.proxies.purchase;
+  const declared = new PlanAuthority(bytes(live.declared_hex), proxy.scope, live.profile);
+  const connection = await ProxyConnection.connect(declared, proxy.endpoint);
+  const fingerprint = await connection.authorityFingerprint();
+  assert.match(fingerprint, /^[0-9a-f]{64}$/);
+  const downloaded = PlanAuthority.fromSchemaAuthority(await connection.schemaAuthority(), fingerprint);
+  assert.equal(downloaded.authorityFingerprint, fingerprint);
+  assert.equal(declared.authorityFingerprint, undefined);
+
+  // The same plan answers alike under the declared and the downloaded authority.
+  const count = async (authority: InstanceType<typeof PlanAuthority>): Promise<PlanAnswer> => {
+    const tx = await (await ProxyConnection.connect(authority, proxy.endpoint)).transaction();
+    const pending = tx.stagePlan(bytes(live.plans_hex.count), bytes(live.declared_hex));
+    await tx.commit();
+    return pending.result();
+  };
+  assert.deepEqual(await count(downloaded), await count(declared));
+});

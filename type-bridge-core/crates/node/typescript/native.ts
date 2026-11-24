@@ -521,6 +521,8 @@ export interface NativeProxyConnection {
     kind?: string,
     cancellation?: NativeQueryCancellation,
   ): Promise<NativeStagedTransaction>;
+  authorityFingerprint(cancellation?: NativeQueryCancellation): Promise<string>;
+  schemaAuthority(cancellation?: NativeQueryCancellation): Promise<Uint8Array>;
   rows(
     query: NativeMatchQueryHandle,
     orders: NativeMatchOrderHandle[],
@@ -898,6 +900,7 @@ function protectNativeByteInputs(native: LoadedNativeModule): LoadedNativeModule
   const maxCanonicalBytes = native.MAX_CANONICAL_BYTES;
   const maxEnvelopeBytes = native.MAX_REMOTE_ENVELOPE_BYTES;
   const planAuthority = native.planAuthority.bind(native);
+  const planAuthorityFromAuthorityBytes = native.planAuthorityFromAuthorityBytes.bind(native);
   const planRemoteModelContextWithResources =
     native.planRemoteModelContextWithResources.bind(native);
   const planPrepareRemoteModelRows =
@@ -924,6 +927,17 @@ function protectNativeByteInputs(native: LoadedNativeModule): LoadedNativeModule
         ownedByteSnapshot(declaredSchema, maxCanonicalBytes),
         scope,
         profile,
+      )) as (
+      ...args: never[]
+    ) => unknown,
+  );
+  descriptors["planAuthorityFromAuthorityBytes"] = protectedMethodDescriptor(
+    native,
+    "planAuthorityFromAuthorityBytes",
+    ((schemaAuthority: Uint8Array, fingerprint: string) =>
+      planAuthorityFromAuthorityBytes(
+        ownedByteSnapshot(schemaAuthority, maxCanonicalBytes),
+        fingerprint,
       )) as (
       ...args: never[]
     ) => unknown,

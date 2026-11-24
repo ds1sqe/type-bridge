@@ -1429,6 +1429,36 @@ export class ProxyConnection implements RuntimeProjectionRemote {
     return new StagedTransaction(native);
   }
 
+  /**
+   * Fetch the server's schema-authority fingerprint (64 lowercase hex
+   * characters) from `GET /v3/authority/fingerprint`, on demand. Compare it
+   * with `PlanAuthority.authorityFingerprint` to ask whether a held copy is
+   * current. No query path calls this: queries run and fail when the
+   * schema changed (fail-then-catch).
+   */
+  async authorityFingerprint(
+    options: { readonly cancellation?: QueryCancellation } = {},
+  ): Promise<string> {
+    return planNativePromise(planNativeCall(() =>
+      this.#native.authorityFingerprint(options.cancellation?.nativeHandle())
+    ));
+  }
+
+  /**
+   * Download the server's exact canonical schema-authority bytes from
+   * `GET /v3/authority`, on demand and unverified: build with
+   * `PlanAuthority.fromSchemaAuthority(bytes, fingerprint)` to verify them.
+   * No query path calls this.
+   */
+  async schemaAuthority(
+    options: { readonly cancellation?: QueryCancellation } = {},
+  ): Promise<Uint8Array> {
+    const bytes = await planNativePromise(planNativeCall(() =>
+      this.#native.schemaAuthority(options.cancellation?.nativeHandle())
+    ));
+    return new Uint8Array(bytes);
+  }
+
   /** Query policy tightened by the currently pinned staged server ceiling. */
   get queryLimits(): QueryLimits {
     const limits = this.#native.queryLimits;

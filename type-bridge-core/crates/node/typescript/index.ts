@@ -307,6 +307,10 @@ interface NativePlanAuthorityRuntime {
     schemaAuthorityJson: string,
     semanticFingerprintJson: string,
   ): NativePlanAuthority;
+  planAuthorityFromAuthorityBytes(
+    schemaAuthority: Uint8Array,
+    fingerprint: string,
+  ): NativePlanAuthority;
 }
 
 export interface NativeRuntime {
@@ -628,6 +632,44 @@ export class PlanAuthority {
         loadNative().planAuthority(declaredSchema, scope, profile),
       ),
     );
+  }
+
+  /**
+   * Verify canonical schema-authority bytes, such as
+   * `ProxyConnection.schemaAuthority()` downloads, against `fingerprint`
+   * (64 lowercase hex characters) and build an authority over them without
+   * a generated package. Plans built under it carry exactly the managed
+   * semantics of plans built under the package embedding the same bytes.
+   *
+   * Throws `PlanError` with `schema_authority_fingerprint_invalid`,
+   * `schema_authority_fingerprint_mismatch` or the authority decode code.
+   */
+  static fromSchemaAuthority(schemaAuthority: Uint8Array, fingerprint: string): PlanAuthority {
+    if (typeof fingerprint !== "string") {
+      throw new TypeError("schema authority fingerprint must be a string");
+    }
+    const authority = Object.create(PlanAuthority.prototype) as PlanAuthority;
+    registerPlanAuthorityHandle(
+      authority,
+      planNativeCall(() =>
+        loadNative().planAuthorityFromAuthorityBytes(schemaAuthority, fingerprint),
+      ),
+    );
+    return authority;
+  }
+
+  /**
+   * The 64-hex digest of the schema-authority bytes this authority was
+   * verified from (a generated package's or downloaded ones), comparable
+   * with `ProxyConnection.authorityFingerprint()`; `undefined` for an
+   * authority built from declared-schema bytes alone.
+   */
+  get authorityFingerprint(): string | undefined {
+    const native = planAuthorityHandle(this);
+    if (native === undefined) {
+      throw new TypeError("query authority is not installed by this package");
+    }
+    return native.authorityFingerprint ?? undefined;
   }
 
   /**

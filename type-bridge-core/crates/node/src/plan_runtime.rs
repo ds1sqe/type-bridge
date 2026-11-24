@@ -16,7 +16,6 @@ use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::fingerprint::{Fingerprint, MAX_FINGERPRINT_IDENTIFIER_BYTES};
 use type_bridge_contract::limits::{MAX_CANONICAL_BYTES, MAX_CANONICAL_STRING_BYTES};
-use type_bridge_contract::schema::encode_declared_schema;
 use type_bridge_orm::plan_authority::QueryAuthority;
 use type_bridge_orm::plan_scalar::host_string_unicode_error;
 use type_bridge_schema::{
@@ -67,6 +66,14 @@ impl NodePlanAuthority {
         NodePlanAuthority {
             authority: Arc::new(self.authority.rebound_with_limits(query_limits.inner())),
         }
+    }
+
+    /// The 64-hex digest of the canonical schema-authority bytes this
+    /// authority was verified from, or `undefined` when it was built from
+    /// declared-schema bytes alone.
+    #[napi(getter, js_name = "authorityFingerprint")]
+    pub fn authority_fingerprint(&self) -> Option<String> {
+        self.authority.authority_fingerprint().map(str::to_owned)
     }
 }
 
@@ -392,12 +399,29 @@ fn build_plan_authority_from_schema_authority(
             "generated semantic fingerprint is not canonical",
         ));
     }
-    let declared = encode_declared_schema(verified.declared_schema())?;
-    let authority = QueryAuthority::from_declared_bytes(
-        &declared,
-        verified.managed_scope().id().as_str(),
-        verified.semantic_profile().id().as_str(),
-    )?;
+    let authority = QueryAuthority::from_verified_schema_authority(&verified)?;
+    Ok(NodePlanAuthority {
+        authority: Arc::new(authority),
+    })
+}
+
+/// Verify downloaded canonical schema-authority bytes against their
+/// fingerprint and build a plan authority without a generated package.
+#[napi(js_name = "planAuthorityFromAuthorityBytes")]
+pub fn plan_authority_from_authority_bytes(
+    env: Env,
+    schema_authority: Unknown,
+    fingerprint: String,
+) -> napi::Result<NodePlanAuthority> {
+    let schema_authority = non_shared_buffer(&env, schema_authority)?;
+    let authority = QueryAuthority::from_schema_authority(
+        bounded_buffer(
+            &schema_authority,
+            MAX_SCHEMA_AUTHORITY_BYTES.saturating_add(1),
+        ),
+        &fingerprint,
+    )
+    .map_err(|diagnostic| napi_error(&diagnostic))?;
     Ok(NodePlanAuthority {
         authority: Arc::new(authority),
     })

@@ -8,6 +8,7 @@ declare const nativePlanAuthorityKind: unique symbol;
 export interface NativePlanAuthority {
   readonly [nativePlanAuthorityKind]: "plan-authority";
   withQueryLimits(queryLimits: NativeQueryLimits): NativePlanAuthority;
+  readonly authorityFingerprint: string | null | undefined;
 }
 
 

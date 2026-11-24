@@ -186,6 +186,7 @@ export interface NativeTransactionContext {
 interface NativePlanAuthorityRuntime {
     planAuthority(declaredSchema: Uint8Array, scope: string, profile: string): NativePlanAuthority;
     planAuthorityFromSchemaAuthority(schemaAuthorityJson: string, semanticFingerprintJson: string): NativePlanAuthority;
+    planAuthorityFromAuthorityBytes(schemaAuthority: Uint8Array, fingerprint: string): NativePlanAuthority;
 }
 export interface NativeRuntime {
     NodeMigrationCancellation: new () => NativeMigrationCancellation;
@@ -293,6 +294,24 @@ export declare function ensureDatabase(address: string, database: string, option
 export declare class PlanAuthority {
     #private;
     constructor(declaredSchema: Uint8Array, scope: string, profile: string);
+    /**
+     * Verify canonical schema-authority bytes, such as
+     * `ProxyConnection.schemaAuthority()` downloads, against `fingerprint`
+     * (64 lowercase hex characters) and build an authority over them without
+     * a generated package. Plans built under it carry exactly the managed
+     * semantics of plans built under the package embedding the same bytes.
+     *
+     * Throws `PlanError` with `schema_authority_fingerprint_invalid`,
+     * `schema_authority_fingerprint_mismatch` or the authority decode code.
+     */
+    static fromSchemaAuthority(schemaAuthority: Uint8Array, fingerprint: string): PlanAuthority;
+    /**
+     * The 64-hex digest of the schema-authority bytes this authority was
+     * verified from (a generated package's or downloaded ones), comparable
+     * with `ProxyConnection.authorityFingerprint()`; `undefined` for an
+     * authority built from declared-schema bytes alone.
+     */
+    get authorityFingerprint(): string | undefined;
     /**
      * Derive an authority over the same schema whose plans are authored,
      * decoded, and validated under `queryLimits`.

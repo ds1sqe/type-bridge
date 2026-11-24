@@ -277,6 +277,8 @@ export interface NativeProxyConnection {
     readonly queryLimits: NativeQueryLimits;
     readonly answerLimits: NativeQueryExecutionResources;
     transaction(kind?: string, cancellation?: NativeQueryCancellation): Promise<NativeStagedTransaction>;
+    authorityFingerprint(cancellation?: NativeQueryCancellation): Promise<string>;
+    schemaAuthority(cancellation?: NativeQueryCancellation): Promise<Uint8Array>;
     rows(query: NativeMatchQueryHandle, orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, cardinality: NativeMatchRowCardinality): Promise<NativeValidatedMatchResultHandle>;
     page(query: NativeMatchQueryHandle, root: NativeMatchBindingHandle, orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, includeTotal: boolean): Promise<NativeValidatedMatchResultHandle>;
     count(query: NativeMatchQueryHandle, root: NativeMatchBindingHandle): Promise<NativeValidatedMatchResultHandle>;
