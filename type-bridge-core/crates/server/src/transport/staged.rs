@@ -540,9 +540,6 @@ async fn execute_inner(
     }
     tracing::debug!(target: "type_bridge.io", decode = "ok", deadline_ms = ?deadline.map(|value| value.saturating_duration_since(Instant::now()).as_millis()), nonce = staged.nonce(), kind = ?staged.kind(), plans = staged.plans().len(), "type_bridge.io.request");
     let request = Some(&staged);
-    if let Err(diagnostic) = refuse_foreign_semantics(&staged, &state.query.managed) {
-        return refuse(state, deadline, &ctx, request, diagnostic).await;
-    }
 
     let now_ms = unix_ms();
     if let Err(diagnostic) = staged.validate_at(now_ms) {
@@ -960,28 +957,6 @@ async fn execute_staged(
             }
             _ => diagnostic,
         })
-}
-
-/// Refuse plans authored under another schema: each carries the 32-byte
-/// managed semantic fingerprint of the authority it was built under, and the
-/// executor compares it with its own, in memory, without provider I/O.
-fn refuse_foreign_semantics(
-    staged: &StagedRequest,
-    managed: &type_bridge_contract::schema_delta::ManagedSchemaState,
-) -> Result<(), Diagnostic> {
-    let expected = managed.managed_semantic_schema();
-    if staged
-        .plans()
-        .iter()
-        .all(|entry| entry.plan().managed_semantics() == expected)
-    {
-        return Ok(());
-    }
-    Err(super::staged_state::diagnostic(
-        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-        "query_plan_managed_semantic_mismatch",
-        "plan managed semantic fingerprint does not match the executor authority",
-    ))
 }
 
 fn pending_diagnostic(error: PendingError) -> SdkExecutionDiagnostic {

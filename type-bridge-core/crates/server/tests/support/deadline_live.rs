@@ -112,7 +112,11 @@ async fn sdk_deadline_fixture_serves_until_stopped() {
         let address = format!("127.0.0.1:{}", first + index as u16);
         let arm = dir.join(format!("{key}.delay"));
         relays.push(relay(first + index as u16, upstream.clone(), arm.clone()).await);
-        let scope = race::SCOPE.to_owned();
+        let scope = if sdk == "rust" {
+            "rust-plan-purchase".to_owned()
+        } else {
+            format!("server-live-{name}")
+        };
         let mut entry =
             serde_json::json!({ "database": name, "address": address, "arm": arm, "scope": scope });
         if transport == "proxy" {

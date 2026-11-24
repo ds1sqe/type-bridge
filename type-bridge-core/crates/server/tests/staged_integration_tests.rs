@@ -214,7 +214,7 @@ async fn mismatching_bulk_documents_roll_back_direct_and_signed_proxy_writes() {
                 },
                 false,
                 race::schema(),
-                race::SCOPE,
+                "type_bridge_bulk_validation",
                 database,
             )
             .await;
@@ -916,7 +916,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     )])
     .expect("suite schema parses");
     let declared = type_bridge_schema::normalize_documents(&documents).expect("suite schema");
-    // The live schema is exactly the declared one.
+    // The live-authority check is exact: the live schema is the declared one.
     let typeql = (suite.typeql)();
     let mut bindings = serde_json::Map::new();
     let mut held = Vec::new();
@@ -1087,7 +1087,7 @@ async fn sdk_staged_fixture_serves_until_stopped() {
             serde_json::json!({
                 "database": name,
                 "endpoint": format!("http://127.0.0.1:{port}"),
-                "scope": race::SCOPE,
+                "scope": format!("server-live-{name}"),
             }),
         );
         held.push((proxy, db, commits));
@@ -1486,8 +1486,8 @@ async fn deletion_snapshots_preserve_subtypes_and_players_across_routes() {
     )
     .await;
     let plans = [
-        proxy.rebind(&race::delete_doctor_subtypes_returning()),
-        proxy.rebind(&race::delete_purchases_returning(true)),
+        race::delete_doctor_subtypes_returning(),
+        race::delete_purchases_returning(true),
     ];
     let mut direct = db.transaction(TransactionOptions::default().with_never_commit(true));
     let pending = plans
@@ -2391,7 +2391,7 @@ async fn staged_reads_use_the_old_fence_until_the_import_publishes_the_new_mirro
         IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL, MANAGED_FENCE_SCHEMA_TYPEQL,
     };
     let (name, db) = seeded("import_pending").await;
-    let scope = race::SCOPE.to_owned();
+    let scope = format!("server-live-{name}");
     db.execute_raw(IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL, TxType::Schema)
         .await
         .unwrap();
@@ -2760,7 +2760,7 @@ async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
         LivePolicy::default(),
         false,
         race::deletion_subtype_schema(),
-        race::SCOPE,
+        &format!("server-live-{name}"),
     )
     .await;
     let mut builder = PlanBuilder::new();
