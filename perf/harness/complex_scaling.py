@@ -59,7 +59,8 @@ def prepare_node(cache: Path, version: str, package: Path | None, profile=releas
     source = (FIXTURE / "queries.ts").read_text()
     if version == "2.3.3":
         source = (
-            source.replace(".links(", ".connects(")
+            source.replace(".select(", ".query(")
+            .replace(".links(", ".connects(")
             .replace(".ge(", ".gte(")
             .replace(".geField(", ".gteField(")
             .replace(

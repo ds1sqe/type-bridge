@@ -157,14 +157,15 @@ try {
       } else if (["polymorphic", "nested"].includes(op)) {
         const session = new m.QuerySession(connection);
         let query, sort;
+        const select = (...roots) => session[config.version === "2.3.3" ? "query" : "select"](...roots);
         if (op === "polymorphic") {
           const root = session.subtypes(m.Item);
-          query = session.query(root); sort = [root.field(m.Item.itemId).asc()];
+          query = select(root); sort = [root.field(m.Item.itemId).asc()];
         } else {
           const models = Array.from({length:size}, (_, n) => m[`Edge${size-n}`]).concat([m.Item]);
           const roots = models.map(model => session.exact(model));
           const links = roots.slice(0,-1).map((root,n) => root.role(models[n].member)[config.version === "2.3.3" ? "connects" : "links"](roots[n+1]));
-          query = session.query(...roots).where(...links, roots[0].field(models[0].stock)[config.version === "2.3.3" ? "gte" : "ge"](m.Stock.create(BigInt(stored-10))));
+          query = select(...roots).where(...links, roots[0].field(models[0].stock)[config.version === "2.3.3" ? "gte" : "ge"](m.Stock.create(BigInt(stored-10))));
           sort = [roots[0].field(models[0].itemId).asc()];
         }
         call = () => query.rows({ limit: BigInt(stored + 1), [config.version === "2.3.3" ? "orderBy" : "sort"]: sort });

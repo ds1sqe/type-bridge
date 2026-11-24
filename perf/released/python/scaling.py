@@ -863,9 +863,11 @@ def main():
 
             elif op in ("polymorphic", "nested"):
                 session = m.Item.query(query_connection)
+                # Head selects with select(); 2.3.3 named the entry query().
+                select = getattr(session, "query" if config["version"] == "2.3.3" else "select")
                 if op == "polymorphic":
                     root = session.subtypes(m.Item)
-                    query = session.query(root)
+                    query = select(root)
                     sort = (root.field(m.Item.item_id).asc(),)
                 else:
                     models = [getattr(m, f"Edge{level}") for level in range(size, 0, -1)] + [m.Item]
@@ -879,7 +881,7 @@ def main():
                         for index in range(size)
                     ]
                     field = root.field(models[0].stock)
-                    query = session.query(*roots).where(
+                    query = select(*roots).where(
                         *links,
                         getattr(field, "gte" if config["version"] == "2.3.3" else "ge")(
                             m.Stock(seeded - 10)

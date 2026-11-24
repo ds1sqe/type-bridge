@@ -59,6 +59,7 @@ def main():
         source = (
             (here / "queries.py")
             .read_text()
+            .replace(".select(", ".query(")
             .replace(".links(", ".connects(")
             .replace(".ge(", ".gte(")
             .replace(".ge_field(", ".gte_field(")
