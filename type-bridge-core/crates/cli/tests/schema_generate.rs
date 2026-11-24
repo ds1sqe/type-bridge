@@ -1,7 +1,7 @@
 //! Offline `schema generate`: every configured projection lands on disk
 //! deterministically through the shipped binary.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -261,7 +261,7 @@ fn schema_generate_emits_all_configured_projections_deterministically() {
             output_root.display(),
         );
         let projected_name = if target == "c" {
-            "tb_gen_1smoke_2v1_employee"
+            "tb_gen_smoke_v1_employee"
         } else {
             "Employee"
         };
@@ -283,7 +283,7 @@ fn schema_generate_emits_all_configured_projections_deterministically() {
         snapshots.insert(target, files);
     }
     assert!(
-        root.join("generated/c/include/tb_gen_1smoke_2v1/models.h")
+        root.join("generated/c/include/tb_gen_smoke_v1/models.h")
             .is_file(),
         "C output path did not use the exact app-label-derived symbol prefix",
     );
@@ -739,6 +739,70 @@ fn c_generation_reports_projection_and_token_collisions() {
         }
         assert!(!header.contains("projected_model_token_"));
     }
+}
+
+/// Generate a C-only workspace and return every `tb_my_` identifier it emits.
+fn generated_c_identifiers(app_label: &str, entity: &str, type_names: &str) -> BTreeSet<String> {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("schema")).unwrap();
+    fs::write(
+        root.join("schema/schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [model.yaml]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("schema/model.yaml"),
+        format!("format: typebridge.schema/v2\nentities:\n  {entity}: {{}}\n"),
+    )
+    .unwrap();
+    fs::write(root.join("typebridge.yaml"), format!("format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: {app_label}\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: {app_label}\nbindings:\n  c:\n    output: generated/c\n{type_names}")).unwrap();
+    assert_success(&run_cli(root, &["schema", "generate"]), app_label);
+    let mut identifiers = BTreeSet::new();
+    for contents in snapshot(&root.join("generated/c")).values() {
+        let source = String::from_utf8_lossy(contents);
+        for (start, _) in source.match_indices("tb_my_") {
+            if source[..start]
+                .bytes()
+                .next_back()
+                .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+            {
+                continue;
+            }
+            let length = source[start..]
+                .bytes()
+                .take_while(|byte| *byte == b'_' || byte.is_ascii_alphanumeric())
+                .count();
+            identifiers.insert(source[start..start + length].to_owned());
+        }
+    }
+    identifiers
+}
+
+#[test]
+fn c_type_name_override_resolves_a_cross_package_prefix_clash() {
+    // Prefixes are the plain snake-cased app label, so app `my` with entity
+    // `shop-item` and app `my-shop` with entity `item` both emit
+    // `tb_my_shop_item`; the linker would report the duplicate symbols.
+    let other = generated_c_identifiers("my-shop", "item", "");
+    assert!(
+        other.contains("tb_my_shop_schema_package_open"),
+        "{other:?}"
+    );
+    let clashing = generated_c_identifiers("my", "shop-item", "");
+    let shared = clashing.intersection(&other).collect::<Vec<_>>();
+    assert!(
+        shared.iter().any(|name| *name == "tb_my_shop_item_model"),
+        "{shared:?}"
+    );
+
+    let renamed = generated_c_identifiers(
+        "my",
+        "shop-item",
+        "    type-names:\n      entity:\n        shop-item: tb_my_stock_item\n",
+    );
+    assert!(renamed.contains("tb_my_stock_item_model"), "{renamed:?}");
+    assert_eq!(renamed.intersection(&other).count(), 0, "{renamed:?}");
 }
 
 #[test]

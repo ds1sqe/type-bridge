@@ -1312,10 +1312,14 @@ Older proxies pass their diagnostic codes through unmapped. Rust callers matchin
 ### Generated C identifiers
 
 
-C workspace prefixes encode hyphens as `_1` and underscores as `_2`. For
-example, `my-shop` uses `tb_my_1shop` and `my_shop` uses `tb_my_2shop`.
-Automatic names are distinct across applications. An explicit model name
-override is used verbatim. Callers own its uniqueness across packages.
+The C package prefix is `tb_` followed by the app label with hyphens written
+as underscores. For example, `my-shop` and `my_shop` both use `tb_my_shop`
+(2.x wrote `tb_my_hshop` for `my-shop`). Labels longer than 60 bytes, or
+labels that end in or repeat a separator, use a `tbh_sha256_` digest prefix.
+Packages generated separately can share a symbol; the linker reports a
+duplicate. Resolve a model clash with a `type-names` override and a
+package-wide clash with a distinct app label. An explicit model name override
+is used verbatim. Callers own its uniqueness across packages.
 
 C naming policy `typebridge.c/v2` replaces `typebridge.c/v1`. Opening a v1
 package reports `c_naming_policy_requires_regeneration`. Regenerate C packages and update callers to use the new spellings. For example,

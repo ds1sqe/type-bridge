@@ -225,13 +225,15 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
 }
 
 #[test]
-fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
+fn c_symbol_prefix_is_the_plain_label_and_golden_for_long_labels() {
     for (label, expected) in [
         ("example", "tb_example"),
-        ("a_b-c", "tb_a_2b_1c"),
-        ("shop-2", "tb_shop_12"),
-        ("my-shop", "tb_my_1shop"),
-        ("my_shop", "tb_my_2shop"),
+        ("a_b-c", "tb_a_b_c"),
+        ("shop-2", "tb_shop_2"),
+        ("shop2", "tb_shop2"),
+        ("my-shop", "tb_my_shop"),
+        ("my_shop", "tb_my_shop"),
+        ("gen-smoke_v1", "tb_gen_smoke_v1"),
     ] {
         let label = MigrationAppLabel::new(label).unwrap();
         assert_eq!(c_symbol_prefix_for_app_label(&label).as_str(), expected);
@@ -242,6 +244,11 @@ fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
         c_symbol_prefix_for_app_label(&boundary).as_str(),
         format!("tb_{}", "a".repeat(60))
     );
+    let separated = MigrationAppLabel::new(format!("{}-b", "a".repeat(58))).unwrap();
+    assert_eq!(
+        c_symbol_prefix_for_app_label(&separated).as_str(),
+        format!("tb_{}_b", "a".repeat(58))
+    );
 
     let long = MigrationAppLabel::new("a".repeat(61)).unwrap();
     assert_eq!(
@@ -251,40 +258,41 @@ fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
 }
 
 #[test]
-fn c_symbol_prefix_namespaces_and_collision_domains_are_disjoint() {
-    for (left, left_root, right, right_root) in [
-        ("shop", "ha_item", "shop-a", "item"),
-        ("my", "shop_item", "my-shop", "item"),
-        ("my-shop", "item", "my_shop", "item"),
-    ] {
-        let name = |app, root| {
-            format!(
-                "{}_{root}",
-                c_symbol_prefix_for_app_label(&MigrationAppLabel::new(app).unwrap())
-            )
-        };
-        assert_ne!(name(left, left_root), name(right, right_root));
+fn c_symbol_prefix_routes_non_portable_spellings_to_the_digest_lane() {
+    // `tb_shop_` and `tb_a__b` are not valid prefixes, so these labels take
+    // the digest lane instead of an escape.
+    for label in ["shop-", "shop_", "a--b", "a-_b"] {
+        let prefix = c_symbol_prefix_for_app_label(&MigrationAppLabel::new(label).unwrap());
+        assert_eq!(prefix.as_str().len(), 63, "{label}");
+        assert!(prefix.as_str().starts_with("tbh_sha256_"), "{label}");
     }
-    let underscore = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a_b").unwrap());
-    let hyphen = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a-b").unwrap());
-    assert_ne!(underscore, hyphen);
-    assert_eq!(underscore.as_str(), "tb_a_2b");
-    assert_eq!(hyphen.as_str(), "tb_a_1b");
+}
 
-    let first = c_symbol_prefix_for_app_label(
-        &MigrationAppLabel::new(format!("{}a", "z".repeat(254))).unwrap(),
-    );
-    let second = c_symbol_prefix_for_app_label(
-        &MigrationAppLabel::new(format!("{}b", "z".repeat(254))).unwrap(),
-    );
+#[test]
+fn c_symbol_prefix_lanes_are_disjoint_but_short_spellings_may_clash() {
+    // Plain prefixes are not injective; separately generated packages that
+    // clash are resolved by a `type-names` override or another app label.
+    let prefix = |app: &str| c_symbol_prefix_for_app_label(&MigrationAppLabel::new(app).unwrap());
+    assert_eq!(prefix("a_b"), prefix("a-b"));
+    for (left, left_root, right, right_root) in [
+        ("shop", "a_item", "shop-a", "item"),
+        ("my", "shop_item", "my-shop", "item"),
+    ] {
+        assert_eq!(
+            format!("{}_{left_root}", prefix(left)),
+            format!("{}_{right_root}", prefix(right))
+        );
+    }
+
+    let first = prefix(&format!("{}a", "z".repeat(254)));
+    let second = prefix(&format!("{}b", "z".repeat(254)));
     assert_ne!(first, second);
     for shortened in [first, second] {
         assert_eq!(shortened.as_str().len(), 63);
         assert!(shortened.as_str().starts_with("tbh_sha256_"));
     }
 
-    let longest_short =
-        c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a".repeat(60)).unwrap());
+    let longest_short = prefix(&"a".repeat(60));
     assert_eq!(longest_short.as_str().len(), 63);
     assert!(longest_short.as_str().starts_with("tb_a"));
     assert!(!longest_short.as_str().starts_with("tbh_sha256_"));

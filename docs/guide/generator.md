@@ -78,10 +78,17 @@ target conversion or keyword escaping. Use `type-names` for model-name
 conflicts in those targets or rename the conflicting field.
 
 
-C workspace prefixes encode hyphens as `_1` and underscores as `_2`. For
-example, `my-shop` uses `tb_my_1shop` and `my_shop` uses `tb_my_2shop`.
-Automatic names are distinct across applications. An explicit model name
-override is used verbatim. Callers own its uniqueness across packages.
+The C package prefix is `tb_` followed by the app label with hyphens written
+as underscores: `my-shop` and `my_shop` both use `tb_my_shop`. A label longer
+than 60 bytes, or one that ends in or repeats a separator, uses a
+`tbh_sha256_` digest prefix instead. Names are unique within one generated
+package. Packages generated separately can clash: apps `my-shop` and
+`my_shop` share every package symbol, and app `my` with entity `shop-item`
+emits the same `tb_my_shop_item` names as app `my-shop` with entity `item`.
+The linker reports such a clash as a duplicate symbol. Resolve a model clash
+with a `type-names` override in one package (`shop-item: tb_my_stock_item`),
+and a package-wide clash by giving one application a distinct app label. An
+override is used verbatim; callers own its uniqueness across packages.
 
 C projects hyphens to underscores and preserves literal `z` and ordinary
 underscores. Bare C and C++ keyword members take a `zk` suffix, so `class`

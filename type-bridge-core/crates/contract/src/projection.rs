@@ -459,18 +459,6 @@ pub const C_QUERY_SCALAR_SUFFIXES: &[&str] = &[
 #[doc(hidden)]
 pub const C_QUERY_COMPARISONS: &[&str] = &["eq", "ne", "lt", "le", "gt", "ge"];
 
-/// Validate the boundary between an automatic C package prefix and a root.
-#[doc(hidden)]
-pub fn c_automatic_root(prefix: &str, root: &str) -> Result<String, Diagnostic> {
-    if !root.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
-        return Err(invalid_projection(
-            "invalid_c_automatic_root",
-            "an automatically allocated C root must start with an ASCII letter",
-        ));
-    }
-    Ok(format!("{prefix}_{root}"))
-}
-
 /// Model-owned plan names selected by the schema's writable shape.
 #[doc(hidden)]
 pub const C_PLAN_INSERT_SUFFIXES: &[&str] = &[

@@ -213,10 +213,7 @@ impl<'a> ProjectionNamer<'a> {
         if type_bridge_contract::projection::C_PUBLIC_QUERY_TYPE_SUFFIXES.contains(&name.as_str()) {
             name.push_str("zk");
         }
-        c_identifier(
-            type_bridge_contract::projection::c_automatic_root(self.c_symbol_prefix(), &name)
-                .map_err(no_source)?,
-        )
+        c_identifier(format!("{}_{name}", self.c_symbol_prefix()))
     }
 
     fn c_member_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
@@ -224,10 +221,7 @@ impl<'a> ProjectionNamer<'a> {
         if C_MODEL_MEMBER_RESERVED_NAMES.contains(&name.as_str()) {
             name.push_str("zk");
         }
-        c_identifier(
-            type_bridge_contract::projection::c_automatic_root(self.c_symbol_prefix(), &name)
-                .map_err(no_source)?,
-        )
+        c_identifier(format!("{}_{name}", self.c_symbol_prefix()))
     }
 
     fn class_identifier(&self, label: &str) -> Result<TargetIdentifier, SchemaDiagnostics> {
@@ -1204,19 +1198,14 @@ fn project_with_known_stems(
                 "generated_alias_preflight_v1",
             ]);
         for suffix in type_bridge_contract::projection::c_package_query_suffixes() {
-            names.c_surface_symbols.insert(
-                type_bridge_contract::projection::c_automatic_root(
-                    namer.c_symbol_prefix(),
-                    &suffix,
-                )
-                .map_err(no_source)?,
-            );
+            names
+                .c_surface_symbols
+                .insert(format!("{}_{suffix}", namer.c_symbol_prefix()));
         }
         for root in package_roots {
-            names.c_surface_symbols.insert(
-                type_bridge_contract::projection::c_automatic_root(namer.c_symbol_prefix(), root)
-                    .map_err(no_source)?,
-            );
+            names
+                .c_surface_symbols
+                .insert(format!("{}_{root}", namer.c_symbol_prefix()));
         }
         for item in config.type_name_overrides() {
             let chosen = names.c_model(

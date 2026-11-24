@@ -647,7 +647,12 @@ nor `< P3D`. Use equality or compare a derived numeric value.
 `type_bridge_database_execute_query` sends unchecked TypeQL to TypeDB.
 See [raw execution](queries.md#raw-typeql-execution) for transaction behavior.
 
-C workspace prefixes encode hyphens as `_1` and underscores as `_2`. For
-example, `my-shop` uses `tb_my_1shop` and `my_shop` uses `tb_my_2shop`.
-Automatic names are distinct across applications. An explicit model name
+The C package prefix is `tb_` followed by the app label with hyphens written
+as underscores, so `my-shop` and `my_shop` both use `tb_my_shop`. Names are
+unique within one generated package. Packages generated separately can share
+a symbol (app `my` with entity `shop-item` and app `my-shop` with entity
+`item` both emit `tb_my_shop_item`); the linker reports it as a duplicate
+symbol. Resolve a model clash with a `type-names` override in one package and
+a package-wide clash with a distinct app label; see
+[the generator guide](generator.md#override-generated-type-names). An explicit
 override is used verbatim. Callers own its uniqueness across packages.

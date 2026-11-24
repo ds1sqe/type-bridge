@@ -665,29 +665,31 @@ fn unsupported_binding_target(target: BindingTarget) -> WorkspaceConfigError {
 
 /// Derive the stable C global-symbol prefix owned by a migration application.
 ///
-/// Labels whose reversible `tb_` spelling fits in 63 bytes escape `_` as
-/// `_2` and `-` as `_1`. Longer spellings use the disjoint
-/// `tbh_sha256_` namespace followed by the complete lowercase unpadded RFC
-/// 4648 base32 encoding of SHA-256 over
+/// The prefix is `tb_` followed by the label with `-` written as `_`
+/// (`my-shop` gives `tb_my_shop`). The spelling is not injective: `my-shop`
+/// and `my_shop` share a prefix, and a prefix can meet another package's
+/// model root (`tb_my` + `shop_item`). Names stay unique within one
+/// generation; separately generated packages that clash surface as duplicate
+/// symbols at link time and are resolved with a `type-names` override or a
+/// different app label.
+///
+/// A spelling longer than 63 bytes, or one that is not a valid prefix (a
+/// trailing or repeated separator), uses the disjoint `tbh_sha256_`
+/// namespace followed by the complete lowercase unpadded RFC 4648 base32
+/// encoding of SHA-256 over
 /// `typebridge.c-symbol-prefix/v1\0 || label_length_u64_be || label_bytes`.
-/// The digest lane is collision-resistant rather than mathematically
-/// injective. The app label is already portable lowercase ASCII, so this
+/// The app label is already portable lowercase ASCII, so this
 /// transformation is infallible.
 #[must_use]
 pub fn c_symbol_prefix_for_app_label(app_label: &MigrationAppLabel) -> CSymbolPrefix {
-    let mut short =
-        String::with_capacity(C_SYMBOL_PREFIX_SHORT_MARKER.len() + app_label.as_str().len());
-    short.push_str(C_SYMBOL_PREFIX_SHORT_MARKER);
-    for byte in app_label.as_str().bytes() {
-        match byte {
-            b'_' => short.push_str("_2"),
-            b'-' => short.push_str("_1"),
-            _ => short.push(char::from(byte)),
-        }
-    }
-    if short.len() <= C_SYMBOL_PREFIX_MAX_BYTES {
-        return CSymbolPrefix::new(short)
-            .expect("a validated migration app label always yields a valid short C prefix");
+    let short = format!(
+        "{C_SYMBOL_PREFIX_SHORT_MARKER}{}",
+        app_label.as_str().replace('-', "_")
+    );
+    if short.len() <= C_SYMBOL_PREFIX_MAX_BYTES
+        && let Ok(prefix) = CSymbolPrefix::new(short)
+    {
+        return prefix;
     }
 
     let mut hasher = Sha256::new();
