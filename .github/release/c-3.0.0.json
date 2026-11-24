@@ -742,7 +742,7 @@
       "Set up Python": "success",
       "Upload immutable non-publishing supply-chain evidence": "success"
     },
-    "C evidence windows-latest": {
+    "C evidence windows-2022": {
       "Build C ABI and check strict headers and consumer on Windows": "success",
       "Check C runtime, transaction, and cancellation ABI": "success",
       "Check C typed-query, diagnostic, function, and remote ABI": "success",
@@ -1171,7 +1171,7 @@
       "Set up Python": "success",
       "cargo test (schema-codegen acceptance)": "success"
     },
-    "Rust schema-codegen acceptance windows-latest": {
+    "Rust schema-codegen acceptance windows-2022": {
       "Build schema-codegen acceptance tests": "success",
       "Checkout code": "success",
       "Fetch every locked crate": "success",
@@ -1204,7 +1204,7 @@
       "Set up Python": "success",
       "cargo test (schema-codegen rest)": "success"
     },
-    "Rust schema-codegen rest windows-latest": {
+    "Rust schema-codegen rest windows-2022": {
       "Build schema-codegen rest tests": "success",
       "Checkout code": "success",
       "Fetch every locked crate": "success",
@@ -1254,7 +1254,7 @@
       "cargo check": "success",
       "cargo clippy": "success"
     },
-    "Rust windows-latest": {
+    "Rust windows-2022": {
       "Audit all maintained Rust lockfiles": "skipped",
       "Build C ABI shared library": "skipped",
       "Build Rust tests": "success",
@@ -1420,7 +1420,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "1d8ecba925f4bd875d324452e8a50304673779a9e5c18dbc21f0555b377f8d4e",
+  "ci_workflow_sha256": "0200b8a6dbe7ae63cc82e7c124f62b9ee5e5bf4a0f2017a4fad342b1affc0079",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
