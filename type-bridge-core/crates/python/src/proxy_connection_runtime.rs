@@ -229,6 +229,49 @@ impl PyProxyConnection {
         ))
     }
 
+    /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
+    /// digest of the bytes `schema_authority()` downloads. Compare it with
+    /// `PlanAuthority.authority_fingerprint` to ask "is my copy current?".
+    /// No query path calls this; queries never fetch or compare the
+    /// authority, they run and fail when the schema changed.
+    #[pyo3(signature = (*, cancellation=None))]
+    fn authority_fingerprint(
+        &self,
+        py: Python<'_>,
+        cancellation: Option<PyRef<'_, PyQueryCancellation>>,
+    ) -> PyResult<String> {
+        let cancellation: AnswerCancellation =
+            cancellation.map(|value| value.inner()).unwrap_or_default();
+        provider_block_on(
+            py,
+            self.runtime.as_ref(),
+            self.connection
+                .authority_fingerprint(self.connection.answer_limits(), &cancellation),
+        )
+        .map_err(py_sdk_diagnostic)
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand. Verify them with `PlanAuthority.from_schema_authority` and
+    /// the fingerprint before use. No query path calls this.
+    #[pyo3(signature = (*, cancellation=None))]
+    fn schema_authority<'py>(
+        &self,
+        py: Python<'py>,
+        cancellation: Option<PyRef<'_, PyQueryCancellation>>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        let cancellation: AnswerCancellation =
+            cancellation.map(|value| value.inner()).unwrap_or_default();
+        let bytes = provider_block_on(
+            py,
+            self.runtime.as_ref(),
+            self.connection
+                .schema_authority(self.connection.answer_limits(), &cancellation),
+        )
+        .map_err(py_sdk_diagnostic)?;
+        Ok(pyo3::types::PyBytes::new(py, &bytes))
+    }
+
     /// Query policy tightened by the currently pinned staged server ceiling.
     #[getter]
     fn query_limits(&self) -> PyQueryLimits {

@@ -18,7 +18,6 @@ use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::fingerprint::{Fingerprint, MAX_FINGERPRINT_IDENTIFIER_BYTES};
 use type_bridge_contract::limits::{MAX_CANONICAL_BYTES, MAX_CANONICAL_STRING_BYTES};
-use type_bridge_contract::schema::encode_declared_schema;
 use type_bridge_orm::plan_authority::QueryAuthority;
 use type_bridge_orm::plan_scalar::host_string_unicode_error;
 use type_bridge_schema::{
@@ -89,6 +88,36 @@ impl PyPlanAuthority {
         Self {
             authority: Arc::new(self.authority.rebound_with_limits(query_limits.inner())),
         }
+    }
+
+    /// Build one authority from canonical schema-authority bytes, such as a
+    /// proxy's `schema_authority()` downloads, verified against
+    /// `fingerprint`, the 64-hex digest of those bytes. No generated package
+    /// is needed; plans carry the same semantics as the package's would.
+    #[staticmethod]
+    fn from_schema_authority(
+        py: Python<'_>,
+        schema_authority: &Bound<'_, PyAny>,
+        fingerprint: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let schema_authority = PythonBytes::extract(schema_authority, "schema_authority")?
+            .bounded_snapshot(MAX_SCHEMA_AUTHORITY_BYTES.saturating_add(1));
+        let fingerprint = PythonString::extract(fingerprint, "fingerprint")?
+            .bounded_snapshot(MAX_FINGERPRINT_IDENTIFIER_BYTES)?;
+        let authority = py
+            .detach(move || QueryAuthority::from_schema_authority(&schema_authority, &fingerprint))
+            .map_err(|diagnostic| value_error(&diagnostic))?;
+        Ok(Self {
+            authority: Arc::new(authority),
+        })
+    }
+
+    /// The 64-hex digest of the schema-authority bytes this authority was
+    /// verified from, comparable with a proxy's `authority_fingerprint()`;
+    /// `None` when it was built from declared-schema bytes alone.
+    #[getter]
+    fn authority_fingerprint(&self) -> Option<String> {
+        self.authority.authority_fingerprint().map(str::to_owned)
     }
 
     /// Build one authority from canonical declared-schema bytes.
@@ -274,12 +303,7 @@ fn build_plan_authority_from_schema_authority(
             "generated semantic fingerprint is not canonical",
         ));
     }
-    let declared = encode_declared_schema(verified.declared_schema())?;
-    let authority = QueryAuthority::from_declared_bytes(
-        &declared,
-        verified.managed_scope().id().as_str(),
-        verified.semantic_profile().id().as_str(),
-    )?;
+    let authority = QueryAuthority::from_verified_schema_authority(&verified)?;
     Ok(PyPlanAuthority {
         authority: Arc::new(authority),
     })

@@ -196,3 +196,28 @@ def test_two_python_transactions_race_for_the_last_item_and_buy_once(
             assert getattr(outcome, "code", None), f"the loser carries a typed code: {outcome!r}"
         else:
             assert isinstance(outcome, Matched)
+
+
+def _stocked_items(authority: PlanAuthority) -> Plan:
+    plan = Plan.builder()
+    item = plan.exact(Item)
+    plan.where(plan.field(item, _field(Item, "stock")).ge(0))
+    plan.count()
+    return plan.build(authority)
+
+
+def test_the_authority_is_fetched_on_demand_and_builds_plans_without_a_package(
+    live: dict[str, Any],
+) -> None:
+    declared = _authority(live)
+    connection = ProxyConnection.connect(declared, live["proxies"]["purchase"]["endpoint"])
+    fingerprint = connection.authority_fingerprint()
+    downloaded = PlanAuthority.from_schema_authority(connection.schema_authority(), fingerprint)
+    assert downloaded.authority_fingerprint == fingerprint
+    built = _stocked_items(downloaded)
+    assert built.canonical_bytes() == _stocked_items(declared).canonical_bytes()
+    answers = []
+    for plan in (_stocked_items(declared), built):
+        with connection.transaction("read") as tx:
+            answers.append(tx.stage(plan))
+    assert answers[0].result() == answers[1].result()
