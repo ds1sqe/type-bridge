@@ -157,7 +157,7 @@ unsafe extern "C" {
         out_value: *mut *mut TypeBridgeProjectedValue,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_double_open(
+    fn type_bridge_projected_value_double_64_open(
         package: *const TypeBridgeSchemaPackage,
         token: *const TypeBridgeProjectedTokenV1,
         input: u64,
@@ -223,7 +223,7 @@ unsafe extern "C" {
         value: *const TypeBridgeProjectedValue,
         out_long: *mut i64,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_double_bits(
+    fn type_bridge_projected_value_double_64_bits(
         value: *const TypeBridgeProjectedValue,
         out_bits: *mut u64,
     ) -> TypeBridgeStatus;
@@ -789,7 +789,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     // SAFETY: inputs and outputs satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_double_open(
+            type_bridge_projected_value_double_64_open(
                 fixture.package,
                 &attribute_tokens[2],
                 expected_bits,
@@ -2227,7 +2227,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     let mut actual_bits = 0;
     // SAFETY: the retained value is live and output is writable.
     assert_eq!(
-        unsafe { type_bridge_projected_value_double_bits(values[2], &mut actual_bits) },
+        unsafe { type_bridge_projected_value_double_64_bits(values[2], &mut actual_bits) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(actual_bits, expected_bits);
@@ -3589,7 +3589,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
     diagnostics = ptr::null_mut();
     // SAFETY: inputs and outputs satisfy the constructor contract.
     let status = unsafe {
-        type_bridge_projected_value_double_open(
+        type_bridge_projected_value_double_64_open(
             fixture.package,
             &double_token,
             f64::INFINITY.to_bits(),

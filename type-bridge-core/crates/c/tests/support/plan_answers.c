@@ -25,7 +25,7 @@ int main(void) {
   (void)type_bridge_row_value_##suffix(row, name, output)
   READ(string, &text);
   READ(integer_64, &integer);
-  READ(double, &bits);
+  READ(double_64, &bits);
   READ(boolean, &boolean);
   READ(date, &text);
   READ(datetime, &text);

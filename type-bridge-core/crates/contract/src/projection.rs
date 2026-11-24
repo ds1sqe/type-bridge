@@ -407,12 +407,12 @@ pub fn c_package_query_suffixes() -> Vec<String> {
             names.push(format!("{scope}_query_execute_{family}"));
         }
     }
-    for kind in ["count", "integer_64", "double"] {
+    for kind in ["count", "integer_64", "double_64"] {
         for suffix in [
             "slot",
             "slot_v1_t",
             "metadata",
-            if kind == "double" { "bits" } else { "value" },
+            if kind == "double_64" { "bits" } else { "value" },
         ] {
             names.push(format!("query_reduced_{kind}_{suffix}"));
         }

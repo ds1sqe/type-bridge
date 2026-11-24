@@ -224,7 +224,7 @@ unsafe extern "C" {
         input: i64,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_value_double(
+    fn type_bridge_plan_builder_value_double_64(
         b: *mut Builder,
         bits: u64,
         out: *mut u32,
@@ -708,7 +708,7 @@ fn reads_count_and_return_rows_and_typed_values_register() {
         [
             p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text("text"), out)),
             p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, -7, out)),
-            p.id(|b, out| type_bridge_plan_builder_value_double(b, 1.5f64.to_bits(), out)),
+            p.id(|b, out| type_bridge_plan_builder_value_double_64(b, 1.5f64.to_bits(), out)),
             p.id(|b, out| type_bridge_plan_builder_value_boolean(b, 1, out)),
             p.id(|b, out| type_bridge_plan_builder_value_date(b, p.text("2026-08-11"), out)),
             p.id(|b, out| {

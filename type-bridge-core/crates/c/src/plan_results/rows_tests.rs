@@ -489,7 +489,7 @@ fn all_scalar_getters(source: Arc<CompiledSelection>) {
         );
         assert_eq!(integer, 7);
         assert_eq!(
-            type_bridge_rows_result_double(&result, 0, 1, &mut double, &mut diagnostics),
+            type_bridge_rows_result_double_64(&result, 0, 1, &mut double, &mut diagnostics),
             TypeBridgeStatus::Ok
         );
         assert_eq!(double, 1.25);

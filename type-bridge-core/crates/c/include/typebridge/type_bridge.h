@@ -299,7 +299,7 @@ typedef uint32_t type_bridge_query_reduction_group_kind_t;
 typedef uint32_t type_bridge_query_reduced_value_kind_t;
 #define TYPE_BRIDGE_QUERY_REDUCED_COUNT                                     \
   ((type_bridge_query_reduced_value_kind_t)1)
-#define TYPE_BRIDGE_QUERY_REDUCED_INTEGER                                      \
+#define TYPE_BRIDGE_QUERY_REDUCED_INTEGER                                   \
   ((type_bridge_query_reduced_value_kind_t)2)
 #define TYPE_BRIDGE_QUERY_REDUCED_DOUBLE                                    \
   ((type_bridge_query_reduced_value_kind_t)3)
@@ -1343,9 +1343,9 @@ type_bridge_document_attribute_integer_64(const type_bridge_document_t *doc, typ
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_row_value_integer_64(const type_bridge_row_t *row, type_bridge_byte_view_t variable, int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_document_attribute_double(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, uint64_t *out_value);
+type_bridge_document_attribute_double_64(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, uint64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_row_value_double(const type_bridge_row_t *row, type_bridge_byte_view_t variable, uint64_t *out_value);
+type_bridge_row_value_double_64(const type_bridge_row_t *row, type_bridge_byte_view_t variable, uint64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_document_attribute_boolean(const type_bridge_document_t *doc, type_bridge_byte_view_t label, size_t index, uint8_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1511,11 +1511,12 @@ type_bridge_plan_builder_value_string(type_bridge_plan_builder_t *builder,
                                       uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_builder_value_integer_64(type_bridge_plan_builder_t *builder,
-                                    int64_t input, uint32_t *out_value);
+                                          int64_t input,
+                                          uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_double(type_bridge_plan_builder_t *builder,
-                                      uint64_t input_bits,
-                                      uint32_t *out_value);
+type_bridge_plan_builder_value_double_64(type_bridge_plan_builder_t *builder,
+                                         uint64_t input_bits,
+                                         uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_builder_value_boolean(type_bridge_plan_builder_t *builder,
                                        uint8_t input, uint32_t *out_value);
@@ -2106,7 +2107,7 @@ type_bridge_rows_result_column_count(const type_bridge_rows_result_t *result, si
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_integer_64(const type_bridge_rows_result_t *result, size_t row, size_t column, int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_rows_result_double(const type_bridge_rows_result_t *result, size_t row, size_t column, double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_double_64(const type_bridge_rows_result_t *result, size_t row, size_t column, double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_bool(const type_bridge_rows_result_t *result, size_t row, size_t column, bool *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -2691,7 +2692,7 @@ type_bridge_query_result_reduction_value_integer_64(
     size_t value_index, int64_t *out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_double_bits(
+type_bridge_query_result_reduction_value_double_64_bits(
     const type_bridge_query_result_t *result,
     type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
     size_t value_index, uint64_t *out_bits,
@@ -2764,7 +2765,7 @@ type_bridge_projected_value_integer_64_open(
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_double_open(
+type_bridge_projected_value_double_64_open(
     const type_bridge_schema_package_t *package,
     const type_bridge_projected_token_v1_t *attribute_token,
     uint64_t input_bits,
@@ -2831,7 +2832,7 @@ type_bridge_projected_value_integer_64(
     const type_bridge_projected_value_t *value,
     int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_double_bits(
+type_bridge_projected_value_double_64_bits(
     const type_bridge_projected_value_t *value,
     uint64_t *out_bits);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -4291,7 +4292,7 @@ type_bridge_projected_struct_member_integer_64(
     const type_bridge_projected_struct_member_t *value,
     int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_struct_member_double_bits(
+type_bridge_projected_struct_member_double_64_bits(
     const type_bridge_projected_struct_member_t *value,
     uint64_t *out_bits);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL

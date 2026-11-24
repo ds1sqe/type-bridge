@@ -345,7 +345,7 @@ macro_rules! numeric {
     };
 }
 numeric!(type_bridge_rows_result_integer_64, i64, 0, Long, Long);
-numeric!(type_bridge_rows_result_double, f64, 0.0, Double, Double);
+numeric!(type_bridge_rows_result_double_64, f64, 0.0, Double, Double);
 numeric!(type_bridge_rows_result_bool, bool, false, Boolean, Boolean);
 macro_rules! text {
     ($function:ident, $domain:ident) => {

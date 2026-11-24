@@ -116,7 +116,7 @@ pub(super) fn nominal_names(
     ] {
         names.insert(package_name(prefix, suffix)?);
     }
-    for kind in ["count", "integer_64", "double"] {
+    for kind in ["count", "integer_64", "double_64"] {
         names.insert(value_slot(prefix, kind)?);
     }
     for model in query_models(projection) {
@@ -170,12 +170,12 @@ pub(super) fn function_names(
         "query_reduction_group_field_count",
         "query_reduced_count_slot",
         "query_reduced_integer_64_slot",
-        "query_reduced_double_slot",
+        "query_reduced_double_64_slot",
         "query_reduced_count_value",
         "query_reduced_integer_64_metadata",
         "query_reduced_integer_64_value",
-        "query_reduced_double_metadata",
-        "query_reduced_double_bits",
+        "query_reduced_double_64_metadata",
+        "query_reduced_double_64_bits",
         "query_reduction_result_close",
         "query_field_reduction_result_close",
         "query_field_tuple_reduction_result_close",
@@ -200,7 +200,7 @@ pub(super) fn function_names(
                 for reducer in ["sum", "min", "max", "mean", "median", "std"] {
                     let result = match (value_type, reducer) {
                         (ValueTypeTag::Long, "sum" | "min" | "max") => "integer_64",
-                        _ => "double",
+                        _ => "double_64",
                     };
                     names.insert(generated_symbol(
                         &base,
@@ -247,7 +247,7 @@ pub(super) fn render_declarations(
          {reducer} TYPE_BRIDGE_CALL {prefix}_query_reducer_count(void);\n",
     );
 
-    for kind in ["count", "integer_64", "double"] {
+    for kind in ["count", "integer_64", "double_64"] {
         let slot = value_slot(prefix, kind)?;
         let _ = write!(
             output,
@@ -331,7 +331,7 @@ pub(super) fn render_declarations(
                 ] {
                     let value_kind = match (value_type, operation) {
                         (ValueTypeTag::Long, "sum" | "min" | "max") => "integer_64",
-                        _ => "double",
+                        _ => "double_64",
                     };
                     let function =
                         generated_symbol(&base, &format!("reduce_{operation}_{value_kind}"))?;
@@ -413,7 +413,7 @@ fn render_common_declarations(
     }
     let count_slot = value_slot(prefix, "count")?;
     let integer_64_slot = value_slot(prefix, "integer_64")?;
-    let double_slot = value_slot(prefix, "double")?;
+    let double_64_slot = value_slot(prefix, "double_64")?;
     let _ = write!(
         output,
         "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduction_result_row_count(\n\
@@ -430,7 +430,7 @@ fn render_common_declarations(
            {result_ref} result, size_t value_index);\n\
          {integer_64_slot} TYPE_BRIDGE_CALL {prefix}_query_reduced_integer_64_slot(\n\
            {result_ref} result, size_t value_index);\n\
-         {double_slot} TYPE_BRIDGE_CALL {prefix}_query_reduced_double_slot(\n\
+         {double_64_slot} TYPE_BRIDGE_CALL {prefix}_query_reduced_double_64_slot(\n\
            {result_ref} result, size_t value_index);\n\
          type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_count_value(\n\
            {count_slot} slot, size_t row_index, uint64_t *out_value,\n\
@@ -442,12 +442,12 @@ fn render_common_declarations(
          type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_integer_64_value(\n\
            {integer_64_slot} slot, size_t row_index, int64_t *out_value,\n\
            type_bridge_execution_diagnostics_t **out_diagnostics);\n\
-         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_metadata(\n\
-           {double_slot} slot, size_t row_index,\n\
+         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_64_metadata(\n\
+           {double_64_slot} slot, size_t row_index,\n\
            type_bridge_query_reduced_value_metadata_v1_t *out_metadata,\n\
            type_bridge_execution_diagnostics_t **out_diagnostics);\n\
-         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_bits(\n\
-           {double_slot} slot, size_t row_index, uint64_t *out_bits,\n\
+         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_64_bits(\n\
+           {double_64_slot} slot, size_t row_index, uint64_t *out_bits,\n\
            type_bridge_execution_diagnostics_t **out_diagnostics);\n",
     );
     Ok(())
@@ -574,7 +574,7 @@ fn render_reducer_definitions(
                 ] {
                     let value_kind = match (value_type, operation) {
                         (ValueTypeTag::Long, "sum" | "min" | "max") => "integer_64",
-                        _ => "double",
+                        _ => "double_64",
                     };
                     let function =
                         generated_symbol(&base, &format!("reduce_{operation}_{value_kind}"))?;
@@ -755,7 +755,7 @@ fn render_result_definitions(
 
     let count_slot = value_slot(prefix, "count")?;
     let integer_64_slot = value_slot(prefix, "integer_64")?;
-    let double_slot = value_slot(prefix, "double")?;
+    let double_64_slot = value_slot(prefix, "double_64")?;
     let _ = write!(
         output,
         "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduction_result_row_count(\n\
@@ -785,7 +785,11 @@ fn render_result_definitions(
             &integer_64_slot,
             "TYPE_BRIDGE_QUERY_REDUCED_INTEGER",
         ),
-        ("double", &double_slot, "TYPE_BRIDGE_QUERY_REDUCED_DOUBLE"),
+        (
+            "double_64",
+            &double_64_slot,
+            "TYPE_BRIDGE_QUERY_REDUCED_DOUBLE",
+        ),
     ] {
         let _ = write!(
             output,
@@ -823,18 +827,18 @@ fn render_result_definitions(
                slot.handle, slot.expected_result_kind, row_index, slot.value_index,\n\
                out_value, out_diagnostics);\n\
          }}\n\n\
-         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_metadata(\n\
-           {double_slot} slot, size_t row_index,\n\
+         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_64_metadata(\n\
+           {double_64_slot} slot, size_t row_index,\n\
            type_bridge_query_reduced_value_metadata_v1_t *out_metadata,\n\
            type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
            return type_bridge_query_result_reduction_value_metadata(\n\
                slot.handle, slot.expected_result_kind, row_index, slot.value_index,\n\
                slot.expected_value_kind, out_metadata, out_diagnostics);\n\
          }}\n\n\
-         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_bits(\n\
-           {double_slot} slot, size_t row_index, uint64_t *out_bits,\n\
+         type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_query_reduced_double_64_bits(\n\
+           {double_64_slot} slot, size_t row_index, uint64_t *out_bits,\n\
            type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-           return type_bridge_query_result_reduction_value_double_bits(\n\
+           return type_bridge_query_result_reduction_value_double_64_bits(\n\
                slot.handle, slot.expected_result_kind, row_index, slot.value_index,\n\
                out_bits, out_diagnostics);\n\
          }}\n\n",

@@ -380,7 +380,7 @@ static int create_scalar_values_are_exact(const projected_person_create *create)
               &projected_person_val_double_field, 0u, &value, &diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           value != NULL && diagnostics == NULL &&
-          type_bridge_projected_value_double_bits(value, &double_bits) ==
+          type_bridge_projected_value_double_64_bits(value, &double_bits) ==
               TYPE_BRIDGE_STATUS_OK &&
           double_bits == UINT64_C(0x4043000000000000));
   REQUIRE(type_bridge_projected_value_close(&value) == TYPE_BRIDGE_STATUS_OK);

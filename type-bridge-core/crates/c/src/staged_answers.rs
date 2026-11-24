@@ -853,8 +853,8 @@ scalar_getters!(
     |scalar: Scalar<'_>| scalar.long()
 );
 scalar_getters!(
-    type_bridge_document_attribute_double,
-    type_bridge_row_value_double,
+    type_bridge_document_attribute_double_64,
+    type_bridge_row_value_double_64,
     u64,
     0,
     |scalar: Scalar<'_>| scalar.double()
@@ -1100,7 +1100,7 @@ plays:
             assert_eq!(long, i64::MIN);
             let mut double = 0;
             assert_eq!(
-                type_bridge_document_attribute_double(
+                type_bridge_document_attribute_double_64(
                     player,
                     view("measure-double"),
                     0,
@@ -1315,7 +1315,7 @@ plays:
                 assert_eq!(long, -7);
                 let mut bits = 0;
                 assert_eq!(
-                    type_bridge_row_value_double(row, view("double"), &mut bits),
+                    type_bridge_row_value_double_64(row, view("double"), &mut bits),
                     TypeBridgeStatus::Ok
                 );
                 assert_eq!(f64::from_bits(bits), 1.25);

@@ -63,7 +63,7 @@ TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stoc
 with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
 attribute wrappers. The low-level Node interface also accepts tagged values;
 its `integer64(5n)` factory (formerly `long(5n)`; `longFromNumberUnsafe` is now `integer64FromNumberUnsafe`) constructs an integer `AttributeValue`. C recording
-uses `tb_integer_64_t` and `tb_integer_64(5)` for integer operands (see [width-named integer helpers](#width-named-integer-helpers)). Typed-query predicates retain their existing operand types.
+uses `tb_integer_64_t` and `tb_integer_64(5)` for integer operands (see [width-named integer and double helpers](#width-named-integer-and-double-helpers)). Typed-query predicates retain their existing operand types.
 
 | Schema type | TypeScript write input |
 | --- | --- |
@@ -141,11 +141,12 @@ text as a view.
 | datetime-tz | Canonical timezone-aware view | `tb_datetime_tz` |
 | duration | Canonical duration view | `tb_duration` |
 
-### Width-named integer helpers
+### Width-named integer and double helpers
 
-C helpers that carried a TypeDB `integer` as `long` now name the type and
-its width. The schema value type is still `integer`; only the C and Node
-helper spellings change.
+C and Node helpers for TypeDB `integer` and `double` values carry the type
+and its 64-bit width. The integer helpers were spelled `long`; the double
+helpers gain `_64`. Schema value types and diagnostics keep TypeDB's names,
+`integer` and `double`.
 
 | Previous name | 3.0 name |
 | --- | --- |
@@ -162,18 +163,30 @@ helper spellings change.
 | `TYPE_BRIDGE_VALUE_LONG`, `TYPE_BRIDGE_QUERY_REDUCED_LONG` | `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` |
 | Generated `<prefix>_query_reduced_long_{slot,slot_v1_t,metadata,value}` | `<prefix>_query_reduced_integer_64_{slot,slot_v1_t,metadata,value}` |
 | Generated `<field>_reduce_{sum,min,max}_long` | `<field>_reduce_{sum,min,max}_integer_64` |
+| `tb_double_t`, `tb_double()` | `tb_double_64_t`, `tb_double_64()` |
+| `tb_double_<op>` (same operations as integers) | `tb_double_64_<op>` |
+| `type_bridge_plan_double_<op>` | `type_bridge_plan_double_64_<op>` |
+| `type_bridge_plan_builder_value_double` | `type_bridge_plan_builder_value_double_64` |
+| `type_bridge_document_attribute_double` | `type_bridge_document_attribute_double_64` |
+| `type_bridge_row_value_double` | `type_bridge_row_value_double_64` |
+| `type_bridge_rows_result_double` | `type_bridge_rows_result_double_64` |
+| `type_bridge_projected_value_double_bits`, `type_bridge_projected_value_double_open` | `type_bridge_projected_value_double_64_bits`, `type_bridge_projected_value_double_64_open` |
+| `type_bridge_projected_struct_member_double_bits` | `type_bridge_projected_struct_member_double_64_bits` |
+| `type_bridge_query_result_reduction_value_double_bits` | `type_bridge_query_result_reduction_value_double_64_bits` |
+| Generated `<prefix>_query_reduced_double_{slot,slot_v1_t,metadata,bits}` | `<prefix>_query_reduced_double_64_{slot,slot_v1_t,metadata,bits}` |
+| Generated `<field>_reduce_{sum,min,max,mean,median,std}_double` | `<field>_reduce_{sum,min,max,mean,median,std}_double_64` |
 | Node `long()`, `longFromNumberUnsafe()` | Node `integer64()`, `integer64FromNumberUnsafe()` |
+| Node `double()` | Node `double64()` |
 
 Value-kind constants name the TypeDB value type, as
-`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does, so they take `INTEGER`
-without a width. Argument and result layouts are unchanged.
+`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does: they are
+`TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` and the
+unchanged `*_DOUBLE` constants. Argument and result layouts are unchanged.
 
-The plan-recording `double` helpers carry the same width: `tb_double_t`,
-`tb_double()` and `tb_double_<op>` become `tb_double_64_t`, `tb_double_64()`
-and `tb_double_64_<op>`, `type_bridge_plan_double_<op>` becomes
-`type_bridge_plan_double_64_<op>`, and Node `double()` becomes `double64()`.
-Accessors that read a TypeDB `double` (`type_bridge_row_value_double`,
-`<field>_reduce_mean_double` and similar) keep the TypeDB type name.
+The Node tagged-value wire tag is unchanged: `integer64(5n)` returns
+`{ value_type: "long", value: "5" }`, and the Node `ValueType` and
+`AttributeValue` types still spell the integer tag `"long"`. Narrow on
+`"long"`, not `"integer"`, when inspecting these values.
 
 ## Migrations in 3.0
 

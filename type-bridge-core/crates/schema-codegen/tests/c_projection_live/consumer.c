@@ -2112,13 +2112,13 @@ static int check_sdk_reducers(
   }
   for (index = 0u; index < 3u; ++index) {
     uint64_t bits = 0u;
-    fixture_query_reduced_double_slot_v1_t slot =
-        fixture_query_reduced_double_slot(result, index + 4u);
-    CHECK(fixture_query_reduced_double_metadata(
+    fixture_query_reduced_double_64_slot_v1_t slot =
+        fixture_query_reduced_double_64_slot(result, index + 4u);
+    CHECK(fixture_query_reduced_double_64_metadata(
               slot, 0u, &metadata, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_DOUBLE &&
           metadata.present == 1u);
-    CHECK(fixture_query_reduced_double_bits(
+    CHECK(fixture_query_reduced_double_64_bits(
               slot, 0u, &bits, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(bits == expected_doubles[index]);
     if (index == 0u) {
@@ -4100,11 +4100,11 @@ static int run_typed_query_function_and_remote(
     reducers[2] = fixture_person_score_query_field_reduce_min_integer_64(score_field);
     reducers[3] = fixture_person_score_query_field_reduce_max_integer_64(score_field);
     reducers[4] =
-        fixture_person_score_query_field_reduce_mean_double(score_field);
+        fixture_person_score_query_field_reduce_mean_double_64(score_field);
     reducers[5] =
-        fixture_person_score_query_field_reduce_median_double(score_field);
+        fixture_person_score_query_field_reduce_median_double_64(score_field);
     reducers[6] =
-        fixture_person_score_query_field_reduce_std_double(score_field);
+        fixture_person_score_query_field_reduce_std_double_64(score_field);
     count_reducer[0] = fixture_query_reducer_count();
     tuple_groups[0] =
         fixture_person_score_query_field_reduction_group_slot_v1_t_from(

@@ -489,7 +489,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_integer_64_open(
 
 /// Construct a package-branded canonical finite binary64 scalar from exact bits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_double_open(
+pub unsafe extern "C" fn type_bridge_projected_value_double_64_open(
     package: *const TypeBridgeSchemaPackage,
     attribute_token: *const TypeBridgeProjectedTokenV1,
     input_bits: u64,
@@ -791,7 +791,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_integer_64(
 
 /// Return exact finite IEEE binary64 bits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_double_bits(
+pub unsafe extern "C" fn type_bridge_projected_value_double_64_bits(
     value: *const TypeBridgeProjectedValue,
     out_bits: *mut u64,
 ) -> TypeBridgeStatus {

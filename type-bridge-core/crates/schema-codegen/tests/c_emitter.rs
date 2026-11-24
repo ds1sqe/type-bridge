@@ -1269,8 +1269,8 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         ),
         (
             "acme_ratio_value",
-            "type_bridge_projected_value_double_open",
-            "type_bridge_projected_value_double_bits",
+            "type_bridge_projected_value_double_64_open",
+            "type_bridge_projected_value_double_64_bits",
         ),
         (
             "acme_enabled_value",
@@ -3622,11 +3622,11 @@ int main(void) {
     (void)acme_query_reduced_integer_64_value(
         acme_query_reduced_integer_64_slot(reduction, 1u), 0u,
         &long_value, &diagnostics);
-    (void)acme_query_reduced_double_metadata(
-        acme_query_reduced_double_slot(reduction, 1u), 0u,
+    (void)acme_query_reduced_double_64_metadata(
+        acme_query_reduced_double_64_slot(reduction, 1u), 0u,
         &reduced_metadata, &diagnostics);
-    (void)acme_query_reduced_double_bits(
-        acme_query_reduced_double_slot(reduction, 1u), 0u,
+    (void)acme_query_reduced_double_64_bits(
+        acme_query_reduced_double_64_slot(reduction, 1u), 0u,
         &double_bits, &diagnostics);
   }
 

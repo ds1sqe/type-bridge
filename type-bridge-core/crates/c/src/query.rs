@@ -6595,7 +6595,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_value_integer_64(
 
 /// Return exact finite IEEE-754 bits from one present double reducer cell.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_query_result_reduction_value_double_bits(
+pub unsafe extern "C" fn type_bridge_query_result_reduction_value_double_64_bits(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
     row_index: usize,

@@ -1214,7 +1214,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_integer_64(
 
 /// Register a finite binary64 value from its exact IEEE-754 bits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_plan_builder_value_double(
+pub unsafe extern "C" fn type_bridge_plan_builder_value_double_64(
     builder: *mut TypeBridgePlanBuilder,
     input_bits: u64,
     out_value: *mut u32,

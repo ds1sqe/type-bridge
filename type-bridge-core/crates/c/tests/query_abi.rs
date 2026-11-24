@@ -181,7 +181,7 @@ void query_abi_probe(void) {
   QUERY_TAKE(type_bridge_query_result_reduction_group_field_at);
   QUERY_TAKE(type_bridge_query_result_reduction_value_count);
   QUERY_TAKE(type_bridge_query_result_reduction_value_integer_64);
-  QUERY_TAKE(type_bridge_query_result_reduction_value_double_bits);
+  QUERY_TAKE(type_bridge_query_result_reduction_value_double_64_bits);
 }
 "#,
     )

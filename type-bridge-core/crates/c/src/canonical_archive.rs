@@ -1298,7 +1298,7 @@ pub unsafe extern "C" fn type_bridge_projected_struct_member_integer_64(
 
 /// Return exact finite IEEE-754 binary64 bits from a struct member.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_struct_member_double_bits(
+pub unsafe extern "C" fn type_bridge_projected_struct_member_double_64_bits(
     value: *const TypeBridgeProjectedStructMember,
     out_bits: *mut u64,
 ) -> TypeBridgeStatus {
