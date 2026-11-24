@@ -777,28 +777,6 @@ fn projected_function_open_rejects_unrepresentable_arity_before_argument_materia
 }
 
 #[test]
-fn schema_function_requests_stale_when_only_the_function_body_changes() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let changed = installed_function_projection_with_body(
-        "match let $score = $minimum; return first $score;",
-    );
-    let changed_registry = changed.match_registry().unwrap();
-
-    assert_ne!(
-        installed.projection().semantic_fingerprint(),
-        changed.projection().semantic_fingerprint()
-    );
-    let error = validated
-        .recheck_schema(&changed_registry)
-        .expect_err("function body changes must stale an already validated request");
-    assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-    assert_eq!(error.code().as_str(), "stale_schema");
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Request]);
-}
-
-#[test]
 fn schema_function_predicates_reject_or_and_not_without_consuming_the_call() {
     let installed = installed_function_projection();
     let registry = Arc::new(installed.match_registry().unwrap());

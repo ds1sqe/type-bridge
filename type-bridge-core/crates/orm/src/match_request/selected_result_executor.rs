@@ -425,7 +425,6 @@ impl<'a> SelectedResultExecutor<'a> {
         supports_given_stage: bool,
     ) -> Result<AdaptedMatchRequest, OrmError> {
         self.check_lifecycle_budget()?;
-        validated.recheck_schema(self.registry)?;
         if validated
             .capabilities()
             .contains(Capability::SchemaFunctionCall)
@@ -498,7 +497,6 @@ impl<'a> SelectedResultExecutor<'a> {
         allow_write: bool,
     ) -> Result<ValidatedMatchResult, OrmError> {
         self.check_lifecycle_budget()?;
-        validated.recheck_schema(self.registry)?;
         if validated
             .capabilities()
             .contains(Capability::SchemaFunctionCall)
@@ -530,7 +528,6 @@ impl<'a> SelectedResultExecutor<'a> {
     }
 
     fn preflight_compatibility(&self, validated: &ValidatedMatchRequest) -> Result<(), OrmError> {
-        validated.recheck_schema(self.registry)?;
         validated.require_capabilities(&self.available_capabilities)?;
         check_provider_orders(self.registry, validated)?;
         Ok(())
@@ -2965,14 +2962,6 @@ mod tests {
                     meta: Default::default(),
                 })
                 .unwrap();
-            assert_eq!(
-                request
-                    .recheck_schema(&registry)
-                    .unwrap_err()
-                    .code()
-                    .as_str(),
-                "stale_schema"
-            );
             barrier.resume.notify_one();
             execution.await.unwrap().unwrap();
             if let Some(context) = context {

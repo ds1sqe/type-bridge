@@ -2346,14 +2346,13 @@ mod tests {
 
     use super::*;
 
-    /// A canonical diagnostic must validate and recheck against its registry.
+    /// A canonical diagnostic must validate against its registry.
     fn revalidate_diagnostic(
         registry: &DescriptorRegistry,
         diagnostic: &str,
     ) -> Result<String, MatchError> {
         let unvalidated = UnvalidatedMatchRequest::from_canonical_bytes(diagnostic.as_bytes())?;
-        let validated = unvalidated.validate(registry)?;
-        validated.recheck_schema(registry)?;
+        unvalidated.validate(registry)?;
         Ok(diagnostic.to_owned())
     }
 

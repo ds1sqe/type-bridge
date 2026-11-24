@@ -870,7 +870,7 @@ already policed by its own pipeline's response hooks.
 | `cardinality` (`no_result`) | `one()` observed zero distinct selected tuples | Yes | Yes |
 | `cardinality` (`not_unique`) | `one()` observed more than one distinct selected tuple | Yes | Yes, bounded to distinguish cardinality |
 | `unsupported_capability` | Provider lacks a canonically required feature | Yes | No |
-| `stale_schema` | Descriptor/schema fingerprint changed before lowering | Yes | No |
+| `stale_schema` | The provider refused a type, role, attribute or function the plan names: its schema changed out of band | Yes | Yes; never partial output |
 | `resource_limit` | A processing, collection, byte, statement, or duration ceiling was crossed | Yes | Possibly; never partial output |
 | `cancelled` | Cooperative caller cancellation interrupted preparation, transaction open, or provider processing | Maybe | Possibly; never partial output |
 | `provider` | TypeDB/provider execution failed | Yes | Possibly; never partial output |

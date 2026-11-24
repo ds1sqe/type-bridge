@@ -526,7 +526,6 @@ fn checked_in_diagnostics_cover_the_complete_public_request_algebra() {
         assert_eq!(validated.request(), &request);
         assert_eq!(validated.capabilities(), &expected_capabilities);
         assert_eq!(validated.schema_fingerprint(), &expected_fingerprint);
-        validated.recheck_schema(&registry).unwrap();
     }
 
     assert!(
@@ -628,7 +627,6 @@ fn parsed_diagnostic_is_only_revalidation_preparation() {
     assert_eq!(validated.request(), &request);
     assert_eq!(validated.schema_fingerprint(), &fingerprint);
     assert_eq!(validated.capabilities(), &capabilities);
-    validated.recheck_schema(&registry).unwrap();
 }
 
 #[test]
@@ -726,11 +724,10 @@ fn structural_limits_pin_boundaries_and_validator_enforcement() {
 
     let registry = registry(false);
     let at_limit = request_with_distinct_output_slots(&registry, MAX_SELECTED_SLOTS);
-    let validated = UnvalidatedMatchRequest::from_request(at_limit)
+    UnvalidatedMatchRequest::from_request(at_limit)
         .unwrap()
         .validate(&registry)
         .unwrap();
-    validated.recheck_schema(&registry).unwrap();
 
     let over_limit = request_with_distinct_output_slots(&registry, MAX_SELECTED_SLOTS + 1);
     let diagnostic = UnvalidatedMatchRequest::from_request(over_limit.clone()).unwrap();

@@ -716,12 +716,6 @@ pub(crate) fn adapt_match_request_under_authority(
         output_slots, validate_match_literal_limits,
     };
     use super::{MatchOperation, RowCardinality};
-    request.recheck_schema(registry).map_err(|_| {
-        integrity(
-            "query_plan_adapter_stale_schema",
-            "registry changed after match validation",
-        )
-    })?;
     validate_match_literal_limits(request.request().plan.predicate.as_ref(), request.limits())?;
     let hydration = build_hydration(
         request.request(),

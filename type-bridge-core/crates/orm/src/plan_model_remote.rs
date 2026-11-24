@@ -409,7 +409,6 @@ pub(crate) fn prepare_remote_model_query_with_policy(
             "descriptor registry cannot be fenced for model execution",
         )
     })?);
-    request.recheck_schema(&registry)?;
     check_provider_orders(&registry, &request)?;
     let authority_for_adapter = MatchRequestAdapterAuthority::from_query_authority(authority);
     let mut stack =

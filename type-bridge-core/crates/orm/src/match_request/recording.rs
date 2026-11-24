@@ -103,7 +103,6 @@ impl RecordingMatchExecutor {
         &mut self,
         validated: &ValidatedMatchRequest,
     ) -> Result<ValidatedMatchResult, MatchError> {
-        validated.recheck_schema(&self.registry)?;
         validated.require_capabilities(&self.available_capabilities)?;
 
         let response = self.responses.pop_front().ok_or_else(|| {

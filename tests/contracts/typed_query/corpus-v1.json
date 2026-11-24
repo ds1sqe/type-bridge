@@ -509,13 +509,13 @@
       "examples": {"python": ["python-terminals-and-collections"], "typescript": ["typescript-terminals-and-collections"]}
     },
     {
-      "id": "preflight.stale-schema",
-      "description": "A stale descriptor fingerprint fails immediately before capability/lowering with zero data statements.",
+      "id": "execution.stale-schema",
+      "description": "The provider refuses a statement naming a type, role, attribute or function its schema lacks; the schema changed out of band, and no partial result is returned.",
       "features": ["stale_schema"],
       "operation": "fetch_rows",
       "transaction_mode": "owned",
-      "input": {"validated_fingerprint": "generation-1", "current_fingerprint": "generation-2"},
-      "expected": {"outcome": "error", "identity_basis": "none", "multiplicity": "not_applicable", "error_category": "stale_schema", "error_code": "stale_schema", "zero_executor_invocations": false, "zero_data_statements": true},
+      "input": {"provider_code": "INF2"},
+      "expected": {"outcome": "error", "identity_basis": "none", "multiplicity": "not_applicable", "error_category": "stale_schema", "error_code": "stale_schema", "zero_executor_invocations": false, "zero_data_statements": false, "partial_result": false},
       "examples": {"python": ["python-terminals-and-collections"], "typescript": ["typescript-terminals-and-collections"]}
     },
     {

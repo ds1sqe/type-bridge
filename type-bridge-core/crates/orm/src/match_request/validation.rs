@@ -147,22 +147,6 @@ impl ValidatedMatchRequest {
         &self.required_capabilities
     }
 
-    /// Recompute the request-relevant fingerprint immediately before execution.
-    pub fn recheck_schema(&self, registry: &DescriptorRegistry) -> Result<(), MatchError> {
-        let actual = fingerprint_for_request(registry, &self.request)?;
-        if actual == self.schema_fingerprint {
-            return Ok(());
-        }
-        Err(match_error(
-            MatchErrorCategory::StaleSchema,
-            "stale_schema",
-            "request-relevant descriptors changed after request validation",
-        )
-        .at(MatchErrorPathSegment::Request)
-        .with_detail("expected", self.schema_fingerprint.as_str())
-        .with_detail("actual", actual.as_str()))
-    }
-
     /// Fail provider preflight if any canonically required capability is absent.
     pub fn require_capabilities(&self, available: &CapabilitySet) -> Result<(), MatchError> {
         let missing = self.required_capabilities.missing_from(available);
@@ -2321,9 +2305,7 @@ mod tests {
     use type_bridge_contract::temporal::{CanonicalDateTime, CanonicalDateTimeTz};
 
     use super::*;
-    use crate::_descriptor::{
-        EntityDescriptor, OwnedAttributeDescriptor, RelationDescriptor, RoleDescriptor,
-    };
+    use crate::_descriptor::{EntityDescriptor, OwnedAttributeDescriptor};
     use crate::_entity::Annotation;
     use crate::match_request::ids::FieldId;
     use crate::match_request::model::{FetchSlot, MissingOrder, Window};
@@ -2361,70 +2343,6 @@ mod tests {
             })
             .unwrap();
         registry
-    }
-
-    fn reachability_registry(role_cardinality: Option<(u32, Option<u32>)>) -> DescriptorRegistry {
-        let registry = person_registry();
-        registry
-            .register_relation(RelationDescriptor {
-                type_name: "directed-edge".into(),
-                is_abstract: false,
-                parent_type: None,
-                owned_attributes: vec![],
-                roles: vec![
-                    RoleDescriptor {
-                        role_name: "origin".into(),
-                        player_type_names: vec!["person".into()],
-                        cardinality: role_cardinality,
-                        ..Default::default()
-                    },
-                    RoleDescriptor {
-                        role_name: "destination".into(),
-                        player_type_names: vec!["person".into()],
-                        ..Default::default()
-                    },
-                ],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-        registry
-    }
-
-    fn reachability_count_request(registry: &DescriptorRegistry) -> MatchRequest {
-        let person = registry.descriptor_id("person").unwrap();
-        let relation = registry.descriptor_id("directed-edge").unwrap();
-        MatchRequest::v1(
-            super::super::model::MatchPlan {
-                bindings: vec![
-                    super::super::model::MatchBinding {
-                        id: BindingId::new(0),
-                        descriptor: person.clone(),
-                        thing_kind: ThingKind::Entity,
-                        match_mode: MatchMode::Exact,
-                    },
-                    super::super::model::MatchBinding {
-                        id: BindingId::new(1),
-                        descriptor: person,
-                        thing_kind: ThingKind::Entity,
-                        match_mode: MatchMode::Exact,
-                    },
-                ],
-                predicate: Some(MatchExpr::Reachable {
-                    relation: relation.clone(),
-                    role_from: super::super::ids::RoleId::new(relation.clone(), "origin"),
-                    role_to: super::super::ids::RoleId::new(relation, "destination"),
-                    source: BindingId::new(0),
-                    target: BindingId::new(1),
-                    min_depth: 0,
-                    max_depth: 2,
-                }),
-                allowed_cross_joins: BTreeSet::new(),
-            },
-            MatchOperation::CountBy {
-                root: BindingId::new(0),
-            },
-        )
     }
 
     fn one_person(
@@ -2635,58 +2553,6 @@ mod tests {
         );
         assert_eq!(order.terms()[0].order().field.binding, collected);
         assert!(validated.collection_order(root).is_none());
-    }
-
-    #[test]
-    fn schema_recheck_ignores_unrelated_registration() {
-        let (registry, request) =
-            one_person(|binding, _| MatchOperation::CountBy { root: binding });
-        let validated = validate_match_request(&registry, request).unwrap();
-        registry
-            .register_entity(EntityDescriptor {
-                type_name: "skill".into(),
-                is_abstract: false,
-                parent_type: None,
-                owned_attributes: vec![],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-        validated.recheck_schema(&registry).unwrap();
-    }
-
-    #[test]
-    fn relevant_subtype_stales_polymorphic_request() {
-        let (registry, mut request) =
-            one_person(|binding, _| MatchOperation::CountBy { root: binding });
-        request.plan.bindings[0].match_mode = MatchMode::Subtypes;
-        let validated = validate_match_request(&registry, request).unwrap();
-        registry
-            .register_entity(EntityDescriptor {
-                type_name: "employee".into(),
-                is_abstract: false,
-                parent_type: Some("person".into()),
-                owned_attributes: vec![],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-
-        let error = validated.recheck_schema(&registry).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-        assert_eq!(error.code().as_str(), "stale_schema");
-    }
-
-    #[test]
-    fn unbound_reachability_relation_participates_in_schema_staleness() {
-        let original = reachability_registry(None);
-        let request = reachability_count_request(&original);
-        let validated = validate_match_request(&original, request).unwrap();
-        let changed = reachability_registry(Some((1, Some(1))));
-
-        let error = validated.recheck_schema(&changed).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-        assert_eq!(error.code().as_str(), "stale_schema");
     }
 
     #[test]

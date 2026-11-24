@@ -345,7 +345,6 @@ pub(crate) fn validated_match_result_from_plan_stack(
     answers: &[crate::query_plan_exec::PlanAnswer],
     limits: crate::QueryExecutionResourceLimits,
 ) -> Result<ValidatedMatchResult, MatchError> {
-    validated.recheck_schema(registry)?;
     if let super::plan_adapter::Layout::WitnessReduction { inner, request } = &stack.layout {
         return validated_witness_reduction(registry, validated, inner, request, answers, limits);
     }
@@ -359,7 +358,6 @@ pub(crate) fn validated_match_result_from_outcome(
     validated: &ValidatedMatchRequest,
     outcome: ModelOutcome,
 ) -> Result<ValidatedMatchResult, MatchError> {
-    validated.recheck_schema(registry)?;
     let result = match (&validated.request().operation, outcome) {
         (
             MatchOperation::FetchRows {

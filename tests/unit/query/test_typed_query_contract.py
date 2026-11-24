@@ -112,10 +112,13 @@ def test_semantic_corpus_covers_the_normative_vocabulary() -> None:
     assert all(case["expected"]["zero_data_statements"] for case in construction_errors)
 
     capability = next(case for case in cases if case["id"] == "preflight.missing-capability")
-    stale = next(case for case in cases if case["id"] == "preflight.stale-schema")
-    for case in (capability, stale):
-        assert not case["expected"]["zero_executor_invocations"]
-        assert case["expected"]["zero_data_statements"]
+    assert not capability["expected"]["zero_executor_invocations"]
+    assert capability["expected"]["zero_data_statements"]
+    # No pre-flight schema check: a changed schema fails at the provider.
+    stale = next(case for case in cases if case["id"] == "execution.stale-schema")
+    assert not stale["expected"]["zero_executor_invocations"]
+    assert not stale["expected"]["zero_data_statements"]
+    assert not stale["expected"]["partial_result"]
 
 
 def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
@@ -157,7 +160,7 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
             "unsupported_capability",
             "missing_provider_capability",
         ),
-        "preflight.stale-schema": ("stale_schema", "stale_schema"),
+        "execution.stale-schema": ("stale_schema", "stale_schema"),
         "execution.resource-limit": ("resource_limit", "collected_concept_limit"),
         "execution.provider-failure": ("provider", "provider_statement_failed"),
         "execution.result-decode": ("result_decode", "result_shape_mismatch"),
