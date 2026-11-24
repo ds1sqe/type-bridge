@@ -775,6 +775,7 @@ fn reserved_member_names_check_and_generate_for_all_configured_targets() {
         "Python model Shared: schema member select projects to select_",
         "Python model Shared: schema member select projects to select__2",
         "Python model Shared: schema member x projects to x_2",
+        "Rust model Sample: schema member binding-key projects to binding_key_",
     ] {
         assert!(
             messages.contains(notice),

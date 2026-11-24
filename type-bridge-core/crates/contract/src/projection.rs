@@ -962,6 +962,8 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "role",
     "iid",
     "iid_in",
+    // `Selectable::binding_key(self)` would make a member call ambiguous (E0034).
+    "binding_key",
 ];
 
 /// Generated Python public namespace reservations shared with projection.

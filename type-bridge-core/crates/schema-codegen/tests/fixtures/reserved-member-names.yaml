@@ -21,9 +21,10 @@ attributes:
   query: {value: string}
   is-collection: {value: boolean}
   selected-model: {value: string}
+  binding-key: {value: string}
 entities:
   sample:
-    owns: [count, type, value, where, default, self, kind, number, ref, crate, deleted, subtypes, none, query, is-collection, selected-model]
+    owns: [count, type, value, where, default, self, kind, number, ref, crate, deleted, subtypes, none, query, is-collection, selected-model, binding-key]
 relations:
   shared:
     owns: [eq, x, select, field, Links]
