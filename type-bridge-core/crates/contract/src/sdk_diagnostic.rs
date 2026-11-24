@@ -1571,7 +1571,7 @@ mod tests {
             },
             op_index: Some(1),
         };
-        for code in ["INF2", "INF3", "INF11", "QUA7", "QUA8", "REP4"] {
+        for code in ["INF2", "INF3", "QUA7", "QUA8", "REP4", "DVL15"] {
             let failure = rejected(Phase::Query, code);
             let diagnostic =
                 SdkExecutionDiagnostic::from_failure(&failure, FailureContext::default());
@@ -1586,7 +1586,7 @@ mod tests {
         }
         // Other rejections, and the same codes at commit, keep their codes.
         for failure in [
-            rejected(Phase::Query, "DVL15"),
+            rejected(Phase::Query, "INF11"),
             rejected(Phase::Query, "REP40"),
             rejected(Phase::Commit, "INF2"),
         ] {

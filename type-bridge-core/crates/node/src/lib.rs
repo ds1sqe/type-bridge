@@ -1028,6 +1028,32 @@ mod tests {
         }
     }
 
+    /// A TypeDB rejection naming a type the schema lacks reaches Node as
+    /// `stale_schema`, with the provider code kept in the failure details.
+    #[test]
+    fn node_unknown_schema_rejections_are_stale_schema() {
+        for (message, code) in [
+            ("Query failed: [INF2] TypeDB query rejected", "stale_schema"),
+            (
+                "Query failed: [DVL15] TypeDB query rejected",
+                "stale_schema",
+            ),
+            (
+                "Query failed: [INF11] TypeDB query rejected",
+                "provider_operation_failed",
+            ),
+        ] {
+            let mapped = napi_orm_error(OrmError::QueryExecution(message.into()));
+            let diagnostic: serde_json::Value = serde_json::from_str(&mapped.reason).unwrap();
+            assert_eq!(diagnostic["code"], code, "{message}");
+            assert!(
+                mapped.reason.contains(&message[15..19]),
+                "{}",
+                mapped.reason
+            );
+        }
+    }
+
     #[test]
     fn node_double_commit_uses_the_shared_lifecycle_diagnostic() {
         let events = Arc::new(Mutex::new(Vec::new()));

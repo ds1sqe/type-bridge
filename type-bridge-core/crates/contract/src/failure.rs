@@ -142,11 +142,14 @@ pub enum Reason {
     },
 }
 /// TypeDB root codes of a query naming something its schema lacks, as
-/// measured on 3.12-3.14: an unknown type label (`INF2`) or role label
-/// (`INF3`), no type compatible with an ownership or role constraint
-/// (`INF11`), an undefined or unowned fetched attribute (`QUA7`, `QUA8`),
-/// and an unresolved function (`REP4`).
-const UNKNOWN_SCHEMA_CODES: &[&str] = &["INF2", "INF3", "INF11", "QUA7", "QUA8", "REP4"];
+/// measured on 3.14.0: an unknown type label (`INF2`) or role label
+/// (`INF3`), an undefined or unowned fetched attribute (`QUA7`, `QUA8`), an
+/// unresolved function (`REP4`), and a value of a type the attribute no
+/// longer declares (`DVL15`). `INF11` (no compatible types for a pair of
+/// variables) is left out: plan validation checks neither read-side
+/// ownership nor role-player compatibility, so a plan valid under an
+/// unchanged schema can raise it.
+const UNKNOWN_SCHEMA_CODES: &[&str] = &["INF2", "INF3", "QUA7", "QUA8", "REP4", "DVL15"];
 
 /// Provider outcome without values, transaction identities, or raw prose.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -199,8 +202,8 @@ impl Failure {
         }
     }
     /// Whether the provider refused a query because its schema does not
-    /// define a type, role, attribute, ownership or function the query
-    /// names. Plans are validated against the caller's schema authority
+    /// define a type, role, attribute or function the query names, or a
+    /// value type it uses. Plans are validated against the caller's schema authority
     /// before they reach the provider, so this means the provider's schema
     /// changed out of band: refresh the authority (or the generated
     /// package) and retry.

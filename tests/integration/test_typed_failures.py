@@ -108,3 +108,34 @@ def _raw_provider_failure(db, case: str, container: str | None) -> None:
         for context in contexts:
             with suppress(RuntimeError):
                 context.close()
+
+
+def test_python_unknown_schema_type_fails_as_stale_schema(clean_db) -> None:
+    """A plan valid under its authority names a type the database lacks:
+    TypeDB refuses it (INF2) and the Python failure code is stale_schema."""
+    from type_bridge_core import plan_authority
+
+    from type_bridge.plan import Plan
+
+    purchase = json.loads(
+        (Path(__file__).resolve().parents[1] / "fixtures/plan_builder/purchase.json").read_bytes()
+    )
+    authority = plan_authority(
+        bytes.fromhex(purchase["declared_hex"]), purchase["scope"], purchase["profile"]
+    )
+
+    class Item:
+        __type_id__ = '{"kind":"entity","label":"item"}'
+
+    plan = Plan.builder()
+    plan.exact(Item)
+    built = plan.count().build(authority)
+    tx = clean_db.staged_transaction("read", commit_on_exit=False)
+    pending = tx.stage(built)
+    with pytest.raises(Exception) as raised:
+        tx.commit()
+    tx.close()
+    assert getattr(raised.value, "code", None) == "stale_schema", raised.value
+    assert raised.value.failure.code == "INF2"
+    with pytest.raises(Exception):
+        pending.result()
