@@ -1567,7 +1567,8 @@ fn derive_stable_order(
             .filter(|attribute| is_stable_unique_scalar(attribute))
             .collect();
         candidates.sort_by(|left, right| left.field_name.cmp(&right.field_name));
-        // The plan adapter always appends the selected concept IIDs.
+        // The plan adapter appends selected concept IIDs unless this key
+        // already orders the binding totally (see `Draft::window`).
         let Some(candidate) = candidates.first() else {
             continue;
         };

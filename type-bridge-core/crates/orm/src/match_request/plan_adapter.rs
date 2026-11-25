@@ -656,16 +656,27 @@ impl Draft<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut terms = Vec::new();
         // A selected binding ordered by one of its own present unique scalars
-        // is already totally ordered; its IID cannot break a tie.
+        // is already totally ordered; its IID cannot break a tie. Only value
+        // types whose distinct values never compare equal qualify: the client
+        // compares datetime-tz by instant and doubles by `partial_cmp`, so
+        // distinct `@unique` values such as one instant in two offsets, or
+        // `0.0` and `-0.0`, would tie.
         let mut keyed = BTreeSet::new();
         if stable {
             for term in order.terms() {
                 let field = &term.order().field;
+                let attribute = registered_attribute(self.registry, &field.field)?;
                 if selected.contains(&field.binding)
-                    && super::validation::is_stable_unique_scalar(&registered_attribute(
-                        self.registry,
-                        &field.field,
-                    )?)
+                    && super::validation::is_stable_unique_scalar(&attribute)
+                    && matches!(
+                        attribute.value_type,
+                        crate::ValueType::String
+                            | crate::ValueType::Long
+                            | crate::ValueType::Boolean
+                            | crate::ValueType::Date
+                            | crate::ValueType::DateTime
+                            | crate::ValueType::Decimal
+                    )
                 {
                     keyed.insert(field.binding);
                 }

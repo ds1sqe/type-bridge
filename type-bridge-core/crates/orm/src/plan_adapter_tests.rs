@@ -1496,6 +1496,106 @@ fn key_ordered_windows_need_no_iid_tie_breaker() {
     }
 }
 
+/// The window statement of a key-only `rows` read over `account`, exact or
+/// with its `vip-account` subtype, keyed by a unique field of `value_type`.
+fn keyed_window(
+    value_type: ValueType,
+    subtypes: bool,
+) -> Result<String, type_bridge_contract::diagnostic::Diagnostic> {
+    use crate::match_request::SessionHandle;
+    let registry = Arc::new(DescriptorRegistry::new());
+    for (name, parent) in [("account", None), ("vip-account", Some("account"))] {
+        registry
+            .register_entity(EntityDescriptor {
+                type_name: name.into(),
+                is_abstract: false,
+                parent_type: parent.map(Into::into),
+                // Descriptors list inherited fields too.
+                owned_attributes: {
+                    vec![OwnedAttributeDescriptor {
+                        field_name: "code".to_owned(),
+                        attr_name: "account-code".to_owned(),
+                        value_type,
+                        annotations: vec![Annotation::Key],
+                        is_optional: false,
+                        is_ordered: false,
+                        doc: None,
+                        meta: Default::default(),
+                    }]
+                },
+                doc: None,
+                meta: Default::default(),
+            })
+            .unwrap();
+    }
+    let session = SessionHandle::new(Arc::clone(&registry));
+    let account = if subtypes {
+        session.subtypes("account").unwrap()
+    } else {
+        session.exact("account").unwrap()
+    };
+    let query = session
+        .query(session.positional([account.one()]).unwrap())
+        .unwrap();
+    let window = Window {
+        offset: 0,
+        limit: 1,
+    };
+    let request = query
+        .validate_fetch_rows(&[], window, RowCardinality::BoundedMany)
+        .unwrap();
+    assert_eq!(request.stable_order().terms().len(), 1);
+    let explanation = crate::execution_program::explain_match(&registry, &request)?;
+    Ok(explanation
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            crate::execution_program::ExplainedStep::Bound { plan, .. } => {
+                Some(plan.statements.clone())
+            }
+            _ => None,
+        })
+        .flatten()
+        .find_map(|typeql| {
+            typeql
+                .split_once("limit ")
+                .map(|(window, _)| window.to_owned())
+        })
+        .unwrap())
+}
+
+#[test]
+fn only_totally_ordered_key_types_replace_the_iid_tie_breaker() {
+    // Distinct datetime-tz keys can share an instant; the client order would
+    // tie on them, so the IID term stays.
+    for (value_type, keyed) in [
+        (ValueType::String, true),
+        (ValueType::Long, true),
+        (ValueType::Boolean, true),
+        (ValueType::Date, true),
+        (ValueType::DateTime, true),
+        (ValueType::Decimal, true),
+        (ValueType::DateTimeTz, false),
+    ] {
+        for subtypes in [false, true] {
+            let window = keyed_window(value_type, subtypes).unwrap();
+            assert_eq!(
+                !window.contains("iid("),
+                keyed,
+                "{value_type:?} subtypes={subtypes}: {window}"
+            );
+            if subtypes {
+                assert!(window.contains("isa account;"), "{window}");
+            }
+        }
+    }
+    // A double key never reaches the lowerer: like TypeDB (SVL27), the schema
+    // authority refuses it. The lowerer also keeps the IID term for doubles,
+    // whose `partial_cmp` ties `0.0` and `-0.0`.
+    let refused = keyed_window(ValueType::Double, false).unwrap_err();
+    assert_eq!(refused.code().as_str(), "query_adapter_registry_projection");
+}
+
 #[test]
 fn abstract_bindings_refuse_exact_and_lower_subtype_reads() {
     use crate::match_request::SessionHandle;
