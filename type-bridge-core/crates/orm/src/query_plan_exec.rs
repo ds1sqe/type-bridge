@@ -2800,6 +2800,51 @@ mod tests {
     }
 
     #[test]
+    fn links_merge_per_relation_variable_unless_a_role_repeats() {
+        use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        let role = |name| RoleId::new("purchase", name).unwrap();
+        for repeated in [false, true] {
+            let mut builder = PlanBuilder::new();
+            let purchase = builder.exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+            let buyer = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+            let other = if repeated {
+                builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap())
+            } else {
+                builder.exact(TypeId::new(TypeKind::Entity, "item").unwrap())
+            };
+            builder.links(purchase, role("buyer"), buyer).links(
+                purchase,
+                role(if repeated { "buyer" } else { "item" }),
+                other,
+            );
+            builder.returning(vec![purchase]);
+            let plan = builder
+                .build(
+                    &race::schema(),
+                    race::purchase_template().managed_semantics().clone(),
+                )
+                .unwrap();
+            let name = |binding| local_variable(plan.bindings(), binding).unwrap();
+            let (purchase, buyer, other) = (name(purchase), name(buyer), name(other));
+            let links = if repeated {
+                format!(
+                    "${purchase} isa! purchase, links (buyer: ${buyer}); ${purchase} isa! purchase, links (buyer: ${other});"
+                )
+            } else {
+                format!("${purchase} isa! purchase, links (buyer: ${buyer}, item: ${other});")
+            };
+            let other_type = if repeated { "account" } else { "item" };
+            assert_same_ast(
+                &typeql(&plan).0,
+                &format!(
+                    "match ${purchase} isa! purchase; ${buyer} isa! account; ${other} isa! {other_type}; {links} select ${purchase};"
+                ),
+            );
+        }
+    }
+
+    #[test]
     fn selective_ownership_delete_uses_the_bound_value_without_a_rematch() {
         use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;

@@ -293,6 +293,55 @@ fn lower_input_iids(
     Ok(tql::or(branches))
 }
 
+/// One `links` per relation variable and type in a conjunction: the first
+/// occurrence carries every player (`Some`), later ones are dropped (`None`).
+/// Distinct roles keep the edges distinct, so the merge cannot change which
+/// relations match; a repeated role stays split because one links with two
+/// equal roles demands two edges where separate constraints may share one.
+fn merged_links(
+    patterns: &[QueryPattern],
+) -> std::collections::BTreeMap<
+    usize,
+    Option<Vec<type_bridge_contract::migration_assertion::AssertionRolePlayer>>,
+> {
+    let mut groups = std::collections::BTreeMap::<_, Vec<usize>>::new();
+    for (index, pattern) in patterns.iter().enumerate() {
+        if let QueryPattern::Links {
+            relation,
+            relation_id,
+            ..
+        } = pattern
+        {
+            groups
+                .entry((*relation, relation_id))
+                .or_default()
+                .push(index);
+        }
+    }
+    let mut merged = std::collections::BTreeMap::new();
+    for indices in groups.into_values().filter(|indices| indices.len() > 1) {
+        let players = indices
+            .iter()
+            .flat_map(|index| match &patterns[*index] {
+                QueryPattern::Links { players, .. } => players.iter().cloned(),
+                _ => unreachable!("grouped links pattern"),
+            })
+            .collect::<Vec<_>>();
+        let roles = players
+            .iter()
+            .map(|player| player.role())
+            .collect::<std::collections::BTreeSet<_>>();
+        if roles.len() != players.len() {
+            continue;
+        }
+        merged.insert(indices[0], Some(players));
+        for index in &indices[1..] {
+            merged.insert(*index, None);
+        }
+    }
+    merged
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_scoped_patterns_inner(
     inputs: &[InputColumn],
@@ -305,6 +354,7 @@ fn lower_scoped_patterns_inner(
     scope: &mut PatternScope,
 ) -> Result<Vec<tql::Pattern>, Diagnostic> {
     let mut output = Vec::new();
+    let merged_links = merged_links(patterns);
     for (pattern_index, pattern) in patterns.iter().enumerate() {
         if let QueryPattern::Value {
             comparator,
@@ -443,6 +493,11 @@ fn lower_scoped_patterns_inner(
                 relation,
                 relation_id,
             } => {
+                let players = match merged_links.get(&pattern_index) {
+                    Some(Some(players)) => players.as_slice(),
+                    Some(None) => continue,
+                    None => players.as_slice(),
+                };
                 let players = players
                     .iter()
                     .map(|player| {
