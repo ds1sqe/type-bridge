@@ -2074,6 +2074,8 @@ interface BoundFieldState {
   readonly handle: RuntimeProjectionMatchField;
   readonly projection: InstalledRuntimeProjection;
   readonly attributeTypeKey: string;
+  /** The binding the field was resolved against. */
+  readonly binding: RuntimeProjectionMatchBinding;
 }
 interface BoundRoleState {
   readonly handle: NativeRole;
@@ -2776,6 +2778,7 @@ class BoundVarValue<
       ),
       projection: own.projection,
       attributeTypeKey,
+      binding: own.binding,
     });
   }
 
@@ -2865,6 +2868,8 @@ interface QueryState {
   readonly orders: readonly RuntimeProjectionMatchOrder[];
   /** The binding of a one-binding positional selection; otherwise `null`. */
   readonly root: RuntimeProjectionMatchBinding | null;
+  /** Bindings attached with `match`, in call order. */
+  readonly matched: readonly RuntimeProjectionMatchBinding[];
 }
 const queryStates = new WeakMap<object, QueryState>();
 
@@ -2944,6 +2949,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
   ): Query<Output, Connection> {
     const state = queryState(this);
     let handle = state.handle;
+    const matched = [...state.matched];
     for (const binding of bindings) {
       const item = boundVarState(binding);
       requireSameProjection(
@@ -2952,8 +2958,13 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
         "generated binding",
       );
       handle = handle.addHidden(item.binding);
+      matched.push(item.binding);
     }
-    return createQuery<Output, Connection>({ ...state, handle });
+    return createQuery<Output, Connection>({
+      ...state,
+      handle,
+      matched: Object.freeze(matched),
+    });
   }
 
   where(...predicates: readonly [Predicate, ...Predicate[]]): Query<Output, Connection> {
@@ -2986,8 +2997,11 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     if (orders.length === 0) {
       throw new TypeError("Query.sort requires at least one generated order");
     }
+    // A fork keeps the sorted query independently closable, as `where`
+    // does, and refuses a closed parent.
     return createQuery<Selected, Connection>({
       ...state,
+      handle: state.handle.fork(),
       orders: Object.freeze([
         ...state.orders,
         ...nativeOrders(orders, state.projection),
@@ -3135,7 +3149,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
   ): Promise<QueryResult<Connection, AggregateOutputs<Terms>>> {
     const state = queryState(this);
     const root = requireQueryRoot(state, "reduce");
-    const prepared = prepareAggregateTerms(terms, state.projection, root);
+    const prepared = prepareAggregateTerms(terms, state, root);
     const result = await state.executor.reduce(
       state.handle,
       root,
@@ -3184,7 +3198,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
   }
 }
 
-type RuntimeReductionGroup =
+type RuntimeReductionGroup = (
   | Readonly<{ kind: "binding"; handle: RuntimeProjectionMatchBinding }>
   | Readonly<{
       kind: "field";
@@ -3195,7 +3209,12 @@ type RuntimeReductionGroup =
       kind: "fields";
       handles: readonly RuntimeProjectionMatchField[];
       attributeTypeKeys: readonly string[];
-    }>;
+    }>
+) &
+  Readonly<{
+    /** The bindings the group keys come from, attached at reduce if needed. */
+    bindings: readonly RuntimeProjectionMatchBinding[];
+  }>;
 
 function runtimeReductionGroup(
   groups: readonly object[],
@@ -3214,7 +3233,11 @@ function runtimeReductionGroup(
       binding.projection,
       "generated aggregate group",
     );
-    return Object.freeze({ kind: "binding", handle: binding.binding });
+    return Object.freeze({
+      kind: "binding",
+      handle: binding.binding,
+      bindings: Object.freeze([binding.binding]),
+    });
   }
   const fields = groups.map((group) => {
     const field = boundFieldQueryStates.get(group);
@@ -3235,6 +3258,7 @@ function runtimeReductionGroup(
       kind: "field",
       handle: fields[0]!.handle,
       attributeTypeKey: fields[0]!.attributeTypeKey,
+      bindings: Object.freeze([fields[0]!.binding]),
     });
   }
   return Object.freeze({
@@ -3243,6 +3267,7 @@ function runtimeReductionGroup(
     attributeTypeKeys: Object.freeze(
       fields.map((field) => field.attributeTypeKey),
     ),
+    bindings: Object.freeze(fields.map((field) => field.binding)),
   });
 }
 
@@ -3301,6 +3326,44 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     );
   }
 
+  /**
+   * @internal The query the reduction runs on: each group binding that is
+   * neither the root nor matched is matched after the explicit matches, as
+   * Rust does, so the plan equals a trailing `.match(groupBinding)`.
+   */
+  __reductionQuery(): Query<unknown, QueryConnection> {
+    const grouped = groupedQueryState(this);
+    const state = queryState(grouped.query);
+    let handle = state.handle;
+    const matched = [...state.matched];
+    for (const binding of grouped.group.bindings) {
+      if (binding === grouped.root || matched.includes(binding)) continue;
+      handle = handle.addHidden(binding);
+      matched.push(binding);
+    }
+    return handle === state.handle
+      ? grouped.query
+      : createQuery<unknown, QueryConnection>({
+          ...state,
+          handle,
+          matched: Object.freeze(matched),
+        });
+  }
+
+  /** @internal The canonical unvalidated request of a `count` reduction. */
+  __reductionDiagnostic(): string {
+    const grouped = groupedQueryState(this);
+    const handle = queryState(this.__reductionQuery()).handle;
+    const group = grouped.group;
+    return coreCall(() =>
+      group.kind === "binding"
+        ? handle.reduceByDiagnostic(grouped.root, group.handle, ["count"], [null])
+        : group.kind === "field"
+          ? handle.reduceByFieldDiagnostic(grouped.root, group.handle, ["count"], [null])
+          : handle.reduceByFieldsDiagnostic(grouped.root, [...group.handles], ["count"], [null]),
+    );
+  }
+
   /** Reduce each group to one typed tuple; a `count` must count the root. */
   async reduce<
     const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
@@ -3308,8 +3371,8 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     ...terms: Terms & AtMostSixteen<Terms>
   ): Promise<QueryResult<Connection, readonly (readonly [Group, AggregateOutputs<Terms>])[]>> {
     const grouped = groupedQueryState(this);
-    const state = queryState(grouped.query);
-    const prepared = prepareAggregateTerms(terms, state.projection, grouped.root);
+    const state = queryState(this.__reductionQuery());
+    const prepared = prepareAggregateTerms(terms, state, grouped.root);
     const result =
       grouped.group.kind === "binding"
         ? await state.executor.reduce(
@@ -3720,6 +3783,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       executor: this.#executor,
       orders: Object.freeze([]),
       root: only === undefined ? null : only.binding,
+      matched: Object.freeze([]),
     });
   }
 
@@ -3747,6 +3811,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       executor: this.#executor,
       orders: Object.freeze([]),
       root: null,
+      matched: Object.freeze([]),
     });
   }
 }
@@ -3829,9 +3894,11 @@ interface PreparedAggregateTerms {
 
 function prepareAggregateTerms(
   terms: readonly Aggregate<unknown>[],
-  projection: InstalledRuntimeProjection,
+  query: QueryState,
   root: RuntimeProjectionMatchBinding,
 ): PreparedAggregateTerms {
+  const projection = query.projection;
+  const counted: RuntimeProjectionMatchBinding[] = [];
   const reducers: RuntimeProjectionReduction[] = [];
   const inputs: (RuntimeProjectionMatchField | null)[] = [];
   const outputs: ReductionOutputSpec[] = [];
@@ -3847,15 +3914,14 @@ function prepareAggregateTerms(
         "generated aggregate field",
       );
     }
-    // The core counts the root stream; a count of another binding would
-    // silently count the root instead.
-    if (state.binding !== null && state.binding !== root) {
-      throw new TypeError("count must count the query's selected root binding");
-    }
+    if (state.binding !== null) counted.push(state.binding);
     reducers.push(state.reducer);
     inputs.push(state.input);
     outputs.push(state.output);
   }
+  // The core counts the root stream; it refuses a count of another binding
+  // (`reduce_count_binding_mismatch`) before any I/O.
+  if (counted.length > 0) coreCall(() => query.handle.checkCountRoots(root, counted));
   return { reducers, inputs, outputs: Object.freeze(outputs) };
 }
 

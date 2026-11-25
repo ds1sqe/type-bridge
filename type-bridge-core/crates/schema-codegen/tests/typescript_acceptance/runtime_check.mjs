@@ -1325,14 +1325,43 @@ for (const sessionSlots of [undefined, 4n]) {
   // rootless terminals need a one-binding selection, and number windows
   // must be safe integers.
   const coreStranger = coreRuleSession.exact(Person);
-  await assert.rejects(
-    async () => coreQuery.reduce(count(coreStranger)),
-    /count must count the query's selected root binding/,
-  );
+  const countMismatch = (error) => {
+    return expectCoreRefusal(error, "reduce_count_binding_mismatch");
+  };
+  await assert.rejects(async () => coreQuery.reduce(count(coreStranger)), countMismatch);
   await assert.rejects(
     async () => coreQuery.groupBy(coreScore).reduce(count(coreStranger)),
-    /count must count the query's selected root binding/,
+    countMismatch,
   );
+  if (sessionSlots === undefined) {
+    // sort forks the native handle: closing either query leaves the other
+    // usable, and sorting a closed query is refused like where/match.
+    for (const closeParent of [true, false]) {
+      const parent = coreRuleSession.select(corePerson);
+      const child = parent.sort(coreScore.asc());
+      (closeParent ? parent : child).close();
+      const survivor = closeParent ? child : parent;
+      const closed = closeParent ? parent : child;
+      assert.equal(survivor.isClosed, false);
+      assert.equal(closed.isClosed, true);
+      survivor.where(coreScore.ge(1n)).sort(coreScore.desc());
+      // The same native refusal `where` raises on a closed query.
+      assert.throws(() => closed.sort(coreScore.asc()), /"code":"query_resource_closed"/);
+      assert.throws(() => closed.where(coreScore.ge(1n)), /"code":"query_resource_closed"/);
+    }
+    // groupBy matches an unselected group binding after the explicit
+    // matches, exactly as a trailing match(...) does (and as Rust does).
+    const coreExtra = coreRuleSession.exact(Person);
+    const otherScore = coreStranger.field(Person.score);
+    const otherIdentifier = coreStranger.field(Person.identifier);
+    const based = coreQuery.match(coreExtra);
+    for (const keys of [[coreStranger], [otherScore], [otherScore, otherIdentifier]]) {
+      assert.equal(
+        based.groupBy(...keys).__reductionDiagnostic(),
+        based.match(coreStranger).groupBy(...keys).__reductionDiagnostic(),
+      );
+    }
+  }
   const coreTuple = coreRuleSession.select(corePerson, coreStranger);
   await assert.rejects(async () => coreTuple.count(), /count requires a query that selects exactly one binding/);
   await assert.rejects(async () => coreTuple.exists(), /exists requires a query that selects exactly one binding/);

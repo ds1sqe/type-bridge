@@ -986,6 +986,7 @@ pub const PYTHON_PUBLIC_QUERY_NAMES: &[&str] = &[
     "FunctionCall",
     "FunctionInput",
     "GroupedQuery",
+    "NamedQuery",
     "Page",
     "Predicate",
     "ProxyConnection",

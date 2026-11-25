@@ -3837,6 +3837,7 @@ class _NamedQuery[ModeT: bool, RowT](_Query[ModeT, RowT]):
         *orders: QueryOrder[object],
     ) -> _NamedQuery[ModeT, RowT]: ...
 
+type NamedQuery[RowT] = _NamedQuery[Literal[False], RowT]
 type GroupedQuery[GroupT] = _GroupedQuery[Literal[False], GroupT]
 
 class _GroupedQuery[ModeT: bool, GroupT]:

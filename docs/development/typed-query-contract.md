@@ -74,6 +74,7 @@ from generated_package import (
     Employment,
     Event,
     Identifier,
+    NamedQuery,
     Page,
     Person,
     Query,
@@ -192,7 +193,7 @@ class PersonEvents:
     events: tuple[Event, ...]
 
 
-work = session.query_as(
+work: NamedQuery[PersonEvents] = session.query_as(
     PersonEvents,
     person=person,
     events=event.collect().distinct(),

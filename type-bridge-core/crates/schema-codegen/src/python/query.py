@@ -421,8 +421,16 @@ class Page(_Frozen, Sequence[object]):
 
 
 class BoundField(_Frozen):
-    __slots__ = ("__attribute_label", "__attribute_model", "__scalar", "__handle", "__projection")
+    __slots__ = (
+        "__attribute_label",
+        "__attribute_model",
+        "__binding",
+        "__scalar",
+        "__handle",
+        "__projection",
+    )
     __attribute_label: str
+    __binding: MatchBindingHandle
     __handle: MatchFieldHandle
     __projection: PyRuntimeProjection
 
@@ -432,7 +440,9 @@ class BoundField(_Frozen):
         projection: PyRuntimeProjection,
         attribute_label: str,
         attribute_model: type[AttributeBase],
+        binding: MatchBindingHandle,
     ) -> None:
+        object.__setattr__(self, "_BoundField__binding", binding)
         object.__setattr__(self, "_BoundField__attribute_label", attribute_label)
         object.__setattr__(self, "_BoundField__attribute_model", attribute_model)
         object.__setattr__(self, "_BoundField__scalar", attribute_scalar_domain(attribute_model))
@@ -548,6 +558,10 @@ class BoundField(_Frozen):
 
     def native_handle(self) -> MatchFieldHandle:
         return self.__handle
+
+    def binding_handle(self) -> MatchBindingHandle:
+        """The binding this field was resolved against."""
+        return self.__binding
 
     def attribute_model(self) -> type[AttributeBase]:
         return self.__attribute_model
@@ -669,6 +683,7 @@ class BoundVar(_Frozen):
             self.__projection,
             attribute,
             _attribute_model(attribute),
+            self.__handle,
         )
 
     def role[OwnerT: ModelBase, PlayerT: ModelBase](
@@ -1146,6 +1161,7 @@ class Query(_Frozen):
         "__declaration",
         "__handle",
         "__names",
+        "__matched",
         "__orders",
         "__projection",
         "__root",
@@ -1155,6 +1171,7 @@ class Query(_Frozen):
     __declaration: type[object] | None
     __handle: MatchQueryHandle
     __names: tuple[str, ...] | None
+    __matched: tuple[MatchBindingHandle, ...]
     __orders: tuple[QueryOrder, ...]
     __projection: PyRuntimeProjection
     __root: BoundVar | None
@@ -1170,6 +1187,7 @@ class Query(_Frozen):
         *,
         root: BoundVar | None = None,
         orders: tuple[QueryOrder, ...] = (),
+        matched: tuple[MatchBindingHandle, ...] = (),
     ) -> None:
         object.__setattr__(self, "_Query__handle", handle)
         object.__setattr__(self, "_Query__projection", projection)
@@ -1179,6 +1197,7 @@ class Query(_Frozen):
         object.__setattr__(self, "_Query__declaration", declaration)
         object.__setattr__(self, "_Query__root", root)
         object.__setattr__(self, "_Query__orders", orders)
+        object.__setattr__(self, "_Query__matched", matched)
 
     def close(self) -> None:
         """Close only this query; persistent ancestors and descendants stay usable."""
@@ -1196,12 +1215,14 @@ class Query(_Frozen):
         if not bindings:
             raise TypeError("Query.match requires at least one generated binding")
         handle = self.__handle
+        matched = self.__matched
         for binding in bindings:
             if not isinstance(binding, BoundVar):
                 raise TypeError("Query.match requires generated BoundVar values")
             _require_projection(binding.projection_identity(), self.__projection, "query binding")
             handle = handle.add_hidden(binding.native_handle())
-        return self.__clone(handle)
+            matched = (*matched, binding.native_handle())
+        return self.__clone(handle, matched=matched)
 
     def where(self, *predicates: Predicate) -> Query:
         if not predicates:
@@ -1235,7 +1256,9 @@ class Query(_Frozen):
                 raise TypeError("sort terms must be generated QueryOrder values")
             _require_projection(order.projection_identity(), self.__projection, "query order")
             terms.append(order)
-        return self.__clone(self.__handle, (*self.__orders, *terms))
+        # A fork keeps the sorted query independently closable, as `where`
+        # does, and refuses a closed parent.
+        return self.__clone(self.__handle.fork(), (*self.__orders, *terms))
 
     async def one(self) -> object:
         return await self.__fetch(self.__one, 0, 1, "exactly_one", ())
@@ -1341,10 +1364,13 @@ class Query(_Frozen):
         decode: Callable[[ValidatedMatchResultHandle], OutputT],
     ) -> OutputT | Pending[OutputT]:
         root = self.selected_root("reduce")
-        for term in terms:
-            counted = term.counted_binding() if type(term) is Aggregate else None
-            if counted is not None and counted is not root.native_handle():
-                raise TypeError("count must count the query's selected binding")
+        counted = [
+            binding
+            for term in terms
+            if type(term) is Aggregate and (binding := term.counted_binding()) is not None
+        ]
+        if counted:
+            self.__handle.check_count_roots(root.native_handle(), counted)
         if isinstance(group, BoundVar):
             self.__require_root(group, "aggregate group")
         elif isinstance(group, BoundField):
@@ -1517,7 +1543,11 @@ class Query(_Frozen):
         return handles
 
     def __clone(
-        self, handle: MatchQueryHandle, orders: tuple[QueryOrder, ...] | None = None
+        self,
+        handle: MatchQueryHandle,
+        orders: tuple[QueryOrder, ...] | None = None,
+        *,
+        matched: tuple[MatchBindingHandle, ...] | None = None,
     ) -> Query:
         return Query(
             handle,
@@ -1528,13 +1558,40 @@ class Query(_Frozen):
             self.__declaration,
             root=self.__root,
             orders=self.__orders if orders is None else orders,
+            matched=self.__matched if matched is None else matched,
         )
+
+    def with_group_bindings(self, group: _Group) -> Query:
+        """This query with each unattached group binding matched, as Rust does.
+
+        The bindings are appended after every explicit `match`, so the plan
+        equals the one written with a trailing `.match(group_binding)`.
+        """
+        root = self.selected_root("group_by").native_handle()
+        if isinstance(group, BoundVar):
+            bindings = [group.native_handle()]
+        elif isinstance(group, BoundField):
+            bindings = [group.binding_handle()]
+        else:
+            bindings = [field.binding_handle() for field in group]
+        handle = self.__handle
+        matched = self.__matched
+        for binding in bindings:
+            if binding is root or any(binding is known for known in matched):
+                continue
+            handle = handle.add_hidden(binding)
+            matched = (*matched, binding)
+        return self if handle is self.__handle else self.__clone(handle, matched=matched)
 
     def native_handle(self) -> MatchQueryHandle:
         return self.__handle
 
     def projection_identity(self) -> PyRuntimeProjection:
         return self.__projection
+
+
+NamedQuery = Query
+"""A `query_as` query; at run time the same class as `Query`."""
 
 
 class GroupedQuery(_Frozen):
@@ -1582,7 +1639,14 @@ class GroupedQuery(_Frozen):
                 raise RuntimeError("validated grouped aggregate returned an invalid result")
             return materialized
 
-        return await self.__query.reduction_result(self.__group, terms, decode)
+        return await self.reduction_query().reduction_result(self.__group, terms, decode)
+
+    def reduction_query(self) -> Query:
+        """The query the reduction runs on, with unattached group bindings matched."""
+        return self.__query.with_group_bindings(self.__group)
+
+    def native_handle(self) -> MatchQueryHandle:
+        return self.reduction_query().native_handle()
 
 
 class _Selection(Protocol):
@@ -2004,6 +2068,7 @@ __all__ = [
     "FunctionCall",
     "FunctionInput",
     "GroupedQuery",
+    "NamedQuery",
     "Page",
     "Predicate",
     "ProxyConnection",

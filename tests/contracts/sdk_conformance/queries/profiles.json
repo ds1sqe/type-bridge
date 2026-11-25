@@ -15,14 +15,14 @@
           "node": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "a9b59abb6c3a73bf6049c9ece235ff2661e13393c4df077989bbd9704f692bd6",
+            "digest": "1d988ebc2908e7bcf4ba4cca3925f0a5147e6407773bf5a90b5588a3517e52c9",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.12.1/v1"
           },
           "python": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "911491ecca462bfac7d7a40d7a4bcf67517f623503891219bb75a1b4ac0b7de8",
+            "digest": "93ead57bdbd60613893a74c42d0833fafefd9f6f41990bf9c13c9195d01a6510",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.12.1/v1"
           },
@@ -57,14 +57,14 @@
           "node": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "fa62833f77c74d5753f8ee8eeef143400c512d9306706e194582a14d308fba70",
+            "digest": "82d98c7e425f50ef4e3fc9c1b381ea6ed4a55851636a5832918565b783a934a6",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           },
           "python": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "b42d86832c3f3bf0c837b8cf49ee90891462e6f312542808a1f6172854d8efc9",
+            "digest": "224ffe8d7787cf72ae97115b76c8546f45d76a39e12ab5f1e9ade20c15324847",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           },

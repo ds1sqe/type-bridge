@@ -119,6 +119,7 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
          from ._query import FunctionCall as FunctionCall\n\
          from ._query import FunctionInput as FunctionInput\n\
          from ._query import GroupedQuery as GroupedQuery\n\
+         from ._query import NamedQuery as NamedQuery\n\
          from ._query import Page as Page\n\
          from ._query import Predicate as Predicate\n\
          from ._query import ProxyConnection as ProxyConnection\n\

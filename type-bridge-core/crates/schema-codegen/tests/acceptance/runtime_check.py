@@ -1307,6 +1307,87 @@ def expect_core_refusal(
         raise AssertionError(f"expected the core refusal {code}")
 
 
+shape_session = QuerySession(ExchangeConnection(generated_advertisement, core_rule_exchange))
+shape_person = shape_session.exact(Person)
+shape_other = shape_session.exact(Person)
+shape_extra = shape_session.exact(Person)
+shape_score = shape_person.field(Person.score)
+
+
+def closed_code(action: Callable[[], object]) -> str | None:
+    try:
+        action()
+    except Exception as error:  # the closed-resource diagnostic is coded
+        return getattr(error, "code", None)
+    return None
+
+
+# sort forks the native handle: closing either query leaves the other usable,
+# and sorting a closed query is refused like where/match.
+for close_parent in (True, False):
+    parent = shape_session.select(shape_person)
+    child = parent.sort(shape_score.asc())
+    (parent if close_parent else child).close()
+    survivor = child if close_parent else parent
+    closed = parent if close_parent else child
+    assert not survivor.is_closed and closed.is_closed
+    survivor.where(shape_score.ge(1)).sort(shape_score.desc())
+    assert closed_code(lambda: closed.sort(shape_score.asc())) == "query_resource_closed"
+# The fork lowers to the same plan as the sorted parent.
+sorted_parent = shape_session.select(shape_person).sort(shape_score.asc())
+order = [shape_score.asc().native_handle()]
+assert sorted_parent.native_handle().fetch_rows_diagnostic(
+    order, 0, 5, "bounded_many"
+) == shape_session.select(shape_person).native_handle().fetch_rows_diagnostic(
+    order, 0, 5, "bounded_many"
+)
+
+# group_by attaches an unselected group binding after the explicit matches,
+# exactly as a trailing match(...) does (and as Rust does).
+root_handle = shape_person.native_handle()
+base = shape_session.select(shape_person).match(shape_extra)
+other_field = shape_other.field(Person.score)
+other_identifier = shape_other.field(Person.identifier)
+for automatic, explicit, diagnostic in (
+    (
+        base.group_by(shape_other),
+        base.match(shape_other).group_by(shape_other),
+        lambda handle: handle.reduce_by_diagnostic(
+            root_handle, shape_other.native_handle(), ["count"], [None]
+        ),
+    ),
+    (
+        base.group_by(other_field),
+        base.match(shape_other).group_by(other_field),
+        lambda handle: handle.reduce_by_field_diagnostic(
+            root_handle, other_field.native_handle(), ["count"], [None]
+        ),
+    ),
+    (
+        base.group_by(other_field, other_identifier),
+        base.match(shape_other).group_by(other_field, other_identifier),
+        lambda handle: handle.reduce_by_fields_diagnostic(
+            root_handle,
+            [other_field.native_handle(), other_identifier.native_handle()],
+            ["count"],
+            [None],
+        ),
+    ),
+):
+    assert diagnostic(automatic.native_handle()) == diagnostic(explicit.native_handle())
+# An already attached group binding is not matched twice.
+base.match(shape_other).group_by(shape_other).native_handle()
+
+# count must name the root; the core refuses it with the coded diagnostic.
+try:
+    asyncio.run(shape_session.select(shape_person).reduce(count(shape_other)))
+except MatchRequestError as error:
+    assert error.code == "reduce_count_binding_mismatch", error.code
+    assert error.category == "invalid_plan", error.category
+else:
+    raise AssertionError("a count of another binding was accepted")
+
+
 for session_slots in (None, 4):
     core_rule_session = QuerySession(
         ExchangeConnection(generated_advertisement, core_rule_exchange),
@@ -2126,7 +2207,7 @@ try:
     ):
         try:
             asyncio.run(refused())
-        except TypeError:
+        except (TypeError, MatchRequestError):
             pass
         else:
             raise AssertionError("terminal accepted a count outside its selected root")

@@ -28,6 +28,7 @@ from generated_package import (
     IntegerInput,
     Interaction,
     Membership,
+    NamedQuery,
     Nickname,
     Page,
     Party,
@@ -381,6 +382,15 @@ async def check_direct() -> None:
     ).where(employee)
     assert_type(await named.one(), EmploymentRow)
     assert_type(await named.sort(person_var.identifier.asc()).first(), EmploymentRow | None)
+    annotated: NamedQuery[EmploymentRow] = query_session.query_as(
+        EmploymentRow,
+        person=person_var,
+        employment=employment_var,
+    )
+    assert_type(
+        await annotated.where(employee).sort(person_var.identifier.asc()).rows(limit=5),
+        list[EmploymentRow],
+    )
     collected = query_session.select(
         person_var,
         employment_var.collect(),
