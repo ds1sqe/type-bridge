@@ -3091,7 +3091,7 @@ mod tests {
     }
 
     #[test]
-    fn links_merge_per_relation_variable_unless_a_role_repeats() {
+    fn links_merge_per_relation_variable_and_carry_its_type() {
         use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;
         let role = |name| RoleId::new("purchase", name).unwrap();
@@ -3125,11 +3125,12 @@ mod tests {
             } else {
                 format!("${purchase} isa! purchase, links (buyer: ${buyer}, item: ${other});")
             };
+            // The exact type in `links` makes the standalone `isa! purchase` redundant.
             let other_type = if repeated { "account" } else { "item" };
             assert_same_ast(
                 &typeql(&plan).0,
                 &format!(
-                    "match ${purchase} isa! purchase; ${buyer} isa! account; ${other} isa! {other_type}; {links} select ${purchase};"
+                    "match ${buyer} isa! account; ${other} isa! {other_type}; {links} select ${purchase};"
                 ),
             );
         }

@@ -355,7 +355,27 @@ fn lower_scoped_patterns_inner(
 ) -> Result<Vec<tql::Pattern>, Diagnostic> {
     let mut output = Vec::new();
     let merged_links = merged_links(patterns);
+    // `$r isa! T, links (...)` already constrains `$r` to exactly T, so a
+    // standalone `$r isa T;` or `$r isa! T;` in the same conjunction adds nothing.
+    let linked = patterns
+        .iter()
+        .filter_map(|pattern| match pattern {
+            QueryPattern::Links {
+                relation,
+                relation_id,
+                ..
+            } => Some((*relation, relation_id)),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
     for (pattern_index, pattern) in patterns.iter().enumerate() {
+        if let QueryPattern::Isa {
+            binding, type_id, ..
+        } = pattern
+            && linked.contains(&(*binding, type_id))
+        {
+            continue;
+        }
         if let QueryPattern::Value {
             comparator,
             left: left @ QueryOperand::Binding { binding },

@@ -591,7 +591,7 @@ values. The forms below describe the shared Rust lowering.
 | --- | --- |
 | isa / has / links | `$x isa account;` / `$x has score $s;` / `$r links (member: $x);` |
 | exact ownership | `$s isa! score;` follows `has` only when `score` has declared subtypes |
-| links of one relation | Edges of the same relation variable in one conjunction share one `links (a: $x, b: $y);`; a repeated role stays split |
+| links of one relation | Edges of the same relation variable in one conjunction share one `$r isa! T, links (a: $x, b: $y);`, which also replaces a standalone `$r isa! T;` there; a repeated role stays split |
 | value | `$s >= $minimum;` and corresponding comparator symbols |
 | string pattern from a given column | `$s like "^P.*";`; with several distinct values, `{ $input == "P"; $s like "^P.*"; } or { ... };` keeps each rendering on its row |
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |
