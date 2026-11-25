@@ -2,7 +2,7 @@
 
 import asyncio
 
-from app_models import Person, aggregate
+from app_models import Person, count, mean
 
 from type_bridge import Database
 
@@ -13,12 +13,8 @@ async def main() -> None:
     session = Person.query(db)
     person = session.exact(Person)
     age = person.field(Person.age)
-    count, mean_age = await session.select(person).reduce(
-        person,
-        aggregate.count(),
-        aggregate.mean(age),
-    )
-    print("people:", count, "mean age:", mean_age)
+    people, mean_age = await session.select(person).reduce(count(person), mean(age))
+    print("people:", people, "mean age:", mean_age)
 
 
 if __name__ == "__main__":

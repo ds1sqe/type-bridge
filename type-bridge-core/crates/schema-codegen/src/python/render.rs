@@ -131,8 +131,14 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
          from ._query import QuerySession as QuerySession\n\
          from ._query import query as query\n\
          from ._query import SubtypeBoundVar as SubtypeBoundVar\n\
-         from ._query import aggregate as aggregate\n\
-         from ._query import connect_proxy as connect_proxy\n";
+         from ._query import connect_proxy as connect_proxy\n\
+         from ._query import count as count\n\
+         from ._query import max_ as max_\n\
+         from ._query import mean as mean\n\
+         from ._query import median as median\n\
+         from ._query import min_ as min_\n\
+         from ._query import std as std\n\
+         from ._query import sum_ as sum_\n";
     if stub {
         output.push_str(query_imports);
     }
@@ -831,7 +837,7 @@ fn render_binding_stub(
         let attr = projection.models()[&attribute].target_name();
         let _ = writeln!(
             output,
-            "    @property\n    def {}(self) -> _BoundField[{}]: ...",
+            "    @property\n    def {}(self) -> _BoundField[{}, {owner}]: ...",
             field.target_name().as_str(),
             attr.as_str()
         );

@@ -87,55 +87,35 @@ class FunctionCall[DomainT]:
     def ge_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
     def native_argument(self) -> object: ...
 
-class QueryOrder: ...
+_OrderOwner = TypeVar("_OrderOwner", covariant=True, default=ModelBase)
+
+class QueryOrder(Generic[_OrderOwner]):
+    """One ordering term over a field of a binding of model `_OrderOwner`."""
+    def _order_owner(self) -> _OrderOwner: ...
 class Aggregate[OutputT_co]: ...
 
-class _AggregateFactory:
-    def count(self) -> Aggregate[int]: ...
-    @overload
-    def sum[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int]: ...
-    @overload
-    def sum[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float]: ...
-    @overload
-    def min[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int | None]: ...
-    @overload
-    def min[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    @overload
-    def max[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int | None]: ...
-    @overload
-    def max[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def mean[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def median[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def std[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-
-aggregate: _AggregateFactory
+def count[ModelT: ModelBase](binding: BoundVar[ModelT]) -> Aggregate[int]: ...
+@overload
+def sum_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int]: ...
+@overload
+def sum_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float]: ...
+@overload
+def min_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int | None]: ...
+@overload
+def min_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float | None]: ...
+@overload
+def max_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int | None]: ...
+@overload
+def max_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float | None]: ...
+def mean[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
+def median[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
+def std[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
 
 class Page[T](Sequence[T]):
     @property
@@ -172,9 +152,12 @@ _OrderedDomain = TypeVar(
 class _FieldOperand[AttributeT: AttributeBase]:
     def _operand_attribute(self) -> AttributeT: ...
 
-class BoundField[AttributeT: AttributeBase](_FieldOperand[AttributeT]):
+_FieldAttribute = TypeVar("_FieldAttribute", bound=AttributeBase, infer_variance=True)
+_FieldOwner = TypeVar("_FieldOwner", bound=ModelBase, default=ModelBase, infer_variance=True)
+
+class BoundField(_FieldOperand[_FieldAttribute], Generic[_FieldAttribute, _FieldOwner]):
     @overload
-    def eq(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
+    def eq(self, value: _FieldAttribute | BoundField[_FieldAttribute]) -> Predicate: ...
     @overload
     def eq[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
     @overload
@@ -195,7 +178,7 @@ class BoundField[AttributeT: AttributeBase](_FieldOperand[AttributeT]):
     def eq[T: DurationAttributeBase](self: BoundField[T], value: timedelta | str) -> Predicate: ...
     def eq_field(self: _FieldOperand[_ScalarDomain], field: _FieldOperand[_ScalarDomain]) -> Predicate: ...
     @overload
-    def ne(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
+    def ne(self, value: _FieldAttribute | BoundField[_FieldAttribute]) -> Predicate: ...
     @overload
     def ne[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
     @overload
@@ -328,8 +311,8 @@ class BoundField[AttributeT: AttributeBase](_FieldOperand[AttributeT]):
     def __hash__(self) -> int: ...
     def is_present(self) -> Predicate: ...
     def is_missing(self) -> Predicate: ...
-    def asc(self) -> QueryOrder: ...
-    def desc(self) -> QueryOrder: ...
+    def asc(self) -> QueryOrder[_FieldOwner]: ...
+    def desc(self) -> QueryOrder[_FieldOwner]: ...
 
 class BoundRole[CompatibleBindingT]:
     def links(self, player: CompatibleBindingT) -> Predicate: ...
@@ -343,7 +326,7 @@ class BoundVar[ModelT: ModelBase](Selection[ModelT], _MatchBinding):
     def field[AttributeT: AttributeBase](
         self,
         token: FieldToken[ModelT, AttributeT],
-    ) -> BoundField[AttributeT]: ...
+    ) -> BoundField[AttributeT, ModelT]: ...
     def role[PlayerT: ModelBase, CompatibleBindingT](
         self,
         token: RoleToken[ModelT, PlayerT, CompatibleBindingT],
@@ -356,7 +339,7 @@ class SubtypeBoundVar[ModelT: ModelBase](BoundVar[ModelT]): ...
 
 class Collected[ModelT: ModelBase](Selection[tuple[ModelT, ...]]):
     def distinct(self, enabled: bool = ...) -> Collected[ModelT]: ...
-    def sort(self, order: QueryOrder) -> Collected[ModelT]: ...
+    def sort(self, order: QueryOrder[ModelT]) -> Collected[ModelT]: ...
 
 type Query[*Slots] = _Query[Literal[False], *Slots]
 
@@ -372,6 +355,120 @@ class _Query[ModeT: bool, *Slots]:
         left: BoundVar[LeftT],
         right: BoundVar[RightT],
     ) -> _Query[ModeT, *Slots]: ...
+    # BEGIN GENERATED SORT OVERLOADS
+    @overload
+    def sort[Slot1T](
+        self: _Query[ModeT, Slot1T],
+        order: QueryOrder[Slot1T],
+        /,
+        *orders: QueryOrder[Slot1T],
+    ) -> _Query[ModeT, Slot1T]: ...
+    @overload
+    def sort[Slot1T, Slot2T](
+        self: _Query[ModeT, Slot1T, Slot2T],
+        order: QueryOrder[Slot1T | Slot2T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T],
+    ) -> _Query[ModeT, Slot1T, Slot2T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T | Slot16T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T | Slot16T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T]: ...
+    # END GENERATED SORT OVERLOADS
     @overload
     async def one[SlotT](self: _Query[Literal[False], SlotT]) -> SlotT: ...
     @overload
@@ -387,26 +484,18 @@ class _Query[ModeT: bool, *Slots]:
     @overload
     async def first[SlotT](
         self: _Query[Literal[False], SlotT],
-        *,
-        sort: Iterable[QueryOrder] = ...,
     ) -> SlotT | None: ...
     @overload
     async def first[SlotT](
         self: _Query[Literal[True], SlotT],
-        *,
-        sort: Iterable[QueryOrder] = ...,
     ) -> Pending[SlotT | None]: ...
     @overload
     async def first[Slot1T, Slot2T, *RestT](
         self: _Query[Literal[False], Slot1T, Slot2T, *RestT],
-        *,
-        sort: Iterable[QueryOrder] = ...,
     ) -> tuple[Slot1T, Slot2T, *RestT] | None: ...
     @overload
     async def first[Slot1T, Slot2T, *RestT](
         self: _Query[Literal[True], Slot1T, Slot2T, *RestT],
-        *,
-        sort: Iterable[QueryOrder] = ...,
     ) -> Pending[tuple[Slot1T, Slot2T, *RestT] | None]: ...
     @overload
     async def rows[SlotT](
@@ -414,7 +503,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = ...,
-        sort: Iterable[QueryOrder] = ...,
     ) -> list[SlotT]: ...
     @overload
     async def rows[SlotT](
@@ -422,7 +510,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = ...,
-        sort: Iterable[QueryOrder] = ...,
     ) -> Pending[list[SlotT]]: ...
     @overload
     async def rows[Slot1T, Slot2T, *RestT](
@@ -430,7 +517,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = ...,
-        sort: Iterable[QueryOrder] = ...,
     ) -> list[tuple[Slot1T, Slot2T, *RestT]]: ...
     @overload
     async def rows[Slot1T, Slot2T, *RestT](
@@ -438,7 +524,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = ...,
-        sort: Iterable[QueryOrder] = ...,
     ) -> Pending[list[tuple[Slot1T, Slot2T, *RestT]]]: ...
     # BEGIN GENERATED PAGE OVERLOADS
     @overload
@@ -448,7 +533,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[SlotT]: ...
     @overload
@@ -458,7 +542,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[SlotT]]: ...
 
@@ -469,7 +552,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...]]]: ...
     @overload
@@ -479,7 +561,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...]]]]: ...
 
@@ -490,7 +571,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT]]: ...
     @overload
@@ -500,7 +580,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT]]]: ...
 
@@ -511,7 +590,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]]]: ...
     @overload
@@ -521,7 +599,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]]]]: ...
 
@@ -532,7 +609,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]]]: ...
     @overload
@@ -542,7 +618,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]]]]: ...
 
@@ -553,7 +628,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT]]: ...
     @overload
@@ -563,7 +637,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT]]]: ...
 
@@ -574,7 +647,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]]]: ...
     @overload
@@ -584,7 +656,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]]]]: ...
 
@@ -595,7 +666,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]]]: ...
     @overload
@@ -605,7 +675,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]]]]: ...
 
@@ -616,7 +685,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]]]: ...
     @overload
@@ -626,7 +694,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]]]]: ...
 
@@ -637,7 +704,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT]]: ...
     @overload
@@ -647,7 +713,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT]]]: ...
 
@@ -658,7 +723,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
     @overload
@@ -668,7 +732,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
@@ -679,7 +742,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
     @overload
@@ -689,7 +751,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
@@ -700,7 +761,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
     @overload
@@ -710,7 +770,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
@@ -721,7 +780,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]]]: ...
     @overload
@@ -731,7 +789,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]]]]: ...
 
@@ -742,7 +799,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT]]: ...
     @overload
@@ -752,7 +808,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT]]]: ...
 
@@ -763,7 +818,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
     @overload
@@ -773,7 +827,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
@@ -784,7 +837,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
     @overload
@@ -794,7 +846,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
@@ -805,7 +856,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
     @overload
@@ -815,7 +865,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
@@ -826,7 +875,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
     @overload
@@ -836,7 +884,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
@@ -847,7 +894,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]]]: ...
     @overload
@@ -857,7 +903,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]]]]: ...
 
@@ -868,7 +913,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT]]: ...
     @overload
@@ -878,7 +922,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT]]]: ...
 
@@ -889,7 +932,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
     @overload
@@ -899,7 +941,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
@@ -910,7 +951,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
     @overload
@@ -920,7 +960,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
@@ -931,7 +970,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
     @overload
@@ -941,7 +979,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
@@ -952,7 +989,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
     @overload
@@ -962,7 +998,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
@@ -973,7 +1008,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
     @overload
@@ -983,7 +1017,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
@@ -994,7 +1027,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]]]: ...
     @overload
@@ -1004,7 +1036,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]]]]: ...
 
@@ -1015,7 +1046,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT]]: ...
     @overload
@@ -1025,7 +1055,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT]]]: ...
 
@@ -1036,7 +1065,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1046,7 +1074,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1057,7 +1084,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1067,7 +1093,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1078,7 +1103,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1088,7 +1112,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1099,7 +1122,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1109,7 +1131,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1120,7 +1141,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1130,7 +1150,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1141,7 +1160,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
     @overload
@@ -1151,7 +1169,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
@@ -1162,7 +1179,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]]]: ...
     @overload
@@ -1172,7 +1188,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]]]]: ...
 
@@ -1183,7 +1198,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT]]: ...
     @overload
@@ -1193,7 +1207,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT]]]: ...
 
@@ -1204,7 +1217,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1214,7 +1226,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1225,7 +1236,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1235,7 +1245,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1246,7 +1255,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1256,7 +1264,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1267,7 +1274,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1277,7 +1283,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1288,7 +1293,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1298,7 +1302,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1309,7 +1312,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1319,7 +1321,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1330,7 +1331,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
     @overload
@@ -1340,7 +1340,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
@@ -1351,7 +1350,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]]]: ...
     @overload
@@ -1361,7 +1359,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]]]]: ...
 
@@ -1372,7 +1369,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT]]: ...
     @overload
@@ -1382,7 +1378,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT]]]: ...
 
@@ -1393,7 +1388,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1403,7 +1397,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1414,7 +1407,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1424,7 +1416,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1435,7 +1426,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1445,7 +1435,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1456,7 +1445,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1466,7 +1454,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1477,7 +1464,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1487,7 +1473,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1498,7 +1483,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1508,7 +1492,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1519,7 +1502,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1529,7 +1511,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1540,7 +1521,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
     @overload
@@ -1550,7 +1530,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
@@ -1561,7 +1540,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]]]: ...
     @overload
@@ -1571,7 +1549,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]]]]: ...
 
@@ -1582,7 +1559,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT]]: ...
     @overload
@@ -1592,7 +1568,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT]]]: ...
 
@@ -1603,7 +1578,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1613,7 +1587,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1624,7 +1597,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1634,7 +1606,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1645,7 +1616,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1655,7 +1625,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1666,7 +1635,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1676,7 +1644,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1687,7 +1654,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1697,7 +1663,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1708,7 +1673,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1718,7 +1682,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1729,7 +1692,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1739,7 +1701,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1750,7 +1711,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1760,7 +1720,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1771,7 +1730,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
     @overload
@@ -1781,7 +1739,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
@@ -1792,7 +1749,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]]]: ...
     @overload
@@ -1802,7 +1758,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]]]]: ...
 
@@ -1813,7 +1768,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT]]: ...
     @overload
@@ -1823,7 +1777,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT]]]: ...
 
@@ -1834,7 +1787,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1844,7 +1796,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1855,7 +1806,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1865,7 +1815,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1876,7 +1825,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1886,7 +1834,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1897,7 +1844,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1907,7 +1853,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1918,7 +1863,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1928,7 +1872,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1939,7 +1882,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1949,7 +1891,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1960,7 +1901,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1970,7 +1910,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -1981,7 +1920,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -1991,7 +1929,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -2002,7 +1939,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -2012,7 +1948,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -2023,7 +1958,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
     @overload
@@ -2033,7 +1967,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
@@ -2044,7 +1977,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]]]: ...
     @overload
@@ -2054,7 +1986,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]]]]: ...
 
@@ -2065,7 +1996,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT]]: ...
     @overload
@@ -2075,7 +2005,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT]]]: ...
 
@@ -2086,7 +2015,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2096,7 +2024,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2107,7 +2034,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2117,7 +2043,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2128,7 +2053,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2138,7 +2062,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2149,7 +2072,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2159,7 +2081,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2170,7 +2091,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2180,7 +2100,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2191,7 +2110,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2201,7 +2119,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2212,7 +2129,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2222,7 +2138,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2233,7 +2148,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2243,7 +2157,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2254,7 +2167,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2264,7 +2176,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2275,7 +2186,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2285,7 +2195,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2296,7 +2205,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
     @overload
@@ -2306,7 +2214,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
@@ -2317,7 +2224,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]]]: ...
     @overload
@@ -2327,7 +2233,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]]]]: ...
 
@@ -2338,7 +2243,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT]]: ...
     @overload
@@ -2348,7 +2252,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT]]]: ...
 
@@ -2359,7 +2262,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2369,7 +2271,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2380,7 +2281,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2390,7 +2290,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2401,7 +2300,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2411,7 +2309,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2422,7 +2319,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2432,7 +2328,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2443,7 +2338,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2453,7 +2347,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2464,7 +2357,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2474,7 +2366,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2485,7 +2376,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2495,7 +2385,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2506,7 +2395,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2516,7 +2404,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2527,7 +2414,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2537,7 +2423,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2548,7 +2433,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2558,7 +2442,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2569,7 +2452,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2579,7 +2461,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2590,7 +2471,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
     @overload
@@ -2600,7 +2480,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
@@ -2611,7 +2490,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]]]: ...
     @overload
@@ -2621,7 +2499,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]]]]: ...
 
@@ -2632,7 +2509,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT]]: ...
     @overload
@@ -2642,7 +2518,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT]]]: ...
 
@@ -2653,7 +2528,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2663,7 +2537,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2674,7 +2547,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2684,7 +2556,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2695,7 +2566,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2705,7 +2575,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2716,7 +2585,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2726,7 +2594,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2737,7 +2604,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2747,7 +2613,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2758,7 +2623,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2768,7 +2632,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2779,7 +2642,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2789,7 +2651,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2800,7 +2661,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2810,7 +2670,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2821,7 +2680,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2831,7 +2689,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2842,7 +2699,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2852,7 +2708,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2863,7 +2718,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2873,7 +2727,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2884,7 +2737,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2894,7 +2746,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2905,7 +2756,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
     @overload
@@ -2915,7 +2765,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
@@ -2926,7 +2775,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]]]: ...
     @overload
@@ -2936,7 +2784,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]]]]: ...
 
@@ -2947,7 +2794,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT]]: ...
     @overload
@@ -2957,7 +2803,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT]]]: ...
 
@@ -2968,7 +2813,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -2978,7 +2822,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -2989,7 +2832,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -2999,7 +2841,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3010,7 +2851,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3020,7 +2860,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3031,7 +2870,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3041,7 +2879,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3052,7 +2889,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3062,7 +2898,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3073,7 +2908,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3083,7 +2917,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3094,7 +2927,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3104,7 +2936,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3115,7 +2946,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3125,7 +2955,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3136,7 +2965,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3146,7 +2974,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3157,7 +2984,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3167,7 +2993,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3178,7 +3003,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3188,7 +3012,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3199,7 +3022,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3209,7 +3031,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3220,7 +3041,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3230,7 +3050,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3241,7 +3060,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
     @overload
@@ -3251,7 +3069,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
@@ -3262,7 +3079,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]]]: ...
     @overload
@@ -3272,7 +3088,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]]]]: ...
 
@@ -3283,7 +3098,6 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT]]: ...
     @overload
@@ -3293,11 +3107,18 @@ class _Query[ModeT: bool, *Slots]:
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT]]]: ...
 
     # END GENERATED PAGE OVERLOADS
+    @overload
+    async def count[RootT: ModelBase](self: _Query[Literal[False], RootT]) -> int: ...
+    @overload
+    async def count[RootT: ModelBase](self: _Query[Literal[True], RootT]) -> Pending[int]: ...
+    @overload
+    async def exists[RootT: ModelBase](self: _Query[Literal[False], RootT]) -> bool: ...
+    @overload
+    async def exists[RootT: ModelBase](self: _Query[Literal[True], RootT]) -> Pending[bool]: ...
     @overload
     async def count_by[RootT: ModelBase](self: _Query[Literal[False], *Slots], root: BoundVar[RootT]) -> int: ...
     @overload
@@ -3309,31 +3130,27 @@ class _Query[ModeT: bool, *Slots]:
     # BEGIN GENERATED AGGREGATE OVERLOADS
     @overload
     async def reduce[RootT: ModelBase, Output1T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         /,
     ) -> tuple[Output1T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         /,
     ) -> Pending[tuple[Output1T]]: ...
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         /,
     ) -> tuple[Output1T, Output2T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         /,
@@ -3341,8 +3158,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3350,8 +3166,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3360,8 +3175,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3370,8 +3184,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3381,8 +3194,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3392,8 +3204,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3404,8 +3215,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3416,8 +3226,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3429,8 +3238,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3442,8 +3250,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3456,8 +3263,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3470,8 +3276,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3485,8 +3290,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3500,8 +3304,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3516,8 +3319,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3532,8 +3334,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3549,8 +3350,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3566,8 +3366,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3584,8 +3383,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3602,8 +3400,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3621,8 +3418,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3640,8 +3436,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3660,8 +3455,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3680,8 +3474,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3701,8 +3494,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3722,8 +3514,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3744,8 +3535,7 @@ class _Query[ModeT: bool, *Slots]:
 
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
-        self: _Query[Literal[False], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3766,8 +3556,7 @@ class _Query[ModeT: bool, *Slots]:
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T]: ...
     @overload
     async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
-        self: _Query[Literal[True], *Slots],
-        root: BoundVar[RootT],
+        self: _Query[Literal[True], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -3791,72 +3580,71 @@ class _Query[ModeT: bool, *Slots]:
     # BEGIN GENERATED GROUP BY OVERLOADS
     @overload
     def group_by[RootT: ModelBase, GroupT: ModelBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group: BoundVar[GroupT],
+        /,
     ) -> _GroupedQuery[ModeT, GroupT]: ...
 
     @overload
     def group_by[RootT: ModelBase, GroupT: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group: BoundField[GroupT],
+        /,
     ) -> _GroupedQuery[ModeT, GroupT]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
         group5: BoundField[Group5T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
         group5: BoundField[Group5T],
         group6: BoundField[Group6T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3864,12 +3652,12 @@ class _Query[ModeT: bool, *Slots]:
         group5: BoundField[Group5T],
         group6: BoundField[Group6T],
         group7: BoundField[Group7T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3878,12 +3666,12 @@ class _Query[ModeT: bool, *Slots]:
         group6: BoundField[Group6T],
         group7: BoundField[Group7T],
         group8: BoundField[Group8T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3893,12 +3681,12 @@ class _Query[ModeT: bool, *Slots]:
         group7: BoundField[Group7T],
         group8: BoundField[Group8T],
         group9: BoundField[Group9T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3909,12 +3697,12 @@ class _Query[ModeT: bool, *Slots]:
         group8: BoundField[Group8T],
         group9: BoundField[Group9T],
         group10: BoundField[Group10T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3926,12 +3714,12 @@ class _Query[ModeT: bool, *Slots]:
         group9: BoundField[Group9T],
         group10: BoundField[Group10T],
         group11: BoundField[Group11T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3944,12 +3732,12 @@ class _Query[ModeT: bool, *Slots]:
         group10: BoundField[Group10T],
         group11: BoundField[Group11T],
         group12: BoundField[Group12T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3963,12 +3751,12 @@ class _Query[ModeT: bool, *Slots]:
         group11: BoundField[Group11T],
         group12: BoundField[Group12T],
         group13: BoundField[Group13T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -3983,12 +3771,12 @@ class _Query[ModeT: bool, *Slots]:
         group12: BoundField[Group12T],
         group13: BoundField[Group13T],
         group14: BoundField[Group14T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase, Group15T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -4004,12 +3792,12 @@ class _Query[ModeT: bool, *Slots]:
         group13: BoundField[Group13T],
         group14: BoundField[Group14T],
         group15: BoundField[Group15T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase, Group15T: AttributeBase, Group16T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -4026,9 +3814,28 @@ class _Query[ModeT: bool, *Slots]:
         group14: BoundField[Group14T],
         group15: BoundField[Group15T],
         group16: BoundField[Group16T],
+        /,
     ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T, Group16T]]: ...
 
     # END GENERATED GROUP BY OVERLOADS
+
+class _NamedQuery[ModeT: bool, RowT](_Query[ModeT, RowT]):
+    """A `query_as` query. Its slot models are not part of its type, so
+    `sort` checks each order's binding at run time only."""
+    def clone(self) -> _NamedQuery[ModeT, RowT]: ...
+    def match(self, *bindings: _MatchBinding) -> _NamedQuery[ModeT, RowT]: ...
+    def where(self, *predicates: Predicate) -> _NamedQuery[ModeT, RowT]: ...
+    def allow_cross_join[LeftT: ModelBase, RightT: ModelBase](
+        self,
+        left: BoundVar[LeftT],
+        right: BoundVar[RightT],
+    ) -> _NamedQuery[ModeT, RowT]: ...
+    def sort(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        order: QueryOrder[object],
+        /,
+        *orders: QueryOrder[object],
+    ) -> _NamedQuery[ModeT, RowT]: ...
 
 type GroupedQuery[GroupT] = _GroupedQuery[Literal[False], GroupT]
 
@@ -4574,7 +4381,7 @@ class QuerySession(Generic[_Mode]):
         declaration: type[DeclaredRowT],
         /,
         **selections: Selection[ModelBase | tuple[ModelBase, ...]],
-    ) -> _Query[_Mode, DeclaredRowT]: ...
+    ) -> _NamedQuery[_Mode, DeclaredRowT]: ...
     # BEGIN GENERATED QUERY OVERLOADS
     @overload
     def select[T1](

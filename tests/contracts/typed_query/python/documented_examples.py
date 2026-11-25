@@ -95,7 +95,7 @@ class PersonEvents:
     events: tuple[Event, ...]
 
 
-work: Query[PersonEvents] = session.query_as(
+work = session.query_as(
     PersonEvents,
     person=person,
     events=event.collect().distinct(),
@@ -103,22 +103,18 @@ work: Query[PersonEvents] = session.query_as(
 
 
 async def terminals() -> None:
-    ordered_people = await one_person.rows(
-        limit=50,
-        offset=0,
-        sort=(person.field(Person.identifier).asc(),),
-    )
+    by_identifier = person.field(Person.identifier).asc()
+    ordered_people = await one_person.sort(by_identifier).rows(limit=50, offset=0)
     assert_type(ordered_people, list[Person])
 
     person_count: int = await two_slots.count_by(person)
-    any_person: bool = await two_slots.exists_by(person)
+    any_person: bool = await one_person.exists()
     assert_type((person_count, any_person), tuple[int, bool])
 
-    page: Page[PersonEvents] = await work.page_by(
+    page: Page[PersonEvents] = await work.sort(by_identifier).page_by(
         person,
         limit=50,
         offset=0,
-        sort=(person.field(Person.identifier).asc(),),
         include_total=True,
     )
     assert_type(page.items, tuple[PersonEvents, ...])

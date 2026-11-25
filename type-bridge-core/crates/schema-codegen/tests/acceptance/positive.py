@@ -57,11 +57,14 @@ from generated_package import (
     ValDouble,
     ValDuration,
     WriteResult,
-    aggregate,
     connect_proxy,
+    count,
     find_events,
     integer_input,
+    max_,
+    mean,
     qualifying_score,
+    sum_,
 )
 from generated_package import (
     query as open_query,
@@ -257,7 +260,7 @@ async def check_direct() -> None:
         membership_var.role(Membership.member).links(query_session.subtypes(Actor)), Predicate
     )
     interaction_var = query_session.exact(Interaction)
-    assert_type(person_var.score, BoundField[Score])
+    assert_type(person_var.score, BoundField[Score, Person])
     assert_type(person_var.score >= 18, Predicate)
     assert_type(employment_var.employee.links(person_var), Predicate)
     assert_type(
@@ -297,21 +300,26 @@ async def check_direct() -> None:
     assert_type(await people_query.rows(limit=10), list[Person])
     assert_type(await people_query.count_by(person_var), int)
     assert_type(await people_query.exists_by(person_var), bool)
+    assert_type(await people_query.count(), int)
+    assert_type(await people_query.exists(), bool)
+    sorted_people = people_query.sort(person_var.identifier.asc()).sort(score_field.desc())
+    assert_type(sorted_people, Query[Person])
+    assert_type(await sorted_people.rows(limit=10, offset=1), list[Person])
+    assert_type(await sorted_people.first(), Person | None)
     assert_type(
         await people_query.reduce(
-            person_var,
-            aggregate.count(),
-            aggregate.sum(score_field),
-            aggregate.mean(score_field),
+            count(person_var),
+            sum_(score_field),
+            mean(score_field),
         ),
         tuple[int, int, float | None],
     )
     assert_type(
-        await people_query.group_by(person_var, bool_field).reduce(aggregate.count()),
+        await people_query.group_by(bool_field).reduce(count(person_var)),
         tuple[tuple[ValBool, tuple[int]], ...],
     )
     assert_type(
-        await people_query.group_by(person_var, bool_field, score_field).reduce(aggregate.count()),
+        await people_query.group_by(bool_field, score_field).reduce(count(person_var)),
         tuple[tuple[tuple[ValBool, Score], tuple[int]], ...],
     )
 
@@ -355,10 +363,15 @@ async def check_direct() -> None:
     )
     assert_type(await joined.one(), tuple[Person, Employment])
     assert_type(
-        await joined.group_by(person_var, employment_var).reduce(
-            aggregate.count(),
-            aggregate.max(score_field),
-        ),
+        joined.sort(person_var.identifier.asc(), person_var.score.desc()),
+        Query[Person, Employment],
+    )
+    assert_type(
+        await query_session.select(person_var)
+        .match(employment_var, other_person_var)
+        .where(employee, reachable)
+        .group_by(employment_var)
+        .reduce(count(person_var), max_(score_field)),
         tuple[tuple[Employment, tuple[int, int | None]], ...],
     )
     named = query_session.query_as(
@@ -367,14 +380,14 @@ async def check_direct() -> None:
         employment=employment_var,
     ).where(employee)
     assert_type(await named.one(), EmploymentRow)
+    assert_type(await named.sort(person_var.identifier.asc()).first(), EmploymentRow | None)
     collected = query_session.select(
         person_var,
         employment_var.collect(),
     ).where(employee)
-    page = await collected.page_by(
+    page = await collected.sort(person_var.field(Person.identifier).asc()).page_by(
         person_var,
         limit=10,
-        sort=(person_var.field(Person.identifier).asc(),),
         include_total=True,
     )
     assert_type(page.items, tuple[tuple[Person, tuple[Employment, ...]], ...])
@@ -455,18 +468,13 @@ async def check_proxy(session: QuerySession) -> None:
     assert_type(await remote.exists_by(remote_person), bool)
     assert_type(await session.select(remote_party).rows(limit=10), list[Party])
     remote_score = remote_person.field(Person.score)
+    remote_people = session.select(remote_person).match(remote_employment).where(remote_employee)
     assert_type(
-        await remote.reduce(
-            remote_person,
-            aggregate.count(),
-            aggregate.sum(remote_score),
-        ),
+        await remote_people.reduce(count(remote_person), sum_(remote_score)),
         tuple[int, int],
     )
     assert_type(
-        await remote.group_by(remote_person, remote_employment).reduce(
-            aggregate.mean(remote_score),
-        ),
+        await remote_people.group_by(remote_employment).reduce(mean(remote_score)),
         tuple[tuple[Employment, tuple[float | None]], ...],
     )
     remote_named = session.query_as(
@@ -481,10 +489,9 @@ async def check_proxy(session: QuerySession) -> None:
     ).where(remote_employee)
     assert_type(
         (
-            await remote_page.page_by(
+            await remote_page.sort(remote_person.field(Person.identifier).asc()).page_by(
                 remote_person,
                 limit=10,
-                sort=(remote_person.field(Person.identifier).asc(),),
             )
         ).items,
         tuple[tuple[Person, tuple[Employment, ...]], ...],
@@ -543,16 +550,19 @@ async def staged_query_outputs(tx: StagedTransaction) -> None:
     page = await query.page_by(person, limit=10)
     assert_type(page, Pending[Page[Person]])
     assert_type(page.result(), Page[Person])
-    count = await query.count_by(person)
-    assert_type(count, Pending[int])
-    assert_type(count.result(), int)
+    counted_by = await query.count_by(person)
+    assert_type(counted_by, Pending[int])
+    assert_type(counted_by.result(), int)
     exists = await query.exists_by(person)
     assert_type(exists, Pending[bool])
     assert_type(exists.result(), bool)
-    reduced = await query.reduce(person, aggregate.count())
+    reduced = await query.reduce(count(person))
     assert_type(reduced, Pending[tuple[int]])
     assert_type(reduced.result(), tuple[int])
-    groups = await query.group_by(person, person.field(Person.score)).reduce(aggregate.count())
+    groups = await query.group_by(person.field(Person.score)).reduce(count(person))
+    counted = await query.count()
+    assert_type(counted, Pending[int])
+    assert_type((await query.sort(person.score.asc()).first()).result(), Person | None)
     assert_type(groups, Pending[tuple[tuple[Score, tuple[int]], ...]])
     assert_type(groups.result(), tuple[tuple[Score, tuple[int]], ...])
     explicit_session = QuerySession(tx)

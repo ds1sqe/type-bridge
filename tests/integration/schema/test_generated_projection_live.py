@@ -153,14 +153,14 @@ async def _core_rule_refusals(
         (
             "group_keys",
             "aggregate.seventeen-group-keys",
-            lambda: query.group_by(person, *(score for _ in range(width + 1))),
+            lambda: query.group_by(*(score for _ in range(width + 1))),
         ),
         (
             "terms",
             "aggregate.seventeen-terms",
-            lambda: query.reduce(person, *(generated.aggregate.count() for _ in range(width + 1))),
+            lambda: query.reduce(*(generated.count(person) for _ in range(width + 1))),
         ),
-        ("empty_terms", "aggregate.empty-terms", lambda: query.reduce(person)),
+        ("empty_terms", "aggregate.empty-terms", lambda: query.reduce()),
         ("zero_limit", "bounds.public-invalid-limit", lambda: query.rows(limit=0)),
         ("zero_page", "bounds.public-invalid-limit", lambda: query.page_by(person, limit=0)),
         (
@@ -205,19 +205,18 @@ async def _one_program(generated: ModuleType, connection: object) -> dict[str, o
     ordered = (identifier.asc(),)
     people = session.select(person)
     one = await people.where(identifier.eq(generated.Identifier("person-1"))).one()
-    first = await people.first(sort=ordered)
-    rows = await people.rows(limit=10, sort=ordered)
-    page = await people.page_by(person, limit=2, sort=ordered, include_total=True)
+    first = await people.sort(*ordered).first()
+    rows = await people.sort(*ordered).rows(limit=10)
+    page = await people.sort(*ordered).page_by(person, limit=2, include_total=True)
     count = await people.count_by(person)
     exists = await people.exists_by(person)
     totals = await people.reduce(
-        person,
-        generated.aggregate.count(),
-        generated.aggregate.sum(score),
-        generated.aggregate.max(score),
+        generated.count(person),
+        generated.sum_(score),
+        generated.max_(score),
     )
-    grouped = await people.group_by(person, person.field(generated.Person.val_bool)).reduce(
-        generated.aggregate.count()
+    grouped = await people.group_by(person.field(generated.Person.val_bool)).reduce(
+        generated.count(person)
     )
     employment = session.exact(generated.Employment)
     pair_person, pair_employment = await (
@@ -747,14 +746,13 @@ def _sdk_queries_reducers(
     score = person.field(generated.Person.score)
     mark("grouped_reducer.global")
     values = query.reduce(
-        person,
-        generated.aggregate.count(),
-        generated.aggregate.sum(score),
-        generated.aggregate.min(score),
-        generated.aggregate.max(score),
-        generated.aggregate.mean(score),
-        generated.aggregate.median(score),
-        generated.aggregate.std(score),
+        generated.count(person),
+        generated.sum_(score),
+        generated.min_(score),
+        generated.max_(score),
+        generated.mean(score),
+        generated.median(score),
+        generated.std(score),
     )
     group_person = session.exact(generated.Person)
     group_identifier = group_person.field(generated.Person.identifier)
@@ -762,14 +760,14 @@ def _sdk_queries_reducers(
     binding = (
         query.match(group_person)
         .where(person.field(generated.Person.identifier).eq_field(group_identifier))
-        .group_by(person, group_person)
-        .reduce(generated.aggregate.count())
+        .group_by(group_person)
+        .reduce(generated.count(person))
     )
     mark("grouped_reducer.field")
-    field = query.group_by(person, score).reduce(generated.aggregate.count())
+    field = query.group_by(score).reduce(generated.count(person))
     score_gte = person.field(generated.Person.score__gte)
     mark("grouped_reducer.field_tuple")
-    field_tuple = query.group_by(person, score, score_gte).reduce(generated.aggregate.count())
+    field_tuple = query.group_by(score, score_gte).reduce(generated.count(person))
 
     def bits(value: object) -> str:
         assert type(value) is float
@@ -1186,8 +1184,7 @@ def _run_sdk_queries_journey(
         )
         direct_query = direct_session.select(direct_person).where(scoped)
         direct_keys = [
-            row.identifier.value
-            for row in direct_query.rows(limit=2, sort=(direct_identifier.asc(),))
+            row.identifier.value for row in direct_query.sort(direct_identifier.asc()).rows(limit=2)
         ]
         assert direct_keys == ["query-ada", "query-dana"]
         direct_ada = (
@@ -1235,17 +1232,20 @@ def _run_sdk_queries_journey(
         direct_owner_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(direct_person.field(generated.Person.score).is_present(), scoped)
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_optional_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(direct_person.field(generated.Person.nickname).is_present(), scoped)
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_iid_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(direct_person.iid_in(person_iids))
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
 
         direct_employee_exact = direct_session.exact(generated.Employee)
@@ -1256,7 +1256,8 @@ def _run_sdk_queries_journey(
                 direct_employee_exact_id.eq(generated.Identifier("query-employee"))
                 | direct_employee_exact_id.eq(generated.Identifier("query-manager"))
             )
-            .rows(limit=2, sort=(direct_employee_exact_id.asc(),))
+            .sort(direct_employee_exact_id.asc())
+            .rows(limit=2)
         )
         direct_employee_subtypes = direct_session.subtypes(generated.Employee)
         direct_employee_subtypes_id = direct_employee_subtypes.field(generated.Employee.identifier)
@@ -1266,7 +1267,8 @@ def _run_sdk_queries_journey(
                 direct_employee_subtypes_id.eq(generated.Identifier("query-employee"))
                 | direct_employee_subtypes_id.eq(generated.Identifier("query-manager"))
             )
-            .rows(limit=2, sort=(direct_employee_subtypes_id.asc(),))
+            .sort(direct_employee_subtypes_id.asc())
+            .rows(limit=2)
         )
 
         direct_score = direct_person.field(generated.Person.score)
@@ -1278,22 +1280,26 @@ def _run_sdk_queries_journey(
                 scoped,
                 direct_score.ge(generated.Score(40)) & direct_boolean.eq(generated.ValBool(True)),
             )
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_or_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(scoped)
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_not_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(scoped, ~direct_boolean.eq(generated.ValBool(True)))
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_field_comparison_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(scoped, direct_score.ge_field(direct_score_gte))
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
 
         direct_source = direct_session.exact(generated.Person)
@@ -1337,9 +1343,9 @@ def _run_sdk_queries_journey(
                 direct_session.select(direct_cross_left, direct_cross_right)
                 .allow_cross_join(direct_cross_left, direct_cross_right)
                 .where(direct_cross_scope)
+                .sort(direct_cross_left_id.asc(), direct_cross_right_id.asc())
                 .rows(
                     limit=4,
-                    sort=(direct_cross_left_id.asc(), direct_cross_right_id.asc()),
                 )
             )
         ]
@@ -1361,10 +1367,10 @@ def _run_sdk_queries_journey(
             )
             .match(selection_link)
             .where(*selection_predicates)
+            .sort(selection_origin.field(generated.Person.identifier).asc())
             .page_by(
                 selection_origin,
                 limit=1,
-                sort=(selection_origin.field(generated.Person.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -1390,10 +1396,10 @@ def _run_sdk_queries_journey(
             )
             .match(selection_link)
             .where(*selection_predicates)
+            .sort(selection_origin.field(generated.Person.identifier).asc())
             .page_by(
                 selection_origin,
                 limit=1,
-                sort=(selection_origin.field(generated.Person.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -1419,11 +1425,10 @@ def _run_sdk_queries_journey(
             .where(direct_identifier.eq(generated.Identifier("query-dana")))
             .one()
         )
-        direct_first = direct_query.first(sort=(direct_identifier.asc(),))
-        direct_page = direct_query.page_by(
+        direct_first = direct_query.sort(direct_identifier.asc()).first()
+        direct_page = direct_query.sort(direct_identifier.asc()).page_by(
             direct_person,
             limit=1,
-            sort=(direct_identifier.asc(),),
             include_total=True,
         )
         direct_terminals = {
@@ -1449,7 +1454,8 @@ def _run_sdk_queries_journey(
         direct_scalar_domain_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
             .where(scoped, direct_score.ge(generated.Score(40)))
-            .rows(limit=2, sort=(direct_identifier.asc(),))
+            .sort(direct_identifier.asc())
+            .rows(limit=2)
         )
         direct_reducers = _sdk_queries_reducers(
             generated,
@@ -1467,9 +1473,10 @@ def _run_sdk_queries_journey(
         )
         direct_function_values = [
             row.score.value
-            for row in direct_query.where(direct_call.ge_field(direct_score)).rows(
+            for row in direct_query.where(direct_call.ge_field(direct_score))
+            .sort(direct_identifier.asc())
+            .rows(
                 limit=2,
-                sort=(direct_identifier.asc(),),
             )
         ]
         direct_nested = generated.qualifying_score(
@@ -1479,9 +1486,10 @@ def _run_sdk_queries_journey(
         )
         direct_nested_function_values = [
             row.score.value
-            for row in direct_query.where(direct_nested.ge_field(direct_score)).rows(
+            for row in direct_query.where(direct_nested.ge_field(direct_score))
+            .sort(direct_identifier.asc())
+            .rows(
                 limit=2,
-                sort=(direct_identifier.asc(),),
             )
         ]
         assert direct_function_values == expected["schema_function"]["values"]
@@ -1495,7 +1503,7 @@ def _run_sdk_queries_journey(
         mark_plan("terminals.rows")
         remote_keys = [
             row.identifier.value
-            for row in asyncio.run(remote_query.rows(limit=2, sort=(remote_identifier.asc(),)))
+            for row in asyncio.run(remote_query.sort(remote_identifier.asc()).rows(limit=2))
         ]
         assert remote_keys == direct_keys
         mark_plan("model_values_and_references.person")
@@ -1548,7 +1556,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_person.field(generated.Person.score).is_present(), remote_scoped)
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         mark_plan("owner_iid_set.optional_present_keys")
@@ -1556,7 +1565,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_person.field(generated.Person.nickname).is_present(), remote_scoped)
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         mark_plan("owner_iid_set.iid_set_keys")
@@ -1564,7 +1574,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_person.iid_in(person_iids))
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
 
@@ -1577,7 +1588,8 @@ def _run_sdk_queries_journey(
                 remote_employee_exact_id.eq(generated.Identifier("query-employee"))
                 | remote_employee_exact_id.eq(generated.Identifier("query-manager"))
             )
-            .rows(limit=2, sort=(remote_employee_exact_id.asc(),))
+            .sort(remote_employee_exact_id.asc())
+            .rows(limit=2)
         )
         remote_employee_subtypes = remote_session.subtypes(generated.Employee)
         remote_employee_subtypes_id = remote_employee_subtypes.field(generated.Employee.identifier)
@@ -1588,7 +1600,8 @@ def _run_sdk_queries_journey(
                 remote_employee_subtypes_id.eq(generated.Identifier("query-employee"))
                 | remote_employee_subtypes_id.eq(generated.Identifier("query-manager"))
             )
-            .rows(limit=2, sort=(remote_employee_subtypes_id.asc(),))
+            .sort(remote_employee_subtypes_id.asc())
+            .rows(limit=2)
         )
 
         remote_score = remote_person.field(generated.Person.score)
@@ -1603,7 +1616,8 @@ def _run_sdk_queries_journey(
                     remote_score.ge(generated.Score(40))
                     & remote_boolean.eq(generated.ValBool(True)),
                 )
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         mark_plan("scalar_boolean.or")
@@ -1611,7 +1625,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_scoped)
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         mark_plan("scalar_boolean.not")
@@ -1619,7 +1634,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_scoped, ~remote_boolean.eq(generated.ValBool(True)))
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         mark_plan("scalar_boolean.field_comparison")
@@ -1627,7 +1643,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_scoped, remote_score.ge_field(remote_score_gte))
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
 
@@ -1674,9 +1691,9 @@ def _run_sdk_queries_journey(
                 remote_session.select(remote_cross_left, remote_cross_right)
                 .allow_cross_join(remote_cross_left, remote_cross_right)
                 .where(remote_cross_scope)
+                .sort(remote_cross_left_id.asc(), remote_cross_right_id.asc())
                 .rows(
                     limit=4,
-                    sort=(remote_cross_left_id.asc(), remote_cross_right_id.asc()),
                 )
             )
         ]
@@ -1701,10 +1718,10 @@ def _run_sdk_queries_journey(
             )
             .match(remote_selection_link)
             .where(*remote_selection_predicates)
+            .sort(remote_selection_origin.field(generated.Person.identifier).asc())
             .page_by(
                 remote_selection_origin,
                 limit=1,
-                sort=(remote_selection_origin.field(generated.Person.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -1722,10 +1739,10 @@ def _run_sdk_queries_journey(
             )
             .match(remote_selection_link)
             .where(*remote_selection_predicates)
+            .sort(remote_selection_origin.field(generated.Person.identifier).asc())
             .page_by(
                 remote_selection_origin,
                 limit=1,
-                sort=(remote_selection_origin.field(generated.Person.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -1755,13 +1772,12 @@ def _run_sdk_queries_journey(
         )
         remote_one_exchange = len(remote_requests) - requests_before_one
         mark_plan("terminals.first")
-        remote_first = asyncio.run(remote_query.first(sort=(remote_identifier.asc(),)))
+        remote_first = asyncio.run(remote_query.sort(remote_identifier.asc()).first())
         mark_plan("terminals.page")
         remote_page = asyncio.run(
-            remote_query.page_by(
+            remote_query.sort(remote_identifier.asc()).page_by(
                 remote_person,
                 limit=1,
-                sort=(remote_identifier.asc(),),
                 include_total=True,
             )
         )
@@ -1788,7 +1804,8 @@ def _run_sdk_queries_journey(
             asyncio.run(
                 remote_session.select(remote_person)
                 .where(remote_scoped, remote_score.ge(generated.Score(40)))
-                .rows(limit=2, sort=(remote_identifier.asc(),))
+                .sort(remote_identifier.asc())
+                .rows(limit=2)
             )
         )
         if plan_capture is not None:
@@ -1812,9 +1829,10 @@ def _run_sdk_queries_journey(
         remote_function_values = [
             row.score.value
             for row in asyncio.run(
-                remote_query.where(remote_call.ge_field(remote_score)).rows(
+                remote_query.where(remote_call.ge_field(remote_score))
+                .sort(remote_identifier.asc())
+                .rows(
                     limit=2,
-                    sort=(remote_identifier.asc(),),
                 )
             )
         ]
@@ -1828,9 +1846,10 @@ def _run_sdk_queries_journey(
         remote_nested_function_values = [
             row.score.value
             for row in asyncio.run(
-                remote_query.where(remote_nested.ge_field(remote_score)).rows(
+                remote_query.where(remote_nested.ge_field(remote_score))
+                .sort(remote_identifier.asc())
+                .rows(
                     limit=2,
-                    sort=(remote_identifier.asc(),),
                 )
             )
         ]
@@ -4856,16 +4875,15 @@ def test_generated_projection_round_trips_live_models(
 
     assert person_manager.count() == 4
     all_people_query = query_session.select(person_var)
-    assert (
-        all_people_query.first(sort=(person_var.field(generated.Person.identifier).asc(),)).iid
-        == person.iid
-    )
+    sorted_people_query = all_people_query.sort(person_var.field(generated.Person.identifier).asc())
+    assert sorted_people_query.first().iid == person.iid
+    assert all_people_query.count() == 4
+    assert all_people_query.exists() is True
     assert [
         candidate.identifier.value
-        for candidate in all_people_query.rows(
+        for candidate in sorted_people_query.rows(
             limit=2,
             offset=1,
-            sort=(person_var.field(generated.Person.identifier).asc(),),
         )
     ] == ["person-2", "person-3"]
     identifier_field = person_var.field(generated.Person.identifier)
@@ -4908,23 +4926,21 @@ def test_generated_projection_round_trips_live_models(
     assert tuple(candidate.iid for candidate in cross_pair) == (person.iid, batch_people[0].iid)
     score_field = person_var.field(generated.Person.score)
     direct_aggregate = all_people_query.reduce(
-        person_var,
-        generated.aggregate.count(),
-        generated.aggregate.sum(score_field),
-        generated.aggregate.min(score_field),
-        generated.aggregate.max(score_field),
-        generated.aggregate.mean(score_field),
-        generated.aggregate.median(score_field),
-        generated.aggregate.std(score_field),
+        generated.count(person_var),
+        generated.sum_(score_field),
+        generated.min_(score_field),
+        generated.max_(score_field),
+        generated.mean(score_field),
+        generated.median(score_field),
+        generated.std(score_field),
     )
     assert direct_aggregate[:6] == (4, 24, 3, 9, 6.0, 6.0)
     assert isinstance(direct_aggregate[6], float)
     direct_field_grouped = all_people_query.group_by(
-        person_var,
         person_var.field(generated.Person.val_bool),
     ).reduce(
-        generated.aggregate.count(),
-        generated.aggregate.sum(score_field),
+        generated.count(person_var),
+        generated.sum_(score_field),
     )
     assert len(direct_field_grouped) == 1
     direct_field_group, direct_field_values = direct_field_grouped[0]
@@ -4932,12 +4948,11 @@ def test_generated_projection_round_trips_live_models(
     assert direct_field_group.value is True
     assert direct_field_values == (4, 24)
     direct_tuple_field_grouped = all_people_query.group_by(
-        person_var,
         person_var.field(generated.Person.val_bool),
         score_field,
     ).reduce(
-        generated.aggregate.count(),
-        generated.aggregate.sum(score_field),
+        generated.count(person_var),
+        generated.sum_(score_field),
     )
     assert [
         (bool_group.value, score_group.value, values)
@@ -4953,8 +4968,7 @@ def test_generated_projection_round_trips_live_models(
         match="The typed query plan does not satisfy the generated query contract",
     ) as non_numeric_reducer_error:
         all_people_query.reduce(
-            person_var,
-            generated.aggregate.sum(person_var.field(generated.Person.identifier)),
+            generated.sum_(person_var.field(generated.Person.identifier)),
         )
     assert non_numeric_reducer_error.value.category == "invalid_plan"
     assert non_numeric_reducer_error.value.code == "reduce_input_domain"
@@ -4973,9 +4987,12 @@ def test_generated_projection_round_trips_live_models(
     generated.Employee.manager(clean_db).insert(employee)
     generated.Manager.manager(clean_db).insert(manager)
     party_var = query_session.subtypes(generated.Party)
-    party_rows = query_session.select(party_var).rows(
-        limit=10,
-        sort=(party_var.field(generated.Party.identifier).asc(),),
+    party_rows = (
+        query_session.select(party_var)
+        .sort(party_var.field(generated.Party.identifier).asc())
+        .rows(
+            limit=10,
+        )
     )
     assert [type(candidate) for candidate in party_rows] == [
         generated.Employee,
@@ -5064,9 +5081,9 @@ def test_generated_projection_round_trips_live_models(
             interaction_var.role(generated.Interaction.actor).links(actor_var),
             actor_var.field(generated.Actor.nickname).contains(generated.Nickname("a")),
         )
+        .sort(interaction_var.field(generated.Interaction.identifier).asc())
         .rows(
             limit=10,
-            sort=(interaction_var.field(generated.Interaction.identifier).asc(),),
         )
     )
     assert {type(relation.actor) for relation in polymorphic_actor_rows} == {
@@ -5165,12 +5182,13 @@ def test_generated_projection_round_trips_live_models(
 
     aggregate_employment_var = query_session.exact(generated.Employment)
     direct_grouped_aggregate = (
-        query_session.select(person_var, aggregate_employment_var)
+        query_session.select(person_var)
+        .match(aggregate_employment_var)
         .where(aggregate_employment_var.role(generated.Employment.employee).links(person_var))
-        .group_by(person_var, aggregate_employment_var)
+        .group_by(aggregate_employment_var)
         .reduce(
-            generated.aggregate.count(),
-            generated.aggregate.sum(score_field),
+            generated.count(person_var),
+            generated.sum_(score_field),
         )
     )
     assert len(direct_grouped_aggregate) == 1
@@ -5267,9 +5285,12 @@ def test_generated_projection_round_trips_live_models(
     assert queried_network.iid == network_iid
     participant_var = network_session.exact(generated.Person)
     participant = network_var.role(generated.NetworkLink.participant).links(participant_var)
-    network_rows = network_session.select(network_var).rows(
-        limit=10,
-        sort=(network_var.field(generated.NetworkLink.identifier).asc(),),
+    network_rows = (
+        network_session.select(network_var)
+        .sort(network_var.field(generated.NetworkLink.identifier).asc())
+        .rows(
+            limit=10,
+        )
     )
     assert [candidate.iid for candidate in network_rows] == [network.iid]
 
@@ -5320,10 +5341,10 @@ def test_generated_projection_round_trips_live_models(
             .sort(participant_var.field(generated.Person.identifier).asc()),
         )
         .where(participant)
+        .sort(network_var.field(generated.NetworkLink.identifier).asc())
         .page_by(
             network_var,
             limit=10,
-            sort=(network_var.field(generated.NetworkLink.identifier).asc(),),
             include_total=True,
         )
     )
@@ -5449,22 +5470,24 @@ def test_generated_projection_round_trips_live_models(
         remote_people = remote_session.select(remote_person).where(
             remote_person.field(generated.Person.identifier).eq(generated.Identifier("person-1"))
         )
+        ordered_remote_people = remote_people.sort(
+            remote_person.field(generated.Person.identifier).asc()
+        )
         if os.environ.get("TYPE_BRIDGE_CAPTURE_DIRECTORY") is not None:
             capture_party = remote_session.subtypes(generated.Party)
             capture_parties = asyncio.run(
-                remote_session.select(capture_party).rows(
-                    limit=10, sort=(capture_party.field(generated.Party.identifier).asc(),)
-                )
+                remote_session.select(capture_party)
+                .sort(capture_party.field(generated.Party.identifier).asc())
+                .rows(limit=10)
             )
             assert [type(value) for value in capture_parties] == [
                 generated.Employee,
                 generated.Manager,
             ]
             capture_page = asyncio.run(
-                remote_people.page_by(
+                ordered_remote_people.page_by(
                     remote_person,
                     limit=1,
-                    sort=(remote_person.field(generated.Person.identifier).asc(),),
                     include_total=False,
                 )
             )
@@ -5473,26 +5496,24 @@ def test_generated_projection_round_trips_live_models(
         remote_person_one = asyncio.run(remote_people.one())
         assert type(remote_person_one) is generated.Person
         assert remote_person_one.iid == person.iid
-        remote_person_first = asyncio.run(
-            remote_people.first(sort=(remote_person.field(generated.Person.identifier).asc(),))
-        )
+        remote_person_first = asyncio.run(ordered_remote_people.first())
         assert type(remote_person_first) is generated.Person
         assert remote_person_first.iid == person.iid
         remote_present_aliases = asyncio.run(
             remote_session.select(remote_person)
             .where(remote_person.field(generated.Person.aliases).is_present())
+            .sort(remote_person.field(generated.Person.identifier).asc())
             .rows(
                 limit=10,
-                sort=(remote_person.field(generated.Person.identifier).asc(),),
             )
         )
         assert [candidate.iid for candidate in remote_present_aliases] == [person.iid]
         remote_missing_aliases = asyncio.run(
             remote_session.select(remote_person)
             .where(remote_person.field(generated.Person.aliases).is_missing())
+            .sort(remote_person.field(generated.Person.identifier).asc())
             .rows(
                 limit=10,
-                sort=(remote_person.field(generated.Person.identifier).asc(),),
             )
         )
         assert {candidate.iid for candidate in remote_missing_aliases} == {
@@ -5508,9 +5529,9 @@ def test_generated_projection_round_trips_live_models(
         remote_iid_set = asyncio.run(
             remote_session.select(remote_person)
             .where(remote_person.iid_in((person.iid, batch_people[0].iid)))
+            .sort(remote_person.field(generated.Person.identifier).asc())
             .rows(
                 limit=10,
-                sort=(remote_person.field(generated.Person.identifier).asc(),),
             )
         )
         assert [candidate.iid for candidate in remote_iid_set] == [
@@ -5529,17 +5550,15 @@ def test_generated_projection_round_trips_live_models(
         assert type(remote_network_one) is generated.NetworkLink
         assert remote_network_one.iid == network_iid
         remote_person_rows = asyncio.run(
-            remote_people.rows(
+            ordered_remote_people.rows(
                 limit=10,
-                sort=(remote_person.field(generated.Person.identifier).asc(),),
             )
         )
         assert [candidate.iid for candidate in remote_person_rows] == [person.iid]
         remote_person_page = asyncio.run(
-            remote_people.page_by(
+            ordered_remote_people.page_by(
                 remote_person,
                 limit=10,
-                sort=(remote_person.field(generated.Person.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -5550,9 +5569,10 @@ def test_generated_projection_round_trips_live_models(
 
         remote_party = remote_session.subtypes(generated.Party)
         remote_party_rows = asyncio.run(
-            remote_session.select(remote_party).rows(
+            remote_session.select(remote_party)
+            .sort(remote_party.field(generated.Party.identifier).asc())
+            .rows(
                 limit=10,
-                sort=(remote_party.field(generated.Party.identifier).asc(),),
             )
         )
         assert [type(candidate) for candidate in remote_party_rows] == [
@@ -5566,14 +5586,13 @@ def test_generated_projection_round_trips_live_models(
         requests_before_reduction = len(remote_requests)
         remote_aggregate = asyncio.run(
             remote_all_people.reduce(
-                remote_person,
-                generated.aggregate.count(),
-                generated.aggregate.sum(remote_score_field),
-                generated.aggregate.min(remote_score_field),
-                generated.aggregate.max(remote_score_field),
-                generated.aggregate.mean(remote_score_field),
-                generated.aggregate.median(remote_score_field),
-                generated.aggregate.std(remote_score_field),
+                generated.count(remote_person),
+                generated.sum_(remote_score_field),
+                generated.min_(remote_score_field),
+                generated.max_(remote_score_field),
+                generated.mean(remote_score_field),
+                generated.median(remote_score_field),
+                generated.std(remote_score_field),
             )
         )
         assert remote_aggregate[:6] == direct_aggregate[:6]
@@ -5582,11 +5601,10 @@ def test_generated_projection_round_trips_live_models(
 
         remote_field_grouped = asyncio.run(
             remote_all_people.group_by(
-                remote_person,
                 remote_person.field(generated.Person.val_bool),
             ).reduce(
-                generated.aggregate.count(),
-                generated.aggregate.sum(remote_score_field),
+                generated.count(remote_person),
+                generated.sum_(remote_score_field),
             )
         )
         assert [(group.value, values) for group, values in remote_field_grouped] == [
@@ -5595,12 +5613,11 @@ def test_generated_projection_round_trips_live_models(
 
         remote_tuple_field_grouped = asyncio.run(
             remote_all_people.group_by(
-                remote_person,
                 remote_person.field(generated.Person.val_bool),
                 remote_score_field,
             ).reduce(
-                generated.aggregate.count(),
-                generated.aggregate.sum(remote_score_field),
+                generated.count(remote_person),
+                generated.sum_(remote_score_field),
             )
         )
         assert [
@@ -5623,9 +5640,13 @@ def test_generated_projection_round_trips_live_models(
         assert remote_employment_value.iid == employment.iid
         requests_before_grouped_reduction = len(remote_requests)
         remote_grouped_aggregate = asyncio.run(
-            remote_person_employment.group_by(remote_person, remote_employment).reduce(
-                generated.aggregate.count(),
-                generated.aggregate.sum(remote_score_field),
+            remote_session.select(remote_person)
+            .match(remote_employment)
+            .where(remote_employment.role(generated.Employment.employee).links(remote_person))
+            .group_by(remote_employment)
+            .reduce(
+                generated.count(remote_person),
+                generated.sum_(remote_score_field),
             )
         )
         assert len(remote_grouped_aggregate) == 1
@@ -5646,10 +5667,10 @@ def test_generated_projection_round_trips_live_models(
                 .sort(remote_participant.field(generated.Person.identifier).asc()),
             )
             .where(remote_network.role(generated.NetworkLink.participant).links(remote_participant))
+            .sort(remote_network.field(generated.NetworkLink.identifier).asc())
             .page_by(
                 remote_network,
                 limit=10,
-                sort=(remote_network.field(generated.NetworkLink.identifier).asc(),),
                 include_total=True,
             )
         )
@@ -5748,25 +5769,20 @@ def test_generated_projection_round_trips_live_models(
                 root.field(generated.Robot.robot_id).eq(generated.RobotId(key))
             )
             pending = asyncio.run(query.one())
-            rows = asyncio.run(
-                query.rows(limit=2, sort=[root.field(generated.Robot.robot_id).asc()])
-            )
-            first = asyncio.run(query.first(sort=[root.field(generated.Robot.robot_id).asc()]))
+            rows = asyncio.run(query.sort(root.field(generated.Robot.robot_id).asc()).rows(limit=2))
+            first = asyncio.run(query.sort(root.field(generated.Robot.robot_id).asc()).first())
             page = asyncio.run(
-                query.page_by(
+                query.sort(root.field(generated.Robot.robot_id).asc()).page_by(
                     root,
                     limit=2,
-                    sort=[root.field(generated.Robot.robot_id).asc()],
                     include_total=True,
                 )
             )
             count = asyncio.run(query.count_by(root))
             exists = asyncio.run(query.exists_by(root))
-            reduced = asyncio.run(query.reduce(root, generated.aggregate.count()))
+            reduced = asyncio.run(query.reduce(generated.count(root)))
             grouped = asyncio.run(
-                query.group_by(root, root.field(generated.Robot.robot_id)).reduce(
-                    generated.aggregate.count()
-                )
+                query.group_by(root.field(generated.Robot.robot_id)).reduce(generated.count(root))
             )
             assert isinstance(pending, Pending)
             with pytest.raises(RuntimeError):

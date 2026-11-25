@@ -286,7 +286,7 @@
       "python": [
         {
           "path": "tests/integration/schema/test_generated_projection_live.py",
-          "anchors": ["identifier_field.starts_with", "~identifier_field.ne", "offset=1", "all_people_query.first"]
+          "anchors": ["identifier_field.starts_with", "~identifier_field.ne", "offset=1", "sorted_people_query.first"]
         }
       ],
       "node": [
@@ -310,7 +310,7 @@
       "python": [
         {
           "path": "tests/integration/schema/test_generated_projection_live.py",
-          "anchors": ["generated.aggregate.count()", "generated.aggregate.median(score_field)", "direct_tuple_field_grouped = all_people_query.group_by(", ".group_by(person_var, aggregate_employment_var)"]
+          "anchors": ["generated.count(person_var)", "generated.median(score_field)", "direct_tuple_field_grouped = all_people_query.group_by(", ".group_by(aggregate_employment_var)"]
         }
       ],
       "node": [

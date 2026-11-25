@@ -332,22 +332,27 @@ type _Reducer = Literal["count", "sum", "min", "max", "mean", "median", "std"]
 
 
 class Aggregate(_Frozen):
-    __slots__ = ("__input", "__projection", "__reducer")
+    """One reducer term; `count` carries the binding it counts."""
+
+    __slots__ = ("__counted", "__input", "__projection", "__reducer")
+    __counted: MatchBindingHandle | None
     __input: MatchFieldHandle | None
-    __projection: PyRuntimeProjection | None
+    __projection: PyRuntimeProjection
     __reducer: _Reducer
 
     def __init__(
         self,
         reducer: _Reducer,
         input_: MatchFieldHandle | None,
-        projection: PyRuntimeProjection | None,
+        counted: MatchBindingHandle | None,
+        projection: PyRuntimeProjection,
         token: object,
     ) -> None:
         if token is not _AGGREGATE_TOKEN:
             raise TypeError("generated aggregate terms must come from aggregate constructors")
         object.__setattr__(self, "_Aggregate__reducer", reducer)
         object.__setattr__(self, "_Aggregate__input", input_)
+        object.__setattr__(self, "_Aggregate__counted", counted)
         object.__setattr__(self, "_Aggregate__projection", projection)
 
     def native_reducer(self) -> _Reducer:
@@ -356,7 +361,10 @@ class Aggregate(_Frozen):
     def native_input(self) -> MatchFieldHandle | None:
         return self.__input
 
-    def projection_identity(self) -> PyRuntimeProjection | None:
+    def counted_binding(self) -> MatchBindingHandle | None:
+        return self.__counted
+
+    def projection_identity(self) -> PyRuntimeProjection:
         return self.__projection
 
 
@@ -548,46 +556,52 @@ class BoundField(_Frozen):
         return self.__projection
 
 
-class _AggregateFactory(_Frozen):
-    __slots__ = ()
-
-    def count(self) -> Aggregate:
-        return Aggregate("count", None, None, _AGGREGATE_TOKEN)
-
-    def sum(self, field: BoundField) -> Aggregate:
-        return self.__field("sum", field)
-
-    def min(self, field: BoundField) -> Aggregate:
-        return self.__field("min", field)
-
-    def max(self, field: BoundField) -> Aggregate:
-        return self.__field("max", field)
-
-    def mean(self, field: BoundField) -> Aggregate:
-        return self.__field("mean", field)
-
-    def median(self, field: BoundField) -> Aggregate:
-        return self.__field("median", field)
-
-    def std(self, field: BoundField) -> Aggregate:
-        return self.__field("std", field)
-
-    def __field(
-        self,
-        reducer: Literal["sum", "min", "max", "mean", "median", "std"],
-        field: BoundField,
-    ) -> Aggregate:
-        if type(field) is not BoundField:
-            raise TypeError("generated reductions require an exact BoundField")
-        return Aggregate(
-            reducer,
-            field.native_handle(),
-            field.projection_identity(),
-            _AGGREGATE_TOKEN,
-        )
+def count(binding: object) -> Aggregate:
+    """Count the distinct identities of `binding`, the query's selected root."""
+    if not isinstance(binding, BoundVar):
+        raise TypeError("count requires a generated BoundVar")
+    return Aggregate(
+        "count", None, binding.native_handle(), binding.projection_identity(), _AGGREGATE_TOKEN
+    )
 
 
-aggregate = _AggregateFactory()
+def sum_(field: BoundField) -> Aggregate:
+    return _field_aggregate("sum", field)
+
+
+def min_(field: BoundField) -> Aggregate:
+    return _field_aggregate("min", field)
+
+
+def max_(field: BoundField) -> Aggregate:
+    return _field_aggregate("max", field)
+
+
+def mean(field: BoundField) -> Aggregate:
+    return _field_aggregate("mean", field)
+
+
+def median(field: BoundField) -> Aggregate:
+    return _field_aggregate("median", field)
+
+
+def std(field: BoundField) -> Aggregate:
+    return _field_aggregate("std", field)
+
+
+def _field_aggregate(
+    reducer: Literal["sum", "min", "max", "mean", "median", "std"],
+    field: BoundField,
+) -> Aggregate:
+    if type(field) is not BoundField:
+        raise TypeError("generated reductions require an exact BoundField")
+    return Aggregate(
+        reducer,
+        field.native_handle(),
+        None,
+        field.projection_identity(),
+        _AGGREGATE_TOKEN,
+    )
 
 
 class BoundRole(_Frozen):
@@ -1132,14 +1146,18 @@ class Query(_Frozen):
         "__declaration",
         "__handle",
         "__names",
+        "__orders",
         "__projection",
+        "__root",
     )
     __collected: tuple[bool, ...]
     __connection: _Target
     __declaration: type[object] | None
     __handle: MatchQueryHandle
     __names: tuple[str, ...] | None
+    __orders: tuple[QueryOrder, ...]
     __projection: PyRuntimeProjection
+    __root: BoundVar | None
 
     def __init__(
         self,
@@ -1149,6 +1167,9 @@ class Query(_Frozen):
         collected: tuple[bool, ...],
         names: tuple[str, ...] | None = None,
         declaration: type[object] | None = None,
+        *,
+        root: BoundVar | None = None,
+        orders: tuple[QueryOrder, ...] = (),
     ) -> None:
         object.__setattr__(self, "_Query__handle", handle)
         object.__setattr__(self, "_Query__projection", projection)
@@ -1156,6 +1177,8 @@ class Query(_Frozen):
         object.__setattr__(self, "_Query__collected", collected)
         object.__setattr__(self, "_Query__names", names)
         object.__setattr__(self, "_Query__declaration", declaration)
+        object.__setattr__(self, "_Query__root", root)
+        object.__setattr__(self, "_Query__orders", orders)
 
     def close(self) -> None:
         """Close only this query; persistent ancestors and descendants stay usable."""
@@ -1202,6 +1225,18 @@ class Query(_Frozen):
             self.__handle.allow_cross_join(left.native_handle(), right.native_handle())
         )
 
+    def sort(self, *orders: object) -> Query:
+        """Order `rows`, `first` and `page_by`; later calls append terms."""
+        if not orders:
+            raise TypeError("Query.sort requires at least one generated QueryOrder")
+        terms: list[QueryOrder] = []
+        for order in orders:
+            if not isinstance(order, QueryOrder):
+                raise TypeError("sort terms must be generated QueryOrder values")
+            _require_projection(order.projection_identity(), self.__projection, "query order")
+            terms.append(order)
+        return self.__clone(self.__handle, (*self.__orders, *terms))
+
     async def one(self) -> object:
         return await self.__fetch(self.__one, 0, 1, "exactly_one", ())
 
@@ -1210,8 +1245,8 @@ class Query(_Frozen):
             raise RuntimeError("validated exactly-one result did not contain one row")
         return self.materialize_row(result.row(0))
 
-    async def first(self, *, sort: Iterable[QueryOrder] = ()) -> object | None:
-        return await self.__fetch(self.__first, 0, 1, "bounded_many", sort)
+    async def first(self) -> object | None:
+        return await self.__fetch(self.__first, 0, 1, "bounded_many", self.__orders)
 
     def __first(self, result: ValidatedMatchResultHandle) -> object | None:
         if result.row_count() == 0:
@@ -1223,7 +1258,6 @@ class Query(_Frozen):
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
     ) -> list[object] | Pending[list[object]]:
         return await self.__fetch(
             lambda result: [
@@ -1232,7 +1266,7 @@ class Query(_Frozen):
             offset,
             limit,
             "bounded_many",
-            sort,
+            self.__orders,
         )
 
     async def page_by(
@@ -1241,13 +1275,12 @@ class Query(_Frozen):
         *,
         limit: int,
         offset: int = 0,
-        sort: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page | Pending[Page]:
         self.__require_root(root, "query root")
         if type(include_total) is not bool:
             raise TypeError("include_total must be an exact bool")
-        handles = self.order_handles(sort)
+        handles = self.order_handles(self.__orders)
         return await self.__run(
             _PAGE_BY,
             self.materialize_page,
@@ -1266,34 +1299,52 @@ class Query(_Frozen):
         self.__require_root(root, "query root")
         return await self.__run(_EXISTS_BY, _decode_exists, root.native_handle())
 
-    async def reduce(
-        self, root: BoundVar, *terms: Aggregate
-    ) -> tuple[object, ...] | Pending[tuple[object, ...]]:
+    async def count(self) -> int | Pending[int]:
+        """Count the distinct identities of the one selected binding."""
+        return await self.count_by(self.selected_root("count"))
+
+    async def exists(self) -> bool | Pending[bool]:
+        """Test whether the one selected binding has any identity."""
+        return await self.exists_by(self.selected_root("exists"))
+
+    async def reduce(self, *terms: Aggregate) -> tuple[object, ...] | Pending[tuple[object, ...]]:
         def decode(result: ValidatedMatchResultHandle) -> tuple[object, ...]:
             materialized = self.materialize_reduction(result, len(terms), group=None)
             if not _is_object_tuple(materialized):
                 raise RuntimeError("validated aggregate returned an invalid result")
             return materialized
 
-        return await self.reduction_result(root, None, terms, decode)
+        return await self.reduction_result(None, terms, decode)
 
-    def group_by(self, root: BoundVar, *groups: BoundVar | BoundField) -> GroupedQuery:
-        self.__require_root(root, "aggregate root")
-        group = _require_aggregate_groups(groups, self.__projection, "aggregate group")
+    def group_by(self, *keys: BoundVar | BoundField) -> GroupedQuery:
+        self.selected_root("group_by")
+        group = _require_aggregate_groups(keys, self.__projection, "aggregate group")
         fields = (group,) if isinstance(group, BoundField) else group
         if isinstance(fields, tuple):
             # The core refuses too many group fields here, not at reduce().
             self.__handle.check_group_fields([field.native_handle() for field in fields])
-        return GroupedQuery(self.clone(), root, group)
+        return GroupedQuery(self.clone(), group)
+
+    def selected_root(self, terminal: str) -> BoundVar:
+        """The one selected binding that roots count, exists and reductions."""
+        if self.__root is None:
+            raise TypeError(
+                f"Query.{terminal} requires a selection of one generated binding; "
+                f"use the _by form for wider selections"
+            )
+        return self.__root
 
     async def reduction_result[OutputT](
         self,
-        root: BoundVar,
         group: _Group | None,
         terms: tuple[Aggregate, ...],
         decode: Callable[[ValidatedMatchResultHandle], OutputT],
     ) -> OutputT | Pending[OutputT]:
-        self.__require_root(root, "aggregate root")
+        root = self.selected_root("reduce")
+        for term in terms:
+            counted = term.counted_binding() if type(term) is Aggregate else None
+            if counted is not None and counted is not root.native_handle():
+                raise TypeError("count must count the query's selected binding")
         if isinstance(group, BoundVar):
             self.__require_root(group, "aggregate group")
         elif isinstance(group, BoundField):
@@ -1465,7 +1516,9 @@ class Query(_Frozen):
             handles.append(order.native_handle())
         return handles
 
-    def __clone(self, handle: MatchQueryHandle) -> Query:
+    def __clone(
+        self, handle: MatchQueryHandle, orders: tuple[QueryOrder, ...] | None = None
+    ) -> Query:
         return Query(
             handle,
             self.__projection,
@@ -1473,6 +1526,8 @@ class Query(_Frozen):
             self.__collected,
             self.__names,
             self.__declaration,
+            root=self.__root,
+            orders=self.__orders if orders is None else orders,
         )
 
     def native_handle(self) -> MatchQueryHandle:
@@ -1483,19 +1538,16 @@ class Query(_Frozen):
 
 
 class GroupedQuery(_Frozen):
-    __slots__ = ("__group", "__query", "__root")
+    __slots__ = ("__group", "__query")
     __group: _Group
     __query: Query
-    __root: BoundVar
 
     def __init__(
         self,
         query: Query,
-        root: BoundVar,
         group: _Group,
     ) -> None:
         object.__setattr__(self, "_GroupedQuery__query", query)
-        object.__setattr__(self, "_GroupedQuery__root", root)
         object.__setattr__(self, "_GroupedQuery__group", group)
 
     def close(self) -> None:
@@ -1506,17 +1558,13 @@ class GroupedQuery(_Frozen):
         return self.__query.is_closed
 
     def match(self, *bindings: BoundVar) -> GroupedQuery:
-        return GroupedQuery(self.__query.match(*bindings), self.__root, self.__group)
+        return GroupedQuery(self.__query.match(*bindings), self.__group)
 
     def where(self, *predicates: Predicate) -> GroupedQuery:
-        return GroupedQuery(self.__query.where(*predicates), self.__root, self.__group)
+        return GroupedQuery(self.__query.where(*predicates), self.__group)
 
     def allow_cross_join(self, left: BoundVar, right: BoundVar) -> GroupedQuery:
-        return GroupedQuery(
-            self.__query.allow_cross_join(left, right),
-            self.__root,
-            self.__group,
-        )
+        return GroupedQuery(self.__query.allow_cross_join(left, right), self.__group)
 
     async def reduce(
         self, *terms: Aggregate
@@ -1534,7 +1582,7 @@ class GroupedQuery(_Frozen):
                 raise RuntimeError("validated grouped aggregate returned an invalid result")
             return materialized
 
-        return await self.__query.reduction_result(self.__root, self.__group, terms, decode)
+        return await self.__query.reduction_result(self.__group, terms, decode)
 
 
 class _Selection(Protocol):
@@ -1706,11 +1754,13 @@ class QuerySession(_Frozen, Generic[_Mode]):
             handles.append(selection.selection_handle())
             collected.append(isinstance(selection, Collected))
         shape = self.__handle.positional(handles)
+        only = selections[0] if len(selections) == 1 else None
         return Query(
             self.__handle.query(shape),
             self.__projection,
             self.__connection,
             tuple(collected),
+            root=only if isinstance(only, BoundVar) else None,
         )
 
     def query_as(
@@ -1927,9 +1977,7 @@ def _prepare_aggregate_terms(
     for term in terms:
         if type(term) is not Aggregate:
             raise TypeError("generated aggregate terms must come from aggregate constructors")
-        term_projection = term.projection_identity()
-        if term_projection is not None:
-            _require_projection(term_projection, projection, "aggregate field")
+        _require_projection(term.projection_identity(), projection, "aggregate term")
         reducers.append(term.native_reducer())
         inputs.append(term.native_input())
     return reducers, inputs
@@ -1967,6 +2015,12 @@ __all__ = [
     "QueryOrder",
     "QuerySession",
     "SubtypeBoundVar",
-    "aggregate",
     "connect_proxy",
+    "count",
+    "max_",
+    "mean",
+    "median",
+    "min_",
+    "std",
+    "sum_",
 ]

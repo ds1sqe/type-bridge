@@ -1004,7 +1004,7 @@
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
                 "matching_people.one()",
-                "all_people_query.first",
+                "sorted_people_query.first",
                 "offset=1",
                 ".page_by(",
                 "remote_people.count_by",
@@ -1060,14 +1060,14 @@
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "generated.aggregate.count()",
-                "generated.aggregate.sum(score_field)",
-                "generated.aggregate.median(score_field)",
+                "generated.count(person_var)",
+                "generated.sum_(score_field)",
+                "generated.median(score_field)",
                 "person_var.field(generated.Person.val_bool)",
                 "direct_field_group.value is True",
                 "direct_tuple_field_grouped = all_people_query.group_by(",
                 "(bool_group.value, score_group.value, values)",
-                ".group_by(person_var, aggregate_employment_var)"
+                ".group_by(aggregate_employment_var)"
               ]
             }
           ]

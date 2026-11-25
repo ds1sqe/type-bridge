@@ -7,7 +7,7 @@ from generated_package import (
     Person,
     ProjectedModelManager,
     Score,
-    aggregate,
+    count,
     open_migration_catalog,
 )
 from type_bridge_core import (
@@ -98,6 +98,9 @@ async def public_surface(
     assert_type(await query.rows(limit=1), list[Person])
     assert_type(await query.count_by(root), int)
     assert_type(await query.exists_by(root), bool)
+    assert_type(await query.count(), int)
+    assert_type(await query.exists(), bool)
+    assert_type(await query.sort(root.score.asc()).first(), Person | None)
     assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)
     assert_type(result.source_column, int)
     assert_type(Person.manager(connection), ProjectedModelManager[Person])
@@ -107,9 +110,9 @@ async def public_surface(
     assert_type(manager.update(person), WriteResult[Person])
     assert_type(manager.delete(person), Person)
     assert_type(await query.page_by(root, limit=1), Page[Person])
-    assert_type(await query.reduce(root, aggregate.count()), tuple[int])
-    grouped = query.group_by(root, root.field(Person.score))
-    assert_type(await grouped.reduce(aggregate.count()), tuple[tuple[Score, tuple[int]], ...])
+    assert_type(await query.reduce(count(root)), tuple[int])
+    grouped = query.group_by(root.field(Person.score))
+    assert_type(await grouped.reduce(count(root)), tuple[tuple[Score, tuple[int]], ...])
     with db.transaction() as transaction:
         assert_type(transaction, TransactionContext)
     with db.staged_transaction() as staged:

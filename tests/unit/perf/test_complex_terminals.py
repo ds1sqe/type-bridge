@@ -7,19 +7,25 @@ import pytest
 from perf.released.python.complex_scaling import grouped_count
 
 
-@pytest.mark.parametrize("legacy,method", [(True, "aggregate"), (False, "reduce")])
-def test_grouped_count_uses_the_supported_terminal(legacy, method):
+def test_grouped_count_uses_each_release_s_grouped_terminal():
     calls = []
     count = object()
-    grouped = SimpleNamespace(**{method: lambda value: calls.append(value) or "pending"})
 
-    def group_by(root, field):
+    def legacy_group_by(root, field):
         assert root == "person" and field == "identifier"
-        return grouped
+        return SimpleNamespace(aggregate=lambda value: calls.append(value) or "legacy")
 
-    query = SimpleNamespace(group_by=group_by)
-    assert grouped_count(query, "person", "identifier", count, legacy=legacy) == "pending"
-    assert calls == [count]
+    def group_by(field):
+        assert field == "identifier"
+        return SimpleNamespace(reduce=lambda value: calls.append(value) or "current")
+
+    legacy_models = SimpleNamespace(aggregate=SimpleNamespace(count=lambda: count))
+    models = SimpleNamespace(count=lambda root: count if root == "person" else None)
+    legacy = SimpleNamespace(group_by=legacy_group_by)
+    current = SimpleNamespace(group_by=group_by)
+    assert grouped_count(legacy, "person", "identifier", legacy_models, legacy=True) == "legacy"
+    assert grouped_count(current, "person", "identifier", models, legacy=False) == "current"
+    assert calls == [count, count]
 
 
 @pytest.mark.parametrize("keep,prefix", [(False, None), (True, "custom_perf_")])

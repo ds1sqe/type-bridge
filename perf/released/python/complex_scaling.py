@@ -21,10 +21,10 @@ exchange = _scaling.exchange
 start_proxy = _scaling.start_proxy
 
 
-def grouped_count(query, root, field, count, *, legacy):
-    grouped = query.group_by(root, field)
-    terminal = grouped.aggregate if legacy else grouped.reduce
-    return terminal(count)
+def grouped_count(query, root, field, models, *, legacy):
+    if legacy:
+        return query.group_by(root, field).aggregate(models.aggregate.count())
+    return query.group_by(field).reduce(models.count(root))
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
     config = json.loads(args.config.read_text())
     here = Path(config["fixture"])
     models = load_module(Path(config["models"]) / "complex_models", "complex_models")
-    employment_type, person_type, aggregate = models.Employment, models.Person, models.aggregate
+    employment_type, person_type = models.Employment, models.Person
     fixture = load_module(here / "fixture.py")
     records, seed_queries, width_expected, width_query = (
         fixture.records,
@@ -186,20 +186,23 @@ def main():
                     raw_elapsed = time.perf_counter_ns() - started
             exchange({"sdk_started": True})
             started = time.perf_counter_ns()
-            ordering = {"order_by" if config["version"] == "2.3.3" else "sort": sort}
             terminal = config.get("terminal", "rows")
             if terminal == "group":
                 pending = grouped_count(
                     root,
                     p,
                     p.field(person_type.identifier),
-                    aggregate.count(),
+                    models,
                     legacy=config["version"] == "2.3.3",
                 )
             elif terminal == "count":
                 pending = root.count_by(p)
             else:
-                pending = query.rows(limit=limit, **ordering)
+                pending = (
+                    query.rows(limit=limit, order_by=sort)
+                    if config["version"] == "2.3.3"
+                    else query.sort(*sort).rows(limit=limit)
+                )
             try:
                 if node is None:
                     rows = loop.run_until_complete(pending)

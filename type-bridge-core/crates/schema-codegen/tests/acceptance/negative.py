@@ -31,8 +31,10 @@ from generated_package import (
     ValDecimal,
     ValDouble,
     ValDuration,
-    aggregate,
+    count,
+    mean,
     qualifying_score,
+    sum_,
 )
 from type_bridge_core import DynamicExpr
 from type_bridge_core import Transaction as StagedTransaction
@@ -158,7 +160,7 @@ query_session.select(  # E: too_many_query_slots:reportCallIssue
     person_var,
     person_var,
 )
-aggregate.mean(person_var.field(Person.identifier))  # E: non_numeric_aggregate:reportArgumentType
+mean(person_var.field(Person.identifier))  # E: non_numeric_aggregate:reportArgumentType
 
 
 def wrong_function_call_domain(call: FunctionCall[bool]) -> None:
@@ -169,29 +171,41 @@ def wrong_function_call_domain(call: FunctionCall[bool]) -> None:
     )
 
 
-query_session.select(person_var).reduce(  # E: empty_aggregate:reportCallIssue
-    person_var,
-)
+query_session.select(person_var).reduce()  # E: empty_aggregate:reportCallIssue
 query_session.select(person_var).reduce(  # E: too_many_aggregate_terms:reportCallIssue
-    person_var,
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
+    count(person_var),
 )
+
+
+async def terminal_shapes_are_static() -> None:
+    people = query_session.select(person_var)
+    wrong_total: tuple[str] = await people.reduce(  # E: wrong_aggregate_value:reportAssignmentType
+        sum_(person_var.score)
+    )
+    people.sort(exact_robot_var.robot_id.asc())  # E: foreign_sort_binding:reportArgumentType
+    query_session.select(person_var, employment_var).sort(
+        exact_robot_var.robot_id.asc()  # E: foreign_sort_binding_tuple:reportArgumentType
+    )
+    pair = query_session.select(person_var, employment_var)
+    pair.reduce(count(person_var))  # E: one_root:reportAttributeAccessIssue,reportUnknownMemberType
+    await people.first(sort=())  # E: first_takes_no_order:reportCallIssue
+    del wrong_total
 
 
 async def staged_pending_requires_resolution(tx: StagedTransaction) -> None:

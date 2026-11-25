@@ -64,9 +64,10 @@ from generated_package import (
     ValDecimal,
     ValDouble,
     ValDuration,
-    aggregate,
+    count,
     integer_input,
     qualifying_score,
+    sum_,
 )
 from generated_variant import Person as VariantPerson
 from type_bridge_core import MatchRequestError, blocking
@@ -1323,16 +1324,16 @@ for session_slots in (None, 4):
         slots,
     )
     expect_core_refusal(
-        lambda: core_query.group_by(core_person, *(core_score for _ in range(slots + 1))),
+        lambda: core_query.group_by(*(core_score for _ in range(slots + 1))),
         "field_group_tuple_cap_exceeded",
         slots,
     )
     expect_core_refusal(
-        lambda: core_query.reduce(core_person, *(aggregate.count() for _ in range(slots + 1))),
+        lambda: core_query.reduce(*(count(core_person) for _ in range(slots + 1))),
         "reducer_cap_exceeded",
         slots,
     )
-    expect_core_refusal(lambda: core_query.reduce(core_person), "empty_reducers")
+    expect_core_refusal(lambda: core_query.reduce(), "empty_reducers")
     expect_core_refusal(lambda: core_query.rows(limit=0), "zero_window_limit")
     expect_core_refusal(lambda: core_query.page_by(core_person, limit=0), "zero_window_limit")
     expect_core_refusal(lambda: core_query.rows(offset=2**64 - 2, limit=2), "window_overflow")
@@ -2101,36 +2102,49 @@ try:
     assert asyncio.run(remote_query.rows(limit=1)) == [person]
     assert asyncio.run(remote_query.count_by(remote_person)) == 1
     assert asyncio.run(remote_query.exists_by(remote_person)) is True
+    assert asyncio.run(remote_query.count()) == 1
+    assert asyncio.run(remote_query.exists()) is True
     remote_page = asyncio.run(remote_query.page_by(remote_person, limit=1, include_total=True))
     assert remote_page.items == (person,)
     assert remote_page.total == 1
     remote_score = remote_person.field(Person.score)
     assert asyncio.run(
         remote_query.reduce(
-            remote_person,
-            aggregate.count(),
-            aggregate.sum(remote_score),
+            count(remote_person),
+            sum_(remote_score),
         )
     ) == (1, 2)
-    assert asyncio.run(
-        remote_query.group_by(remote_person, remote_person).reduce(aggregate.count())
-    ) == ((person, (1,)),)
+    assert asyncio.run(remote_query.group_by(remote_person).reduce(count(remote_person))) == (
+        (person, (1,)),
+    )
+    # count names the selected root; another binding and wider selections
+    # are refused before any exchange.
+    calls_before = len(reduce_calls)
+    for refused in (
+        lambda: remote_query.reduce(count(remote_session.exact(Person))),
+        lambda: remote_session.select(remote_person, remote_session.exact(Person)).count(),
+    ):
+        try:
+            asyncio.run(refused())
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("terminal accepted a count outside its selected root")
+    assert len(reduce_calls) == calls_before
     assert reduce_calls[0][3] is None
     assert reduce_calls[0][4] == ["count", "sum"]
     assert reduce_calls[1][3] is not None
     # The host forwards any term count; the core refuses it (checked with a
     # real native prepare above).
-    for invalid_terms in ((), tuple(aggregate.count() for _ in range(17))):
-        asyncio.run(remote_query.reduce(remote_person, *invalid_terms))
+    for invalid_terms in ((), tuple(count(remote_person) for _ in range(17))):
+        asyncio.run(remote_query.reduce(*invalid_terms))
         assert len(reduce_calls[-1][4]) == len(invalid_terms)
     # The blocking facade runs the same coroutine terminals to completion.
     blocking_query = blocking(remote_session).select(remote_person)
     assert blocking_query.one() is person
     assert blocking_query.rows(limit=1) == [person]
     assert blocking_query.count_by(remote_person) == 1
-    assert blocking_query.group_by(remote_person, remote_person).reduce(aggregate.count()) == (
-        (person, (1,)),
-    )
+    assert blocking_query.group_by(remote_person).reduce(count(remote_person)) == ((person, (1,)),)
 finally:
     for name, prepare in saved_prepare.items():
         remote_terminals[name].prepare = prepare

@@ -997,8 +997,14 @@ pub const PYTHON_PUBLIC_QUERY_NAMES: &[&str] = &[
     "QueryOrder",
     "QuerySession",
     "SubtypeBoundVar",
-    "aggregate",
     "connect_proxy",
+    "count",
+    "max_",
+    "mean",
+    "median",
+    "min_",
+    "std",
+    "sum_",
 ];
 /// Generated Python public namespace reservations shared with projection.
 #[doc(hidden)]
