@@ -227,10 +227,13 @@ await query.exists_by(person)
 
 `sort(...)` is a query modifier, not a terminal argument. It orders `rows`,
 `first` and `page_by`; repeated calls append terms. `one`, `count`, `exists`
-and the reductions ignore it. A sort key must come from a selected binding:
-Pyright, `tsc` and `rustc` reject an order whose binding model is not in the
-selection, and the core refuses any other binding before I/O (Python
-`query_as` rows are checked at run time only).
+and the reductions ignore it. A sort key must come from a selected binding. The static check works on
+binding models: `tsc` and `rustc` reject an order whose binding model is not
+selected, and Pyright does the same except that an order from a nominal
+subclass of a selected model passes. Python `query_as` rows are checked only
+at run time. A different, unselected binding of a selected model passes the
+static check in every SDK; the core refuses it before I/O with
+`order_scope_mismatch`, as it does every order outside the selection.
 
 `one` requires exactly one result. `first` returns `None` when empty.
 Materialized rows and pages are bounded; unbounded implicit fetches are not
@@ -277,8 +280,11 @@ grouped = await (
 ```
 
 `reduce`, `group_by`, `count` and `exists` take their root from a selection of
-one binding; attach a grouping binding with `match`. Each aggregate carries its
-binding: `count(person)` must name the selected root, and field reducers carry
+one binding. A grouping binding, or the binding of a grouping field, that is
+neither selected nor matched is matched for you, after any explicit `match`,
+so the plan equals the one written with that trailing `match`. Each aggregate carries its
+binding: `count(person)` must name the selected root (any other binding is refused
+before I/O with `reduce_count_binding_mismatch`), and field reducers carry
 theirs through the field. `group_by` takes one binding, one field, or up to 16
 fields. Reducer inputs are owner/scalar checked, and the result is a typed tuple.
 Python names the reducers `count`, `sum_`, `min_`, `max_`, `mean`, `median` and

@@ -280,7 +280,16 @@ provider call.
 
 `sort(order)` orders `rows`, `first` and `page_by` and accepts only an order
 whose binding model is in the selection. When two selected bindings share a
-model, name the slot: `query.sort::<_, type_bridge::Slot<1>>(order)`.
+model, name the slot: `query.sort::<_, type_bridge::Slot<1>>(order)`. `Slot`
+only resolves the type inference: it is not checked against the order, and
+an order from the other same-model binding, or from an unselected binding of
+a selected model, compiles; the core refuses an order outside the selection
+before I/O (`order_scope_mismatch`).
+
+`Order<S, M>` carries the binding model, so `Vec<Order<AppSchema>>` no longer
+compiles. Hold one model's orders as `Vec<Order<AppSchema, Person>>` and
+apply them with one `sort` call each; keep orders over different models in
+separate collections, or build each `Order` where you call `sort`.
 `rows` and `page_by` take a limit (`rows(50)`) or `RowsOptions`/`PageOptions`
 for offsets and totals. `reduce` takes a tuple of aggregates, with
 `aggregate::count(binding)` naming the selected root, and `group_by` takes a

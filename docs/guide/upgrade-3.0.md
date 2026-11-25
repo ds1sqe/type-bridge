@@ -1261,12 +1261,19 @@ people.sort(person.name().asc()).rows(10).await?;
 people.sort(person.name().asc()).first().await?;
 ```
 
-A sort key must come from a selected binding; Pyright, `tsc` and `rustc`
-now reject other models. TypeScript limits and offsets accept `number` or
-`bigint`. `FirstOptions` is removed, and Rust `RowsOptions`/`PageOptions`
-lose their schema parameter. Collected selections keep `.sort(order)`. In C
-descriptors, rename `orders` and `order_count` to `sorts` and `sort_count`;
-C terminals keep their `sorts` arguments in 3.0.
+A sort key must come from a selected binding. `tsc`, `rustc` and (except
+for nominal subclasses) Pyright now reject an order whose binding model is
+not selected; another binding of a selected model passes statically and the
+core refuses it with `order_scope_mismatch`. TypeScript limits and offsets
+accept `number` or `bigint`. `FirstOptions` is removed, and Rust
+`RowsOptions`/`PageOptions` lose their schema parameter. Rust `Order` gains
+the binding model, `Order<S, M>`: replace `Vec<Order<AppSchema>>` with one
+`Vec<Order<AppSchema, Model>>` per model, or build each order at its `sort`
+call. Python `query_as` returns `NamedQuery[Row]`; annotate named queries
+with it instead of `Query[Row]` so `.sort(...)` type-checks. Collected
+selections keep `.sort(order)`. In C descriptors, rename `orders` and
+`order_count` to `sorts` and `sort_count`; C terminals keep their `sorts`
+arguments until the typed C wrappers land.
 
 ## Matching and role edges
 
@@ -1281,13 +1288,17 @@ Generated C role predicates end in `_query_role_links`.
 
 Reductions take their root from a one-binding selection, and aggregates carry
 their binding. Drop the root argument of `reduce` and `group_by`, attach a
-grouping binding with `match`, and replace the `aggregate` namespace: Python
+grouping binding with `match` or let `group_by` match it, and replace the `aggregate` namespace: Python
 `count(binding)`, `sum_`, `min_`, `max_`, `mean`, `median`, `std`; TypeScript
 `count(binding)`, `sum`, `min`, `max`, `mean`, `median`, `std`; Rust
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
 `group_by((field, ..))`. Rootless `count()` and `exists()` are available in
-every SDK; `count_by`, `exists_by` and `page_by` stay. Grouped and ungrouped
+Python, TypeScript and Rust; C gains them with its typed wrappers.
+`count_by`, `exists_by` and `page_by` stay. A schema function whose
+generated name would collide with a public reducer name (`count`, `mean`,
+`median`, `std`; also `sum`, `min`, `max` in TypeScript) now generates with
+a trailing `_` (`count_`); generation reports the escape. Grouped and ungrouped
 reductions previously spelled `.aggregate(terms)` are `.reduce(terms)`.
 
 ```python
@@ -1320,7 +1331,7 @@ people.group_by((val_bool, score)).reduce((aggregate::count(person),)).await?;
 In generated C, explicit-root page, count and exists factories are
 `*_query_page_by`, `*_query_count_by` and `*_query_exists_by`; their result
 types and manager terminals keep their names. C reductions keep their
-explicit root in 3.0.
+explicit root until the typed C wrappers land.
 
 ### Plan authoring and pending answers
 
