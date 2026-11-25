@@ -590,8 +590,8 @@ values. The forms below describe the shared Rust lowering.
 | Construct | TypeQL form |
 | --- | --- |
 | isa / has / links | `$x isa account;` / `$x has score $s;` / `$r links (member: $x);` |
-| exact ownership | `$s isa! score;` follows `has` only when `score` has declared subtypes |
-| links of one relation | Edges of the same relation variable in one conjunction share one `$r isa! T, links (a: $x, b: $y);`, which also replaces a standalone `$r isa! T;` there; a repeated role stays split |
+| exact ownership | `$s isa! score;` follows `has` only when `score` has declared subtypes in the authority (an out-of-band subtype is then also matched) |
+| links of one relation | Edges of the same relation variable in one conjunction share one `$r isa! T, links (a: $x, b: $y);`, which also replaces a standalone `$r isa! T;` there; a repeated role, or two roles related by `relates b as a`, stays split |
 | value | `$s >= $minimum;` and corresponding comparator symbols |
 | string pattern from a given column | `$s like "^P.*";`; with several distinct values, `{ $input == "P"; $s like "^P.*"; } or { ... };` keeps each rendering on its row |
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |
@@ -611,8 +611,11 @@ values. The forms below describe the shared Rust lowering.
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
 | fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };` |
 | reduce | `reduce $n = count($x) groupby $group;` |
-| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields |
+| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |
+
+The exact-ownership and tie-break rows trust the declared schema; see
+[Schema changes](../guide/typed-queries.md#schema-changes-fail-then-catch).
 
 Ownership deletion first binds every value of the ownership (for example,
 `$x has score $old_score`) in a preceding optional (`try`) match of that same

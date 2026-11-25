@@ -1076,6 +1076,15 @@ different types or values. After a schema migration, deploy the regenerated
 package, and restart or redeploy any proxy server so that it serves the
 matching authority.
 
+The lowering also trusts the authority for two shortcuts that do not fail
+when it is wrong. An exact ownership omits `$v isa! A` when the authority
+declares no subtype of `A`, so an attribute subtype added out of band is
+also matched. A window ordered by a declared `@key` or card-1 `@unique`
+field of the selected binding omits the IID tie-break, so if the data holds
+duplicate values for that field (constraint not enforced or added out of
+band), rows that tie on it can come back in any order or page. Keep the
+schema and the authority in step through migrations.
+
 Do not add a pre-flight check: run the query and catch the failure. These
 codes mean the schema and the authority disagree:
 
