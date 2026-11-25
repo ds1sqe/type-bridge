@@ -2789,6 +2789,55 @@ mod tests {
         assert!(projection.contains(&witness), "{statement}");
     }
 
+    #[test]
+    fn rematch_forwards_only_the_inputs_it_reads() {
+        let registry = person_registry();
+        let mut raw = person_with_hidden_witness_request(&registry);
+        let name = |binding| {
+            BoundFieldId::new(
+                BindingId::new(binding),
+                FieldId::new(registry.descriptor_id("person").unwrap(), "name"),
+            )
+        };
+        // The equality reads its given column in the rematch; the prefix
+        // pattern is rendered as text there and needs no forwarded column.
+        raw.plan.predicate = Some(crate::MatchExpr::And {
+            expressions: vec![
+                crate::MatchExpr::FieldValue {
+                    field: name(1),
+                    operator: crate::ComparisonOp::Equal,
+                    value: AttributeValue::String("Grace".into()),
+                },
+                crate::MatchExpr::FieldValue {
+                    field: name(0),
+                    operator: crate::ComparisonOp::StartsWith,
+                    value: AttributeValue::String("G".into()),
+                },
+            ],
+        });
+        let request = validate_match_request(&registry, raw).unwrap();
+        let explanation = crate::execution_program::explain_match(&registry, &request).unwrap();
+        let crate::execution_program::ExplainedStep::Bound { plan, .. } = &explanation.steps[0]
+        else {
+            panic!("bound selection");
+        };
+        let statement = &plan.statements[0];
+        assert_eq!(
+            statement.matches("let $plan_model_input").count(),
+            1,
+            "{statement}"
+        );
+        let (window, rematch) = statement.split_once("limit ").unwrap();
+        let forward = window
+            .split("let ")
+            .nth(1)
+            .and_then(|text| text.split_once(" = $input"))
+            .map(|(alias, _)| alias.to_owned())
+            .unwrap();
+        assert!(rematch.contains(&format!("== {forward}")), "{statement}");
+        assert_eq!(rematch.matches("like ").count(), 1, "{statement}");
+    }
+
     #[tokio::test]
     async fn native_hidden_predicate_operands_are_checked_without_hidden_hydration() {
         let registry = person_registry();

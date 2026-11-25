@@ -1161,10 +1161,15 @@ fn lower_inner(
     };
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
+    let dead_forwards = dead_input_forwards(plan);
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
-                let omitted = dead_optional_attributes(plan.pipeline(), index);
+                let mut omitted = dead_optional_attributes(plan.pipeline(), index);
+                omitted.extend(patterns.iter().enumerate().filter_map(|(position, pattern)| {
+                    matches!(pattern, Pattern::Let { binding, .. } if dead_forwards.contains(binding))
+                        .then_some(position)
+                }));
                 let lowered = if let Some(membership) = &membership {
                     let mut lowered = scope.patterns(index, &patterns[..1], &omitted)?;
                     lowered.push(membership.predicate(plan, &literal_policy)?);
@@ -1211,8 +1216,13 @@ fn lower_inner(
             )),
             Stage::Delete { items } => scope.delete(index, items, &mut stages)?,
             Stage::Select { bindings } => {
-                stages.push(ast(tql::select(&scope.names(bindings)?))?);
-                scope.retain_input_names(bindings)?;
+                let bindings = bindings
+                    .iter()
+                    .copied()
+                    .filter(|binding| !dead_forwards.contains(binding))
+                    .collect::<Vec<_>>();
+                stages.push(ast(tql::select(&scope.names(&bindings)?))?);
+                scope.retain_input_names(&bindings)?;
                 scope.visible = bindings.iter().copied().collect();
                 scope.input_names.clear();
             }
@@ -2123,6 +2133,142 @@ fn dead_optional_attributes(pipeline: &[Stage], stage: usize) -> BTreeSet<usize>
     dead
 }
 
+/// `let $alias = $input;` forwards that no later stage reads.
+///
+/// A model selection forwards its given columns across `select` so a
+/// rematch can read them. A rematch reads a column through comparisons,
+/// IIDs, calls and lets, but not through a regex pattern whose column has
+/// one distinct value: that pattern is rendered as text with no guard. An
+/// unread forward is dropped with its select column. With at most one given
+/// row the forwarded value is constant across rows, so dropping the column
+/// cannot change `distinct`. Writes after the selection keep every forward.
+fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    let mut dead = BTreeSet::new();
+    let rows = plan.given_rows().unwrap_or(&[]);
+    if rows.len() > 1 || plan.writes() {
+        return dead;
+    }
+    let pipeline = plan.pipeline();
+    let Some(Stage::Match { patterns: first }) = pipeline.first() else {
+        return dead;
+    };
+    let forwards = first
+        .iter()
+        .filter_map(|pattern| match pattern {
+            Pattern::Let {
+                binding,
+                expr: Expr::Operand(QueryOperand::Input { column }),
+            } => Some((*binding, *column)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if forwards.is_empty() {
+        return dead;
+    }
+    fn read_inputs(pattern: &QueryPattern, inputs: &mut BTreeSet<u16>) {
+        let mut operand = |operand: &QueryOperand| {
+            if let QueryOperand::Input { column } = operand {
+                inputs.insert(column.get());
+            }
+        };
+        match pattern {
+            QueryPattern::Value {
+                comparator:
+                    ValueComparator::StartsWith | ValueComparator::EndsWith | ValueComparator::Like,
+                left,
+                right,
+            } => {
+                operand(left);
+                // A single-row pattern column is rendered as literal text.
+                if !matches!(right, QueryOperand::Input { .. }) {
+                    operand(right);
+                }
+            }
+            QueryPattern::Value { left, right, .. } => {
+                operand(left);
+                operand(right);
+            }
+            QueryPattern::Iid { iid, .. } => operand(iid),
+            QueryPattern::FunctionCall { arguments, .. } => arguments.iter().for_each(operand),
+            QueryPattern::Or { branches } => {
+                for pattern in branches.iter().flatten() {
+                    read_inputs(pattern, inputs);
+                }
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                for pattern in patterns {
+                    read_inputs(pattern, inputs);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn expr_inputs(expr: &Expr, inputs: &mut BTreeSet<u16>) {
+        match expr {
+            Expr::Operand(QueryOperand::Input { column }) => {
+                inputs.insert(column.get());
+            }
+            Expr::Arith { lhs, rhs, .. } => {
+                expr_inputs(lhs, inputs);
+                expr_inputs(rhs, inputs);
+            }
+            Expr::Call { args, .. } => args.iter().for_each(|arg| expr_inputs(arg, inputs)),
+            Expr::Operand(_) | Expr::Iid { .. } => {}
+        }
+    }
+    let mut read = BTreeSet::new();
+    let mut mentioned = BTreeSet::new();
+    for (index, stage) in pipeline.iter().enumerate() {
+        match stage {
+            Stage::Match { patterns } => {
+                for pattern in patterns {
+                    match pattern {
+                        Pattern::Read(pattern) => {
+                            if index > 0 {
+                                read_inputs(pattern, &mut read);
+                            }
+                            referenced_bindings(pattern, &mut mentioned);
+                        }
+                        Pattern::Let { expr, .. } => {
+                            if index > 0 {
+                                expr_inputs(expr, &mut read);
+                            }
+                            expr_bindings(expr, &mut mentioned);
+                        }
+                        Pattern::Iid { binding, .. } => {
+                            mentioned.insert(*binding);
+                        }
+                    }
+                }
+            }
+            Stage::Select { .. } | Stage::Distinct | Stage::Limit { .. } | Stage::Offset { .. } => {
+            }
+            Stage::Sort { terms } => mentioned.extend(terms.iter().map(|term| term.binding())),
+            // Reductions, fetches and anything else keep every forward.
+            _ => return dead,
+        }
+    }
+    if let QueryOutput::Rows { columns } = plan.output() {
+        mentioned.extend(columns);
+    }
+    dead.extend(
+        forwards
+            .into_iter()
+            .filter(|(binding, column)| {
+                !mentioned.contains(binding) && !read.contains(&column.get())
+            })
+            .map(|(binding, _)| binding),
+    );
+    // Never empty a projection.
+    if pipeline.iter().any(|stage| {
+        matches!(stage, Stage::Select { bindings } if bindings.iter().all(|binding| dead.contains(binding)))
+    }) {
+        dead.clear();
+    }
+    dead
+}
+
 fn produced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
     match pattern {
         QueryPattern::Isa { binding, .. } => {
@@ -2306,6 +2452,9 @@ impl Scope<'_> {
             }
         }
         for (position, pattern) in patterns.iter().enumerate() {
+            if omitted.contains(&position) {
+                continue;
+            }
             if let Pattern::Let { binding, expr } = pattern {
                 let value = if let Some(name) = self.plan.assignment_parameter(stage, position) {
                     self.literal_policy.record_literal(name);
