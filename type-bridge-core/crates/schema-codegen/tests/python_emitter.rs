@@ -805,3 +805,66 @@ fn every_public_binding_attribute_is_a_reserved_member_name() {
         "unreserved binding attributes: {missing:?}"
     );
 }
+
+const REDUCER_NAMED_FUNCTIONS: &str = r#"format: typebridge.schema/v2
+attributes:
+  score: { value: integer }
+entities:
+  person:
+    owns:
+      score: { card: 1 }
+functions:
+  count:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  mean:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  sum:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+"#;
+
+#[test]
+fn schema_functions_named_like_public_reducers_are_escaped() {
+    let emitter = PythonEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    let (projection, authority) = projected(REDUCER_NAMED_FUNCTIONS, &resources);
+    let names = projection
+        .functions()
+        .iter()
+        .map(|(id, function)| {
+            (
+                id.label().as_str().to_owned(),
+                function.target_name().as_str().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // `sum` is not a Python public name (the reducer is `sum_`).
+    assert_eq!(
+        names,
+        [("count", "count_"), ("mean", "mean_"), ("sum", "sum")]
+            .map(|(label, name)| (label.to_owned(), name.to_owned()))
+    );
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let init = String::from_utf8(package.files()["__init__.py"].clone()).unwrap();
+    assert!(init.contains("count_") && init.contains("mean_"), "{init}");
+}

@@ -234,6 +234,13 @@ where
                     }
                     _ => "Generated",
                 };
+                if item.owner == type_bridge_schema::FUNCTION_ESCAPE_OWNER {
+                    report(format!(
+                        "{language} schema function {} projects to {}",
+                        item.label, item.projected
+                    ));
+                    continue;
+                }
                 report(format!(
                     "{language} model {}: schema member {} projects to {}",
                     item.owner, item.label, item.projected

@@ -723,11 +723,18 @@ functions:
         &emitter.generator_handlers_for(&ordered_schema),
         &emitter.code_resources_for(&ordered_schema).unwrap(),
     );
-    let error = emitter
+    // A schema function named like a runtime export is escaped, not refused.
+    assert_eq!(
+        ordered_projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<Vec<_>>(),
+        ["defineOrderedModel_"]
+    );
+    emitter
         .emit(&ordered_projection, &ordered_authority)
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "typescript_emitter_name_collision");
-    assert!(error.to_string().contains("defineOrderedModel"));
+        .unwrap();
 
     let unordered_source = format!("{UNORDERED_SOURCE}{COLLIDING_FUNCTION}");
     let (unordered_schema, unordered_authority) = resolved(&unordered_source);
@@ -738,11 +745,18 @@ functions:
         &emitter.generator_handlers_for(&unordered_schema),
         &emitter.code_resources_for(&unordered_schema).unwrap(),
     );
-    let error = emitter
+    // A schema function named like a runtime export is escaped, not refused.
+    assert_eq!(
+        unordered_projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<Vec<_>>(),
+        ["defineOrderedModel_"]
+    );
+    emitter
         .emit(&unordered_projection, &unordered_authority)
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "typescript_emitter_name_collision");
-    assert!(error.to_string().contains("defineOrderedModel"));
+        .unwrap();
 }
 
 #[test]

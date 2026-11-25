@@ -328,6 +328,49 @@ impl<'a> ProjectionNamer<'a> {
         }
     }
 
+    /// A schema function's package-level name, escaped with trailing `_`
+    /// when it collides with a public generated name (`count`, `mean`, ..).
+    fn function_identifier(
+        &self,
+        label: &str,
+        escapes: &mut Vec<MemberEscape>,
+    ) -> Result<TargetIdentifier, SchemaDiagnostics> {
+        let public: Vec<&str> = match self.target {
+            BindingTarget::Python => PYTHON_PUBLIC_RUNTIME_NAMES
+                .iter()
+                .chain(PYTHON_PUBLIC_QUERY_NAMES)
+                .chain(PYTHON_PUBLIC_SCHEMA_NAMES)
+                .copied()
+                .collect(),
+            BindingTarget::TypeScript => TYPESCRIPT_PUBLIC_RUNTIME_NAMES
+                .iter()
+                .chain(TYPESCRIPT_ORDERED_PUBLIC_RUNTIME_NAMES)
+                .chain(TYPESCRIPT_PUBLIC_SCHEMA_NAMES)
+                .copied()
+                .collect(),
+            _ => return self.member_identifier(label),
+        };
+        let mut name = self.member_identifier(label)?.as_str().to_owned();
+        let original = name.clone();
+        while public.contains(&name.as_str()) {
+            name.push('_');
+        }
+        if name == original {
+            return self.member_identifier(label);
+        }
+        escapes.push(MemberEscape {
+            target: self.target,
+            owner: FUNCTION_ESCAPE_OWNER.to_owned(),
+            label: label.to_owned(),
+            projected: name.clone(),
+        });
+        if self.target == BindingTarget::Python {
+            python_identifier(name)
+        } else {
+            typescript_identifier(name)
+        }
+    }
+
     fn reference_identifier(
         &self,
         name: &TargetIdentifier,
@@ -1007,6 +1050,9 @@ pub fn project(
     project_with_member_escapes(resolved, target, config, handlers, resources)
         .map(|(projection, _)| projection)
 }
+
+/// The [`MemberEscape::owner`] of an escaped schema function name.
+pub const FUNCTION_ESCAPE_OWNER: &str = "schema functions";
 
 /// A generated identifier changed to avoid a collision or reserved name.
 #[derive(Debug)]
@@ -1699,7 +1745,7 @@ fn project_with_known_stems(
 
     let mut functions = BTreeMap::new();
     for (id, function) in resolved.functions() {
-        let target_name = namer.member_identifier(id.label().as_str())?;
+        let target_name = namer.function_identifier(id.label().as_str(), &mut escapes)?;
         let target_name = names.root_declaration(
             target_name,
             id.label().as_str(),

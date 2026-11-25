@@ -284,3 +284,45 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
         type_bridge_contract::projection::BindingTarget::TypeScript,
     );
 }
+
+const REDUCER_NAMED_FUNCTIONS: &str = r#"format: typebridge.schema/v2
+attributes:
+  score: { value: integer }
+entities:
+  person:
+    owns:
+      score: { card: 1 }
+functions:
+  count:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  sum:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+"#;
+
+#[test]
+fn schema_functions_named_like_public_reducers_are_escaped() {
+    let emitter = TypeScriptEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    let (projection, authority) = projected(REDUCER_NAMED_FUNCTIONS, &resources);
+    let names = projection
+        .functions()
+        .values()
+        .map(|function| function.target_name().as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["count_", "sum_"]);
+    emitter.emit(&projection, &authority).unwrap();
+}
