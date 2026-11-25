@@ -428,10 +428,15 @@ fn lower_scoped_patterns_inner(
                         ast(tql::var(attribute))?,
                     ))?],
                 ))?);
-                output.push(ast(tql::thing(
-                    attribute,
-                    vec![ast(tql::isa(attribute_id.label().as_str(), exact))?],
-                ))?);
+                // `has A $v` already types `$v` as A or a subtype of A, so the
+                // type constraint only narrows when A has subtypes. Without
+                // validated schema evidence keep the exact form.
+                if exact && validated.is_none_or(|plan| plan.attribute_has_subtypes(attribute_id)) {
+                    output.push(ast(tql::thing(
+                        attribute,
+                        vec![ast(tql::isa(attribute_id.label().as_str(), true))?],
+                    ))?);
+                }
             }
             QueryPattern::Links {
                 players,

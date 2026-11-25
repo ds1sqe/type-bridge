@@ -625,6 +625,8 @@ pub struct QueryPlan {
     #[serde(skip)]
     binding_types: BTreeMap<BindingId, BTreeSet<TypeId>>,
     #[serde(skip)]
+    subtyped_attributes: BTreeSet<AttributeId>,
+    #[serde(skip)]
     #[expect(
         clippy::box_collection,
         reason = "optional scalar metadata must not enlarge manager futures"
@@ -658,6 +660,7 @@ impl PartialEq for QueryPlan {
             required_capabilities,
             fetch_document_shape,
             binding_types,
+            subtyped_attributes,
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
@@ -679,6 +682,7 @@ impl PartialEq for QueryPlan {
             && required_capabilities == &other.required_capabilities
             && fetch_document_shape == &other.fetch_document_shape
             && binding_types == &other.binding_types
+            && subtyped_attributes == &other.subtyped_attributes
             && scalar_types == &other.scalar_types
             && standalone_scalar_entity == &other.standalone_scalar_entity
             && single_row_put == &other.single_row_put
@@ -707,6 +711,12 @@ impl QueryPlan {
     /// Schema-derived possible types observed for a binding across the pipeline.
     pub fn binding_types(&self, binding: BindingId) -> Option<&BTreeSet<TypeId>> {
         self.binding_types.get(&binding)
+    }
+
+    /// Whether a matched attribute type has declared subtypes, so `has A $v`
+    /// alone also binds subtype instances and an exact read needs `isa! A`.
+    pub fn attribute_has_subtypes(&self, attribute: &AttributeId) -> bool {
+        self.subtyped_attributes.contains(attribute)
     }
 
     /// Schema-derived evidence for a terminal thing fetch; absent on other plans.
@@ -972,6 +982,7 @@ impl QueryPlan {
             _ => BTreeMap::new(),
         };
         let scalar_types = (!scalar_types.is_empty()).then(|| Box::new(scalar_types));
+        let subtyped_attributes = subtyped_attributes(&spec.pipeline, schema);
         let plan = Self {
             bindings: spec.bindings,
 
@@ -988,6 +999,7 @@ impl QueryPlan {
             required_capabilities,
             fetch_document_shape,
             binding_types,
+            subtyped_attributes,
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
@@ -2363,6 +2375,55 @@ fn validate_operand(
         _ => {}
     }
     Ok(())
+}
+
+/// Matched attribute types that have a declared subtype in `schema`.
+fn subtyped_attributes(pipeline: &[Stage], schema: &DeclaredSchema) -> BTreeSet<AttributeId> {
+    fn visit(
+        pattern: &QueryPattern,
+        parents: &BTreeSet<&TypeId>,
+        found: &mut BTreeSet<AttributeId>,
+    ) {
+        match pattern {
+            QueryPattern::Has { attribute_id, .. } | QueryPattern::HasType { attribute_id, .. } => {
+                if TypeId::new(TypeKind::Attribute, attribute_id.label().as_str())
+                    .is_ok_and(|id| parents.contains(&id))
+                {
+                    found.insert(attribute_id.clone());
+                }
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                for pattern in patterns {
+                    visit(pattern, parents, found);
+                }
+            }
+            QueryPattern::Or { branches } => {
+                for pattern in branches.iter().flatten() {
+                    visit(pattern, parents, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let parents = schema
+        .supertypes()
+        .values()
+        .filter(|id| id.kind() == TypeKind::Attribute)
+        .collect::<BTreeSet<_>>();
+    let mut found = BTreeSet::new();
+    if parents.is_empty() {
+        return found;
+    }
+    for stage in pipeline {
+        if let Stage::Match { patterns } = stage {
+            for pattern in patterns {
+                if let Pattern::Read(pattern) = pattern {
+                    visit(pattern, &parents, &mut found);
+                }
+            }
+        }
+    }
+    found
 }
 
 struct SchemaIndex<'a> {

@@ -42,11 +42,11 @@ pub const PURCHASE_TYPEQL: &str = "given $order_id: string, $item_id: string, $a
 match
   $item isa! item;
   $buyer isa! account;
-  $item has item-id $item_key; $item_key isa! item-id;
-  $item has stock $stock; $stock isa! stock;
-  $item has price $price; $price isa! price;
-  $buyer has account-id $buyer_key; $buyer_key isa! account-id;
-  $buyer has balance $balance; $balance isa! balance;
+  $item has item-id $item_key;
+  $item has stock $stock;
+  $item has price $price;
+  $buyer has account-id $buyer_key;
+  $buyer has balance $balance;
   $item_key == $item_id;
   $buyer_key == $account_id;
   $stock > 0;
@@ -62,14 +62,14 @@ insert
 /// The touch: rewrite the value that was read, which takes its lock.
 pub const TOUCH_TYPEQL: &str = "match
   $doctor isa! doctor;
-  $doctor has on-call $on_call; $on_call isa! on-call;
+  $doctor has on-call $on_call;
 update
   $doctor has on-call == $on_call;";
 
 /// Remove one ownership without deleting the owner.
 pub const DROP_PRICE_TYPEQL: &str = "match
   $item isa! item;
-  $item has item-id $item_key; $item_key isa! item-id;
+  $item has item-id $item_key;
   $item_key == \"I1\";
 match
   try { $item has price $PlanHas1x0; $PlanHas1x0 isa! price; };
@@ -79,7 +79,7 @@ delete
 /// The stock read used for count and exists.
 pub const STOCK_READ_TYPEQL: &str = "match
   $item isa! item;
-  $item has stock $stock; $stock isa! stock;";
+  $item has stock $stock;";
 
 fn id(n: u16) -> BindingId {
     BindingId::new(n).unwrap()
@@ -150,7 +150,12 @@ pub fn schema() -> DeclaredSchema {
 /// The race schema, optionally with its `@key` annotations declared.
 #[allow(dead_code)] // Used by the crate's plan-builder tests only.
 pub fn schema_with_keys(keys: bool) -> DeclaredSchema {
-    let mut facts = Vec::new();
+    schema_with_facts(keys, Vec::new())
+}
+
+/// The race schema with extra declared facts, such as an attribute subtype.
+pub fn schema_with_facts(keys: bool, extra: Vec<SchemaFact>) -> DeclaredSchema {
+    let mut facts = extra;
     for type_id in [
         entity("item"),
         entity("account"),

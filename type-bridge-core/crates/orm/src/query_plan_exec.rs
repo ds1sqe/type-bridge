@@ -2756,9 +2756,24 @@ mod tests {
     fn explicit_ownership_modes_lower_to_the_named_typeql_forms() {
         use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::{PlanBuilder, TypeMatchMode};
-        for (mode, operator) in [
-            (TypeMatchMode::Isa, "isa"),
-            (TypeMatchMode::IsaExact, "isa!"),
+        use type_bridge_contract::schema::{SchemaFact, SubFact, SubFactId, TypeFact};
+        let attribute = |label| TypeId::new(TypeKind::Attribute, label).unwrap();
+        // `sale-price sub price` gives `price` a subtype, so only the exact
+        // ownership still needs its type constraint.
+        let subtyped = race::schema_with_facts(
+            false,
+            vec![
+                SchemaFact::Type(TypeFact::new(attribute("sale-price")).unwrap()),
+                SchemaFact::Sub(SubFact::new(
+                    SubFactId::new(attribute("sale-price"), attribute("price")).unwrap(),
+                )),
+            ],
+        );
+        for (schema, mode, constraint) in [
+            (race::schema(), TypeMatchMode::Isa, None),
+            (race::schema(), TypeMatchMode::IsaExact, None),
+            (subtyped.clone(), TypeMatchMode::Isa, None),
+            (subtyped, TypeMatchMode::IsaExact, Some("isa!")),
         ] {
             let mut builder = PlanBuilder::new();
             let owner = builder.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
@@ -2766,16 +2781,19 @@ mod tests {
             builder.returning(vec![value]);
             let plan = builder
                 .build(
-                    &race::schema(),
+                    &schema,
                     race::purchase_template().managed_semantics().clone(),
                 )
                 .unwrap();
             let owner = local_variable(plan.bindings(), owner).unwrap();
             let value = local_variable(plan.bindings(), value).unwrap();
+            let constraint = constraint.map_or_else(String::new, |operator| {
+                format!(" ${value} {operator} price;")
+            });
             assert_same_ast(
                 &typeql(&plan).0,
                 &format!(
-                    "match ${owner} isa! item; ${owner} has price ${value}; ${value} {operator} price; select ${value};"
+                    "match ${owner} isa! item; ${owner} has price ${value};{constraint} select ${value};"
                 ),
             );
         }
@@ -2808,7 +2826,7 @@ mod tests {
         assert_same_ast(
             &lowered,
             &format!(
-                "match ${owner} isa! item; ${owner} has price ${value}; ${value} isa! price; delete has ${value} of ${owner};"
+                "match ${owner} isa! item; ${owner} has price ${value}; delete has ${value} of ${owner};"
             ),
         );
         assert_eq!(plan.statement_counts(), (0, 1));

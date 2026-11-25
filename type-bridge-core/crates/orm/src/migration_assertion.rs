@@ -1148,7 +1148,6 @@ mod tests {
 $person isa! person;\n\
 $person isa person;\n\
 $person has name $name;\n\
-$name isa! name;\n\
 $employment isa! employment, links (employee: $person);\n\
 $name == \"Ada\\n\\\"Lovelace\\\"\";\n\
 not {\n\

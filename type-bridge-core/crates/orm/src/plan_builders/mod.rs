@@ -1734,7 +1734,7 @@ mod tests {
         let expected = "given $in0: string, $in1: string;
 match
   $player1 isa! account;
-  $player1 has account-id $key2; $key2 isa! account-id;
+  $player1 has account-id $key2;
   $key2 == $in0;
   $player3 isa! item;
   $player3 iid 0x1e00000000000000000001;
@@ -1756,7 +1756,7 @@ fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attribute
         let (typeql, variables) = purchase(ValueTransport::Literal);
         let expected = "match
   $player1 isa! account;
-  $player1 has account-id $key2; $key2 isa! account-id;
+  $player1 has account-id $key2;
   $key2 == \"A1\";
   $player3 isa! item;
   $player3 iid 0x1e00000000000000000001;
@@ -1994,7 +1994,7 @@ fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\"
         let expected = "given $in0: string, $in1: string;
 match
   $player1 isa! account;
-  $player1 has account-id $key2; $key2 isa! account-id;
+  $player1 has account-id $key2;
   $key2 == $in0;
   $player3 isa! item;
   $player3 iid 0x1e00000000000000000001;
@@ -2442,7 +2442,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         let (typeql, _) = purchase_order(ValueTransport::Literal, "say \"hi\" \\ back").unwrap();
         let expected = "match
   $player1 isa! account;
-  $player1 has account-id $key2; $key2 isa! account-id;
+  $player1 has account-id $key2;
   $key2 == \"A1\";
   $player3 isa! item;
   $player3 iid 0x1e00000000000000000001;
