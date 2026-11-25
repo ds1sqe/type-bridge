@@ -1103,6 +1103,23 @@ impl PyMatchQueryHandle {
 
     /// Refuse group fields at `group_by()` with the reduction terminal's
     /// diagnostic (`field_group_tuple_cap_exceeded` under `selected_slots`).
+    fn check_count_roots(
+        &self,
+        py: Python<'_>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        counted: Vec<Py<PyMatchBindingHandle>>,
+    ) -> PyResult<()> {
+        self.ensure_open()?;
+        let counted = counted
+            .iter()
+            .map(|binding| binding.borrow(py).inner.clone())
+            .collect::<Vec<_>>();
+        let counted = counted.iter().collect::<Vec<_>>();
+        self.inner
+            .check_count_roots(&root.inner, &counted)
+            .map_err(py_match_orm_error)
+    }
+
     fn check_group_fields(
         &self,
         py: Python<'_>,

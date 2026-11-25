@@ -1468,6 +1468,17 @@ fn duplicate_cross_session_and_unattached_handles_are_rejected() {
         "cross_session_handle",
     );
     assert_match_code(query.add_hidden(person.clone()), "duplicate_binding");
+    query
+        .check_count_roots(&person, &[&person, &person])
+        .unwrap();
+    assert_match_code(
+        query.check_count_roots(&person, &[&company]),
+        "reduce_count_binding_mismatch",
+    );
+    assert_match_code(
+        query.check_count_roots(&person, &[&foreign_person]),
+        "cross_session_handle",
+    );
     assert_match_code(query.count_by(&company), "unattached_binding");
     assert_match_code(
         query.reduce_by_field(

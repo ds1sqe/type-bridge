@@ -89,6 +89,7 @@ interface NativeMatchQueryHandle {
     addHidden(binding: NativeMatchBindingHandle): NativeMatchQueryHandle;
     wherePredicate(predicate: NativeMatchPredicateHandle): NativeMatchQueryHandle;
     allowCrossJoin(left: NativeMatchBindingHandle, right: NativeMatchBindingHandle): NativeMatchQueryHandle;
+    checkCountRoots(root: NativeMatchBindingHandle, counted: NativeMatchBindingHandle[]): void;
     checkGroupFields(groups: NativeMatchFieldHandle[]): void;
     fetchRowsDiagnostic(orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, cardinality: NativeMatchRowCardinality): string;
     executeFetchRowsOwned(database: NativeDatabase, orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, cardinality: NativeMatchRowCardinality): Promise<NativeValidatedMatchResultHandle>;

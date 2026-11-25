@@ -1930,6 +1930,29 @@ impl QueryHandle {
         ))
     }
 
+    /// Refuse a `count` reducer that names a binding other than the root.
+    ///
+    /// The canonical count reducer counts the root stream and carries no
+    /// binding, so bindings whose `count(binding)` names its binding call
+    /// this before any I/O (`reduce_count_binding_mismatch`).
+    pub fn check_count_roots(
+        &self,
+        root: &BindingHandle,
+        counted: &[&BindingHandle],
+    ) -> Result<()> {
+        self.require_session(root.session_id())?;
+        for binding in counted {
+            self.require_session(binding.session_id())?;
+            if binding.token() != root.token() {
+                return Err(handle_error(
+                    "reduce_count_binding_mismatch",
+                    "count must name the query's selected root binding",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Check reduction group fields when a caller chooses them.
     ///
     /// Bindings call this from their group-by composition so too many group

@@ -1277,6 +1277,24 @@ impl NodeMatchQueryHandle {
             .map_err(crate::napi_orm_error)
     }
 
+    /// Refuse a `count(binding)` reducer that does not name the root
+    /// (`reduce_count_binding_mismatch`), before any I/O.
+    #[napi(js_name = "checkCountRoots")]
+    pub fn check_count_roots(
+        &self,
+        root: &NodeMatchBindingHandle,
+        counted: Vec<Reference<NodeMatchBindingHandle>>,
+    ) -> Result<()> {
+        self.ensure_open()?;
+        let counted = counted
+            .iter()
+            .map(|binding| &binding.inner)
+            .collect::<Vec<_>>();
+        self.inner
+            .check_count_roots(&root.inner, &counted)
+            .map_err(crate::napi_orm_error)
+    }
+
     /// Refuse group fields at `groupBy()` with the reduction terminal's
     /// diagnostic (`field_group_tuple_cap_exceeded` under `selected_slots`).
     #[napi(js_name = "checkGroupFields")]
