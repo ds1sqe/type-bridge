@@ -1519,7 +1519,7 @@ mod tests {
         assert_eq!(provider.statements[0].0, first.statements[0]);
         let branch = "$buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); $buyer iid 0xabcd;";
         let expected = format!(
-            "given $wanted_iid: string; match $purchase isa! purchase; {{ {branch} }} or {{ {branch} }}; select $purchase; distinct; select $purchase;"
+            "given $wanted_iid: string; match $purchase isa! purchase; {{ {branch} }} or {{ {branch} }}; select $purchase; distinct;"
         );
         use type_bridge_core_lib::__internal as tql;
         assert_eq!(

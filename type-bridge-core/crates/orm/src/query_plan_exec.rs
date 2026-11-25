@@ -1303,7 +1303,15 @@ fn lower_inner(
             }
     );
     match plan.output() {
-        QueryOutput::Rows { columns } if projects && !columns.is_empty() => {
+        // A pipeline ending in `select columns; distinct;` already projects them.
+        QueryOutput::Rows { columns }
+            if projects
+                && !columns.is_empty()
+                && !matches!(
+                    plan.pipeline(),
+                    [.., Stage::Select { bindings }, Stage::Distinct] if bindings == columns
+                ) =>
+        {
             stages.push(ast(tql::select(&scope.names(columns)?))?);
         }
         QueryOutput::Documents { fields } if projects => {
@@ -1977,6 +1985,11 @@ pub(crate) fn string_comparison(
             }
             if let Some(policy) = literal_policy {
                 policy.record_input(*column);
+            }
+            // The guard only correlates a rendered pattern with its given row;
+            // one distinct value holds for every row, so the pattern stands alone.
+            if let [branch] = branches.as_mut_slice() {
+                return Ok(branch.pop().expect("guard and pattern"));
             }
             Ok(tql::or(branches))
         }
@@ -2933,7 +2946,7 @@ mod tests {
             )
         };
         let expected = format!(
-            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {} }} or {{ {} }}; }}; select $purchase; distinct; select $purchase;",
+            "given $wanted_iid: string; match $purchase isa! purchase; not {{ {{ {} }} or {{ {} }}; }}; select $purchase; distinct;",
             branch(0),
             branch(1)
         );
@@ -2955,7 +2968,7 @@ mod tests {
                 format!("{{ {branch} }} or {{ {branch} }};")
             };
             let expected = format!(
-                "given $wanted_iid: string; match $purchase isa! purchase; {scope} select $purchase; distinct; select $purchase;"
+                "given $wanted_iid: string; match $purchase isa! purchase; {scope} select $purchase; distinct;"
             );
             assert_eq!(
                 positive,
@@ -3012,6 +3025,17 @@ mod tests {
                 assert!(source.contains(r#"$needle == "x.y""#), "{source}");
                 assert!(source.contains(r#"$needle == "Ada""#), "{source}");
             }
+        }
+    }
+
+    #[test]
+    fn one_distinct_pattern_value_needs_no_row_guard() {
+        use type_bridge_contract::migration_assertion::ValueComparator;
+        for values in [&["x.y"][..], &["x.y", "x.y"][..]] {
+            let (source, given) = typeql(&race::string_read(ValueComparator::StartsWith, values));
+            assert!(source.contains(r#"$name like "^x\\.y.*";"#), "{source}");
+            assert!(!source.contains("$needle =="), "{source}");
+            assert_eq!(given.unwrap().rows.len(), values.len());
         }
     }
 
