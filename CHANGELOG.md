@@ -1395,12 +1395,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   standard-header macros are escaped. Packages expose schema-named token
   objects (`tb_shop_item_model`, `tb_shop_item_sku_field`) in place of
   ordinal tokens (`tb_shop_projected_model_token_N`) and casts. The
-  package prefix writes `-` and `_` in an app label as `_1` and `_2`
-  (`my-shop` gives `tb_my_1shop`, was `tb_my_hshop`), so packages of
-  different apps never share a symbol. This is C naming policy
-  `typebridge.c/v2`: regenerate C packages; opening a v1 package reports
-  `c_naming_policy_requires_regeneration`. The runtime header, the ABI 2.0
-  exports and the token values are unchanged.
+  package prefix is the plain snake-cased app label: `my-shop` and
+  `my_shop` both give `tb_my_shop` (2.x wrote `tb_my_hshop` and
+  `tb_my_ushop`). Labels with a trailing or repeated separator, or longer
+  than 60 bytes, take the `tbh_sha256_` digest prefix. Separately
+  generated packages can now share symbols; set `bindings.c.prefix` to
+  resolve a package-wide clash and `type-names` for a model clash. This is
+  C naming policy `typebridge.c/v2`: regenerate C packages; opening a v1
+  package reports `c_naming_policy_requires_regeneration`. The token
+  values are unchanged.
 
 - Rust: one write input per model. `Item::new("I1", 3).stock(2)` (type
   `ItemNew`) replaces `ItemCreate`, `ItemInsert` and `ItemValues` and
@@ -1456,10 +1459,28 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `plan_schema_mismatch` (still used by `brand()`). The typed-query
   contract case `preflight.stale-schema` is now `execution.stale-schema`.
 
+- C and Node integer and double helpers carry their width. C `tb_long_t`
+  / `tb_long()` / `tb_long_*` become `tb_integer_64_t` /
+  `tb_integer_64()` / `tb_integer_64_*`, `tb_double*` become
+  `tb_double_64*`, `type_bridge_plan_long_*` / `type_bridge_plan_double_*`
+  become `type_bridge_plan_integer_64_*` / `type_bridge_plan_double_64_*`,
+  and every `_long` / `_double` value accessor (row, rows result, document
+  attribute, projected value and struct member, reduction value, plan
+  builder value) takes `_integer_64` / `_double_64`. Generated reduction
+  names follow (`<field>_reduce_sum_integer_64`,
+  `<prefix>_query_reduced_double_64_*`). `TYPE_BRIDGE_VALUE_LONG` and
+  `TYPE_BRIDGE_QUERY_REDUCED_LONG` become `..._INTEGER`. Node `long()`,
+  `longFromNumberUnsafe()` and `double()` become `integer64()`,
+  `integer64FromNumberUnsafe()` and `double64()`; the value tag stays
+  `"long"`. Struct layouts and the export count are unchanged.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
 
+- `bindings.c.prefix` in the workspace config overrides the generated C
+  package prefix. It must be a valid C symbol prefix of at most 63 bytes,
+  and the bundle check honours it.
 - The proxy serves its schema authority on demand: `GET /v3/authority`
   returns the canonical authority bytes and `GET /v3/authority/fingerprint`
   returns `{"fingerprint": "<hex>"}`. Python `proxy.schema_authority()` /
