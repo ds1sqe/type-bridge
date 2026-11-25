@@ -627,6 +627,8 @@ pub struct QueryPlan {
     #[serde(skip)]
     subtyped_attributes: BTreeSet<AttributeId>,
     #[serde(skip)]
+    role_families: BTreeMap<RoleId, RoleId>,
+    #[serde(skip)]
     #[expect(
         clippy::box_collection,
         reason = "optional scalar metadata must not enlarge manager futures"
@@ -661,6 +663,7 @@ impl PartialEq for QueryPlan {
             fetch_document_shape,
             binding_types,
             subtyped_attributes,
+            role_families,
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
@@ -683,6 +686,7 @@ impl PartialEq for QueryPlan {
             && fetch_document_shape == &other.fetch_document_shape
             && binding_types == &other.binding_types
             && subtyped_attributes == &other.subtyped_attributes
+            && role_families == &other.role_families
             && scalar_types == &other.scalar_types
             && standalone_scalar_entity == &other.standalone_scalar_entity
             && single_row_put == &other.single_row_put
@@ -717,6 +721,13 @@ impl QueryPlan {
     /// alone also binds subtype instances and an exact read needs `isa! A`.
     pub fn attribute_has_subtypes(&self, attribute: &AttributeId) -> bool {
         self.subtyped_attributes.contains(attribute)
+    }
+
+    /// The most general role a linked role specializes (`relates b as a`
+    /// gives `a` for `b`), or the role itself. Two roles of one family can
+    /// be played through one edge.
+    pub fn role_family<'a>(&'a self, role: &'a RoleId) -> &'a RoleId {
+        self.role_families.get(role).unwrap_or(role)
     }
 
     /// Schema-derived evidence for a terminal thing fetch; absent on other plans.
@@ -983,6 +994,7 @@ impl QueryPlan {
         };
         let scalar_types = (!scalar_types.is_empty()).then(|| Box::new(scalar_types));
         let subtyped_attributes = subtyped_attributes(&spec.pipeline, schema);
+        let role_families = role_families(&spec.pipeline, schema);
         let plan = Self {
             bindings: spec.bindings,
 
@@ -1000,6 +1012,7 @@ impl QueryPlan {
             fetch_document_shape,
             binding_types,
             subtyped_attributes,
+            role_families,
             scalar_types,
             standalone_scalar_entity,
             single_row_put,
@@ -2375,6 +2388,60 @@ fn validate_operand(
         _ => {}
     }
     Ok(())
+}
+
+/// For each linked role that specializes another, its most general role.
+fn role_families(pipeline: &[Stage], schema: &DeclaredSchema) -> BTreeMap<RoleId, RoleId> {
+    fn visit(pattern: &QueryPattern, roles: &mut BTreeSet<RoleId>) {
+        match pattern {
+            QueryPattern::Links { players, .. } => {
+                roles.extend(players.iter().map(|player| player.role().clone()));
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                patterns.iter().for_each(|pattern| visit(pattern, roles));
+            }
+            QueryPattern::Or { branches } => {
+                branches
+                    .iter()
+                    .flatten()
+                    .for_each(|pattern| visit(pattern, roles));
+            }
+            _ => {}
+        }
+    }
+    let mut roles = BTreeSet::new();
+    for stage in pipeline {
+        if let Stage::Match { patterns } = stage {
+            for pattern in patterns {
+                if let Pattern::Read(pattern) = pattern {
+                    visit(pattern, &mut roles);
+                }
+            }
+        }
+    }
+    let specializes = |role: &RoleId| {
+        let relation = TypeId::new(TypeKind::Relation, role.declaring_relation().as_str()).ok()?;
+        let id = RelatesFactId::new(relation, role.clone()).ok()?;
+        match schema.fact(&SchemaFactId::Relates(id)) {
+            Some(SchemaFact::Relates(fact)) => fact.specializes().cloned(),
+            _ => None,
+        }
+    };
+    let mut families = BTreeMap::new();
+    for role in roles {
+        let mut family = role.clone();
+        let mut seen = BTreeSet::from([family.clone()]);
+        while let Some(parent) = specializes(&family) {
+            if !seen.insert(parent.clone()) {
+                break;
+            }
+            family = parent;
+        }
+        if family != role {
+            families.insert(role, family);
+        }
+    }
+    families
 }
 
 /// Matched attribute types that have a declared subtype in `schema`.

@@ -295,15 +295,21 @@ fn lower_input_iids(
 
 /// One `links` per relation variable and type in a conjunction: the first
 /// occurrence carries every player (`Some`), later ones are dropped (`None`).
-/// Distinct roles keep the edges distinct, so the merge cannot change which
-/// relations match; a repeated role stays split because one links with two
-/// equal roles demands two edges where separate constraints may share one.
+/// Roles of distinct families need distinct edges, so the merge cannot change
+/// which relations match. A repeated role, or two roles related by
+/// specialization (`relates b as a`), stays split: one edge can play both
+/// in separate constraints, while one links demands two edges. Without
+/// validated schema evidence nothing merges.
 fn merged_links(
     patterns: &[QueryPattern],
+    validated: Option<&type_bridge_contract::query_plan::QueryPlan>,
 ) -> std::collections::BTreeMap<
     usize,
     Option<Vec<type_bridge_contract::migration_assertion::AssertionRolePlayer>>,
 > {
+    let Some(plan) = validated else {
+        return std::collections::BTreeMap::new();
+    };
     let mut groups = std::collections::BTreeMap::<_, Vec<usize>>::new();
     for (index, pattern) in patterns.iter().enumerate() {
         if let QueryPattern::Links {
@@ -329,7 +335,7 @@ fn merged_links(
             .collect::<Vec<_>>();
         let roles = players
             .iter()
-            .map(|player| player.role())
+            .map(|player| plan.role_family(player.role()))
             .collect::<std::collections::BTreeSet<_>>();
         if roles.len() != players.len() {
             continue;
@@ -354,7 +360,7 @@ fn lower_scoped_patterns_inner(
     scope: &mut PatternScope,
 ) -> Result<Vec<tql::Pattern>, Diagnostic> {
     let mut output = Vec::new();
-    let merged_links = merged_links(patterns);
+    let merged_links = merged_links(patterns, validated);
     // `$r isa! T, links (...)` already constrains `$r` to exactly T, so a
     // standalone `$r isa T;` or `$r isa! T;` in the same conjunction adds nothing.
     let linked = patterns

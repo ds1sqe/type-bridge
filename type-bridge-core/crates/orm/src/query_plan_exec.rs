@@ -3137,6 +3137,75 @@ mod tests {
     }
 
     #[test]
+    fn specialized_roles_of_one_relation_stay_split() {
+        use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        use type_bridge_contract::schema::{
+            PlaysFact, PlaysFactId, RelatesFact, RelatesFactId, SchemaFact, SubFact, SubFactId,
+            TypeFact,
+        };
+        let relation = |label| TypeId::new(TypeKind::Relation, label).unwrap();
+        let employee = RoleId::new("employment", "employee").unwrap();
+        let contractor = RoleId::new("contract", "contractor").unwrap();
+        let account = TypeId::new(TypeKind::Entity, "account").unwrap();
+        // `contract sub employment, relates contractor as employee`.
+        let schema = race::schema_with_facts(
+            false,
+            vec![
+                SchemaFact::Type(TypeFact::new(relation("employment")).unwrap()),
+                SchemaFact::Type(TypeFact::new(relation("contract")).unwrap()),
+                SchemaFact::Sub(SubFact::new(
+                    SubFactId::new(relation("contract"), relation("employment")).unwrap(),
+                )),
+                SchemaFact::Relates(
+                    RelatesFact::new(
+                        RelatesFactId::new(relation("employment"), employee.clone()).unwrap(),
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                SchemaFact::Relates(
+                    RelatesFact::new(
+                        RelatesFactId::new(relation("contract"), contractor.clone()).unwrap(),
+                        Some(employee.clone()),
+                    )
+                    .unwrap(),
+                ),
+                SchemaFact::Plays(PlaysFact::new(
+                    PlaysFactId::new(account.clone(), employee.clone()).unwrap(),
+                )),
+                SchemaFact::Plays(PlaysFact::new(
+                    PlaysFactId::new(account.clone(), contractor.clone()).unwrap(),
+                )),
+            ],
+        );
+        let mut builder = PlanBuilder::new();
+        let contract = builder.exact(relation("contract"));
+        let first = builder.exact(account.clone());
+        let second = builder.exact(account);
+        builder
+            .links(contract, employee, first)
+            .links(contract, contractor, second);
+        builder.returning(vec![contract]);
+        let plan = builder
+            .build(
+                &schema,
+                race::purchase_template().managed_semantics().clone(),
+            )
+            .unwrap();
+        let name = |binding| local_variable(plan.bindings(), binding).unwrap();
+        let (contract, first, second) = (name(contract), name(first), name(second));
+        // Split, one edge may play both roles (first == second); merged, two
+        // edges would be required.
+        assert_same_ast(
+            &typeql(&plan).0,
+            &format!(
+                "match ${first} isa! account; ${second} isa! account; ${contract} isa! contract, links (employee: ${first}); ${contract} isa! contract, links (contractor: ${second}); select ${contract};"
+            ),
+        );
+    }
+
+    #[test]
     fn selective_ownership_delete_uses_the_bound_value_without_a_rematch() {
         use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;
