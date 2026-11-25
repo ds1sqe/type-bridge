@@ -597,6 +597,7 @@ values. The forms below describe the shared Rust lowering.
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |
 | unread optional | A `try { has ... }` whose bindings a following `select; distinct;` drops and no other pattern reads is omitted from that stage |
 | forwarded input | `let $plan_model_input0 = $input0;` across `select` only when a later stage reads the column |
+| typed-read rematch | Rematches the selected window only for hidden bindings and witnesses; conjuncts that mention only selected bindings and their own values were proven by the window and are omitted |
 | let | `let $next = $stock - $one;` |
 | iid | `$x iid 0x1e00000000000000000001;` |
 | arithmetic | Parenthesized `+`, `-`, `*`, `/`, `%`, `^` expressions |

@@ -2809,7 +2809,7 @@ mod tests {
                     value: AttributeValue::String("Grace".into()),
                 },
                 crate::MatchExpr::FieldValue {
-                    field: name(0),
+                    field: name(1),
                     operator: crate::ComparisonOp::StartsWith,
                     value: AttributeValue::String("G".into()),
                 },
@@ -2836,6 +2836,54 @@ mod tests {
             .unwrap();
         assert!(rematch.contains(&format!("== {forward}")), "{statement}");
         assert_eq!(rematch.matches("like ").count(), 1, "{statement}");
+    }
+
+    #[test]
+    fn rematch_omits_conjuncts_the_window_proved_for_the_root() {
+        let registry = person_registry();
+        let mut raw = person_with_hidden_witness_request(&registry);
+        let name = |binding| {
+            BoundFieldId::new(
+                BindingId::new(binding),
+                FieldId::new(registry.descriptor_id("person").unwrap(), "name"),
+            )
+        };
+        // The root's own comparison holds for every selected root; only the
+        // hidden binding's comparison decides which hidden rows correlate.
+        raw.plan.predicate = Some(crate::MatchExpr::And {
+            expressions: vec![
+                crate::MatchExpr::FieldValue {
+                    field: name(0),
+                    operator: crate::ComparisonOp::Equal,
+                    value: AttributeValue::String("Ada".into()),
+                },
+                crate::MatchExpr::FieldValue {
+                    field: name(1),
+                    operator: crate::ComparisonOp::Equal,
+                    value: AttributeValue::String("Grace".into()),
+                },
+            ],
+        });
+        let request = validate_match_request(&registry, raw).unwrap();
+        let explanation = crate::execution_program::explain_match(&registry, &request).unwrap();
+        let crate::execution_program::ExplainedStep::Bound { plan, .. } = &explanation.steps[0]
+        else {
+            panic!("bound selection");
+        };
+        let statement = &plan.statements[0];
+        let (window, rematch) = statement.split_once("limit ").unwrap();
+        assert_eq!(window.matches(" == $input").count(), 2, "{statement}");
+        assert_eq!(rematch.matches(" == ").count(), 1, "{statement}");
+        assert_eq!(
+            statement.matches("let $plan_model_input").count(),
+            1,
+            "{statement}"
+        );
+        // The hidden binding keeps its join to the root.
+        assert!(
+            rematch.contains("$b0") && rematch.contains("$b1"),
+            "{statement}"
+        );
     }
 
     #[tokio::test]

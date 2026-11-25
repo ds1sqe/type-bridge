@@ -451,6 +451,13 @@ pub(crate) fn build_under_authority(
             _ => true,
         })
         .collect::<Vec<_>>();
+    let retained_patterns = if proof == FetchProof::CorrelatedMatch {
+        let mut kept = identity_columns.clone();
+        kept.extend(witness_columns);
+        without_window_proven(retained_patterns, columns, &kept)
+    } else {
+        retained_patterns
+    };
     let origins: Vec<_> = retained_patterns
         .iter()
         .enumerate()
@@ -527,6 +534,73 @@ pub(crate) fn build_under_authority(
         manager_hydration: None,
         bulk: None,
     })
+}
+
+/// Drop rematch conjuncts the window already proved for every selected row.
+///
+/// Patterns are grouped by the non-selected bindings they share. A group
+/// that binds no hidden thing, witness or `let` mentions only selected
+/// bindings and its own local values, so it holds for each selected tuple
+/// independently of the hidden bindings the rematch enumerates; omitting it
+/// leaves the rematch's selected columns and their `distinct` rows unchanged.
+fn without_window_proven<'a>(
+    patterns: Vec<(usize, &'a Pattern)>,
+    selected: &[BindingId],
+    kept: &[BindingId],
+) -> Vec<(usize, &'a Pattern)> {
+    let mentions = patterns
+        .iter()
+        .map(|(_, pattern)| {
+            let mut bindings = BTreeSet::new();
+            match pattern {
+                Pattern::Read(pattern) => {
+                    crate::query_plan_exec::referenced_bindings(pattern, &mut bindings)
+                }
+                Pattern::Let { binding, expr } => {
+                    bindings.insert(*binding);
+                    crate::query_plan_exec::expr_bindings(expr, &mut bindings);
+                }
+                Pattern::Iid { binding, .. } => {
+                    bindings.insert(*binding);
+                }
+            }
+            bindings.retain(|binding| !selected.contains(binding));
+            bindings
+        })
+        .collect::<Vec<_>>();
+    // Union patterns that share a non-selected binding.
+    let mut group = (0..patterns.len()).collect::<Vec<_>>();
+    fn root(group: &mut [usize], index: usize) -> usize {
+        let mut index = index;
+        while group[index] != index {
+            group[index] = group[group[index]];
+            index = group[index];
+        }
+        index
+    }
+    for left in 0..patterns.len() {
+        for right in left + 1..patterns.len() {
+            if !mentions[left].is_disjoint(&mentions[right]) {
+                let (left, right) = (root(&mut group, left), root(&mut group, right));
+                group[right] = left;
+            }
+        }
+    }
+    let mut needed = BTreeSet::new();
+    for (index, (_, pattern)) in patterns.iter().enumerate() {
+        let required = matches!(pattern, Pattern::Let { .. } | Pattern::Iid { .. })
+            || matches!(pattern, Pattern::Read(QueryPattern::Isa { .. }))
+            || mentions[index].iter().any(|binding| kept.contains(binding));
+        if required {
+            needed.insert(root(&mut group, index));
+        }
+    }
+    patterns
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| needed.contains(&root(&mut group, *index)))
+        .map(|(_, pattern)| pattern)
+        .collect()
 }
 
 fn rebuild(

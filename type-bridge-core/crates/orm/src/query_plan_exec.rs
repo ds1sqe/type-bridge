@@ -2012,7 +2012,7 @@ pub(crate) fn string_comparison(
 }
 
 /// Every binding a read pattern mentions, in any scope.
-fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
+pub(crate) fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
     let operand = |operand: &QueryOperand, bindings: &mut BTreeSet<BindingId>| {
         if let QueryOperand::Binding { binding } = operand {
             bindings.insert(*binding);
@@ -2051,7 +2051,7 @@ fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId
     }
 }
 
-fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
+pub(crate) fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
     match expr {
         Expr::Operand(QueryOperand::Binding { binding }) | Expr::Iid { binding } => {
             bindings.insert(*binding);
