@@ -1892,7 +1892,7 @@ fn valid_duration(value: &str) -> bool {
         && value.bytes().skip(1).any(|byte| byte.is_ascii_digit())
 }
 
-fn is_stable_unique_scalar(attribute: &OwnedAttributeDescriptor) -> bool {
+pub(super) fn is_stable_unique_scalar(attribute: &OwnedAttributeDescriptor) -> bool {
     let unique = attribute
         .annotations
         .iter()

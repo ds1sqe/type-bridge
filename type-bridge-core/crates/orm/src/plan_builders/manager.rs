@@ -2058,15 +2058,15 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 sort.len(),
-                2,
-                "one public field and the existing IID tie breaker"
+                1,
+                "the public key field orders the root totally, without an IID tie breaker"
             );
             bytes.push(type_bridge_contract::codec::to_canonical_json(&stack.plans).unwrap());
         }
         assert_eq!(bytes[0], bytes[1]);
         assert_eq!(
             format!("{:x}", Sha256::digest(&bytes[0])),
-            "c4c5795900f57813cbd0ae963ab8a8d52e167038d98d30f1be899d6862a63726"
+            "fc0289c0ca18c1c872c202967e70e3d7e53fea2f352c0ddccd8dc2cecb7b82c5"
         );
         let plans = ManagerPlans::new(registry);
         let insert = plans

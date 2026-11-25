@@ -655,8 +655,20 @@ impl Draft<'_> {
             .map(|binding| BindingId::new(binding.get()))
             .collect::<Result<Vec<_>, _>>()?;
         let mut terms = Vec::new();
+        // A selected binding ordered by one of its own present unique scalars
+        // is already totally ordered; its IID cannot break a tie.
+        let mut keyed = BTreeSet::new();
         if stable {
             for term in order.terms() {
+                let field = &term.order().field;
+                if selected.contains(&field.binding)
+                    && super::validation::is_stable_unique_scalar(&registered_attribute(
+                        self.registry,
+                        &field.field,
+                    )?)
+                {
+                    keyed.insert(field.binding);
+                }
                 let (binding, has) = self.field(&term.order().field)?;
                 self.prefix.push(has.into());
                 retained.push(binding);
@@ -669,7 +681,7 @@ impl Draft<'_> {
                 ));
             }
         }
-        for selected in selected {
+        for selected in selected.iter().filter(|binding| !keyed.contains(binding)) {
             let binding = self.iid(*selected)?;
             retained.push(binding);
             terms.push(OrderTerm::new(binding, OrderDirection::Ascending));

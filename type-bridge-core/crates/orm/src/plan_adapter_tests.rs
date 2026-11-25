@@ -1442,6 +1442,61 @@ fn keyless_windows_use_iid_tie_breakers() {
 }
 
 #[test]
+fn key_ordered_windows_need_no_iid_tie_breaker() {
+    use crate::match_request::SessionHandle;
+    let registry = registry();
+    let session = SessionHandle::new(Arc::clone(&registry));
+    let person = session.exact("person").unwrap();
+    let query = session
+        .query(session.positional([person.one()]).unwrap())
+        .unwrap();
+    let window = Window {
+        offset: 0,
+        limit: 1,
+    };
+    // `person-name` is a present @key scalar: request validation appends it
+    // as the unique tie breaker, which already orders the window totally.
+    for request in [
+        query
+            .validate_fetch_rows(&[], window, RowCardinality::BoundedMany)
+            .unwrap(),
+        query.validate_page_by(&person, &[], window, true).unwrap(),
+    ] {
+        assert_eq!(request.stable_order().terms().len(), 1);
+        let explanation = crate::execution_program::explain_match(&registry, &request).unwrap();
+        let statements = explanation
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                crate::execution_program::ExplainedStep::Bound { plan, .. } => {
+                    Some(plan.statements.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        let window = statements
+            .iter()
+            .find_map(|typeql| typeql.split_once("limit ").map(|(window, _)| window))
+            .unwrap_or_else(|| panic!("{statements:?}"));
+        assert!(!window.contains("iid("), "{window}");
+        assert_eq!(
+            window
+                .split("sort ")
+                .nth(1)
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .matches('$')
+                .count(),
+            1,
+            "{window}"
+        );
+    }
+}
+
+#[test]
 fn abstract_bindings_refuse_exact_and_lower_subtype_reads() {
     use crate::match_request::SessionHandle;
     let registry = Arc::new(DescriptorRegistry::new());
