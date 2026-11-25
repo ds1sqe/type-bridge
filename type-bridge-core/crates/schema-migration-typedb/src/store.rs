@@ -4998,9 +4998,9 @@ mod lease_tests {
         );
     }
 
-    /// `$control has <attribute> $<var>; $<var> isa! <attribute>; $<var> == <value>;`
+    /// `$control has <attribute> $<var>; $<var> == <value>;`
     fn condition(attribute: &str, var: &str, value: &str) -> String {
-        format!("$control has {attribute} ${var}; ${var} isa! {attribute}; ${var} == {value};")
+        format!("$control has {attribute} ${var}; ${var} == {value};")
     }
 
     struct Fixture {
