@@ -531,7 +531,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
 
 <!-- walkthrough:purchase:typeql -->
 ```typeql
-given $item_key: string, $item_stock_2: integer, $account_key: string, $item_stock_3: integer, $order_line_order_id: string, $order_line_quantity: integer; match $item isa! item; $item has sku $item_sku; $item_sku isa! sku; $item_sku == $item_key; $item has stock $item_stock; $item_stock isa! stock; $item_stock > $item_stock_2; $account isa! account; $account has account-id $account_account_id; $account_account_id isa! account-id; $account_account_id == $account_key; $account has balance $account_balance; $account_balance isa! balance; $item has price $item_price; $item_price isa! price; $account_balance >= $item_price; let $item_stock_4 = ($item_stock - $item_stock_3); let $account_balance_2 = ($account_balance - $item_price); update $item has stock == $item_stock_4; $account has balance == $account_balance_2; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $item_key: string, $item_stock_2: integer, $account_key: string, $item_stock_3: integer, $order_line_order_id: string, $order_line_quantity: integer; match $item isa! item; $item has sku $item_sku; $item_sku == $item_key; $item has stock $item_stock; $item_stock > $item_stock_2; $account isa! account; $account has account-id $account_account_id; $account_account_id == $account_key; $account has balance $account_balance; $item has price $item_price; $account_balance >= $item_price; let $item_stock_4 = ($item_stock - $item_stock_3); let $account_balance_2 = ($account_balance - $item_price); update $item has stock == $item_stock_4; $account has balance == $account_balance_2; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
 }; try { $order_line links (item: $PlanFetchRole1); 
  $PlanFetchRole1 isa! $PlanFetchRole1Type; 
@@ -791,9 +791,9 @@ OK(tb_walkthrough_document_delete_returning(p, document, &selected));
 
 <!-- walkthrough:delete_subtypes:typeql -->
 ```typeql
-given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status isa! status; $document_status == $document_status_2; match $document isa! $PlanFetchType; fetch { "_iid": iid($document), "_type": label($PlanFetchType), "attributes": {  $document.*}};
+given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status == $document_status_2; match $document isa! $PlanFetchType; fetch { "_iid": iid($document), "_type": label($PlanFetchType), "attributes": {  $document.*}};
 
-given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status isa! status; $document_status == $document_status_2; delete $document;
+given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status == $document_status_2; delete $document;
 ```
 
 ### Input counts and columns
@@ -1285,7 +1285,7 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
 
 <!-- walkthrough:filtered_fetch:typeql -->
 ```typeql
-given $input0: string; match $b0 isa! item; $b0 has sku $b1; $b1 isa! sku; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
+given $input0: string; match $b0 isa! item; $b0 has sku $b1; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
 ```
 
 ### Raw answer
@@ -1359,7 +1359,7 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 
 <!-- walkthrough:update:typeql -->
 ```typeql
-given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 isa! sku; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
+given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
  $PlanHas1x0 isa! price; 
 }; delete try { has $PlanHas1x0 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; match try { $thing0 has stock $PlanHas1x1; 
  $PlanHas1x1 isa! stock; 
@@ -2150,7 +2150,7 @@ given $account_account_id: string, $account_balance: integer; insert $account is
 
 given $item_price: integer, $item_sku: string, $item_stock: integer; insert $item isa item, has price == $item_price, has sku == $item_sku, has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
-given $account_key: string, $item_key: string, $order_line_order_id: string, $order_line_quantity: integer; match $account isa! account; $account has account-id $account_account_id; $account_account_id isa! account-id; $account_account_id == $account_key; $item isa! item; $item has sku $item_sku; $item_sku isa! sku; $item_sku == $item_key; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $account_key: string, $item_key: string, $order_line_order_id: string, $order_line_quantity: integer; match $account isa! account; $account has account-id $account_account_id; $account_account_id == $account_key; $item isa! item; $item has sku $item_sku; $item_sku == $item_key; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
 }; try { $order_line links (item: $PlanFetchRole1); 
  $PlanFetchRole1 isa! $PlanFetchRole1Type; 
