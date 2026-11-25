@@ -590,8 +590,13 @@ values. The forms below describe the shared Rust lowering.
 | Construct | TypeQL form |
 | --- | --- |
 | isa / has / links | `$x isa account;` / `$x has score $s;` / `$r links (member: $x);` |
+| exact ownership | `$s isa! score;` follows `has` only when `score` has declared subtypes |
+| links of one relation | Edges of the same relation variable in one conjunction share one `links (a: $x, b: $y);`; a repeated role stays split |
 | value | `$s >= $minimum;` and corresponding comparator symbols |
+| string pattern from a given column | `$s like "^P.*";`; with several distinct values, `{ $input == "P"; $s like "^P.*"; } or { ... };` keeps each rendering on its row |
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |
+| unread optional | A `try { has ... }` whose bindings a following `select; distinct;` drops and no other pattern reads is omitted from that stage |
+| forwarded input | `let $plan_model_input0 = $input0;` across `select` only when a later stage reads the column |
 | let | `let $next = $stock - $one;` |
 | iid | `$x iid 0x1e00000000000000000001;` |
 | arithmetic | Parenthesized `+`, `-`, `*`, `/`, `%`, `^` expressions |
@@ -602,10 +607,10 @@ values. The forms below describe the shared Rust lowering.
 | delete thing / ownership / link | `delete $x;` / `delete has $old_score of $x;` / `delete links (member: $old) of $r;` |
 | fetch then delete | Execute `<prefix>; <fetch>;` followed by `<prefix>; delete $x;`, retaining the validated capture as the answer. |
 | delete players | `try { $r links (member: $p); };` then `delete try { links (member: $p) of $r; };` |
-| select / require / distinct | `select $x;` / `require $x;` / `distinct;` |
+| select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
 | fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };` |
 | reduce | `reduce $n = count($x) groupby $group;` |
-| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;` |
+| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |
 
 Ownership deletion first binds every value of the ownership (for example,

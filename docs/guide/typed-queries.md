@@ -582,19 +582,14 @@ the insert links the buyer and item. Input rows carry `I1`, `A1`, `0`, `1`, and
 given $item_item_id_2: string, $item_stock_2: integer, $account_account_id_2: string, $item_stock_3: integer, $purchase_order_id: string;
 match $item isa! item;
 $item has item-id $item_item_id;
-$item_item_id isa! item-id;
 $item_item_id == $item_item_id_2;
 $item has stock $item_stock;
-$item_stock isa! stock;
 $item_stock > $item_stock_2;
 $account isa! account;
 $account has account-id $account_account_id;
-$account_account_id isa! account-id;
 $account_account_id == $account_account_id_2;
 $item has price $item_price;
-$item_price isa! price;
 $account has balance $account_balance;
-$account_balance isa! balance;
 $item_price <= $account_balance;
 let $item_stock_4 = ($item_stock - $item_stock_3);
 let $account_balance_2 = ($account_balance - $item_price);
@@ -679,7 +674,6 @@ pre-delete model before executing the deletion.
 given $item_item_id_2: string;
 match $item isa! item;
 $item has item-id $item_item_id;
-$item_item_id isa! item-id;
 $item_item_id == $item_item_id_2;
 match $item isa! $PlanFetchType;
 fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
@@ -687,7 +681,6 @@ fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $it
 given $item_item_id_2: string;
 match $item isa! item;
 $item has item-id $item_item_id;
-$item_item_id isa! item-id;
 $item_item_id == $item_item_id_2;
 delete $item;
 ```
