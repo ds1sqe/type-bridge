@@ -1164,15 +1164,19 @@ fn lower_inner(
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
+                let omitted = dead_optional_attributes(plan.pipeline(), index);
                 let lowered = if let Some(membership) = &membership {
-                    let mut lowered = scope.patterns(index, &patterns[..1])?;
+                    let mut lowered = scope.patterns(index, &patterns[..1], &omitted)?;
                     lowered.push(membership.predicate(plan, &literal_policy)?);
                     lowered
                 } else {
-                    scope.patterns(index, patterns)?
+                    scope.patterns(index, patterns, &omitted)?
                 };
                 stages.push(tql::match_stage(lowered));
-                for pattern in patterns {
+                for (position, pattern) in patterns.iter().enumerate() {
+                    if omitted.contains(&position) {
+                        continue;
+                    }
                     match pattern {
                         Pattern::Read(pattern) => produced_bindings(pattern, &mut scope.visible),
                         Pattern::Let { binding, .. } => {
@@ -1997,6 +2001,128 @@ pub(crate) fn string_comparison(
     }
 }
 
+/// Every binding a read pattern mentions, in any scope.
+fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
+    let operand = |operand: &QueryOperand, bindings: &mut BTreeSet<BindingId>| {
+        if let QueryOperand::Binding { binding } = operand {
+            bindings.insert(*binding);
+        }
+    };
+    match pattern {
+        QueryPattern::Iid { binding, iid } => {
+            bindings.insert(*binding);
+            operand(iid, bindings);
+        }
+        QueryPattern::Value { left, right, .. } => {
+            operand(left, bindings);
+            operand(right, bindings);
+        }
+        QueryPattern::FunctionCall {
+            arguments,
+            assigned,
+            ..
+        } => {
+            bindings.insert(*assigned);
+            for argument in arguments {
+                operand(argument, bindings);
+            }
+        }
+        QueryPattern::Or { branches } => {
+            for pattern in branches.iter().flatten() {
+                referenced_bindings(pattern, bindings);
+            }
+        }
+        QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+            for pattern in patterns {
+                referenced_bindings(pattern, bindings);
+            }
+        }
+        _ => produced_bindings(pattern, bindings),
+    }
+}
+
+fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
+    match expr {
+        Expr::Operand(QueryOperand::Binding { binding }) | Expr::Iid { binding } => {
+            bindings.insert(*binding);
+        }
+        Expr::Operand(_) => {}
+        Expr::Arith { lhs, rhs, .. } => {
+            expr_bindings(lhs, bindings);
+            expr_bindings(rhs, bindings);
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                expr_bindings(arg, bindings);
+            }
+        }
+    }
+}
+
+/// Positions of `try { has ... }` blocks in match stage `stage` that nothing
+/// reads: the next stages are `select; distinct;`, the select keeps none of
+/// the block's own bindings and no other pattern of the stage mentions them.
+/// An optional block never removes a row and `distinct` erases the rows it
+/// adds, so omitting it leaves the answer unchanged. A later rematch that
+/// selects the witness keeps its own copy.
+fn dead_optional_attributes(pipeline: &[Stage], stage: usize) -> BTreeSet<usize> {
+    let mut dead = BTreeSet::new();
+    let (
+        Some(Stage::Match { patterns }),
+        Some(Stage::Select { bindings: selected }),
+        Some(Stage::Distinct),
+    ) = (
+        pipeline.get(stage),
+        pipeline.get(stage + 1),
+        pipeline.get(stage + 2),
+    )
+    else {
+        return dead;
+    };
+    let mentions = |pattern: &Pattern| {
+        let mut bindings = BTreeSet::new();
+        match pattern {
+            Pattern::Read(pattern) => referenced_bindings(pattern, &mut bindings),
+            Pattern::Let { binding, expr } => {
+                bindings.insert(*binding);
+                expr_bindings(expr, &mut bindings);
+            }
+            Pattern::Iid { binding, .. } => {
+                bindings.insert(*binding);
+            }
+        }
+        bindings
+    };
+    for (position, pattern) in patterns.iter().enumerate() {
+        let Pattern::Read(QueryPattern::Try { patterns: optional }) = pattern else {
+            continue;
+        };
+        if !optional.iter().all(|pattern| {
+            matches!(
+                pattern,
+                QueryPattern::Has { .. }
+                    | QueryPattern::HasType { .. }
+                    | QueryPattern::Isa { .. }
+                    | QueryPattern::Links { .. }
+            )
+        }) {
+            continue;
+        }
+        let mut local = mentions(pattern);
+        for (other, pattern) in patterns.iter().enumerate() {
+            if other != position {
+                for binding in mentions(pattern) {
+                    local.remove(&binding);
+                }
+            }
+        }
+        if !local.is_empty() && local.iter().all(|binding| !selected.contains(binding)) {
+            dead.insert(position);
+        }
+    }
+    dead
+}
+
 fn produced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
     match pattern {
         QueryPattern::Isa { binding, .. } => {
@@ -2123,11 +2249,14 @@ impl Scope<'_> {
         &mut self,
         stage: usize,
         patterns: &[Pattern],
+        omitted: &BTreeSet<usize>,
     ) -> Result<Vec<tql::Pattern>, Diagnostic> {
         self.literal_policy.stage.set(stage);
         let reads: Vec<QueryPattern> = patterns
             .iter()
-            .filter_map(|pattern| match pattern {
+            .enumerate()
+            .filter(|(position, _)| !omitted.contains(position))
+            .filter_map(|(_, pattern)| match pattern {
                 Pattern::Read(pattern) => Some(pattern.clone()),
                 Pattern::Let { .. } | Pattern::Iid { .. } => None,
             })

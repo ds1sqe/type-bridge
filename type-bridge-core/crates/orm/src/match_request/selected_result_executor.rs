@@ -2753,6 +2753,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hidden_predicate_witnesses_join_only_the_selected_window() {
+        let registry = person_registry();
+        let mut raw = person_with_hidden_witness_request(&registry);
+        raw.plan.predicate = Some(crate::MatchExpr::FieldValue {
+            field: BoundFieldId::new(
+                BindingId::new(1),
+                FieldId::new(registry.descriptor_id("person").unwrap(), "name"),
+            ),
+            operator: crate::ComparisonOp::Equal,
+            value: AttributeValue::String("Grace".into()),
+        });
+        let request = validate_match_request(&registry, raw).unwrap();
+        let stack =
+            crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
+        let crate::match_request::plan_adapter::Layout::Fetch { witnesses, .. } = &stack.layout
+        else {
+            panic!("fetch");
+        };
+        let witness = format!("$b{}", witnesses[0].1.get());
+        let explanation = crate::execution_program::explain_match(&registry, &request).unwrap();
+        let crate::execution_program::ExplainedStep::Bound { plan, .. } = &explanation.steps[0]
+        else {
+            panic!("bound selection");
+        };
+        let statement = &plan.statements[0];
+        // The window selects, sorts and limits without the optional witness;
+        // the rematch of the selected rows still binds and selects it.
+        let (window, rematch) = statement.split_once("limit ").unwrap();
+        assert!(!window.contains("try {"), "{statement}");
+        assert!(!window.contains(&witness), "{statement}");
+        assert_eq!(rematch.matches("try {").count(), 1, "{statement}");
+        let (_, projection) = rematch.rsplit_once("select ").unwrap();
+        assert!(projection.contains(&witness), "{statement}");
+    }
+
     #[tokio::test]
     async fn native_hidden_predicate_operands_are_checked_without_hidden_hydration() {
         let registry = person_registry();
