@@ -3206,6 +3206,77 @@ mod tests {
     }
 
     #[test]
+    fn window_keeps_optional_blocks_that_something_reads() {
+        use type_bridge_contract::id::AttributeId;
+        use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+        let id = |n| BindingId::new(n).unwrap();
+        let has = |owner, attribute| QueryPattern::Has {
+            owner: id(owner),
+            attribute: id(attribute),
+            attribute_id: AttributeId::new("price").unwrap(),
+        };
+        let item = || -> Pattern {
+            QueryPattern::Isa {
+                binding: id(0),
+                include_subtypes: false,
+                type_id: type_bridge_contract::id::TypeId::new(
+                    type_bridge_contract::id::TypeKind::Entity,
+                    "item",
+                )
+                .unwrap(),
+            }
+            .into()
+        };
+        let witness = || -> Pattern {
+            QueryPattern::Try {
+                patterns: vec![has(0, 1)],
+            }
+            .into()
+        };
+        let window = |patterns: Vec<Pattern>, selected: Vec<u16>, tail: Vec<Stage>| {
+            let mut pipeline = vec![
+                Stage::Match { patterns },
+                Stage::Select {
+                    bindings: selected.into_iter().map(id).collect(),
+                },
+            ];
+            pipeline.extend(tail);
+            dead_optional_attributes(&pipeline, 0)
+        };
+        let distinct = || vec![Stage::Distinct, Stage::Limit { rows: 1 }];
+        // Unread: omitted.
+        assert_eq!(
+            window(vec![item(), witness()], vec![0], distinct()),
+            BTreeSet::from([1])
+        );
+        // Selected, and sorted after the projection.
+        let mut sorted = distinct();
+        sorted.insert(
+            1,
+            Stage::Sort {
+                terms: vec![OrderTerm::new(id(1), OrderDirection::Ascending)],
+            },
+        );
+        assert!(window(vec![item(), witness()], vec![0, 1], sorted).is_empty());
+        // Read by another pattern of the stage.
+        let read = QueryPattern::Value {
+            comparator: type_bridge_contract::migration_assertion::ValueComparator::Greater,
+            left: QueryOperand::Binding { binding: id(1) },
+            right: QueryOperand::Binding { binding: id(2) },
+        };
+        assert!(
+            window(
+                vec![item(), witness(), read.into(), has(0, 2).into()],
+                vec![0],
+                distinct()
+            )
+            .is_empty()
+        );
+        // Without `distinct` the rows the block adds would survive the projection.
+        assert!(window(vec![item(), witness()], vec![0], vec![]).is_empty());
+    }
+
+    #[test]
     fn selective_ownership_delete_uses_the_bound_value_without_a_rematch() {
         use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;

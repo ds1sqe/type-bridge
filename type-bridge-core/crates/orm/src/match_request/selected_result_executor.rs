@@ -2872,11 +2872,16 @@ mod tests {
         };
         let statement = &plan.statements[0];
         let (window, rematch) = statement.split_once("limit ").unwrap();
-        assert_eq!(window.matches(" == $input").count(), 2, "{statement}");
-        assert_eq!(rematch.matches(" == ").count(), 1, "{statement}");
-        assert_eq!(
-            statement.matches("let $plan_model_input").count(),
-            1,
+        // Inputs follow predicate order: input0 = "Ada" (root), input1 = "Grace".
+        assert!(
+            window.contains("== $input0;") && window.contains("== $input1;"),
+            "{statement}"
+        );
+        assert!(rematch.contains("== $plan_model_input1;"), "{statement}");
+        assert!(!rematch.contains("input0"), "{statement}");
+        assert!(!statement.contains("let $plan_model_input0"), "{statement}");
+        assert!(
+            statement.contains("let $plan_model_input1 = $input1;"),
             "{statement}"
         );
         // The hidden binding keeps its join to the root.
