@@ -1474,6 +1474,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `integer64FromNumberUnsafe()` and `double64()`; the value tag stays
   `"long"`. Struct layouts and the export count are unchanged.
 
+- Query lowering emits less TypeQL, so canonical plan bytes, plan
+  fingerprints, explain output and TRACE text change for model reads and
+  writes: `isa!` after `has` is dropped unless the attribute type has
+  subtypes, a relation variable's roles share one `links` (specialised
+  roles stay separate), witness `try` blocks move out of the window, only
+  given columns a later stage reads are forwarded, and the IID tie-break is
+  dropped when a selection is ordered by its own string, integer, boolean,
+  date, datetime or decimal key. Plans that no longer need them drop
+  `query.expr.iid` and `query.let` from `required_capabilities`. Recorded
+  plans and fingerprints must be refreshed. These rules trust the declared
+  schema: an attribute subtype added out of band, or `@key` / `@unique`
+  values repeated in the data, can change results.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
@@ -1679,6 +1692,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Typed reads over 100k rows run faster than 2.3.3 at every join width on
+  TypeDB 3.14.0: 0.78x to 0.94x in Python and Node (width 10: 2.2 s vs
+  2.9 s, was 5.9 s). Small-data typed reads are within 0.76x to 1.12x of
+  2.3.3.
 - The proxy no longer exports and re-verifies the live TypeDB schema per
   request; it checks the profile and validates each plan against its
   loaded schema in memory. Restart the proxy after a migration. Staged
