@@ -87,11 +87,9 @@ void adults;
 void literalPercent;
 void independentPairs;
 
-const orderedPeople: readonly Person[] = await onePerson.rows({
-  limit: 50n,
-  offset: 0n,
-  sort: [person.field(Person.identifier).asc()],
-});
+const orderedPeople: readonly Person[] = await onePerson
+  .sort(person.field(Person.identifier).asc())
+  .rows({ limit: 50, offset: 0 });
 
 const personCount: bigint = await twoSlots.countBy(person);
 const anyPerson: boolean = await twoSlots.existsBy(person);
@@ -107,10 +105,9 @@ const work: Query<Readonly<{
 const page: Page<Readonly<{
   person: Person;
   events: readonly Event[];
-}>> = await work.pageBy(person, {
+}>> = await work.sort(person.field(Person.identifier).asc()).pageBy(person, {
   limit: 50n,
   offset: 0n,
-  sort: [person.field(Person.identifier).asc()],
   includeTotal: true,
 });
 

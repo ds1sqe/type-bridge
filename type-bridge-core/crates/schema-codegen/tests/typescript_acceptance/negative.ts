@@ -20,8 +20,10 @@ import {
   ValDuration,
   ExchangeConnection,
   QuerySession,
-  aggregate,
+  count,
+  mean,
   qualifyingScore,
+  sum,
 } from "./generated_package/src/index.js";
 import { Person as ForeignPerson } from "./generated_foreign/src/index.js";
 import { type StagedTransaction, Plan, type Database } from "@type-bridge/node";
@@ -107,17 +109,43 @@ personVar.field(ForeignPerson.identifier);
 // @ts-expect-error TS2345 generated positional query typing is capped at sixteen selections
 querySession.select(personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar);
 // @ts-expect-error TS2345 aggregate fields must carry a generated long or double value
-aggregate.mean(personVar.field(Person.identifier));
-// @ts-expect-error TS2345 generated aggregate terms are non-empty
-querySession.select(personVar).reduce(personVar, [] as const);
+mean(personVar.field(Person.identifier));
+// @ts-expect-error TS2345 aggregate fields must carry a generated long or double value
+sum(personVar.identifier);
+// @ts-expect-error TS2555 generated aggregate terms are non-empty
+querySession.select(personVar).reduce();
 // @ts-expect-error TS2345 generated aggregate typing is capped at sixteen terms
-querySession.select(personVar).reduce(personVar, [
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(),
-] as const);
+querySession.select(personVar).reduce(count(personVar),
+  count(personVar), count(personVar), count(personVar),
+  count(personVar), count(personVar), count(personVar), count(personVar),
+  count(personVar), count(personVar), count(personVar), count(personVar),
+  count(personVar), count(personVar), count(personVar), count(personVar),
+  count(personVar),
+);
+// @ts-expect-error TS2322 a count reduces to bigint, not string
+const wrongCountType: readonly [string] = await querySession.select(personVar).reduce(count(personVar));
+// @ts-expect-error TS2322 an integer sum reduces to bigint, not number
+const wrongSumType: readonly [number] = await querySession.select(personVar).reduce(sum(personVar.score));
+// @ts-expect-error TS2345 sort keys come from a selected binding
+querySession.select(personVar).sort(exactRobotVar.robotId.asc());
+// @ts-expect-error TS2345 sort keys come from a selected binding of a tuple selection
+querySession.select(personVar, eventVar).sort(exactRobotVar.robotId.asc());
+// @ts-expect-error TS2345 a collected binding is not a sort scope
+querySession.select(personVar.collect()).sort(personVar.identifier.asc());
+// @ts-expect-error TS2345 a named selection sorts by its selected bindings only
+querySession.queryNamed({ person: personVar }).sort(exactRobotVar.robotId.asc());
+// @ts-expect-error TS2345 a collection orders by its own binding
+personVar.collect().sort(exactRobotVar.robotId.asc());
+// @ts-expect-error TS2554 first takes no order; use sort
+querySession.select(personVar).first({ sort: [personVar.identifier.asc()] });
+// @ts-expect-error TS2353 rows takes no order; use sort
+querySession.select(personVar).rows({ limit: 1, sort: [personVar.identifier.asc()] });
+// @ts-expect-error TS2684 rootless count needs a one-binding selection
+querySession.select(personVar, eventVar).count();
+// @ts-expect-error TS2684 reduce needs a one-binding selection
+querySession.queryNamed({ person: personVar }).reduce(count(personVar));
+// @ts-expect-error TS2769 groupBy needs a one-binding selection
+querySession.select(personVar.collect()).groupBy(personVar.score);
 // @ts-expect-error TS2322 terminals return promises on every connection kind
 const synchronousCount: bigint = querySession.select(personVar).countBy(personVar);
 // @ts-expect-error TS2345 QuerySession requires a QueryConnection

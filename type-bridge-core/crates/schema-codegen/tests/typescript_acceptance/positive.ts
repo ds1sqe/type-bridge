@@ -27,9 +27,12 @@ import {
   ValDecimal,
   ValDouble,
   ValDuration,
-  aggregate,
+  count,
   findEvents,
   integerInput,
+  max,
+  mean,
+  sum,
   qualifyingScore,
   type EventRef,
   type FunctionToken,
@@ -252,6 +255,25 @@ const personFirst = await personQuery.first();
 type _personFirst = Assert<Equal<typeof personFirst, Person | null>>;
 const personRows = await personQuery.rows({ limit: 10n });
 type _personRows = Assert<Equal<typeof personRows, readonly Person[]>>;
+// Sort is a modifier; limits accept a number or a bigint.
+const sortedPersonQuery = personQuery
+  .sort(personVar.identifier.asc())
+  .sort(personVar.score.desc(), personVar.valBool.asc());
+type _sortedPersonQuery = Assert<Equal<typeof sortedPersonQuery, Query<Person, Database>>>;
+const sortedPersonRows = await sortedPersonQuery.rows({ limit: 10, offset: 0 });
+type _sortedPersonRows = Assert<Equal<typeof sortedPersonRows, readonly Person[]>>;
+const sortedPersonFirst = await sortedPersonQuery.first();
+type _sortedPersonFirst = Assert<Equal<typeof sortedPersonFirst, Person | null>>;
+const sortedPersonPage = await sortedPersonQuery.pageBy(personVar, { limit: 10, includeTotal: true });
+type _sortedPersonPage = Assert<Equal<typeof sortedPersonPage, Page<Person>>>;
+const sortedTupleRows = await tupleQuery
+  .sort(personVar.identifier.asc())
+  .rows({ limit: 10n });
+type _sortedTupleRows = Assert<Equal<typeof sortedTupleRows, readonly (readonly [Person, Event])[]>>;
+const sortedNamedRows = await namedQuery.sort(personVar.identifier.asc()).pageBy(personVar, { limit: 5 });
+type _sortedNamedRows = Assert<Equal<typeof sortedNamedRows, Page<Readonly<{ person: Person; events: readonly Event[] }>>>>;
+const sortedPartyRows = await querySession.select(partyVar).sort(partyVar.partyName.asc()).rows({ limit: 10 });
+type _sortedPartyRows = Assert<Equal<typeof sortedPartyRows, readonly Party[]>>;
 const partyRows = await querySession.select(partyVar).rows({ limit: 10n });
 type _partyRows = Assert<Equal<typeof partyRows, readonly Party[]>>;
 const personPage = await personQuery.pageBy(personVar, { limit: 10n });
@@ -260,30 +282,35 @@ const personCount = await personQuery.countBy(personVar);
 type _personCount = Assert<Equal<typeof personCount, bigint>>;
 const personExists = await personQuery.existsBy(personVar);
 type _personExists = Assert<Equal<typeof personExists, boolean>>;
+const rootCount = await personQuery.count();
+type _rootCount = Assert<Equal<typeof rootCount, bigint>>;
+const rootExists = await personQuery.exists();
+type _rootExists = Assert<Equal<typeof rootExists, boolean>>;
 const scoreField = personVar.field(Person.score);
 const boolField = personVar.field(Person.valBool);
 const personAggregate = await personQuery.reduce(
-  personVar,
-  [aggregate.count(), aggregate.sum(scoreField), aggregate.mean(scoreField)] as const,
+  count(personVar),
+  sum(scoreField),
+  mean(scoreField),
 );
 type _personAggregate = Assert<Equal<typeof personAggregate, readonly [bigint, bigint, number | null]>>;
-const groupedAggregate = await querySession
-  .select(personVar, employmentVar)
+const groupedAggregate = await personQuery
+  .match(employmentVar)
   .where(employeePredicate)
-  .groupBy(personVar, employmentVar)
-  .reduce([aggregate.count(), aggregate.max(scoreField)] as const);
+  .groupBy(employmentVar)
+  .reduce(count(personVar), max(scoreField));
 type _groupedAggregate = Assert<Equal<typeof groupedAggregate, readonly (
   readonly [Employment, readonly [bigint, bigint | null]]
 )[]>>;
 const fieldGroupedAggregate = await personQuery
-  .groupBy(personVar, boolField)
-  .reduce([aggregate.count(), aggregate.sum(scoreField)] as const);
+  .groupBy(boolField)
+  .reduce(count(personVar), sum(scoreField));
 type _fieldGroupedAggregate = Assert<Equal<typeof fieldGroupedAggregate, readonly (
   readonly [ValBool, readonly [bigint, bigint]]
 )[]>>;
 const tupleFieldGroupedAggregate = await personQuery
-  .groupBy(personVar, boolField, scoreField)
-  .reduce([aggregate.count()] as const);
+  .groupBy(boolField, scoreField)
+  .reduce(count(personVar));
 type _tupleFieldGroupedAggregate = Assert<Equal<typeof tupleFieldGroupedAggregate, readonly (
   readonly [readonly [ValBool, Score], readonly [bigint]]
 )[]>>;
@@ -360,13 +387,13 @@ const remoteFirst = remotePersonQuery.first();
 type _remoteFirst = Assert<Equal<typeof remoteFirst, Promise<Person | null>>>;
 const remoteScoreField = remotePersonVar.field(Person.score);
 const remoteAggregate = remotePersonQuery.reduce(
-  remotePersonVar,
-  [aggregate.count(), aggregate.sum(remoteScoreField)] as const,
+  count(remotePersonVar),
+  sum(remoteScoreField),
 );
 type _remoteAggregate = Assert<Equal<typeof remoteAggregate, Promise<readonly [bigint, bigint]>>>;
 const remoteGroupedAggregate = remotePersonQuery
-  .groupBy(remotePersonVar, remotePersonVar)
-  .reduce([aggregate.mean(remoteScoreField)] as const);
+  .groupBy(remotePersonVar)
+  .reduce(mean(remoteScoreField));
 type _remoteGroupedAggregate = Assert<Equal<typeof remoteGroupedAggregate, Promise<readonly (
   readonly [Person, readonly [number | null]]
 )[]>>>;
@@ -457,15 +484,17 @@ const stagedCount = stagedQuery.countBy(stagedRoot);
 type _stagedCount = Assert<Equal<typeof stagedCount, Promise<Pending<bigint>>>>;
 const stagedExists = stagedQuery.existsBy(stagedRoot);
 type _stagedExists = Assert<Equal<typeof stagedExists, Promise<Pending<boolean>>>>;
-const stagedAggregate = stagedQuery.reduce(stagedRoot, [aggregate.count()] as const);
+const stagedRootCount = stagedQuery.count();
+type _stagedRootCount = Assert<Equal<typeof stagedRootCount, Promise<Pending<bigint>>>>;
+const stagedAggregate = stagedQuery.reduce(count(stagedRoot));
 type _stagedAggregate = Assert<Equal<typeof stagedAggregate, Promise<Pending<readonly [bigint]>>>>;
-const stagedGrouped = stagedQuery.groupBy(stagedRoot, stagedRoot.field(Person.score)).reduce([aggregate.count()] as const);
+const stagedGrouped = stagedQuery.groupBy(stagedRoot.field(Person.score)).reduce(count(stagedRoot));
 type _stagedGrouped = Assert<Equal<typeof stagedGrouped, Promise<Pending<readonly (readonly [Score, readonly [bigint]])[]>>>>;
 const stagedMinimum = integerInput(stagedSession, Score.create(2n));
 type _stagedMinimum = Assert<Equal<typeof stagedMinimum, IntegerInput>>;
 const stagedFunction = qualifyingScore(stagedSession, stagedRoot, stagedMinimum);
 type _stagedFunction = Assert<Equal<typeof stagedFunction, IntegerCall>>;
-void [stagedOne, stagedFirst, stagedRows, stagedPage, stagedCount, stagedExists, stagedAggregate, stagedGrouped, stagedFunction];
+void [stagedRootCount, stagedOne, stagedFirst, stagedRows, stagedPage, stagedCount, stagedExists, stagedAggregate, stagedGrouped, stagedFunction];
 
 const batchCount = insertedPeople.count;
 type _batchCount = Assert<Equal<typeof batchCount, number>>;

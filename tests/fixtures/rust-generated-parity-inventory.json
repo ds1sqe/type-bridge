@@ -292,7 +292,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["identifierField.startsWith", "identifierField.ne(identifierValue).not()", "offset: 1n", "allPeopleQuery.first"]
+          "anchors": ["identifierField.startsWith", "identifierField.ne(identifierValue).not()", "offset: 1n", "allPeopleQuery.sort(identifierOrder).first()"]
         }
       ],
       "rust": [
@@ -316,7 +316,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["aggregate.count()", "aggregate.median(scoreField)", "const tupleGrouped = await terminal(() => allPeopleQuery", ".groupBy(personVariable, eventVariable)"]
+          "anchors": ["count(personVariable)", "median(scoreField)", "const tupleGrouped = await terminal(() => allPeopleQuery", ".groupBy(eventVariable)"]
         }
       ],
       "rust": [

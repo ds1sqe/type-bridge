@@ -1213,9 +1213,15 @@ async function sdkQueriesQueryLane(
     Person,
     Score,
     ValBool,
-    aggregate,
+    count,
     integerInput,
+    max,
+    mean,
+    median,
+    min,
     qualifyingScore,
+    std,
+    sum,
   } = generated;
   const person = session.exact(Person);
   const identifier = person.field(Person.identifier);
@@ -1236,9 +1242,8 @@ async function sdkQueriesQueryLane(
     },
   );
   capture?.mark("terminals.rows");
-  const keys = (await query.rows({
+  const keys = (await query.sort(identifier.asc()).rows({
     limit: 2n,
-    sort: [identifier.asc()],
   })).map((person: any) => person.identifier.value);
   capture?.mark("model_values_and_references.person");
   const ada = await session
@@ -1278,21 +1283,24 @@ async function sdkQueriesQueryLane(
     await session
       .select(person)
       .where(person.field(Person.score).isPresent(), scope)
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("owner_iid_set.optional_present_keys");
   const optionalKeys = sdkQueriesKeys(
     await session
       .select(person)
       .where(person.field(Person.nickname).isPresent(), scope)
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("owner_iid_set.iid_set_keys");
   const iidKeys = sdkQueriesKeys(
     await session
       .select(person)
       .where(person.iidIn(personIids))
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
 
   const employeeExact = session.exact(Employee);
@@ -1304,7 +1312,8 @@ async function sdkQueriesQueryLane(
       employeeExactId.eq(Identifier.create("query-employee"))
         .or(employeeExactId.eq(Identifier.create("query-manager"))),
     )
-    .rows({ limit: 2n, sort: [employeeExactId.asc()] });
+    .sort(employeeExactId.asc())
+    .rows({ limit: 2n });
   const employeeSubtypes = session.subtypes(Employee);
   const employeeSubtypesId = employeeSubtypes.field(Employee.identifier);
   capture?.mark("exact_subtypes.subtypes");
@@ -1314,7 +1323,8 @@ async function sdkQueriesQueryLane(
       employeeSubtypesId.eq(Identifier.create("query-employee"))
         .or(employeeSubtypesId.eq(Identifier.create("query-manager"))),
     )
-    .rows({ limit: 2n, sort: [employeeSubtypesId.asc()] });
+    .sort(employeeSubtypesId.asc())
+    .rows({ limit: 2n });
 
   const score = person.field(Person.score);
   const scoreGte = person.field(Person.scoreGte);
@@ -1327,28 +1337,32 @@ async function sdkQueriesQueryLane(
         scope,
         score.ge(Score.create(40n)).and(boolean.eq(ValBool.create(true))),
       )
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("scalar_boolean.or");
   const orKeys = sdkQueriesKeys(
     await session
       .select(person)
       .where(scope)
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("scalar_boolean.not");
   const notKeys = sdkQueriesKeys(
     await session
       .select(person)
       .where(scope, boolean.eq(ValBool.create(true)).not())
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("scalar_boolean.field_comparison");
   const fieldComparisonKeys = sdkQueriesKeys(
     await session
       .select(person)
       .where(scope, score.geField(scoreGte))
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
 
   const source = session.exact(Person);
@@ -1385,9 +1399,9 @@ async function sdkQueriesQueryLane(
     .select(crossLeft, crossRight)
     .allowCrossJoin(crossLeft, crossRight)
     .where(crossScope)
+    .sort(crossLeftId.asc(), crossRightId.asc())
     .rows({
       limit: 4n,
-      sort: [crossLeftId.asc(), crossRightId.asc()],
     }))
     .map(([left, right]: readonly any[]) => [sdkQueriesKey(left), sdkQueriesKey(right)]);
 
@@ -1408,9 +1422,9 @@ async function sdkQueriesQueryLane(
     .select(selectionOrigin, selectionParticipants)
     .match(selectionLink)
     .where(...selectionPredicates)
+    .sort(selectionOrigin.field(Person.identifier).asc())
     .pageBy(selectionOrigin, {
       limit: 1n,
-      sort: [selectionOrigin.field(Person.identifier).asc()],
       includeTotal: true,
     });
   assert.equal(Number(positionalPage.total), 1);
@@ -1422,9 +1436,9 @@ async function sdkQueriesQueryLane(
     .queryNamed({ origin: selectionOrigin, participants: selectionParticipants })
     .match(selectionLink)
     .where(...selectionPredicates)
+    .sort(selectionOrigin.field(Person.identifier).asc())
     .pageBy(selectionOrigin, {
       limit: 1n,
-      sort: [selectionOrigin.field(Person.identifier).asc()],
       includeTotal: true,
     });
   assert.equal(Number(namedPage.total), 1);
@@ -1453,15 +1467,14 @@ async function sdkQueriesQueryLane(
     .one();
   const oneExchange = requests.length - requestsBeforeOne;
   capture?.mark("terminals.first");
-  const first = await query.first({ sort: [identifier.asc()] });
+  const first = await query.sort(identifier.asc()).first();
   capture?.mark("terminals.page");
-  const page = await query.pageBy(person, {
+  const page = await query.sort(identifier.asc()).pageBy(person, {
     limit: 1n,
-    sort: [identifier.asc()],
     includeTotal: true,
   });
   capture?.mark("terminals.count");
-  const count = Number(await query.countBy(person));
+  const counted = Number(await query.countBy(person));
   capture?.mark("terminals.exists");
   const exists = await query.existsBy(person);
   const terminals = {
@@ -1474,7 +1487,7 @@ async function sdkQueriesQueryLane(
       limit: Number(page.limit),
       total: Number(page.total),
     },
-    count,
+    count: counted,
     exists,
   };
   capture?.mark("scalar_domain.rows");
@@ -1482,34 +1495,27 @@ async function sdkQueriesQueryLane(
     await session
       .select(person)
       .where(scope, score.ge(Score.create(40n)))
-      .rows({ limit: 2n, sort: [identifier.asc()] }),
+      .sort(identifier.asc())
+      .rows({ limit: 2n }),
   );
   capture?.mark("grouped_reducer.global");
-  const values = await query.reduce(person, [
-    aggregate.count(),
-    aggregate.sum(score),
-    aggregate.min(score),
-    aggregate.max(score),
-    aggregate.mean(score),
-    aggregate.median(score),
-    aggregate.std(score),
-  ] as const);
+  const values = await query.reduce(count(person), sum(score), min(score), max(score), mean(score), median(score), std(score));
   const groupPerson = session.exact(Person);
   const groupIdentifier = groupPerson.field(Person.identifier);
   capture?.mark("grouped_reducer.binding");
   const binding = await query
     .match(groupPerson)
     .where(identifier.eqField(groupIdentifier))
-    .groupBy(person, groupPerson)
-    .reduce([aggregate.count()] as const);
+    .groupBy(groupPerson)
+    .reduce(count(person));
   capture?.mark("grouped_reducer.field");
   const field = await query
-    .groupBy(person, score)
-    .reduce([aggregate.count()] as const);
+    .groupBy(score)
+    .reduce(count(person));
   capture?.mark("grouped_reducer.field_tuple");
   const tuple = await query
-    .groupBy(person, score, person.field(Person.scoreGte))
-    .reduce([aggregate.count()] as const);
+    .groupBy(score, person.field(Person.scoreGte))
+    .reduce(count(person));
   const reducers = sdkQueriesReducers(
     values,
     binding,
@@ -1522,13 +1528,15 @@ async function sdkQueriesQueryLane(
   capture?.mark("schema_function.simple");
   const functionValues = (await query
     .where(call.geField(score))
-    .rows({ limit: 2n, sort: [identifier.asc()] }))
+    .sort(identifier.asc())
+    .rows({ limit: 2n }))
     .map((person: any) => Number(person.score.value));
   const nested = qualifyingScore(session, person, call);
   capture?.mark("schema_function.nested");
   const nestedFunctionValues = (await query
     .where(nested.geField(score))
-    .rows({ limit: 2n, sort: [identifier.asc()] }))
+    .sort(identifier.asc())
+    .rows({ limit: 2n }))
     .map((person: any) => Number(person.score.value));
   capture?.mark("structured_query_diagnostic.one");
   let diagnostic: Record<string, unknown> | undefined;
@@ -1624,7 +1632,6 @@ async function runSdkQueriesJourney(
     ValDecimal,
     ValDouble,
     ValDuration,
-    aggregate,
     integerInput,
     qualifyingScore,
   } = generated;
@@ -2275,7 +2282,13 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       ValDecimal,
       ValDouble,
       ValDuration,
-      aggregate,
+      count,
+      max,
+      mean,
+      median,
+      min,
+      std,
+      sum,
     } = generated;
 
     const semanticFingerprint = JSON.parse(SEMANTIC_SCHEMA_FINGERPRINT_JSON);
@@ -2892,9 +2905,9 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         interactionVariable.role(Interaction.actor).links(actorVariable),
         actorVariable.field(Actor.nickname).contains(Nickname.create("a")),
       )
+      .sort(interactionVariable.field(Interaction.identifier).asc())
       .rows({
         limit: 10n,
-        sort: [interactionVariable.field(Interaction.identifier).asc()],
       });
     assert.deepEqual(
       new Set(polymorphicActorRows.map((relation: { actor?: { __typebridgeModel: string } }) => relation.actor?.__typebridgeModel)),
@@ -2977,18 +2990,20 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .select(personVariable, eventVariable)
         .where(personPredicate, eventPredicate);
       const personQuery = session.select(personVariable).where(personPredicate);
-      const ordered = { limit: 10n, sort: [identifierOrder] };
+      const ordered = { limit: 10n };
 
       const [onePerson, oneEvent] = await terminal(() => pairQuery.one());
-      const rows = await terminal(() => personQuery.rows(ordered));
-      const first = await terminal(() => personQuery.first({ sort: [identifierOrder] }));
+      const rows = await terminal(() => personQuery.sort(identifierOrder).rows(ordered));
+      const first = await terminal(() => personQuery.sort(identifierOrder).first());
       const aliasesPresent = await terminal(() => session
         .select(personVariable)
         .where(personVariable.field(Person.aliases).isPresent())
+        .sort(identifierOrder)
         .rows(ordered));
       const aliasesMissing = await terminal(() => session
         .select(personVariable)
         .where(personVariable.field(Person.aliases).isMissing())
+        .sort(identifierOrder)
         .rows(ordered));
       const byIid = await terminal(() => session
         .select(personVariable)
@@ -2997,10 +3012,12 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       const byIidSet = await terminal(() => session
         .select(personVariable)
         .where(personVariable.iidIn([insertedPerson.iid, insertedBatch[0].iid]))
+        .sort(identifierOrder)
         .rows(ordered));
       const offsetRows = await terminal(() => session
         .select(personVariable)
-        .rows({ limit: 2n, offset: 1n, sort: [identifierOrder] }));
+        .sort(identifierOrder)
+        .rows({ limit: 2n, offset: 1n }));
       const identifierField = personVariable.field(Person.identifier);
       const identifierValue = Identifier.create("person-1");
       const generatedExpression = identifierField.startsWith(Identifier.create("person-"))
@@ -3026,9 +3043,8 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .one());
 
       const partyVariable = session.subtypes(Party);
-      const partyRows = await terminal(() => session.select(partyVariable).rows({
+      const partyRows = await terminal(() => session.select(partyVariable).sort(partyVariable.field(Party.identifier).asc()).rows({
         limit: 10n,
-        sort: [partyVariable.field(Party.identifier).asc()],
       }));
       const membershipSubtypeVariable = session.subtypes(Membership);
       const membershipFamily = session.select(membershipSubtypeVariable);
@@ -3070,37 +3086,30 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
 
       const allPeopleQuery = session.select(personVariable);
       const allFirst = await terminal(() =>
-        allPeopleQuery.first({ sort: [identifierOrder] }));
+        allPeopleQuery.sort(identifierOrder).first());
       const scoreField = personVariable.field(Person.score);
-      const reducers = await terminal(() => allPeopleQuery.reduce(personVariable, [
-        aggregate.count(),
-        aggregate.sum(scoreField),
-        aggregate.min(scoreField),
-        aggregate.max(scoreField),
-        aggregate.mean(scoreField),
-        aggregate.median(scoreField),
-        aggregate.std(scoreField),
-      ] as const));
+      const reducers = await terminal(() => allPeopleQuery.reduce(count(personVariable), sum(scoreField), min(scoreField), max(scoreField), mean(scoreField), median(scoreField), std(scoreField)));
       const fieldGrouped = await terminal(() => allPeopleQuery
-        .groupBy(personVariable, personVariable.field(Person.valBool))
-        .reduce([aggregate.count(), aggregate.sum(scoreField)] as const));
+        .groupBy(personVariable.field(Person.valBool))
+        .reduce(count(personVariable), sum(scoreField)));
       const tupleGrouped = await terminal(() => allPeopleQuery
-        .groupBy(personVariable, personVariable.field(Person.valBool), scoreField)
-        .reduce([aggregate.count(), aggregate.sum(scoreField)] as const));
+        .groupBy(personVariable.field(Person.valBool), scoreField)
+        .reduce(count(personVariable), sum(scoreField)));
       await assert.rejects(
-        async () => allPeopleQuery.reduce(personVariable, [
-          aggregate.sum(personVariable.field(Person.identifier)),
-        ] as const),
+        async () => allPeopleQuery.reduce(sum(personVariable.field(Person.identifier))),
         /long|double|numeric|reduc/i,
       );
-      const eventGrouped = await terminal(() => pairQuery
-        .groupBy(personVariable, eventVariable)
-        .reduce([aggregate.count(), aggregate.sum(scoreField)] as const));
+      const eventGrouped = await terminal(() => session
+        .select(personVariable)
+        .match(eventVariable)
+        .where(personPredicate, eventPredicate)
+        .groupBy(eventVariable)
+        .reduce(count(personVariable), sum(scoreField)));
       const named = await terminal(() => session
         .queryNamed({ person: personVariable })
         .where(personPredicate)
         .one());
-      const count = await terminal(() => pairQuery.countBy(personVariable));
+      const counted = await terminal(() => pairQuery.countBy(personVariable));
       const exists = await terminal(() => pairQuery.existsBy(personVariable));
       const page = await terminal(() => session
         .select(personVariable, collectedPersonVariable.collect().distinct())
@@ -3139,7 +3148,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         ]),
         event_grouped: eventGrouped.map(([event, values]: any) => [event.iid, values]),
         named: named.person.iid,
-        count,
+        count: counted,
         exists,
         page: {
           items: page.items.map(([person, collected]: any) => [person.iid, iids(collected)]),
@@ -3307,15 +3316,15 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         });
         const root = session.exact(Robot);
         const query = session.select(root).where(root.field(Robot.robotId).eq(RobotId.create(key)));
-        const sort = [root.field(Robot.robotId).asc()];
+        const sort = [root.field(Robot.robotId).asc()] as const;
         const one = await query.one();
-        const rows = await query.rows({ limit: 2n, sort });
-        const first = await query.first({ sort });
-        const page = await query.pageBy(root, { limit: 2n, sort, includeTotal: true });
-        const count = await query.countBy(root);
+        const rows = await query.sort(...sort).rows({ limit: 2n });
+        const first = await query.sort(...sort).first();
+        const page = await query.sort(...sort).pageBy(root, { limit: 2n, includeTotal: true });
+        const counted = await query.countBy(root);
         const exists = await query.existsBy(root);
-        const reduced = await query.reduce(root, [aggregate.count()] as const);
-        const grouped = await query.groupBy(root, root.field(Robot.robotId)).reduce([aggregate.count()] as const);
+        const reduced = await query.reduce(count(root));
+        const grouped = await query.groupBy(root.field(Robot.robotId)).reduce(count(root));
         assert.ok(one instanceof Pending);
         assert.throws(() => one.result(), { name: "PlanError", code: "transaction_not_committed" });
         session.close();
@@ -3326,7 +3335,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         assertIidsEqual(rows.result()[0].iid, robot.iid);
         assertIidsEqual(first.result().iid, robot.iid);
         assert.equal(page.result().total, 1n);
-        assert.equal(count.result(), 1n);
+        assert.equal(counted.result(), 1n);
         assert.equal(exists.result(), true);
         assert.deepEqual(reduced.result(), [1n]);
         const groups = grouped.result();
@@ -3423,18 +3432,16 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
             ),
             groupKeys: await coreRefusal("aggregate.seventeen-group-keys", () =>
               (query.groupBy as any)(
-                person,
                 ...Array.from({ length: width + 1 }, () => score),
               ),
             ),
             terms: await coreRefusal("aggregate.seventeen-terms", () =>
-              query.reduce(
-                person,
-                Array.from({ length: width + 1 }, () => aggregate.count()) as any,
+              (query.reduce as any)(
+                ...Array.from({ length: width + 1 }, () => count(person)),
               ),
             ),
             emptyTerms: await coreRefusal("aggregate.empty-terms", () =>
-              query.reduce(person, [] as any),
+              query.reduce(),
             ),
             zeroLimit: await coreRefusal("bounds.public-invalid-limit", () =>
               query.rows({ limit: 0n }),

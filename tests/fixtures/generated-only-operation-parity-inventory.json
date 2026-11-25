@@ -1021,7 +1021,7 @@
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
                 "await terminal(() => pairQuery.one())",
-                "allPeopleQuery.first",
+                "allPeopleQuery.sort(identifierOrder).first()",
                 "offset: 1n",
                 ".pageBy(personVariable",
                 "pairQuery.countBy(personVariable)",
@@ -1079,15 +1079,15 @@
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "aggregate.count()",
-                "aggregate.sum(scoreField)",
-                "aggregate.median(scoreField)",
+                "count(personVariable)",
+                "sum(scoreField)",
+                "median(scoreField)",
                 "personVariable.field(Person.valBool)",
                 "field_grouped: fieldGrouped.map(([group, values]: any) => [group.value, values])",
                 "const tupleGrouped = await terminal(() => allPeopleQuery",
                 "boolGroup.value",
                 "scoreGroup.value",
-                ".groupBy(personVariable, eventVariable)"
+                ".groupBy(eventVariable)"
               ]
             }
           ]
@@ -1142,7 +1142,7 @@
               "anchors": [
                 "new ExchangeConnection(advertisement, exchange)",
                 "await terminal(() => pairQuery.one())",
-                "personQuery.rows(ordered)",
+                "personQuery.sort(identifierOrder).rows(ordered)",
                 ".pageBy(personVariable, { limit: 10n, includeTotal: true })",
                 "named: named.person.iid"
               ]
@@ -1245,7 +1245,7 @@
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const reducers = await terminal(() => allPeopleQuery.reduce(personVariable, [",
+                "const reducers = await terminal(() => allPeopleQuery.reduce(count(personVariable)",
                 "reducers: reducers.slice(0, 6),",
                 "assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)",
                 "assert.equal(requests.length, requestsBefore + 1)"

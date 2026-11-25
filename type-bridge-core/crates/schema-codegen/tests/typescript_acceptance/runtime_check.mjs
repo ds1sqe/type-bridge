@@ -19,7 +19,7 @@ import { loadNative } from "../../crates/node/dist/native.js";
 import {
   Actor,
   Aliases,
-  aggregate,
+  count,
   Container,
   Employment,
   Event,
@@ -1306,7 +1306,6 @@ for (const sessionSlots of [undefined, 4n]) {
   assert.throws(
     () =>
       coreQuery.groupBy(
-        corePerson,
         ...Array.from({ length: slots + 1 }, () => coreScore),
       ),
     (error) => expectCoreRefusal(error, "field_group_tuple_cap_exceeded", slots),
@@ -1314,15 +1313,46 @@ for (const sessionSlots of [undefined, 4n]) {
   await assert.rejects(
     async () =>
       coreQuery.reduce(
-        corePerson,
-        Array.from({ length: slots + 1 }, () => aggregate.count()),
+        ...Array.from({ length: slots + 1 }, () => count(corePerson)),
       ),
     (error) => expectCoreRefusal(error, "reducer_cap_exceeded", slots),
   );
   await assert.rejects(
-    async () => coreQuery.reduce(corePerson, []),
+    async () => coreQuery.reduce(),
     (error) => expectCoreRefusal(error, "empty_reducers"),
   );
+  // Facade refusals before any I/O: a count names the selected root,
+  // rootless terminals need a one-binding selection, and number windows
+  // must be safe integers.
+  const coreStranger = coreRuleSession.exact(Person);
+  await assert.rejects(
+    async () => coreQuery.reduce(count(coreStranger)),
+    /count must count the query's selected root binding/,
+  );
+  await assert.rejects(
+    async () => coreQuery.groupBy(coreScore).reduce(count(coreStranger)),
+    /count must count the query's selected root binding/,
+  );
+  const coreTuple = coreRuleSession.select(corePerson, coreStranger);
+  await assert.rejects(async () => coreTuple.count(), /count requires a query that selects exactly one binding/);
+  await assert.rejects(async () => coreTuple.exists(), /exists requires a query that selects exactly one binding/);
+  await assert.rejects(async () => coreTuple.reduce(count(corePerson)), /reduce requires/);
+  assert.throws(() => coreTuple.groupBy(coreScore), /groupBy requires/);
+  await assert.rejects(
+    async () => coreRuleSession.select(corePerson.collect()).count(),
+    /count requires a query that selects exactly one binding/,
+  );
+  await assert.rejects(async () => coreQuery.rows({ limit: 1.5 }), /limit must be a bigint or a safe integer number/);
+  await assert.rejects(async () => coreQuery.rows({ limit: 1, offset: Number.MAX_VALUE }), /offset must be a bigint or a safe integer number/);
+  await assert.rejects(
+    async () => coreQuery.rows({ limit: 0 }),
+    (error) => expectCoreRefusal(error, "zero_window_limit"),
+  );
+  assert.throws(() => coreQuery.sort(), /Query.sort requires at least one generated order/);
+  assert.throws(() => coreQuery.sort({}), /generated order has invalid lineage/);
+  const coreSorted = coreQuery.sort(coreScore.asc());
+  assert.notEqual(coreSorted, coreQuery);
+  assert.equal(coreSorted.sort(corePerson.identifier.desc()).isClosed, false);
   await assert.rejects(
     async () => coreQuery.rows({ limit: 0n }),
     (error) => expectCoreRefusal(error, "zero_window_limit"),
@@ -1468,17 +1498,13 @@ const remoteLifecycleScore = generatedRemotePerson.field(Person.score);
 const remoteLifecycleBoolean = generatedRemotePerson.field(Person.valBool);
 const remoteLifecycleGrouped = generatedRemoteSession
   .select(generatedRemotePerson)
-  .groupBy(generatedRemotePerson, generatedRemotePerson);
+  .groupBy(generatedRemotePerson);
 const remoteLifecycleGroupedByField = generatedRemoteSession
   .select(generatedRemotePerson)
-  .groupBy(generatedRemotePerson, remoteLifecycleBoolean);
+  .groupBy(remoteLifecycleBoolean);
 const remoteLifecycleGroupedByFields = generatedRemoteSession
   .select(generatedRemotePerson)
-  .groupBy(
-    generatedRemotePerson,
-    remoteLifecycleBoolean,
-    remoteLifecycleScore,
-  );
+  .groupBy(remoteLifecycleBoolean, remoteLifecycleScore);
 remoteLifecycle.close();
 remoteLifecycle.close();
 remoteLifecyclePage.close();
@@ -1516,16 +1542,16 @@ await rejectsClosedRemoteTerminal(() =>
   remoteLifecycleExists.existsBy(generatedRemotePerson),
 );
 await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleReduce.reduce(generatedRemotePerson, [aggregate.count()]),
+  remoteLifecycleReduce.reduce(count(generatedRemotePerson)),
 );
 await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGrouped.reduce([aggregate.count()]),
+  remoteLifecycleGrouped.reduce(count(generatedRemotePerson)),
 );
 await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGroupedByField.reduce([aggregate.count()]),
+  remoteLifecycleGroupedByField.reduce(count(generatedRemotePerson)),
 );
 await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGroupedByFields.reduce([aggregate.count()]),
+  remoteLifecycleGroupedByFields.reduce(count(generatedRemotePerson)),
 );
 remoteLifecycleDerived.close();
 assert.equal(remoteLifecycleClone.isClosed, false);

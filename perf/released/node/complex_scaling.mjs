@@ -29,11 +29,14 @@ try {
     try {
       let result;
       if (config.terminal === "group") {
-        const grouped = rootQuery.groupBy(p, p.field(m.Person.identifier));
-        result = await grouped[config.version === "2.3.3" ? "aggregate" : "reduce"]([m.aggregate.count()]);
+        result = config.version === "2.3.3"
+          ? await rootQuery.groupBy(p, p.field(m.Person.identifier)).aggregate([m.aggregate.count()])
+          : await rootQuery.groupBy(p.field(m.Person.identifier)).reduce(m.count(p));
       }
       else if (config.terminal === "count") result = await rootQuery.countBy(p);
-      else result = await selected.rows({ limit: BigInt(config.result_limit), [config.version === "2.3.3" ? "orderBy" : "sort"]: sort });
+      else result = config.version === "2.3.3"
+        ? await selected.rows({ limit: BigInt(config.result_limit), orderBy: sort })
+        : await selected.sort(...sort).rows({ limit: BigInt(config.result_limit) });
       const finished = process.hrtime.bigint();
       const normalized = config.terminal === "count" ? Number(result)
         : config.terminal === "group" ? result.map(([key, values]) => [key.value, Number(values[0])])

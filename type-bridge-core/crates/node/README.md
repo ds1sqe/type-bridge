@@ -114,9 +114,8 @@ const db = Database.connect("localhost:1729", "example");
 const session = new QuerySession(db);
 const person = session.exact(Person);
 
-const page = await session.select(person).pageBy(person, {
+const page = await session.select(person).sort(person.field(Person.name).asc()).pageBy(person, {
   limit: 25n,
-  sort: [person.field(Person.name).asc()],
   includeTotal: true,
 });
 ```

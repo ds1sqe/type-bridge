@@ -1775,9 +1775,9 @@ declare const AGGREGATE_BRAND: unique symbol;
 declare const ABSTRACT_QUERY_MODEL: unique symbol;
 declare const QUERY_MEMBERS: unique symbol;
 
-type BoundMembers<Tokens extends object> = {
+type BoundMembers<Tokens extends object, Model extends object> = {
   readonly [K in keyof Tokens]: Tokens[K] extends FieldToken<infer _O, infer _A, infer Value>
-    ? BoundField<Value>
+    ? BoundField<Value, Model>
     : Tokens[K] extends RoleToken<infer _O, infer _R, infer Player extends object, infer Root extends object>
       ? BoundRole<Player, Root>
       : never;
@@ -1808,9 +1808,12 @@ export interface Predicate {
   not(): Predicate;
 }
 
-/** One immutable package-local ordering term. */
-export interface QueryOrder {
-  readonly [ORDER_BRAND]: true;
+/**
+ * One immutable package-local ordering term. `Owner` is the model of the
+ * binding whose field it orders; `Query.sort` accepts only selected owners.
+ */
+export interface QueryOrder<out Owner = unknown> {
+  readonly [ORDER_BRAND]: () => Owner;
 }
 
 /** One immutable typed reducer term over a query's distinct-root stream. */
@@ -1837,8 +1840,11 @@ type RoleBindingCompatibility<
 type PredicateInput<Value> = Value | AttributeDomain<Value> |
   (QueryDomain<Value> extends "Date" | "DateTime" | "DateTimeTz" ? Date | string : never);
 
-/** One generated field token bound to one exact generated model variable. */
-export interface BoundField<Value> {
+/**
+ * One generated field token bound to one exact generated model variable.
+ * `Owner` is that variable's model.
+ */
+export interface BoundField<Value, out Owner = unknown> {
   readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
   eq(value: PredicateInput<Value> | BoundField<Value>): Predicate;
   eqField<Other extends SameQueryDomain<Value>>(
@@ -1874,8 +1880,8 @@ export interface BoundField<Value> {
   like(this: TextField<Value>, value: PredicateInput<Value>): Predicate;
   isPresent(): Predicate;
   isMissing(): Predicate;
-  asc(): QueryOrder;
-  desc(): QueryOrder;
+  asc(): QueryOrder<Owner>;
+  desc(): QueryOrder<Owner>;
 }
 
 type OrderedQueryDomain = "Integer" | "Double" | "Date" | "DateTime" | "DateTimeTz" | "Decimal";
@@ -1914,7 +1920,7 @@ export interface BoundVar<
   field<Owner extends string, Attribute extends string, Value>(
     token: FieldToken<Owner, Attribute, Value> &
       (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundField<Value>;
+  ): BoundField<Value, Model>;
   role<
     Owner extends string,
     Role extends string,
@@ -1934,13 +1940,13 @@ export interface Collected<in out Model extends object> extends Selection<
   readonly Model[]
 > {
   distinct(distinct?: boolean): Collected<Model>;
-  sort(order: QueryOrder): Collected<Model>;
+  sort(order: QueryOrder<Model>): Collected<Model>;
 }
 
+/** A bounded row window; numbers must be safe integers. */
 export interface RowsOptions {
-  readonly sort?: readonly QueryOrder[];
-  readonly offset?: bigint;
-  readonly limit: bigint;
+  readonly offset?: number | bigint;
+  readonly limit: number | bigint;
 }
 
 export interface PageOptions extends RowsOptions {
@@ -1953,10 +1959,6 @@ export interface Page<out Item> {
   readonly offset: bigint;
   readonly limit: bigint;
   readonly total: bigint | null;
-}
-
-export interface FirstOptions {
-  readonly sort?: readonly QueryOrder[];
 }
 
 type AttributeScalar<Value> = Value extends { readonly value: infer Scalar }
@@ -2107,6 +2109,8 @@ interface AggregateState {
   readonly reducer: RuntimeProjectionReduction;
   readonly input: RuntimeProjectionMatchField | null;
   readonly projection: InstalledRuntimeProjection | null;
+  /** The counted root binding; `null` for field reducers. */
+  readonly binding: RuntimeProjectionMatchBinding | null;
   readonly output: ReductionOutputSpec;
 }
 
@@ -2137,6 +2141,7 @@ function fieldAggregate<Value, Output>(
     reducer,
     input: state.handle,
     projection: state.projection,
+    binding: null,
     output: Object.freeze({
       kind: forceDouble || valueType === "double" ? "double" : "long",
       optional,
@@ -2144,47 +2149,64 @@ function fieldAggregate<Value, Output>(
   });
 }
 
-/** Canonical generated reducer constructors. */
-export const aggregate = Object.freeze({
-  count(): Aggregate<bigint> {
-    return new AggregateValue<bigint>({
-      reducer: "count",
-      input: null,
-      projection: null,
-      output: Object.freeze({ kind: "count", optional: false }),
-    });
-  },
-  sum<Value>(field: NumericField<Value>): Aggregate<NumericOutput<Value>> {
-    return fieldAggregate<Value, NumericOutput<Value>>("sum", field, false);
-  },
-  min<Value>(
-    field: NumericField<Value>,
-  ): Aggregate<NumericOutput<Value> | null> {
-    return fieldAggregate<Value, NumericOutput<Value> | null>(
-      "min",
-      field,
-      true,
-    );
-  },
-  max<Value>(
-    field: NumericField<Value>,
-  ): Aggregate<NumericOutput<Value> | null> {
-    return fieldAggregate<Value, NumericOutput<Value> | null>(
-      "max",
-      field,
-      true,
-    );
-  },
-  mean<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("mean", field, true, true);
-  },
-  median<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("median", field, true, true);
-  },
-  std<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("std", field, true, true);
-  },
-});
+/**
+ * Count the query root's distinct identities. The binding must be the
+ * query's selected root; a reduction refuses any other before I/O.
+ */
+export function count<Model extends object>(
+  binding: BoundVar<Model>,
+): Aggregate<bigint> {
+  const root = boundVarState(binding);
+  return new AggregateValue<bigint>({
+    reducer: "count",
+    input: null,
+    projection: root.projection,
+    binding: root.binding,
+    output: Object.freeze({ kind: "count", optional: false }),
+  });
+}
+
+/** The total of one numeric field; zero on an empty ungrouped stream. */
+export function sum<Value>(
+  field: NumericField<Value>,
+): Aggregate<NumericOutput<Value>> {
+  return fieldAggregate<Value, NumericOutput<Value>>("sum", field, false);
+}
+
+/** The smallest value of one numeric field; `null` when none. */
+export function min<Value>(
+  field: NumericField<Value>,
+): Aggregate<NumericOutput<Value> | null> {
+  return fieldAggregate<Value, NumericOutput<Value> | null>("min", field, true);
+}
+
+/** The largest value of one numeric field; `null` when none. */
+export function max<Value>(
+  field: NumericField<Value>,
+): Aggregate<NumericOutput<Value> | null> {
+  return fieldAggregate<Value, NumericOutput<Value> | null>("max", field, true);
+}
+
+/** The arithmetic mean of one numeric field; `null` when none. */
+export function mean<Value>(
+  field: NumericField<Value>,
+): Aggregate<number | null> {
+  return fieldAggregate<Value, number | null>("mean", field, true, true);
+}
+
+/** The median of one numeric field; `null` when none. */
+export function median<Value>(
+  field: NumericField<Value>,
+): Aggregate<number | null> {
+  return fieldAggregate<Value, number | null>("median", field, true, true);
+}
+
+/** The sample standard deviation of one numeric field; `null` when undefined. */
+export function std<Value>(
+  field: NumericField<Value>,
+): Aggregate<number | null> {
+  return fieldAggregate<Value, number | null>("std", field, true, true);
+}
 
 function requireProjection(): InstalledRuntimeProjection {
   if (installedProjection === null) {
@@ -2479,8 +2501,8 @@ class PredicateValue implements Predicate {
   }
 }
 
-class QueryOrderValue implements QueryOrder {
-  declare readonly [ORDER_BRAND]: true;
+class QueryOrderValue<Owner> implements QueryOrder<Owner> {
+  declare readonly [ORDER_BRAND]: () => Owner;
 
   constructor(
     handle: RuntimeProjectionMatchOrder,
@@ -2491,7 +2513,7 @@ class QueryOrderValue implements QueryOrder {
   }
 }
 
-class BoundFieldValue<Value> implements BoundField<Value> {
+class BoundFieldValue<Value, Owner = unknown> implements BoundField<Value, Owner> {
   declare readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
 
   constructor(state: BoundFieldState) {
@@ -2566,11 +2588,11 @@ class BoundFieldValue<Value> implements BoundField<Value> {
     return this.#presence(false);
   }
 
-  asc(): QueryOrder {
+  asc(): QueryOrder<Owner> {
     return this.#order("ascending");
   }
 
-  desc(): QueryOrder {
+  desc(): QueryOrder<Owner> {
     return this.#order("descending");
   }
 
@@ -2659,9 +2681,9 @@ class BoundFieldValue<Value> implements BoundField<Value> {
 
   #order(
     direction: "ascending" | "descending",
-  ): QueryOrder {
+  ): QueryOrder<Owner> {
     const own = boundFieldState(this);
-    return new QueryOrderValue(
+    return new QueryOrderValue<Owner>(
       coreCall(() => own.handle.order(direction)),
       own.projection,
     );
@@ -2733,11 +2755,11 @@ class BoundVarValue<
   field<Owner extends string, Attribute extends string, Value>(
     token: FieldToken<Owner, Attribute, Value> &
       (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundField<Value> {
+  ): BoundField<Value, Model> {
     return this.#field<Value>(token);
   }
 
-  #field<Value>(token: object): BoundField<Value> {
+  #field<Value>(token: object): BoundField<Value, Model> {
     const own = boundVarState(this);
     const definition = fieldTokenStates.get(token);
     if (definition === undefined || definition.owner !== own.modelTypeKey) {
@@ -2746,7 +2768,7 @@ class BoundVarValue<
       );
     }
     const attributeTypeKey = attributeModelTypeKey(definition.attribute);
-    return new BoundFieldValue({
+    return new BoundFieldValue<Value, Model>({
       name: definition.name,
       handle: own.binding.fieldOwnedBy(
         own.projection.matchModelType(definition.owner),
@@ -2823,7 +2845,7 @@ class CollectedValue<Model extends object> implements Collected<Model> {
     });
   }
 
-  sort(order: QueryOrder): Collected<Model> {
+  sort(order: QueryOrder<Model>): Collected<Model> {
     const own = selectionState(this);
     const term = orderState(order);
     requireSameProjection(own.projection, term.projection, "generated order");
@@ -2839,8 +2861,57 @@ interface QueryState {
   readonly projection: InstalledRuntimeProjection;
   /** The session's executor, chosen once from its connection kind. */
   readonly executor: RuntimeProjectionRemote<RuntimeProjectionQueryResult>;
+  /** Orders appended by `sort`, handed to `rows`, `first` and `pageBy`. */
+  readonly orders: readonly RuntimeProjectionMatchOrder[];
+  /** The binding of a one-binding positional selection; otherwise `null`. */
+  readonly root: RuntimeProjectionMatchBinding | null;
 }
 const queryStates = new WeakMap<object, QueryState>();
+
+/** The selected models a query's `sort` may order by: collections excluded. */
+type SortOwners<Output> =
+  [Output] extends [CompleteFacet<string>]
+    ? Output
+    : Output extends readonly [unknown, ...unknown[]]
+      ? {
+          [Index in keyof Output]: [Output[Index]] extends [CompleteFacet<string>]
+            ? Output[Index]
+            : never;
+        }[number]
+      : Output extends readonly unknown[]
+        ? never
+        : {
+            [Key in keyof Output]: [Output[Key]] extends [CompleteFacet<string>]
+              ? Output[Key]
+              : never;
+          }[keyof Output];
+
+/** A query over one selected binding: the root of rootless terminals. */
+type RootQuery<Connection extends QueryConnection> = Query<
+  CompleteFacet<string>,
+  Connection
+>;
+
+/** A window bound: a bigint, or a number that is a safe integer. */
+function windowInteger(value: number | bigint, name: string): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    return BigInt(value);
+  }
+  throw new TypeError(`${name} must be a bigint or a safe integer number`);
+}
+
+function requireQueryRoot(
+  state: QueryState,
+  terminal: string,
+): RuntimeProjectionMatchBinding {
+  if (state.root === null) {
+    throw new TypeError(
+      `${terminal} requires a query that selects exactly one binding; use the *By form`,
+    );
+  }
+  return state.root;
+}
 
 /**
  * Immutable generated query. Composition is synchronous; every terminal
@@ -2900,6 +2971,30 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     return createQuery<Output, Connection>({ ...state, handle });
   }
 
+  /**
+   * Append ordering terms for `rows`, `first` and `pageBy`. Each order must
+   * come from a field of a selected, non-collected binding.
+   */
+  sort<Selected>(
+    this: Query<Selected, Connection>,
+    ...orders: readonly [
+      QueryOrder<SortOwners<Selected>>,
+      ...QueryOrder<SortOwners<Selected>>[],
+    ]
+  ): Query<Selected, Connection> {
+    const state = queryState(this);
+    if (orders.length === 0) {
+      throw new TypeError("Query.sort requires at least one generated order");
+    }
+    return createQuery<Selected, Connection>({
+      ...state,
+      orders: Object.freeze([
+        ...state.orders,
+        ...nativeOrders(orders, state.projection),
+      ]),
+    });
+  }
+
   allowCrossJoin<Left extends object, Right extends object>(
     left: BoundVar<Left>,
     right: BoundVar<Right>,
@@ -2938,11 +3033,11 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     return decodeQueryResult<Connection, Output>(state, result, decodeOne);
   }
 
-  async first(options: FirstOptions = {}): Promise<QueryResult<Connection, Output | null>> {
+  async first(): Promise<QueryResult<Connection, Output | null>> {
     const state = queryState(this);
     const result = await state.executor.rows(
       state.handle,
-      nativeOrders(options.sort ?? [], state.projection),
+      [...state.orders],
       0n,
       1n,
       "bounded_many",
@@ -2954,9 +3049,9 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     const state = queryState(this);
     const result = await state.executor.rows(
       state.handle,
-      nativeOrders(options.sort ?? [], state.projection),
-      options.offset ?? 0n,
-      options.limit,
+      [...state.orders],
+      windowInteger(options.offset ?? 0n, "offset"),
+      windowInteger(options.limit, "limit"),
       "bounded_many",
     );
     return decodeQueryResult<Connection, readonly Output[]>(state, result, decodeRows);
@@ -2976,12 +3071,32 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     const result = await state.executor.page(
       state.handle,
       rootState.binding,
-      nativeOrders(options.sort ?? [], state.projection),
-      options.offset ?? 0n,
-      options.limit,
+      [...state.orders],
+      windowInteger(options.offset ?? 0n, "offset"),
+      windowInteger(options.limit, "limit"),
       options.includeTotal ?? false,
     );
-return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
+    return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
+  }
+
+  /** Count distinct identities of the selected binding. */
+  async count(
+    this: RootQuery<Connection>,
+  ): Promise<QueryResult<Connection, bigint>> {
+    const state = queryState(this);
+    const root = requireQueryRoot(state, "count");
+    const result = await state.executor.count(state.handle, root);
+    return decodeQueryResult<Connection, bigint>(state, result, decodeCount);
+  }
+
+  /** Whether any identity of the selected binding exists. */
+  async exists(
+    this: RootQuery<Connection>,
+  ): Promise<QueryResult<Connection, boolean>> {
+    const state = queryState(this);
+    const root = requireQueryRoot(state, "exists");
+    const result = await state.executor.exists(state.handle, root);
+    return decodeQueryResult<Connection, boolean>(state, result, decodeExists);
   }
 
   async countBy<Root extends object>(root: BoundVar<Root>): Promise<QueryResult<Connection, bigint>> {
@@ -3008,24 +3123,22 @@ return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
     return decodeQueryResult<Connection, boolean>(state, result, decodeExists);
   }
 
+  /**
+   * Reduce the selected binding's distinct stream to one typed tuple. A
+   * `count` term must count that binding.
+   */
   async reduce<
-    Root extends object,
     const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
   >(
-    root: BoundVar<Root>,
-    terms: Terms & AtMostSixteen<Terms>,
+    this: RootQuery<Connection>,
+    ...terms: Terms & AtMostSixteen<Terms>
   ): Promise<QueryResult<Connection, AggregateOutputs<Terms>>> {
     const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated aggregate root",
-    );
-    const prepared = prepareAggregateTerms(terms, state.projection);
+    const root = requireQueryRoot(state, "reduce");
+    const prepared = prepareAggregateTerms(terms, state.projection, root);
     const result = await state.executor.reduce(
       state.handle,
-      rootState.binding,
+      root,
       null,
       prepared.reducers,
       prepared.inputs,
@@ -3033,34 +3146,29 @@ return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
     return decodeQueryResult<Connection, AggregateOutputs<Terms>>(state, result, (state, result) => materializeUngroupedReduction(state, result, prepared.outputs) as AggregateOutputs<Terms>);
   }
 
-  groupBy<Root extends object, Group extends object>(
-    root: BoundVar<Root>,
+  /** Group the selected binding's stream by one binding before reducing. */
+  groupBy<Group extends object>(
+    this: RootQuery<Connection>,
     group: BoundVar<Group>,
   ): GroupedQuery<Group, Connection>;
-  groupBy<Root extends object, Group extends object>(
-    root: BoundVar<Root>,
+  /** Group the selected binding's stream by one field's values. */
+  groupBy<Group extends object>(
+    this: RootQuery<Connection>,
     group: BoundField<Group>,
   ): GroupedQuery<Group, Connection>;
-  groupBy<
-    Root extends object,
-    const Groups extends readonly [object, object, ...object[]],
-  >(
-    root: BoundVar<Root>,
+  /** Group the selected binding's stream by a tuple of field values. */
+  groupBy<const Groups extends readonly [object, object, ...object[]]>(
+    this: RootQuery<Connection>,
     ...groups: AtMostSixteen<{
       readonly [Index in keyof Groups]: BoundField<Groups[Index]>;
     }>
   ): GroupedQuery<Groups, Connection>;
-  groupBy<Root extends object>(
-    root: BoundVar<Root>,
+  groupBy(
+    this: RootQuery<Connection>,
     ...groups: readonly object[]
   ): GroupedQuery<object, Connection> {
     const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated aggregate root",
-    );
+    const root = requireQueryRoot(state, "groupBy");
     const group = runtimeReductionGroup(groups, state.projection);
     // The core refuses too many group fields here, not at reduce().
     if (group.kind !== "binding") {
@@ -3069,8 +3177,8 @@ return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
       coreCall(() => state.handle.checkGroupFields(fields));
     }
     return createGroupedQuery<object, Connection>(
-      createQuery<Output, Connection>({ ...state, handle: state.handle.fork() }),
-      rootState.binding,
+      createQuery<unknown, Connection>({ ...state, handle: state.handle.fork() }),
+      root,
       group,
     );
   }
@@ -3193,14 +3301,15 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     );
   }
 
+  /** Reduce each group to one typed tuple; a `count` must count the root. */
   async reduce<
     const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
   >(
-    terms: Terms & AtMostSixteen<Terms>,
+    ...terms: Terms & AtMostSixteen<Terms>
   ): Promise<QueryResult<Connection, readonly (readonly [Group, AggregateOutputs<Terms>])[]>> {
     const grouped = groupedQueryState(this);
     const state = queryState(grouped.query);
-    const prepared = prepareAggregateTerms(terms, state.projection);
+    const prepared = prepareAggregateTerms(terms, state.projection, grouped.root);
     const result =
       grouped.group.kind === "binding"
         ? await state.executor.reduce(
@@ -3411,15 +3520,15 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
   var<Id extends string, Model extends object, Tokens extends object>(
     model: QueryModelToken<Id, Model, false, Tokens>,
     matchMode?: "exact",
-  ): BoundVar<Model, "exact"> & BoundMembers<Tokens>;
+  ): BoundVar<Model, "exact"> & BoundMembers<Tokens, Model>;
   var<Id extends string, Model extends object, Tokens extends object>(
     model: QueryModelToken<Id, Model, boolean, Tokens>,
     matchMode: "subtypes",
-  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens>;
+  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens, Model>;
   var<Id extends string, Model extends object, Tokens extends object>(
     model: QueryModelToken<Id, Model, boolean, Tokens>,
     matchMode: QueryMatchMode = "exact",
-  ): (BoundVar<Model, "exact"> | BoundVar<Model, "subtypes">) & BoundMembers<Tokens> {
+  ): (BoundVar<Model, "exact"> | BoundVar<Model, "subtypes">) & BoundMembers<Tokens, Model> {
     const entry = exactModelToken(model);
     const label = this.#projection.matchModelType(entry.token.typeKey);
     // The core parses the mode; an unknown spelling is `unknown_enum_value`.
@@ -3435,18 +3544,18 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     const bound = matchMode === "exact"
       ? new BoundVarValue<Model, "exact">(state, entry.definition)
       : new BoundVarValue<Model, "subtypes">(state, entry.definition);
-    return bound as typeof bound & BoundMembers<Tokens>;
+    return bound as typeof bound & BoundMembers<Tokens, Model>;
   }
 
   exact<Id extends string, Model extends object, Tokens extends object>(
     model: QueryModelToken<Id, Model, false, Tokens>,
-  ): BoundVar<Model, "exact"> & BoundMembers<Tokens> {
+  ): BoundVar<Model, "exact"> & BoundMembers<Tokens, Model> {
     return this.var(model, "exact");
   }
 
   subtypes<Id extends string, Model extends object, Tokens extends object>(
     model: QueryModelToken<Id, Model, boolean, Tokens>,
-  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens> {
+  ): BoundVar<Model, "subtypes"> & BoundMembers<Tokens, Model> {
     return this.var(model, "subtypes");
   }
 
@@ -3604,10 +3713,13 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     const shape = coreCall(() =>
       this.#session.positional(states.map((state) => state.handle)),
     );
+    const only = selections.length === 1 ? boundVarStates.get(selections[0]!) : undefined;
     return createQuery<PositionalOutput<Selections>, Connection>({
       handle: this.#session.query(shape),
       projection: this.#projection,
       executor: this.#executor,
+      orders: Object.freeze([]),
+      root: only === undefined ? null : only.binding,
     });
   }
 
@@ -3633,6 +3745,8 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       handle: this.#session.query(shape),
       projection: this.#projection,
       executor: this.#executor,
+      orders: Object.freeze([]),
+      root: null,
     });
   }
 }
@@ -3716,6 +3830,7 @@ interface PreparedAggregateTerms {
 function prepareAggregateTerms(
   terms: readonly Aggregate<unknown>[],
   projection: InstalledRuntimeProjection,
+  root: RuntimeProjectionMatchBinding,
 ): PreparedAggregateTerms {
   const reducers: RuntimeProjectionReduction[] = [];
   const inputs: (RuntimeProjectionMatchField | null)[] = [];
@@ -3731,6 +3846,11 @@ function prepareAggregateTerms(
         state.projection,
         "generated aggregate field",
       );
+    }
+    // The core counts the root stream; a count of another binding would
+    // silently count the root instead.
+    if (state.binding !== null && state.binding !== root) {
+      throw new TypeError("count must count the query's selected root binding");
     }
     reducers.push(state.reducer);
     inputs.push(state.input);
@@ -3921,7 +4041,7 @@ function querySelections(
 }
 
 function nativeOrders(
-  orders: readonly QueryOrder[],
+  orders: readonly QueryOrder<unknown>[],
   projection: InstalledRuntimeProjection,
 ): RuntimeProjectionMatchOrder[] {
   return orders.map((order) => {

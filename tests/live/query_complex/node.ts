@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Database, Plan, PlanError } from "@type-bridge/node";
 import {
   Association, Friendship, Relay, Employment, Identifier, Party, Person,
-  QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, aggregate,
+  QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, count,
 } from "./index.js";
 
 async function main(): Promise<void> {
@@ -54,15 +54,15 @@ async function main(): Promise<void> {
             const root = s.subtypes(Party);
             const field = root.identifier, q = s.select(root);
             const expected = partyIds;
-            assert.deepEqual((await q.rows({ limit, sort: [field.asc()] })).map(x => x.identifier.value), expected);
-            assert.equal((await q.first({ sort: [field.asc()] }))!.identifier.value, expected[0]);
+            assert.deepEqual((await q.sort(field.asc()).rows({ limit })).map(x => x.identifier.value), expected);
+            assert.equal((await q.sort(field.asc()).first())!.identifier.value, expected[0]);
             assert.equal((await q.where(field.eq(Identifier.create(expected[0]!))).one()).identifier.value, expected[0]);
             assert.equal(await q.countBy(root), modelCount); assert(await q.existsBy(root));
-            const page = await q.pageBy(root, { limit, includeTotal: true, sort: [field.asc()] });
+            const page = await q.sort(field.asc()).pageBy(root, { limit, includeTotal: true });
             assert.equal(page.total, modelCount); assert.deepEqual(page.items.map(x => x.identifier.value), expected);
-            assert.equal((await q.groupBy(root, field).reduce([aggregate.count()])).length, Number(modelCount));
+            assert.equal((await q.groupBy(field).reduce(count(root))).length, Number(modelCount));
             const link = edge.participant.links(root);
-            assert.equal((await s.select(edge).match(root).where(link).groupBy(edge, root).reduce([aggregate.count()])).length, Number(modelCount));
+            assert.equal((await s.select(edge).match(root).where(link).groupBy(root).reduce(count(edge))).length, Number(modelCount));
             assert.equal(await s.select(root).match(edge).where(link).countBy(root), modelCount);
             const nested = await s.select(edge).match(root).where(link).rows({ limit });
             assert.equal(nested.length, Number(modelCount));
@@ -84,15 +84,15 @@ async function main(): Promise<void> {
             const root = s.subtypes(Association);
             const field = root.identifier, q = s.select(root);
             const expected = Array.from({ length: Number(modelCount) }, (_, i) => `F${String(i + 1).padStart(4, "0")}`).sort();
-            assert.deepEqual((await q.rows({ limit, sort: [field.asc()] })).map(x => x.identifier.value), expected);
-            assert.equal((await q.first({ sort: [field.asc()] }))!.identifier.value, expected[0]);
+            assert.deepEqual((await q.sort(field.asc()).rows({ limit })).map(x => x.identifier.value), expected);
+            assert.equal((await q.sort(field.asc()).first())!.identifier.value, expected[0]);
             assert.equal((await q.where(field.eq(Identifier.create(expected[0]!))).one()).identifier.value, expected[0]);
             assert.equal(await q.countBy(root), modelCount); assert(await q.existsBy(root));
-            const page = await q.pageBy(root, { limit, includeTotal: true, sort: [field.asc()] });
+            const page = await q.sort(field.asc()).pageBy(root, { limit, includeTotal: true });
             assert.equal(page.total, modelCount); assert.deepEqual(page.items.map(x => x.identifier.value), expected);
-            assert.equal((await q.groupBy(root, field).reduce([aggregate.count()])).length, Number(modelCount));
+            assert.equal((await q.groupBy(field).reduce(count(root))).length, Number(modelCount));
             const link = edge.edge.links(root);
-            assert.equal((await s.select(edge).match(root).where(link).groupBy(edge, root).reduce([aggregate.count()])).length, Number(modelCount));
+            assert.equal((await s.select(edge).match(root).where(link).groupBy(root).reduce(count(edge))).length, Number(modelCount));
             assert.equal(await s.select(root).match(edge).where(link).countBy(root), modelCount);
             const nested = await s.select(edge).match(root).where(link).rows({ limit });
             assert.equal(nested.length, Number(modelCount));
@@ -116,20 +116,20 @@ async function main(): Promise<void> {
       const limited = openQuery(db, { resources: new QueryExecutionResourceLimits({ statements: 1n }) });
       try {
         const { p, query } = queries(limited, width);
-        await assert.rejects(query.rows({ limit: 2n, sort: [p.identifier.asc()] }),
+        await assert.rejects(query.sort(p.identifier.asc()).rows({ limit: 2n }),
           (error: unknown) => error instanceof PlanError && error.code === "statement_count_limit");
       } finally { limited.close(); }
     }
     const { p, e, query, rootQuery } = queries(s, width);
-    const sort = [p.identifier.asc(), e.note.asc()];
-    const rows = await query.rows({ limit, sort });
-    const first = await query.first({ sort });
+    const sort = [p.identifier.asc(), e.note.asc()] as const;
+    const rows = await query.sort(...sort).rows({ limit });
+    const first = await query.sort(...sort).first();
     const encode = (pair: readonly [Person, Employment]) => [pair[0].identifier.value, pair[1].note!.value];
-    const page = await rootQuery.pageBy(p, { limit: 1n, offset: 1n, sort: [sort[0]!], includeTotal: true });
+    const page = await rootQuery.sort(sort[0]!).pageBy(p, { limit: 1n, offset: 1n, includeTotal: true });
     assert.deepEqual(page.items.map((item) => item.identifier.value), rows.slice(1, 2).map((row) => row[0].identifier.value));
     assert.equal(page.total, BigInt(rows.length));
-    assert.deepEqual((await query.rows({ limit: 1n, offset: 1n, sort })).map(encode), rows.slice(1, 2).map(encode));
-    const grouped = await rootQuery.groupBy(p, p.identifier).reduce([aggregate.count()] as const);
+    assert.deepEqual((await query.sort(...sort).rows({ limit: 1n, offset: 1n })).map(encode), rows.slice(1, 2).map(encode));
+    const grouped = await rootQuery.groupBy(p.identifier).reduce(count(p));
     assert.deepEqual(grouped.map(([key, values]) => [key.value, Number(values[0])]).sort(), rows.map((row) => [row[0].identifier.value, 1]).sort());
     const abstract = s.subtypes(Party);
     assert.equal((await s.select(abstract).rows({ limit })).length, Number(Party.manager(db).count()));
