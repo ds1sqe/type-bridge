@@ -90,20 +90,19 @@ player types.
 rows = await (
     session.select(person)
     .where(adult)
-    .rows(
-        limit=25,
-        offset=50,
-        sort=(person.field(Person.person_id).asc(),),
-    )
+    .sort(person.person_id.asc())
+    .rows(limit=25, offset=50)
 )
 ```
 
-Rows are bounded. Ordering uses generated bound fields with `asc()` or `desc()`.
+Rows are bounded. `sort(...)` is a query modifier that orders `rows`, `first`
+and `page_by`; each call appends terms built with `asc()` or `desc()` on a
+bound field of a selected binding.
 Optional order fields must be filtered to present values, for example
 `.where(person.field(Person.age).is_present())`, before sorting by that field.
 Unfiltered optional sorts are refused; null-first and null-last ordering are
-not supported. `one`, `first`, `rows`, `page_by`, `count_by`, and
-`exists_by` share the same immutable query. Each terminal is awaited, on a
+not supported. `one`, `first`, `rows`, `page_by`, `count`, `exists`,
+`count_by`, and `exists_by` share the same immutable query. Each terminal is awaited, on a
 direct or a proxy connection alike (see
 [Typed queries](typed-queries.md#start-a-session)).
 

@@ -1189,7 +1189,7 @@ let person = session.exact::<Person>();
 let rows = session
     .select(person)
     .where_(person.age().ge(18))
-    .rows(RowsOptions::new(10))
+    .rows(10)
     .await?;
 ```
 
@@ -1231,11 +1231,42 @@ to request subtype matching explicitly.
 
 ## Sorting
 
-Replace Python `order_by=` and TypeScript `orderBy:` options with `sort=`
-and `sort:`. Collected selections use `.sort(order)` in all three SDKs;
-Rust row/page option builders also use `.sort(order)`. In C descriptors,
-rename `orders` and `order_count` to `sorts` and `sort_count`. Their order
-and binary layout are unchanged; only the source spelling changes.
+Ordering is a query modifier. Move Python `order_by=`/`sort=`, TypeScript
+`orderBy:`/`sort:` and Rust `RowsOptions::sort`/`PageOptions::sort`/`first(order)`
+onto `.sort(...)` before the terminal; `first()` takes no argument. Plans
+are unchanged.
+
+```python
+# before
+await people.rows(limit=10, sort=(person.field(Person.name).asc(),))
+await people.first(sort=(person.field(Person.name).asc(),))
+# after
+await people.sort(person.name.asc()).rows(limit=10)
+await people.sort(person.name.asc()).first()
+```
+
+```ts
+// before
+await people.rows({ limit: 10n, sort: [person.name.asc()] });
+// after
+await people.sort(person.name.asc()).rows({ limit: 10 });
+```
+
+```rust
+// before
+people.rows(RowsOptions::new(10).sort(person.name().asc())).await?;
+people.first(person.name().asc()).await?;
+// after
+people.sort(person.name().asc()).rows(10).await?;
+people.sort(person.name().asc()).first().await?;
+```
+
+A sort key must come from a selected binding; Pyright, `tsc` and `rustc`
+now reject other models. TypeScript limits and offsets accept `number` or
+`bigint`. `FirstOptions` is removed, and Rust `RowsOptions`/`PageOptions`
+lose their schema parameter. Collected selections keep `.sort(order)`. In C
+descriptors, rename `orders` and `order_count` to `sorts` and `sort_count`;
+C terminals keep their `sorts` arguments in 3.0.
 
 ## Matching and role edges
 
@@ -1248,11 +1279,48 @@ Generated C role predicates end in `_query_role_links`.
 
 ## Query terminals
 
-Replace query and grouped-query `.aggregate(terms)` calls with `.reduce(terms)`
-in Python, TypeScript and Rust. Keep the `aggregate` namespace used to build
-those terms, such as `aggregate.count()`. In generated C, explicit-root page,
-count and exists factories are `*_query_page_by`, `*_query_count_by` and
-`*_query_exists_by`; their result types and manager terminals keep their names.
+Reductions take their root from a one-binding selection, and aggregates carry
+their binding. Drop the root argument of `reduce` and `group_by`, attach a
+grouping binding with `match`, and replace the `aggregate` namespace: Python
+`count(binding)`, `sum_`, `min_`, `max_`, `mean`, `median`, `std`; TypeScript
+`count(binding)`, `sum`, `min`, `max`, `mean`, `median`, `std`; Rust
+`aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
+Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
+`group_by((field, ..))`. Rootless `count()` and `exists()` are available in
+every SDK; `count_by`, `exists_by` and `page_by` stay. Grouped and ungrouped
+reductions previously spelled `.aggregate(terms)` are `.reduce(terms)`.
+
+```python
+# before
+await people.reduce(person, aggregate.count(), aggregate.sum(score))
+await pairs.group_by(person, employment).reduce(aggregate.count())
+# after
+await people.reduce(count(person), sum_(score))
+await people.match(employment).where(employee).group_by(employment).reduce(count(person))
+```
+
+```ts
+// before
+await people.reduce(person, [aggregate.count(), aggregate.sum(score)]);
+await people.groupBy(person, person.valBool).reduce([aggregate.count()]);
+// after
+await people.reduce(count(person), sum(score));
+await people.groupBy(person.valBool).reduce(count(person));
+```
+
+```rust
+// before
+people.reduce((aggregate::count(), score.sum())).await?;
+people.group_by_fields((val_bool, score))?.reduce((aggregate::count(),)).await?;
+// after
+people.reduce((aggregate::count(person), score.sum())).await?;
+people.group_by((val_bool, score)).reduce((aggregate::count(person),)).await?;
+```
+
+In generated C, explicit-root page, count and exists factories are
+`*_query_page_by`, `*_query_count_by` and `*_query_exists_by`; their result
+types and manager terminals keep their names. C reductions keep their
+explicit root in 3.0.
 
 ### Plan authoring and pending answers
 

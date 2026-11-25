@@ -245,7 +245,6 @@ from the installed projection.
 ```rust
 use models::Person;
 use models::query_members::*;
-use type_bridge::RowsOptions;
 
 let mut session = db.query();
 let person = session.exact::<Person>();
@@ -255,9 +254,7 @@ let query = session
     .select(person)
     .where_(employee_id.starts_with("EMP-"));
 
-let people: Vec<Person> = query
-    .rows(RowsOptions::new(50).sort(employee_id.asc()))
-    .await?;
+let people: Vec<Person> = query.sort(employee_id.asc()).rows(50).await?;
 let exists = query.exists().await?;
 let count = query.count().await?;
 ```
@@ -275,10 +272,19 @@ is equivalent. Predicates take raw values (`person.age().ge(18)`) as well as
 generated wrappers.
 
 Composition does not return `Result`: `db.query()`, `exact`, `subtypes`,
-`select`, `matching`, `where_` and `allow_cross_join` are infallible. The
+`select`, `matching`, `where_`, `sort`, `group_by` and `allow_cross_join`
+are infallible. The
 first invalid input (a closed or foreign session, a binding from another
 session, a missing schema authority) is reported by the terminal before any
 provider call.
+
+`sort(order)` orders `rows`, `first` and `page_by` and accepts only an order
+whose binding model is in the selection. When two selected bindings share a
+model, name the slot: `query.sort::<_, type_bridge::Slot<1>>(order)`.
+`rows` and `page_by` take a limit (`rows(50)`) or `RowsOptions`/`PageOptions`
+for offsets and totals. `reduce` takes a tuple of aggregates, with
+`aggregate::count(binding)` naming the selected root, and `group_by` takes a
+binding, a field, or a tuple of fields.
 
 ## Reuse one read transaction
 
@@ -451,7 +457,7 @@ let mut session = connection.query_with_resources(
 let person = session.exact::<Person>();
 let rows: Vec<Person> = session
     .select(person)
-    .rows(type_bridge::RowsOptions::new(50))
+    .rows(50)
     .await?;
 ```
 

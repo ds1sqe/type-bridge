@@ -257,8 +257,9 @@ const rows = await session
 `QuerySession(connection, { resources, cancellation, queryLimits })` runs on a
 direct `Database` or transaction, or on a proxy connection (see
 [Proxy queries](#proxy-queries)). Composition is synchronous and performs no
-I/O. Every terminal (`one`, `first`, `rows`, `pageBy`, `countBy`, `existsBy`,
-`reduce`, grouped `reduce`) returns a `Promise` on every connection;
+I/O. `sort(...)` orders `rows`, `first` and `pageBy`; limits take a `number`
+or `bigint`. Every terminal (`one`, `first`, `rows`, `pageBy`, `count`, `exists`,
+`countBy`, `existsBy`, `reduce`, grouped `reduce`) returns a `Promise` on every connection;
 direct terminals run off the JavaScript thread, so they do not block the event
 loop.
 

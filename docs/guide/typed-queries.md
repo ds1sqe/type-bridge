@@ -63,7 +63,8 @@ const q = query(db);
 const person = q.exact(Person), employment = q.exact(Employment);
 const rows = await q.select(person, employment)
   .where(person.age.ge(18n), employment.employee.links(person))
-  .rows({ limit: 100n });
+  .sort(person.name.asc())
+  .rows({ limit: 100 });
 ```
 
 ```rust
@@ -75,7 +76,8 @@ let rows = q
     .select((person, employment))
     .where_(person.age().ge(18))
     .where_(employment.employee().links(person))
-    .rows(RowsOptions::new(100))
+    .sort(person.name().asc())
+    .rows(100)
     .await?;
 ```
 
@@ -212,41 +214,92 @@ pagination distinct from collection membership.
 ## Terminals
 
 ```python
+by_id = person.person_id.asc()
 await query.one()
-await query.first(sort=(person.field(Person.person_id).asc(),))
-await query.rows(limit=100, offset=0)
-await query.page_by(person, limit=25, include_total=True)
+await query.sort(by_id).first()
+await query.sort(by_id).rows(limit=100, offset=0)
+await query.sort(by_id).page_by(person, limit=25, include_total=True)
+await query.count()
+await query.exists()
 await query.count_by(person)
 await query.exists_by(person)
 ```
 
-`one` requires exactly one result. `first` returns `None` when empty. Materialized
-rows and pages are bounded; unbounded implicit fetches are not part of the
-generated contract.
+`sort(...)` is a query modifier, not a terminal argument. It orders `rows`,
+`first` and `page_by`; repeated calls append terms. `one`, `count`, `exists`
+and the reductions ignore it. A sort key must come from a selected binding:
+Pyright, `tsc` and `rustc` reject an order whose binding model is not in the
+selection, and the core refuses any other binding before I/O (Python
+`query_as` rows are checked at run time only).
+
+`one` requires exactly one result. `first` returns `None` when empty.
+Materialized rows and pages are bounded; unbounded implicit fetches are not
+part of the generated contract. `count()` and `exists()` use the one selected
+binding; `count_by`, `exists_by` and `page_by` name a root explicitly for
+wider selections.
+
+TypeScript and Rust spell the same shape:
+
+```ts
+const byId = person.personId.asc();
+await query.sort(byId).rows({ limit: 100, offset: 0 }); // number or bigint
+await query.sort(byId).pageBy(person, { limit: 25, includeTotal: true });
+await query.count();
+```
+
+```rust
+let by_id = person.person_id().asc();
+query.sort(by_id).rows(100).await?;
+query.sort(by_id).rows(RowsOptions::new(100).offset(100)).await?;
+query.sort(by_id).page_by(person, PageOptions::new(25).include_total(true)).await?;
+query.count().await?;
+```
 
 ## Direct reductions and grouping
 
 ```python
-from app_models import aggregate
+from app_models import count, mean, max_, sum_
 
-score = person.field(Person.score)
-count, total, mean = await session.select(person).reduce(
-    person,
-    aggregate.count(),
-    aggregate.sum(score),
-    aggregate.mean(score),
+score = person.score
+total_people, total, average = await session.select(person).reduce(
+    count(person),
+    sum_(score),
+    mean(score),
 )
 
 grouped = await (
-    session.select(person, employment)
+    session.select(person)
+    .match(employment)
     .where(employee)
-    .group_by(person, employment)
-    .reduce(aggregate.count(), aggregate.max(score))
+    .group_by(employment)
+    .reduce(count(person), max_(score))
 )
 ```
 
-Reducer inputs are owner/scalar checked. Grouping returns exact generated group
-values plus typed reducer tuples.
+`reduce`, `group_by`, `count` and `exists` take their root from a selection of
+one binding; attach a grouping binding with `match`. Each aggregate carries its
+binding: `count(person)` must name the selected root, and field reducers carry
+theirs through the field. `group_by` takes one binding, one field, or up to 16
+fields. Reducer inputs are owner/scalar checked, and the result is a typed tuple.
+Python names the reducers `count`, `sum_`, `min_`, `max_`, `mean`, `median` and
+`std`; TypeScript exports `count`, `sum`, `min`, `max`, `mean`, `median` and
+`std`; Rust uses `aggregate::count(binding)` and field methods such as
+`.sum()`:
+
+```ts
+const [people, total] = await q.select(person).reduce(count(person), sum(person.score));
+const byTeam = await q.select(person).match(employment).where(employee)
+  .groupBy(employment).reduce(count(person));
+```
+
+```rust
+let (people, total) = q.select(person)
+    .reduce((aggregate::count(person), person.score().sum()))
+    .await?;
+let by_score = q.select(person).group_by((person.score(), person.age()))
+    .reduce((aggregate::count(person),))
+    .await?;
+```
 
 ## Proxy connections
 
@@ -322,7 +375,7 @@ rows = session.select(person).rows(limit=50)
 ```
 
 Supported remote terminals are `one`, `first`, bounded `rows`, `page_by`,
-`count_by`, `exists_by`, and typed `reduce`/`group_by`, including exact/subtype
+`count`, `exists`, `count_by`, `exists_by`, and typed `reduce`/`group_by`, including exact/subtype
 hydration, predicates, roles, reachability, explicit cross joins, selected
 shapes, all reducers, and binding/field/tuple-field grouping. Reduction replies
 echo the exact root, grouping, and reducer contract and are authenticated before
@@ -1196,7 +1249,7 @@ pending keeps its decoding evidence even after the session is closed.
 tx = db.staged_transaction(commit_on_exit=False)
 session = Person.query(tx)
 person = session.exact(Person)
-pending = await session.select(person).count_by(person)  # Pending[int]
+pending = await session.select(person).count()  # Pending[int]
 session.close()
 tx.commit()
 count = pending.result()
@@ -1212,7 +1265,7 @@ commit; committed answers retain their exact generated model and scalar types.
 const tx = db.stagedTransaction();
 const session = new QuerySession(tx);
 const person = session.exact(Person);
-const pending = await session.select(person).countBy(person); // Pending<bigint>
+const pending = await session.select(person).count(); // Pending<bigint>
 session.close();
 await tx.commit();
 const count = pending.result();
