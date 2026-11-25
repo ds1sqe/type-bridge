@@ -1487,6 +1487,24 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   schema: an attribute subtype added out of band, or `@key` / `@unique`
   values repeated in the data, can change results.
 
+- Typed-query terminals share one shape in Python, TypeScript and Rust.
+  Ordering is a modifier: `q.sort(person.name.asc()).rows(limit=100)`;
+  `rows`, `first` and `page_by` no longer take an order (Python `sort=`,
+  TypeScript `{ sort }` and `FirstOptions`, Rust `RowsOptions::sort` /
+  `PageOptions::sort`). `reduce` takes aggregates that carry their binding
+  (`reduce(count(person), sum_(person.score))`; TypeScript `count`, `sum`,
+  ...; Rust `aggregate::count(binding)`), and `aggregate` is removed from
+  Python and TypeScript. `group_by(*keys).reduce(...)` is variadic and
+  attaches an unselected group binding; Rust `group_by_field(s)` is
+  removed. Rootless `count()` / `exists()` exist on one-binding selections
+  everywhere; a count naming another binding fails with
+  `reduce_count_binding_mismatch`. TypeScript limits accept `number |
+  bigint`. Rust `Order<S, M>` carries its binding model, so one
+  `Vec<Order<_>>` cannot mix models. Python adds `NamedQuery[Row]`. Schema
+  functions named like a reducer (`count`, `mean`, `std`, ...) gain a
+  trailing `_`. C keeps its explicit sort and root arguments until the typed
+  C wrappers. Canonical plans are unchanged.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
