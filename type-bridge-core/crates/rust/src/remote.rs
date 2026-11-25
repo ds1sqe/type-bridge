@@ -2754,7 +2754,7 @@ mod tests {
         assert!(page.items().is_empty());
         assert_eq!(page.total(), Some(0));
         let reduction = query
-            .reduce((crate::aggregate::count(),))
+            .reduce((crate::aggregate::count(person),))
             .await
             .expect("typed reductions use the same authenticated exchange");
         assert_eq!(reduction, (7,));

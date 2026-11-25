@@ -164,6 +164,28 @@ async fn binding_members_and_raw_values_compile(
         .where_(actor.nickname().is_present())
         .rows(type_bridge::RowsOptions::new(10))
         .await?;
+    // Terminal shapes: sort is a modifier, a bare limit is a window, and
+    // count carries its binding.
+    let people = q.select(person).sort(person.identifier().asc()).sort(person.score().desc());
+    let _: Vec<Person> = people.rows(100).await?;
+    let _: Option<Person> = people.first().await?;
+    let _: type_bridge::Page<Person> = people.page_by(person, 25).await?;
+    let (_count, _total): (u64, i64) = q
+        .select(person)
+        .reduce((type_bridge::aggregate::count(person), person.score().sum()))
+        .await?;
+    let _: Vec<(Person, Interaction)> = q
+        .select((person, interaction))
+        .sort(interaction.field(Interaction::IDENTIFIER).asc())
+        .rows(type_bridge::RowsOptions::new(10).offset(5))
+        .await?;
+    // Two selected bindings of one model name the sorted slot.
+    let other = q.exact::<Person>();
+    let _: Vec<(Person, Person)> = q
+        .select((person, other))
+        .sort::<_, type_bridge::Slot<1>>(other.score().asc())
+        .rows(10)
+        .await?;
     Ok(())
 }
 
@@ -196,12 +218,16 @@ async fn reusable_read_context_compiles(
         .select(person)
         .where_(person.iid_in([&type_bridge::Iid::new("0x1").unwrap(), &type_bridge::Iid::new("0x2").unwrap()]));
     let query = session.select(person);
-    let tuple_field_grouped = query.group_by_fields((
+    let tuple_field_grouped = query.group_by((
         person.field(Person::VAL_BOOL),
         person.field(Person::SCORE),
-    ))?;
+    ));
     let _: Vec<((ValBool, Score), (u64,))> = tuple_field_grouped
-        .reduce((type_bridge::aggregate::count(),))
+        .reduce((type_bridge::aggregate::count(person),))
+        .await?;
+    let _: Vec<(Score, (u64, Option<i64>))> = query
+        .group_by(person.field(Person::SCORE))
+        .reduce((type_bridge::aggregate::count(person), person.field(Person::SCORE).max()))
         .await?;
     let _ = query.count().await?;
     let _ = query.exists().await?;

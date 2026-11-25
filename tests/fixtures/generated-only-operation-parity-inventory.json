@@ -1038,7 +1038,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 ".one()",
-                ".first(party_name.asc())",
+                ".sort(party_name.asc())",
                 "RowsOptions::new(2).offset(1)",
                 ".page_by(",
                 "F4 remote distinct root count",
@@ -1099,12 +1099,12 @@
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "aggregate::count()",
+                "aggregate::count(person_binding)",
                 "score.sum()",
                 "score.median()",
-                ".group_by_field(val_bool)",
+                ".group_by(val_bool)",
                 "field_grouped[0].0.value()",
-                ".group_by_fields((val_bool, score))",
+                ".group_by((val_bool, score))",
                 "tuple_field_grouped[0].0.1.value()",
                 ".group_by(person_binding)"
               ]

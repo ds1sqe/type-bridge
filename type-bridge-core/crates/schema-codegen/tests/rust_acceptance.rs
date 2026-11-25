@@ -446,7 +446,7 @@ fn generated_manager_filter_compile_boundaries_fail_independently() {
     let generated = stage.path().join("generated");
     write_package(&emit(), &generated);
 
-    let cases: [(&str, &str, &[&str]); 43] = [
+    let cases: [(&str, &str, &[&str]); 48] = [
         (
             "query-binding-iid-rejects-string",
             r#"use generated::{AppSchema, Person};
@@ -837,6 +837,72 @@ async fn check(tx: &mut type_bridge::staged::Transaction<AppSchema>) -> type_bri
 }
 fn main() {}"#,
             &["operator has incompatible types", "Person", "Pending"],
+        ),
+        (
+            "reduce-output-value-type-is-static",
+            r#"use generated::{AppSchema, Person};
+async fn check(database: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
+    let mut q = database.query();
+    let person = q.exact::<Person>();
+    let (_n,): (String,) = q.select(person).reduce((type_bridge::aggregate::count(person),)).await?;
+    Ok(())
+}
+fn main() {}"#,
+            &["expected `(String,)`, found `(u64,)`"],
+        ),
+        (
+            "field-reducer-output-value-type-is-static",
+            r#"use generated::{AppSchema, Person};
+use generated::query_members::*;
+async fn check(database: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
+    let mut q = database.query();
+    let person = q.exact::<Person>();
+    let (_mean,): (i64,) = q.select(person).reduce((person.score().mean(),)).await?;
+    Ok(())
+}
+fn main() {}"#,
+            &["expected `(i64,)`, found `(Option<f64>,)`"],
+        ),
+        (
+            "sort-key-from-unselected-binding-is-static",
+            r#"use generated::{AppSchema, Person, Robot};
+use generated::query_members::*;
+fn check(database: &type_bridge::Database<AppSchema>) {
+    let mut q = database.query();
+    let (person, robot) = (q.exact::<Person>(), q.exact::<Robot>());
+    let _ = q.select(person).matching(robot).sort(robot.robot_id().asc());
+}
+fn main() {}"#,
+            &["expected `Order<AppSchema, Person>`, found `Order<AppSchema, Robot>`"],
+        ),
+        (
+            "sort-key-outside-a-tuple-selection-is-static",
+            r#"use generated::{AppSchema, Interaction, Person, Robot};
+use generated::query_members::*;
+fn check(database: &type_bridge::Database<AppSchema>) {
+    let mut q = database.query();
+    let (person, interaction, robot) =
+        (q.exact::<Person>(), q.exact::<Interaction>(), q.exact::<Robot>());
+    let _ = q.select((person, interaction)).matching(robot).sort(robot.robot_id().asc());
+}
+fn main() {}"#,
+            &[
+                "SortScope<AppSchema",
+                "selects no singular",
+                "Robot` binding",
+            ],
+        ),
+        (
+            "sort-key-from-collected-binding-is-static",
+            r#"use generated::{AppSchema, Person, Robot};
+use generated::query_members::*;
+fn check(database: &type_bridge::Database<AppSchema>) {
+    let mut q = database.query();
+    let (person, robot) = (q.exact::<Person>(), q.exact::<Robot>());
+    let _ = q.select((person, robot.collect())).sort(robot.robot_id().asc());
+}
+fn main() {}"#,
+            &["expected `Order<AppSchema, Person>`, found `Order<AppSchema, Robot>`"],
         ),
     ];
 

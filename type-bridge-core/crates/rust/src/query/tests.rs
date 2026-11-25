@@ -1147,7 +1147,8 @@ async fn successor_named_collected_page_retains_root_and_member_origins() {
         .select(OriginGraph::select(root, members).unwrap())
         .allow_cross_join(root, member);
     let page = query
-        .page_by(root, PageOptions::new(2).sort(root.field(NAME).asc()))
+        .sort(root.field(NAME).asc())
+        .page_by(root, PageOptions::new(2))
         .await
         .unwrap();
     assert_eq!(page.offset(), 0);
@@ -1271,6 +1272,52 @@ async fn successor_query_origins_fence_entity_and_relation_players_before_foreig
 }
 
 #[tokio::test]
+async fn count_of_another_binding_is_refused_before_io() {
+    use crate::aggregate;
+
+    let (database, state) = successor_test_db("count-root", SuccessorAnswer::RecordGrouped);
+    let mut session = database.query();
+    let root = session.exact::<OriginRecord>();
+    let other = session.exact::<OriginRecord>();
+    let query = session
+        .select(root)
+        .matching(other)
+        .allow_cross_join(root, other);
+    let ungrouped = query.reduce((aggregate::count(other),)).await.unwrap_err();
+    assert_eq!(ungrouped.code(), Some("reduce_count_binding_mismatch"));
+    let grouped = query
+        .group_by(other)
+        .reduce((aggregate::count(other),))
+        .await
+        .unwrap_err();
+    assert_eq!(grouped.code(), Some("reduce_count_binding_mismatch"));
+    assert_eq!(state.opened.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn sort_modifier_lowers_to_the_order_argument_request() {
+    use crate::__codegen::FieldToken;
+    use type_bridge_orm::match_request::model::Window;
+    const NAME: FieldToken<Record, String> = FieldToken::new(NAME_OWNS, "{}");
+
+    let (db, _) = test_db();
+    let mut session = db.query();
+    let record = session.exact::<Record>();
+    let query = session.select(record);
+    let window = Window {
+        offset: 1,
+        limit: 3,
+    };
+    let order = record.field(NAME).desc();
+    let sorted = query.sort(order);
+    let modified = sorted.validated_rows(&sorted.order, window).unwrap();
+    let argument = query.validated_rows(&[order.term], window).unwrap();
+    assert_eq!(modified.request(), argument.request());
+    // The ancestor keeps its own (empty) order.
+    assert!(query.order.is_empty());
+}
+
+#[tokio::test]
 async fn successor_grouped_thing_aggregate_retains_the_group_origin() {
     use crate::aggregate;
 
@@ -1281,8 +1328,7 @@ async fn successor_grouped_thing_aggregate_retains_the_group_origin() {
     let query = session.select(root).allow_cross_join(root, group);
     let rows = query
         .group_by(group)
-        .unwrap()
-        .reduce((aggregate::count(),))
+        .reduce((aggregate::count(root),))
         .await
         .unwrap();
     let [(group, (count,))] = rows.as_slice() else {
@@ -1322,7 +1368,8 @@ async fn successor_cancellation_during_generated_materialization_publishes_no_pa
         cancellation.cancel();
     });
     let result = query
-        .rows(RowsOptions::new(2).sort(record.field(NAME).asc()))
+        .sort(record.field(NAME).asc())
+        .rows(RowsOptions::new(2))
         .await;
     canceller.join().unwrap();
     let error = result.expect_err("cancellation must discard the partially built output vector");
@@ -1667,7 +1714,7 @@ async fn query_facade_builds_validated_requests_and_replays_recorded_results() {
 
     let rows_request = query
         .validated_rows(
-            &[name.asc()],
+            &[name.asc().term],
             Window {
                 offset: 0,
                 limit: 10,
@@ -1898,7 +1945,7 @@ async fn collected_named_shapes_validate_root_pages_and_owned_envelopes() {
     let validated = query
         .validated_page(
             root,
-            &[root.field(NAME).asc()],
+            &[root.field(NAME).asc().term],
             Window {
                 offset: 3,
                 limit: 5,
@@ -2225,7 +2272,7 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
         Agg<TestSchema, u64>,
         Agg<TestSchema, Option<f64>>,
         Agg<TestSchema, i64>,
-    ) = (aggregate::count(), tally.mean(), tally.sum());
+    ) = (aggregate::count(record), tally.mean(), tally.sum());
     let term_list = crate::aggregate::AggregateTuple::terms(&terms);
     assert_eq!(term_list.len(), 3);
     assert_eq!(term_list[0].0, Reduction::Count);
@@ -2234,7 +2281,11 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
     assert!(term_list[1].1.is_some());
     assert_eq!(term_list[2].0, Reduction::Sum);
 
-    let validated = query.validated_reduce(None, &term_list).unwrap();
+    let count_roots = crate::aggregate::AggregateTuple::count_roots(&terms);
+    assert_eq!(count_roots, vec![record.key()]);
+    let validated = query
+        .validated_reduce(None, &count_roots, &term_list)
+        .unwrap();
     let registry = std::sync::Arc::clone(db.match_registry().unwrap());
     let mut executor = RecordingMatchExecutor::new(std::sync::Arc::clone(&registry));
     executor.push(RecordingMatchResponse::Reduction(vec![
@@ -2289,12 +2340,13 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
             .field(TALLY)
             .eq_field(group_binding.field(TALLY)),
     );
-    let grouped = grouped_query.group_by(group_binding).unwrap();
+    let grouped = grouped_query.group_by(group_binding);
     let _ = grouped;
-    let grouped_terms: (Agg<TestSchema, u64>,) = (aggregate::count(),);
+    let grouped_terms: (Agg<TestSchema, u64>,) = (aggregate::count(grouped_record),);
     let grouped_validated = grouped_query
         .validated_reduce(
             Some(group_binding.key()),
+            &crate::aggregate::AggregateTuple::count_roots(&grouped_terms),
             &crate::aggregate::AggregateTuple::terms(&grouped_terms),
         )
         .unwrap();
@@ -2311,7 +2363,7 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
 
 #[tokio::test]
 async fn staged_typed_terminals_own_their_context_and_resolve_after_commit() {
-    use crate::query::{PageOptions, Pending, RowsOptions};
+    use crate::query::{PageOptions, Pending};
     const NAME: __codegen::FieldToken<OriginRecord, String> =
         __codegen::FieldToken::new(NAME_OWNS, "{}");
     let (database, state) = successor_test_db("staged-query", SuccessorAnswer::Record);
@@ -2321,24 +2373,19 @@ async fn staged_typed_terminals_own_their_context_and_resolve_after_commit() {
         let root = session.exact::<OriginRecord>();
         let query = session.select(root);
         let one: Pending<OriginRecord> = query.one().await.unwrap();
-        let rows: Pending<Vec<OriginRecord>> = query
-            .rows(RowsOptions::new(2).sort(root.field(NAME).asc()))
-            .await
-            .unwrap();
-        let first: Pending<Option<OriginRecord>> =
-            query.first(root.field(NAME).asc()).await.unwrap();
-        let page: Pending<crate::Page<OriginRecord>> = query
-            .page_by(
-                root,
-                PageOptions::new(2)
-                    .include_total(true)
-                    .sort(root.field(NAME).asc()),
-            )
+        let sorted = query.sort(root.field(NAME).asc());
+        let rows: Pending<Vec<OriginRecord>> = sorted.rows(2).await.unwrap();
+        let first: Pending<Option<OriginRecord>> = sorted.first().await.unwrap();
+        let page: Pending<crate::Page<OriginRecord>> = sorted
+            .page_by(root, PageOptions::new(2).include_total(true))
             .await
             .unwrap();
         let count: Pending<u64> = query.count().await.unwrap();
         let exists: Pending<bool> = query.exists().await.unwrap();
-        let aggregate: Pending<(u64,)> = query.reduce((crate::aggregate::count(),)).await.unwrap();
+        let aggregate: Pending<(u64,)> = query
+            .reduce((crate::aggregate::count(root),))
+            .await
+            .unwrap();
         (one, rows, first, page, count, exists, aggregate)
     };
     assert_eq!(state.opened.load(Ordering::SeqCst), 0);
@@ -2401,5 +2448,5 @@ fn direct_query_futures_remain_send() {
     let query = session.select(root);
     assert_send(query.one());
     assert_send(query.count());
-    assert_send(query.reduce((crate::aggregate::count(),)));
+    assert_send(query.reduce((crate::aggregate::count(root),)));
 }

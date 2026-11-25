@@ -358,10 +358,10 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
         }
     }
 
-    fn field_predicate<Owner, Value>(
+    fn field_predicate<Owner, Value, M>(
         &self,
         operator: ComparisonOp,
-        field: BoundField<S, Owner, Value>,
+        field: BoundField<S, Owner, Value, M>,
     ) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
@@ -403,7 +403,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call for equality with one same-domain bound field.
     #[must_use]
-    pub fn eq_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn eq_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -413,7 +413,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call for inequality with one same-domain bound field.
     #[must_use]
-    pub fn ne_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn ne_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -423,7 +423,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call as less than one same-domain bound field.
     #[must_use]
-    pub fn lt_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn lt_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -433,7 +433,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call as less than or equal to one same-domain bound field.
     #[must_use]
-    pub fn le_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn le_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -443,7 +443,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call as greater than one same-domain bound field.
     #[must_use]
-    pub fn gt_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn gt_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -453,7 +453,7 @@ impl<S: Schema, Domain> FunctionCall<S, Domain> {
 
     /// Compare this call as greater than or equal to one same-domain bound field.
     #[must_use]
-    pub fn ge_field<Owner, Value>(&self, field: BoundField<S, Owner, Value>) -> Predicate<S>
+    pub fn ge_field<Owner, Value, M>(&self, field: BoundField<S, Owner, Value, M>) -> Predicate<S>
     where
         Owner: Model<Schema = S>,
         Value: QueryValued<Domain = Domain>,
@@ -1015,7 +1015,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
             .map_err(Error::from_orm)
     }
 
-    fn lower_order(&self, order: &Order<S>) -> Result<OrmOrderHandle> {
+    fn lower_order(&self, order: &OrderTerm<S>) -> Result<OrmOrderHandle> {
         let field = self.lower_field(order.key, order.owns_id_json)?;
         Ok(field.order(order.direction, MissingOrder::Reject))
     }
@@ -1734,14 +1734,22 @@ impl<S: Schema> std::ops::Not for Predicate<S> {
 /// The token retains its declaring owner; owner/binding compatibility is
 /// enforced against the installed registry when the predicate is lowered,
 /// before any I/O.
-pub struct BoundField<S: Schema, Owner: Model<Schema = S>, V> {
+///
+/// `M` is the model of the binding the field was resolved on; generated
+/// member accessors resolve on the declaring model itself, so it defaults
+/// to `Owner`. Orders built from the field carry `M` so `sort` can check
+/// that the binding is selected.
+pub struct BoundField<S: Schema, Owner: Model<Schema = S>, V, M = Owner> {
     key: BindingKey,
     owns_id_json: &'static str,
-    marker: PhantomData<fn() -> (Owner, V)>,
+    marker: PhantomData<FieldMarker<Owner, V, M>>,
 }
 
-impl<S: Schema, Owner: Model<Schema = S>, V> Copy for BoundField<S, Owner, V> {}
-impl<S: Schema, Owner: Model<Schema = S>, V> Clone for BoundField<S, Owner, V> {
+/// Covariant, `Send + Sync` phantom for [`BoundField`]'s type parameters.
+type FieldMarker<Owner, V, M> = fn() -> (Owner, V, M);
+
+impl<S: Schema, Owner: Model<Schema = S>, V, M> Copy for BoundField<S, Owner, V, M> {}
+impl<S: Schema, Owner: Model<Schema = S>, V, M> Clone for BoundField<S, Owner, V, M> {
     fn clone(&self) -> Self {
         *self
     }
@@ -1754,7 +1762,7 @@ impl<S: Schema, M: ThingModel<Schema = S>, Mode: SelectionMode> Binding<S, M, Mo
     /// nominal ancestor; unrelated same-spelled owners fail to type-check,
     /// and the installed registry re-validates the admission at lowering.
     #[must_use]
-    pub fn field<Owner, V>(self, token: FieldToken<Owner, V>) -> BoundField<S, Owner, V>
+    pub fn field<Owner, V>(self, token: FieldToken<Owner, V>) -> BoundField<S, Owner, V, M>
     where
         Owner: Model<Schema = S>,
         M: crate::__codegen::NominalUpcast<Owner>,
@@ -1791,7 +1799,7 @@ impl<S: Schema, M: RelationModel<Schema = S> + ThingModel<Schema = S>, Mode: Sel
     }
 }
 
-impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
+impl<S: Schema, Owner: Model<Schema = S>, V, M> BoundField<S, Owner, V, M> {
     pub(crate) fn reduction_input(self) -> (BindingKey, &'static str) {
         (self.key, self.owns_id_json)
     }
@@ -1928,10 +1936,10 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
         })
     }
 
-    fn field_predicate<Owner2, V2>(
+    fn field_predicate<Owner2, V2, M2>(
         self,
         operator: ComparisonOp,
-        other: BoundField<S, Owner2, V2>,
+        other: BoundField<S, Owner2, V2, M2>,
     ) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
@@ -1948,7 +1956,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare for equality against another bound field in the same canonical
     /// scalar domain; the comparison carries no literal.
     #[must_use]
-    pub fn eq_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn eq_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued,
@@ -1960,7 +1968,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare for inequality against another bound field in the same
     /// canonical scalar domain.
     #[must_use]
-    pub fn ne_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn ne_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued,
@@ -1972,7 +1980,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare as less than another bound field in the same ordered canonical
     /// scalar domain.
     #[must_use]
-    pub fn lt_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn lt_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued + crate::__codegen::OrderedValued,
@@ -1984,7 +1992,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare as less than or equal to another bound field in the same
     /// ordered canonical scalar domain.
     #[must_use]
-    pub fn le_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn le_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued + crate::__codegen::OrderedValued,
@@ -1996,7 +2004,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare as greater than another bound field in the same ordered
     /// canonical scalar domain.
     #[must_use]
-    pub fn gt_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn gt_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued + crate::__codegen::OrderedValued,
@@ -2008,7 +2016,7 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
     /// Compare as greater than or equal to another bound field in the same
     /// ordered canonical scalar domain.
     #[must_use]
-    pub fn ge_field<Owner2, V2>(self, other: BoundField<S, Owner2, V2>) -> Predicate<S>
+    pub fn ge_field<Owner2, V2, M2>(self, other: BoundField<S, Owner2, V2, M2>) -> Predicate<S>
     where
         Owner2: Model<Schema = S>,
         V: QueryValued + crate::__codegen::OrderedValued,
@@ -2019,38 +2027,58 @@ impl<S: Schema, Owner: Model<Schema = S>, V> BoundField<S, Owner, V> {
 
     /// Order ascending by this bound field; optional fields must be filtered to present values.
     #[must_use]
-    pub fn asc(self) -> Order<S> {
-        Order {
-            key: self.key,
-            owns_id_json: self.owns_id_json,
-            direction: SortDirection::Ascending,
-            marker: PhantomData,
-        }
+    pub fn asc(self) -> Order<S, M> {
+        Order::new(self.key, self.owns_id_json, SortDirection::Ascending)
     }
 
     /// Order descending by this bound field; optional fields must be filtered to present values.
     #[must_use]
-    pub fn desc(self) -> Order<S> {
-        Order {
-            key: self.key,
-            owns_id_json: self.owns_id_json,
-            direction: SortDirection::Descending,
+    pub fn desc(self) -> Order<S, M> {
+        Order::new(self.key, self.owns_id_json, SortDirection::Descending)
+    }
+}
+
+/// One stable public ordering term over a field of a binding of model `M`.
+///
+/// [`Query::sort`] accepts it only when a selected binding has model `M`.
+#[derive(Debug)]
+pub struct Order<S: Schema, M> {
+    term: OrderTerm<S>,
+    marker: PhantomData<fn() -> M>,
+}
+
+impl<S: Schema, M> Order<S, M> {
+    fn new(key: BindingKey, owns_id_json: &'static str, direction: SortDirection) -> Self {
+        Self {
+            term: OrderTerm {
+                key,
+                owns_id_json,
+                direction,
+                marker: PhantomData,
+            },
             marker: PhantomData,
         }
     }
 }
 
-/// One stable public ordering term over a bound field.
+impl<S: Schema, M> Copy for Order<S, M> {}
+impl<S: Schema, M> Clone for Order<S, M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// An order term with its binding model erased, as a query stores it.
 #[derive(Debug)]
-pub struct Order<S: Schema> {
+pub(crate) struct OrderTerm<S: Schema> {
     key: BindingKey,
     owns_id_json: &'static str,
     direction: SortDirection,
     marker: PhantomData<fn() -> S>,
 }
 
-impl<S: Schema> Copy for Order<S> {}
-impl<S: Schema> Clone for Order<S> {
+impl<S: Schema> Copy for OrderTerm<S> {}
+impl<S: Schema> Clone for OrderTerm<S> {
     fn clone(&self) -> Self {
         *self
     }
@@ -2060,7 +2088,7 @@ impl<S: Schema> Clone for Order<S> {
 pub struct Collected<S: Schema, B: Selectable<S>> {
     selection: B,
     distinct: bool,
-    order: Vec<Order<S>>,
+    order: Vec<OrderTerm<S>>,
 }
 
 impl<S: Schema, B: Selectable<S>> Clone for Collected<S, B> {
@@ -2082,7 +2110,8 @@ impl<S: Schema, B: Selectable<S>> Collected<S, B> {
     }
 
     /// Append one stable order term owned by this collected binding.
-    pub fn sort(mut self, order: Order<S>) -> Result<Self> {
+    pub fn sort(mut self, order: Order<S, B::Model>) -> Result<Self> {
+        let order = order.term;
         if order.key != self.selection.binding_key() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
@@ -2139,6 +2168,8 @@ mod selectable_sealed {
 pub trait Selectable<S: Schema>: selectable_sealed::Sealed + Copy + 'static {
     /// The materialized output type for one selected row.
     type Output: 'static;
+    /// The generated model the binding was opened on.
+    type Model: 'static;
     #[doc(hidden)]
     fn binding_key(self) -> BindingKey;
     #[doc(hidden)]
@@ -2202,6 +2233,7 @@ impl<S: Schema, M: ThingModel<Schema = S> + CompleteModel> selectable_sealed::Se
 }
 impl<S: Schema, M: ThingModel<Schema = S> + CompleteModel> Selectable<S> for Binding<S, M, Exact> {
     type Output = M;
+    type Model = M;
     fn binding_key(self) -> BindingKey {
         self.key()
     }
@@ -2218,6 +2250,7 @@ impl<S: Schema, M: ThingModel<Schema = S> + SubtypeRootModel> Selectable<S>
     for Binding<S, M, Subtypes>
 {
     type Output = M::Subtypes;
+    type Model = M;
     fn binding_key(self) -> BindingKey {
         self.key()
     }
@@ -2864,6 +2897,195 @@ selected_tuple!(14; (A, 0), (B, 1), (C, 2), (D, 3), (E, 4), (F, 5), (G, 6), (H, 
 selected_tuple!(15; (A, 0), (B, 1), (C, 2), (D, 3), (E, 4), (F, 5), (G, 6), (H, 7), (I, 8), (J, 9), (K, 10), (L, 11), (M, 12), (N, 13), (O, 14));
 selected_tuple!(16; (A, 0), (B, 1), (C, 2), (D, 3), (E, 4), (F, 5), (G, 6), (H, 7), (I, 8), (J, 9), (K, 10), (L, 11), (M, 12), (N, 13), (O, 14), (P, 15));
 
+/// Type-level index of one selected slot, used by [`SortScope`].
+///
+/// Inference picks it when exactly one singular selected binding has the
+/// order's model; name it when two do: `q.sort::<_, Slot<1>>(order)`.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot<const N: usize>;
+
+mod sort_scope_sealed {
+    pub trait Sealed<S, M, I> {}
+}
+
+/// Sealed proof that a selected shape has a singular binding of model `M`
+/// at slot `I`, so [`Query::sort`] may order by that binding's fields.
+/// Collected slots are never sort scopes.
+#[diagnostic::on_unimplemented(
+    message = "`sort` orders by a field of a `{M}` binding, but `{Self}` selects no singular `{M}` binding",
+    label = "this selection has no singular `{M}` slot",
+    note = "sort keys must come from a selected, non-collected binding"
+)]
+pub trait SortScope<S: Schema, M, I>: sort_scope_sealed::Sealed<S, M, I> {}
+
+impl<S: Schema, M: ThingModel<Schema = S>, Mode: SelectionMode>
+    sort_scope_sealed::Sealed<S, M, Slot<0>> for Binding<S, M, Mode>
+{
+}
+impl<S: Schema, M: ThingModel<Schema = S>, Mode: SelectionMode> SortScope<S, M, Slot<0>>
+    for Binding<S, M, Mode>
+{
+}
+
+impl<S: Schema, Row, Slots: SortScope<S, M, I>, M, I> sort_scope_sealed::Sealed<S, M, I>
+    for NamedSelection<S, Row, Slots>
+{
+}
+impl<S: Schema, Row, Slots: SortScope<S, M, I>, M, I> SortScope<S, M, I>
+    for NamedSelection<S, Row, Slots>
+{
+}
+
+macro_rules! sort_scope {
+    ($index:literal; $($type:ident),*; $tuple:ty) => {
+        impl<S: Schema, M: ThingModel<Schema = S>, Mode: SelectionMode, $($type),*>
+            sort_scope_sealed::Sealed<S, M, Slot<$index>> for $tuple
+        {
+        }
+        impl<S: Schema, M: ThingModel<Schema = S>, Mode: SelectionMode, $($type),*>
+            SortScope<S, M, Slot<$index>> for $tuple
+        {
+        }
+    };
+}
+
+sort_scope!(0; ; (Binding<S, M, Mode>,));
+sort_scope!(0; B; (Binding<S, M, Mode>, B));
+sort_scope!(1; A; (A, Binding<S, M, Mode>));
+sort_scope!(0; B, C; (Binding<S, M, Mode>, B, C));
+sort_scope!(1; A, C; (A, Binding<S, M, Mode>, C));
+sort_scope!(2; A, B; (A, B, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D; (Binding<S, M, Mode>, B, C, D));
+sort_scope!(1; A, C, D; (A, Binding<S, M, Mode>, C, D));
+sort_scope!(2; A, B, D; (A, B, Binding<S, M, Mode>, D));
+sort_scope!(3; A, B, C; (A, B, C, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E; (Binding<S, M, Mode>, B, C, D, E));
+sort_scope!(1; A, C, D, E; (A, Binding<S, M, Mode>, C, D, E));
+sort_scope!(2; A, B, D, E; (A, B, Binding<S, M, Mode>, D, E));
+sort_scope!(3; A, B, C, E; (A, B, C, Binding<S, M, Mode>, E));
+sort_scope!(4; A, B, C, D; (A, B, C, D, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F; (Binding<S, M, Mode>, B, C, D, E, F));
+sort_scope!(1; A, C, D, E, F; (A, Binding<S, M, Mode>, C, D, E, F));
+sort_scope!(2; A, B, D, E, F; (A, B, Binding<S, M, Mode>, D, E, F));
+sort_scope!(3; A, B, C, E, F; (A, B, C, Binding<S, M, Mode>, E, F));
+sort_scope!(4; A, B, C, D, F; (A, B, C, D, Binding<S, M, Mode>, F));
+sort_scope!(5; A, B, C, D, E; (A, B, C, D, E, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G; (Binding<S, M, Mode>, B, C, D, E, F, G));
+sort_scope!(1; A, C, D, E, F, G; (A, Binding<S, M, Mode>, C, D, E, F, G));
+sort_scope!(2; A, B, D, E, F, G; (A, B, Binding<S, M, Mode>, D, E, F, G));
+sort_scope!(3; A, B, C, E, F, G; (A, B, C, Binding<S, M, Mode>, E, F, G));
+sort_scope!(4; A, B, C, D, F, G; (A, B, C, D, Binding<S, M, Mode>, F, G));
+sort_scope!(5; A, B, C, D, E, G; (A, B, C, D, E, Binding<S, M, Mode>, G));
+sort_scope!(6; A, B, C, D, E, F; (A, B, C, D, E, F, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H; (Binding<S, M, Mode>, B, C, D, E, F, G, H));
+sort_scope!(1; A, C, D, E, F, G, H; (A, Binding<S, M, Mode>, C, D, E, F, G, H));
+sort_scope!(2; A, B, D, E, F, G, H; (A, B, Binding<S, M, Mode>, D, E, F, G, H));
+sort_scope!(3; A, B, C, E, F, G, H; (A, B, C, Binding<S, M, Mode>, E, F, G, H));
+sort_scope!(4; A, B, C, D, F, G, H; (A, B, C, D, Binding<S, M, Mode>, F, G, H));
+sort_scope!(5; A, B, C, D, E, G, H; (A, B, C, D, E, Binding<S, M, Mode>, G, H));
+sort_scope!(6; A, B, C, D, E, F, H; (A, B, C, D, E, F, Binding<S, M, Mode>, H));
+sort_scope!(7; A, B, C, D, E, F, G; (A, B, C, D, E, F, G, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I));
+sort_scope!(1; A, C, D, E, F, G, H, I; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I));
+sort_scope!(2; A, B, D, E, F, G, H, I; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I));
+sort_scope!(3; A, B, C, E, F, G, H, I; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I));
+sort_scope!(4; A, B, C, D, F, G, H, I; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I));
+sort_scope!(5; A, B, C, D, E, G, H, I; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I));
+sort_scope!(6; A, B, C, D, E, F, H, I; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I));
+sort_scope!(7; A, B, C, D, E, F, G, I; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I));
+sort_scope!(8; A, B, C, D, E, F, G, H; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J));
+sort_scope!(1; A, C, D, E, F, G, H, I, J; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J));
+sort_scope!(2; A, B, D, E, F, G, H, I, J; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J));
+sort_scope!(3; A, B, C, E, F, G, H, I, J; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J));
+sort_scope!(4; A, B, C, D, F, G, H, I, J; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J));
+sort_scope!(5; A, B, C, D, E, G, H, I, J; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J));
+sort_scope!(6; A, B, C, D, E, F, H, I, J; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J));
+sort_scope!(7; A, B, C, D, E, F, G, I, J; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J));
+sort_scope!(8; A, B, C, D, E, F, G, H, J; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J));
+sort_scope!(9; A, B, C, D, E, F, G, H, I; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K, L; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K, L));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K, L; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K, L));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K, L; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K, L));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K, L; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K, L));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K, L; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K, L));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K, L; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K, L));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K, L; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K, L));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K, L; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K, L));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K, L; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K, L));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K, L; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K, L));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J, L; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>, L));
+sort_scope!(11; A, B, C, D, E, F, G, H, I, J, K; (A, B, C, D, E, F, G, H, I, J, K, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K, L, N; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K, L, N));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K, L, N; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K, L, N));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K, L, N; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K, L, N));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K, L, N; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K, L, N));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K, L, N; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K, L, N));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K, L, N; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K, L, N));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K, L, N; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K, L, N));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K, L, N; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K, L, N));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K, L, N; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K, L, N));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K, L, N; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K, L, N));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J, L, N; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>, L, N));
+sort_scope!(11; A, B, C, D, E, F, G, H, I, J, K, N; (A, B, C, D, E, F, G, H, I, J, K, Binding<S, M, Mode>, N));
+sort_scope!(12; A, B, C, D, E, F, G, H, I, J, K, L; (A, B, C, D, E, F, G, H, I, J, K, L, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K, L, N, O; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K, L, N, O));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K, L, N, O; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K, L, N, O));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K, L, N, O; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K, L, N, O));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K, L, N, O; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K, L, N, O));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K, L, N, O; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K, L, N, O));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K, L, N, O; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K, L, N, O));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K, L, N, O; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K, L, N, O));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K, L, N, O; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K, L, N, O));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K, L, N, O; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K, L, N, O));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K, L, N, O; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K, L, N, O));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J, L, N, O; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>, L, N, O));
+sort_scope!(11; A, B, C, D, E, F, G, H, I, J, K, N, O; (A, B, C, D, E, F, G, H, I, J, K, Binding<S, M, Mode>, N, O));
+sort_scope!(12; A, B, C, D, E, F, G, H, I, J, K, L, O; (A, B, C, D, E, F, G, H, I, J, K, L, Binding<S, M, Mode>, O));
+sort_scope!(13; A, B, C, D, E, F, G, H, I, J, K, L, N; (A, B, C, D, E, F, G, H, I, J, K, L, N, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K, L, N, O, P; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K, L, N, O, P));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K, L, N, O, P; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K, L, N, O, P));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K, L, N, O, P; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K, L, N, O, P));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K, L, N, O, P; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K, L, N, O, P));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K, L, N, O, P; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K, L, N, O, P));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K, L, N, O, P; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K, L, N, O, P));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K, L, N, O, P; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K, L, N, O, P));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K, L, N, O, P; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K, L, N, O, P));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K, L, N, O, P; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K, L, N, O, P));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K, L, N, O, P; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K, L, N, O, P));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J, L, N, O, P; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>, L, N, O, P));
+sort_scope!(11; A, B, C, D, E, F, G, H, I, J, K, N, O, P; (A, B, C, D, E, F, G, H, I, J, K, Binding<S, M, Mode>, N, O, P));
+sort_scope!(12; A, B, C, D, E, F, G, H, I, J, K, L, O, P; (A, B, C, D, E, F, G, H, I, J, K, L, Binding<S, M, Mode>, O, P));
+sort_scope!(13; A, B, C, D, E, F, G, H, I, J, K, L, N, P; (A, B, C, D, E, F, G, H, I, J, K, L, N, Binding<S, M, Mode>, P));
+sort_scope!(14; A, B, C, D, E, F, G, H, I, J, K, L, N, O; (A, B, C, D, E, F, G, H, I, J, K, L, N, O, Binding<S, M, Mode>));
+sort_scope!(0; B, C, D, E, F, G, H, I, J, K, L, N, O, P, Q; (Binding<S, M, Mode>, B, C, D, E, F, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(1; A, C, D, E, F, G, H, I, J, K, L, N, O, P, Q; (A, Binding<S, M, Mode>, C, D, E, F, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(2; A, B, D, E, F, G, H, I, J, K, L, N, O, P, Q; (A, B, Binding<S, M, Mode>, D, E, F, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(3; A, B, C, E, F, G, H, I, J, K, L, N, O, P, Q; (A, B, C, Binding<S, M, Mode>, E, F, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(4; A, B, C, D, F, G, H, I, J, K, L, N, O, P, Q; (A, B, C, D, Binding<S, M, Mode>, F, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(5; A, B, C, D, E, G, H, I, J, K, L, N, O, P, Q; (A, B, C, D, E, Binding<S, M, Mode>, G, H, I, J, K, L, N, O, P, Q));
+sort_scope!(6; A, B, C, D, E, F, H, I, J, K, L, N, O, P, Q; (A, B, C, D, E, F, Binding<S, M, Mode>, H, I, J, K, L, N, O, P, Q));
+sort_scope!(7; A, B, C, D, E, F, G, I, J, K, L, N, O, P, Q; (A, B, C, D, E, F, G, Binding<S, M, Mode>, I, J, K, L, N, O, P, Q));
+sort_scope!(8; A, B, C, D, E, F, G, H, J, K, L, N, O, P, Q; (A, B, C, D, E, F, G, H, Binding<S, M, Mode>, J, K, L, N, O, P, Q));
+sort_scope!(9; A, B, C, D, E, F, G, H, I, K, L, N, O, P, Q; (A, B, C, D, E, F, G, H, I, Binding<S, M, Mode>, K, L, N, O, P, Q));
+sort_scope!(10; A, B, C, D, E, F, G, H, I, J, L, N, O, P, Q; (A, B, C, D, E, F, G, H, I, J, Binding<S, M, Mode>, L, N, O, P, Q));
+sort_scope!(11; A, B, C, D, E, F, G, H, I, J, K, N, O, P, Q; (A, B, C, D, E, F, G, H, I, J, K, Binding<S, M, Mode>, N, O, P, Q));
+sort_scope!(12; A, B, C, D, E, F, G, H, I, J, K, L, O, P, Q; (A, B, C, D, E, F, G, H, I, J, K, L, Binding<S, M, Mode>, O, P, Q));
+sort_scope!(13; A, B, C, D, E, F, G, H, I, J, K, L, N, P, Q; (A, B, C, D, E, F, G, H, I, J, K, L, N, Binding<S, M, Mode>, P, Q));
+sort_scope!(14; A, B, C, D, E, F, G, H, I, J, K, L, N, O, Q; (A, B, C, D, E, F, G, H, I, J, K, L, N, O, Binding<S, M, Mode>, Q));
+sort_scope!(15; A, B, C, D, E, F, G, H, I, J, K, L, N, O, P; (A, B, C, D, E, F, G, H, I, J, K, L, N, O, P, Binding<S, M, Mode>));
+
 /// Construction contract generated by `#[derive(type_bridge::SelectedRow)]`.
 #[doc(hidden)]
 pub trait SelectedRowSpec<Outputs>: Sized + 'static {
@@ -3013,33 +3235,20 @@ fn selected_shape_arity_error(expected: usize, actual: usize) -> Error {
     )
 }
 
-/// Bounded options for one ordered row fetch.
-#[derive(Debug)]
-pub struct RowsOptions<S: Schema> {
+/// Bounded window for one row fetch; a bare limit converts into it.
+///
+/// Ordering is a query modifier ([`Query::sort`]), not a terminal option.
+#[derive(Clone, Copy, Debug)]
+pub struct RowsOptions {
     limit: u64,
     offset: u64,
-    order: Vec<Order<S>>,
 }
 
-impl<S: Schema> Clone for RowsOptions<S> {
-    fn clone(&self) -> Self {
-        Self {
-            limit: self.limit,
-            offset: self.offset,
-            order: self.order.clone(),
-        }
-    }
-}
-
-impl<S: Schema> RowsOptions<S> {
+impl RowsOptions {
     /// Create resource-bounded row options with a nonzero limit.
     #[must_use]
     pub fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            offset: 0,
-            order: Vec::new(),
-        }
+        Self { limit, offset: 0 }
     }
 
     /// Skip the first `offset` distinct rows.
@@ -3048,36 +3257,25 @@ impl<S: Schema> RowsOptions<S> {
         self.offset = offset;
         self
     }
+}
 
-    /// Append one stable public ordering term.
-    #[must_use]
-    pub fn sort(mut self, order: Order<S>) -> Self {
-        self.order.push(order);
-        self
+impl From<u64> for RowsOptions {
+    fn from(limit: u64) -> Self {
+        Self::new(limit)
     }
 }
 
-/// Bounded options for one ordered distinct-root page.
-#[derive(Debug)]
-pub struct PageOptions<S: Schema> {
+/// Bounded window for one distinct-root page; a bare limit converts into it.
+///
+/// Ordering is a query modifier ([`Query::sort`]), not a terminal option.
+#[derive(Clone, Copy, Debug)]
+pub struct PageOptions {
     limit: u64,
     offset: u64,
     include_total: bool,
-    order: Vec<Order<S>>,
 }
 
-impl<S: Schema> Clone for PageOptions<S> {
-    fn clone(&self) -> Self {
-        Self {
-            limit: self.limit,
-            offset: self.offset,
-            include_total: self.include_total,
-            order: self.order.clone(),
-        }
-    }
-}
-
-impl<S: Schema> PageOptions<S> {
+impl PageOptions {
     /// Create resource-bounded page options with a nonzero terminal limit.
     #[must_use]
     pub fn new(limit: u64) -> Self {
@@ -3085,7 +3283,6 @@ impl<S: Schema> PageOptions<S> {
             limit,
             offset: 0,
             include_total: false,
-            order: Vec::new(),
         }
     }
 
@@ -3102,12 +3299,11 @@ impl<S: Schema> PageOptions<S> {
         self.include_total = include_total;
         self
     }
+}
 
-    /// Append one stable root-ordering term.
-    #[must_use]
-    pub fn sort(mut self, order: Order<S>) -> Self {
-        self.order.push(order);
-        self
+impl From<u64> for PageOptions {
+    fn from(limit: u64) -> Self {
+        Self::new(limit)
     }
 }
 
@@ -3176,6 +3372,7 @@ pub struct Query<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarge
     session: &'s QuerySession<'db, S, Target>,
     selection: Shape,
     steps: Vec<CompositionStep<S>>,
+    order: Vec<OrderTerm<S>>,
     closed: AtomicBool,
 }
 
@@ -3187,6 +3384,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget> Clone
             session: self.session,
             selection: self.selection.clone(),
             steps: self.steps.clone(),
+            order: self.order.clone(),
             closed: AtomicBool::new(self.closed.load(Ordering::Acquire)),
         }
     }
@@ -3206,6 +3404,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
             session: self,
             selection,
             steps: Vec::new(),
+            order: Vec::new(),
             closed: AtomicBool::new(false),
         }
     }
@@ -3261,6 +3460,22 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         let mut next = self.clone();
         next.steps
             .extend(predicates.into_iter().map(CompositionStep::Where));
+        next
+    }
+
+    /// Append one stable order term over a field of a selected binding.
+    ///
+    /// Repeated calls order by each term in call order. The order applies
+    /// to `rows`, `first` and `page_by`; `page_by` admits only terms of its
+    /// root. The binding must be selected: the shape names its model at a
+    /// singular slot `I`. When two selected bindings share a model, name
+    /// the slot: `q.sort::<_, Slot<1>>(order)`.
+    pub fn sort<M, I>(&self, order: Order<S, M>) -> Self
+    where
+        Shape: SortScope<S, M, I>,
+    {
+        let mut next = self.clone();
+        next.order.push(order.term);
         next
     }
 
@@ -3336,7 +3551,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
 
     pub(crate) fn validated_rows(
         &self,
-        order: &[Order<S>],
+        order: &[OrderTerm<S>],
         window: Window,
     ) -> Result<ValidatedMatchRequest> {
         let lineage = self.lineage()?;
@@ -3365,7 +3580,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
     pub(crate) fn validated_page<R: Selectable<S>>(
         &self,
         root: R,
-        order: &[Order<S>],
+        order: &[OrderTerm<S>],
         window: Window,
         include_total: bool,
     ) -> Result<ValidatedMatchRequest> {
@@ -3584,7 +3799,11 @@ where
 
     /// Return a resource-bounded ordered sequence of distinct selected
     /// identities; the limit must be nonzero.
-    pub async fn rows(&self, options: RowsOptions<S>) -> Result<Target::Out<Vec<Shape::Output>>> {
+    pub async fn rows(
+        &self,
+        options: impl Into<RowsOptions>,
+    ) -> Result<Target::Out<Vec<Shape::Output>>> {
+        let options = options.into();
         let deadline = self.session.begin_invocation()?;
         if options.limit == 0 {
             return Err(Error::model_validation(
@@ -3596,7 +3815,7 @@ where
             ));
         }
         let validated = self.validated_rows(
-            &options.order,
+            &self.order,
             Window {
                 offset: options.offset,
                 limit: options.limit,
@@ -3608,11 +3827,12 @@ where
         .await
     }
 
-    /// Return the first distinct selected identity under a stable order.
-    pub async fn first(&self, order: Order<S>) -> Result<Target::Out<Option<Shape::Output>>> {
+    /// Return the first distinct selected identity under the query's
+    /// [`sort`](Self::sort) order, or `None` when nothing matches.
+    pub async fn first(&self) -> Result<Target::Out<Option<Shape::Output>>> {
         let deadline = self.session.begin_invocation()?;
         let validated = self.validated_rows(
-            &[order],
+            &self.order,
             Window {
                 offset: 0,
                 limit: 1,
@@ -3632,8 +3852,9 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
     pub async fn page_by<R: Selectable<S>>(
         &self,
         root: R,
-        options: PageOptions<S>,
+        options: impl Into<PageOptions>,
     ) -> Result<Target::Out<Page<Shape::Output>>> {
+        let options = options.into();
         let deadline = self.session.begin_invocation()?;
         if options.limit == 0 {
             return Err(Error::model_validation(
@@ -3646,7 +3867,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         }
         let validated = self.validated_page(
             root,
-            &options.order,
+            &self.order,
             Window {
                 offset: options.offset,
                 limit: options.limit,
@@ -3722,13 +3943,7 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
         self.exists_by(self.selection).await
     }
 
-    fn lowered_reduce_terms(
-        &self,
-        terms: &[(
-            type_bridge_orm::match_request::Reduction,
-            Option<(BindingKey, &'static str)>,
-        )],
-    ) -> Result<Vec<OrmFieldHandle>> {
+    fn lowered_reduce_terms(&self, terms: &[ReduceInput]) -> Result<Vec<OrmFieldHandle>> {
         let mut lowered = Vec::new();
         for (_, input) in terms {
             if let Some((key, owns_id_json)) = input {
@@ -3738,13 +3953,46 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
         Ok(lowered)
     }
 
+    /// The core counts the root stream, so `count(binding)` must name the
+    /// selected root.
+    fn check_count_roots(&self, count_roots: &[BindingKey]) -> Result<()> {
+        let root = self.selection.binding_key();
+        if count_roots.iter().any(|key| *key != root) {
+            return Err(Error::model_validation(
+                ModelValidationPhase::Input,
+                "reduce_count_binding_mismatch",
+                vec![],
+                "count must name the query's selected root binding",
+                None,
+            ));
+        }
+        Ok(())
+    }
+
+    fn reduce_pairs<'h>(
+        terms: &[ReduceInput],
+        lowered: &'h [OrmFieldHandle],
+    ) -> Vec<(
+        type_bridge_orm::match_request::Reduction,
+        Option<&'h OrmFieldHandle>,
+    )> {
+        let mut inputs = lowered.iter();
+        terms
+            .iter()
+            .map(|(reduction, input)| {
+                let handle = input
+                    .is_some()
+                    .then(|| inputs.next().expect("one lowered handle per input"));
+                (*reduction, handle)
+            })
+            .collect()
+    }
+
     pub(crate) fn validated_reduce(
         &self,
         group: Option<BindingKey>,
-        terms: &[(
-            type_bridge_orm::match_request::Reduction,
-            Option<(BindingKey, &'static str)>,
-        )],
+        count_roots: &[BindingKey],
+        terms: &[ReduceInput],
     ) -> Result<ValidatedMatchRequest> {
         let root = self.session.handle_by_key(self.selection.binding_key())?;
         let hidden_groups = group
@@ -3752,51 +4000,33 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
             .into_iter()
             .collect::<Vec<_>>();
         let lineage = self.lineage_with_hidden(&hidden_groups)?;
+        self.check_count_roots(count_roots)?;
         let group_handle = group
             .map(|key| self.session.handle_by_key(key))
             .transpose()?;
         let lowered_inputs = self.lowered_reduce_terms(terms)?;
-        let mut inputs = lowered_inputs.iter();
-        let mut pairs = Vec::with_capacity(terms.len());
-        for (reduction, input) in terms {
-            let handle = if input.is_some() {
-                Some(inputs.next().expect("one lowered handle per input"))
-            } else {
-                None
-            };
-            pairs.push((*reduction, handle));
-        }
+        let pairs = Self::reduce_pairs(terms, &lowered_inputs);
         lineage
             .validate_reduce_by(root, group_handle, &pairs)
             .map_err(Error::from_orm)
     }
 
-    fn validated_reduce_by_field<Owner: Model<Schema = S>, V>(
+    fn validated_reduce_by_field(
         &self,
-        group: BoundField<S, Owner, V>,
-        terms: &[(
-            type_bridge_orm::match_request::Reduction,
-            Option<(BindingKey, &'static str)>,
-        )],
+        group: (BindingKey, &'static str),
+        count_roots: &[BindingKey],
+        terms: &[ReduceInput],
     ) -> Result<ValidatedMatchRequest> {
         let root = self.session.handle_by_key(self.selection.binding_key())?;
-        let hidden_groups = (group.key != self.selection.binding_key())
-            .then_some(group.key)
+        let hidden_groups = (group.0 != self.selection.binding_key())
+            .then_some(group.0)
             .into_iter()
             .collect::<Vec<_>>();
         let lineage = self.lineage_with_hidden(&hidden_groups)?;
-        let group = self.session.lower_field(group.key, group.owns_id_json)?;
+        self.check_count_roots(count_roots)?;
+        let group = self.session.lower_field(group.0, group.1)?;
         let lowered_inputs = self.lowered_reduce_terms(terms)?;
-        let mut inputs = lowered_inputs.iter();
-        let mut pairs = Vec::with_capacity(terms.len());
-        for (reduction, input) in terms {
-            let handle = if input.is_some() {
-                Some(inputs.next().expect("one lowered handle per input"))
-            } else {
-                None
-            };
-            pairs.push((*reduction, handle));
-        }
+        let pairs = Self::reduce_pairs(terms, &lowered_inputs);
         lineage
             .validate_reduce_by_field(root, &group, &pairs)
             .map_err(Error::from_orm)
@@ -3805,10 +4035,8 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
     fn validated_reduce_by_fields(
         &self,
         groups: &[(BindingKey, &'static str)],
-        terms: &[(
-            type_bridge_orm::match_request::Reduction,
-            Option<(BindingKey, &'static str)>,
-        )],
+        count_roots: &[BindingKey],
+        terms: &[ReduceInput],
     ) -> Result<ValidatedMatchRequest> {
         let root = self.session.handle_by_key(self.selection.binding_key())?;
         let mut hidden_keys = Vec::new();
@@ -3818,22 +4046,14 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
             }
         }
         let lineage = self.lineage_with_hidden(&hidden_keys)?;
+        self.check_count_roots(count_roots)?;
         let lowered_groups = groups
             .iter()
             .map(|(key, owns_id_json)| self.session.lower_field(*key, owns_id_json))
             .collect::<Result<Vec<_>>>()?;
         let group_refs = lowered_groups.iter().collect::<Vec<_>>();
         let lowered_inputs = self.lowered_reduce_terms(terms)?;
-        let mut inputs = lowered_inputs.iter();
-        let mut pairs = Vec::with_capacity(terms.len());
-        for (reduction, input) in terms {
-            let handle = if input.is_some() {
-                Some(inputs.next().expect("one lowered handle per input"))
-            } else {
-                None
-            };
-            pairs.push((*reduction, handle));
-        }
+        let pairs = Self::reduce_pairs(terms, &lowered_inputs);
         lineage
             .validate_reduce_by_fields(root, &group_refs, &pairs)
             .map_err(Error::from_orm)
@@ -3865,14 +4085,14 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
     }
 
     /// Reduce the distinct selected stream to one typed tuple of aggregate
-    /// values.
+    /// values. A `count` term must name the selected binding.
     pub async fn reduce<T: crate::aggregate::AggregateTuple<S>>(
         &self,
         terms: T,
     ) -> Result<Target::Out<T::Output>> {
         let deadline = self.session.begin_invocation()?;
         let term_list = terms.terms();
-        let validated = self.validated_reduce(None, &term_list)?;
+        let validated = self.validated_reduce(None, &terms.count_roots(), &term_list)?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
             let rows = query.decoded_reduction_rows(validated, result, deadline)?;
             let [row] = rows else {
@@ -3896,504 +4116,258 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
         .await
     }
 
-    /// Group the distinct selected stream by another attached binding's
-    /// distinct identities before aggregating.
-    pub fn group_by<G: Selectable<S>>(
-        &self,
-        group: G,
-    ) -> Result<GroupedQuery<'s, 'db, S, B, G, Target>> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        self.session.handle_by_key(group.binding_key())?;
-        Ok(GroupedQuery {
+    /// Group the distinct selected stream before aggregating, by another
+    /// attached binding's distinct identities, by each witnessed value of
+    /// one generated field, or by a tuple of two through sixteen fields.
+    ///
+    /// Composition is infallible; an invalid key is reported by `reduce`
+    /// before provider I/O.
+    #[must_use]
+    pub fn group_by<K: GroupKey<S>>(&self, key: K) -> GroupedQuery<'s, 'db, S, B, K, Target> {
+        GroupedQuery {
             query: self.clone(),
-            group,
-        })
-    }
-
-    /// Group the distinct selected stream by each witnessed value of one
-    /// generated owned field before aggregating.
-    pub fn group_by_field<Owner, V>(
-        &self,
-        group: BoundField<S, Owner, V>,
-    ) -> Result<FieldGroupedQuery<'s, 'db, S, B, Owner, V, Target>>
-    where
-        Owner: Model<Schema = S>,
-        V: GroupedQueryValue,
-    {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        self.session.lower_field(group.key, group.owns_id_json)?;
-        Ok(FieldGroupedQuery {
-            query: self.clone(),
-            group,
-        })
-    }
-
-    /// Group the distinct selected stream by the Cartesian tuple of multiple
-    /// generated owned fields' witnessed values before aggregating.
-    pub fn group_by_fields<G>(
-        &self,
-        groups: G,
-    ) -> Result<FieldTupleGroupedQuery<'s, 'db, S, B, G, Target>>
-    where
-        G: FieldGroupTuple<S>,
-    {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        for (key, owns_id_json) in groups.fields() {
-            self.session.lower_field(key, owns_id_json)?;
+            key,
         }
-        Ok(FieldTupleGroupedQuery {
-            query: self.clone(),
-            groups,
-        })
     }
 }
 
-/// One query lineage grouped by a second attached binding for aggregation.
-pub struct GroupedQuery<
-    's,
-    'db,
-    S: Schema,
-    B: Selectable<S>,
-    G: Selectable<S>,
-    Target: QueryTarget = Direct,
-> {
-    query: Query<'s, 'db, S, B, Target>,
-    group: G,
+/// One reducer and its optional bound field input.
+#[doc(hidden)]
+pub type ReduceInput = (
+    type_bridge_orm::match_request::Reduction,
+    Option<(BindingKey, &'static str)>,
+);
+
+fn grouped_row_error(message: &'static str) -> Error {
+    Error::model_validation(
+        ModelValidationPhase::Hydration,
+        "wrong_result_shape",
+        vec![],
+        message,
+        None,
+    )
 }
 
-impl<'s, 'db, S: Schema, B: Selectable<S>, G: Selectable<S>, Target: QueryTarget>
-    GroupedQuery<'s, 'db, S, B, G, Target>
-{
-    /// Explicitly close this independently owned grouped-query lineage.
-    pub fn close(&self) {
-        self.query.close();
-    }
-
-    /// Return whether this grouped query was explicitly closed.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.query.is_closed()
-    }
-
-    /// Reduce each witnessed distinct group identity to one typed tuple,
-    /// returning materialized group keys with their aggregate values.
-    pub async fn reduce<T: crate::aggregate::AggregateTuple<S>>(
-        &self,
-        terms: T,
-    ) -> Result<Target::Out<Vec<(G::Output, T::Output)>>> {
-        let deadline = self.query.session.begin_invocation()?;
-        let term_list = terms.terms();
-        let validated = self
-            .query
-            .validated_reduce(Some(self.group.binding_key()), &term_list)?;
-        self.query
-            .invoke(validated, deadline, |query, validated, result, deadline| {
-                if query.session.uses_successor_projected_materialization() {
-                    let projected = query
-                        .session
-                        .materialize_projected_query_value(validated, result, deadline)?;
-                    let ProjectedQueryValue::Reduction { rows, .. } = projected else {
-                        return Err(Error::model_validation(
-                            ModelValidationPhase::Hydration,
-                            "wrong_result_shape",
-                            vec![],
-                            "provider returned a non-reduction result for an aggregate",
-                            None,
-                        ));
-                    };
-                    let mut outputs = Vec::with_capacity(rows.len());
-                    for row in rows {
-                        query
-                            .session
-                            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                        let Some(ProjectedReductionGroup::Thing(thing)) = row.group() else {
-                            return Err(Error::model_validation(
-                                ModelValidationPhase::Hydration,
-                                "wrong_result_shape",
-                                vec![],
-                                "grouped aggregates require group evidence per row",
-                                None,
-                            ));
-                        };
-                        let key = G::__materialize_projected_output(query.session, thing)?;
-                        let values = decoded_projected_reduction_values(row.values());
-                        outputs.push((key, T::decode(&values)?));
-                    }
-                    query
-                        .session
-                        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                    return Ok(outputs);
-                }
-                let rows = query.decoded_reduction_rows(validated, result, deadline)?;
-                let mut outputs = Vec::with_capacity(rows.len());
-                for row in rows {
-                    query
-                        .session
-                        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                    let thing = row.group().ok_or_else(|| {
-                        Error::model_validation(
-                            ModelValidationPhase::Hydration,
-                            "wrong_result_shape",
-                            vec![],
-                            "grouped aggregates require group evidence per row",
-                            None,
-                        )
-                    })?;
-                    let client_row = query.session.client_row_for(thing)?;
-                    let key = G::materialize_output(&client_row).map_err(|error| {
-                        crate::entity_codec::map_validation_error(
-                            error,
-                            ModelValidationPhase::Hydration,
-                        )
-                    })?;
-                    outputs.push((key, T::decode(row.values())?));
-                }
-                query
-                    .session
-                    .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                Ok(outputs)
-            })
-            .await
-    }
-}
-
-/// One query lineage grouped by a generated owned field value for
-/// aggregation.
-pub struct FieldGroupedQuery<
-    's,
-    'db,
-    S: Schema,
-    B: Selectable<S>,
-    Owner: Model<Schema = S>,
-    V: GroupedQueryValue,
-    Target: QueryTarget = Direct,
-> {
-    query: Query<'s, 'db, S, B, Target>,
-    group: BoundField<S, Owner, V>,
-}
-
-impl<'s, 'db, S, B, Owner, V, Target: QueryTarget>
-    FieldGroupedQuery<'s, 'db, S, B, Owner, V, Target>
-where
-    S: Schema,
-    B: Selectable<S>,
-    Owner: Model<Schema = S>,
-    V: GroupedQueryValue,
-{
-    /// Explicitly close this independently owned grouped-query lineage.
-    pub fn close(&self) {
-        self.query.close();
-    }
-
-    /// Return whether this grouped query was explicitly closed.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.query.is_closed()
-    }
-
-    /// Reduce each witnessed distinct field value to one typed tuple,
-    /// returning its exact generated attribute wrapper with the aggregates.
-    pub async fn reduce<T: crate::aggregate::AggregateTuple<S>>(
-        &self,
-        terms: T,
-    ) -> Result<Target::Out<Vec<(V, T::Output)>>> {
-        let deadline = self.query.session.begin_invocation()?;
-        let term_list = terms.terms();
-        let validated = self
-            .query
-            .validated_reduce_by_field(self.group, &term_list)?;
-        self.query
-            .invoke(validated, deadline, |query, validated, result, deadline| {
-                let rows = query.decoded_reduction_rows(validated, result, deadline)?;
-                let mut outputs = Vec::with_capacity(rows.len());
-                for row in rows {
-                    query
-                        .session
-                        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                    let value = row.field_group().ok_or_else(|| {
-                        Error::model_validation(
-                            ModelValidationPhase::Hydration,
-                            "wrong_result_shape",
-                            vec![],
-                            "field-grouped aggregates require scalar group evidence per row",
-                            None,
-                        )
-                    })?;
-                    let key =
-                        V::from_group_scalar(encoded_group_scalar(value)?).map_err(|error| {
-                            map_validation_error(error, ModelValidationPhase::Hydration)
-                        })?;
-                    outputs.push((key, T::decode(row.values())?));
-                }
-                query
-                    .session
-                    .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-                Ok(outputs)
-            })
-            .await
-    }
-}
-
-/// A sealed tuple of two through sixteen generated owned fields used as one
-/// typed grouped-reduction key.
-pub trait FieldGroupTuple<S: Schema>: field_group_tuple_sealed::Sealed<S> + Copy + 'static {
-    /// Exact generated attribute-wrapper tuple returned for each group row.
-    type Output: 'static;
-
-    #[doc(hidden)]
-    fn fields(&self) -> Vec<(BindingKey, &'static str)>;
-
-    #[doc(hidden)]
-    fn decode(values: &[AttributeValue]) -> Result<Self::Output>;
-}
-
-mod field_group_tuple_sealed {
+mod group_key_sealed {
     pub trait Sealed<S> {}
 }
 
-macro_rules! field_group_tuple {
-    ($(($owner:ident, $value:ident, $index:tt)),+) => {
-        impl<S, $($owner, $value),+> field_group_tuple_sealed::Sealed<S>
-            for ($(BoundField<S, $owner, $value>,)+)
-        where
-            S: Schema,
-            $($owner: Model<Schema = S>, $value: GroupedQueryValue),+
+/// Sealed grouping key accepted by [`Query::group_by`]: one attached
+/// binding, one generated owned field, or a tuple of two through sixteen
+/// such fields.
+pub trait GroupKey<S: Schema>: group_key_sealed::Sealed<S> + Copy + 'static {
+    /// The materialized key returned with each group's aggregates.
+    type Output: 'static;
+
+    #[doc(hidden)]
+    fn __validated<B: Selectable<S>, Target: QueryTarget>(
+        self,
+        query: &Query<'_, '_, S, B, Target>,
+        count_roots: &[BindingKey],
+        terms: &[ReduceInput],
+    ) -> Result<ValidatedMatchRequest>;
+
+    #[doc(hidden)]
+    fn __decode<B: Selectable<S>, Target: QueryTarget, T: crate::aggregate::AggregateTuple<S>>(
+        query: &Query<'_, '_, S, B, Target>,
+        validated: &ValidatedMatchRequest,
+        result: &ValidatedMatchResult,
+        deadline: QueryExecutionDeadline,
+    ) -> Result<Vec<(Self::Output, T::Output)>>;
+}
+
+fn binding_group_rows<S, G, B, Target, T>(
+    query: &Query<'_, '_, S, B, Target>,
+    validated: &ValidatedMatchRequest,
+    result: &ValidatedMatchResult,
+    deadline: QueryExecutionDeadline,
+) -> Result<Vec<(G::Output, T::Output)>>
+where
+    S: Schema,
+    G: Selectable<S>,
+    B: Selectable<S>,
+    Target: QueryTarget,
+    T: crate::aggregate::AggregateTuple<S>,
+{
+    if query.session.uses_successor_projected_materialization() {
+        let projected = query
+            .session
+            .materialize_projected_query_value(validated, result, deadline)?;
+        let ProjectedQueryValue::Reduction { rows, .. } = projected else {
+            return Err(grouped_row_error(
+                "provider returned a non-reduction result for an aggregate",
+            ));
+        };
+        let mut outputs = Vec::with_capacity(rows.len());
+        for row in rows {
+            query
+                .session
+                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            let Some(ProjectedReductionGroup::Thing(thing)) = row.group() else {
+                return Err(grouped_row_error(
+                    "grouped aggregates require group evidence per row",
+                ));
+            };
+            let key = G::__materialize_projected_output(query.session, thing)?;
+            let values = decoded_projected_reduction_values(row.values());
+            outputs.push((key, T::decode(&values)?));
+        }
+        query
+            .session
+            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        return Ok(outputs);
+    }
+    let rows = query.decoded_reduction_rows(validated, result, deadline)?;
+    let mut outputs = Vec::with_capacity(rows.len());
+    for row in rows {
+        query
+            .session
+            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        let thing = row.group().ok_or_else(|| {
+            grouped_row_error("grouped aggregates require group evidence per row")
+        })?;
+        let client_row = query.session.client_row_for(thing)?;
+        let key = G::materialize_output(&client_row).map_err(|error| {
+            crate::entity_codec::map_validation_error(error, ModelValidationPhase::Hydration)
+        })?;
+        outputs.push((key, T::decode(row.values())?));
+    }
+    query
+        .session
+        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+    Ok(outputs)
+}
+
+macro_rules! binding_group_key {
+    ($mode:ty, $bound:path) => {
+        impl<S: Schema, M: ThingModel<Schema = S> + $bound> group_key_sealed::Sealed<S>
+            for Binding<S, M, $mode>
         {
         }
 
-        impl<S, $($owner, $value),+> FieldGroupTuple<S>
-            for ($(BoundField<S, $owner, $value>,)+)
-        where
-            S: Schema,
-            $($owner: Model<Schema = S>, $value: GroupedQueryValue),+
-        {
-            type Output = ($($value,)+);
+        impl<S: Schema, M: ThingModel<Schema = S> + $bound> GroupKey<S> for Binding<S, M, $mode> {
+            type Output = <Self as Selectable<S>>::Output;
 
-            fn fields(&self) -> Vec<(BindingKey, &'static str)> {
-                vec![$((self.$index.key, self.$index.owns_id_json)),+]
+            fn __validated<B: Selectable<S>, Target: QueryTarget>(
+                self,
+                query: &Query<'_, '_, S, B, Target>,
+                count_roots: &[BindingKey],
+                terms: &[ReduceInput],
+            ) -> Result<ValidatedMatchRequest> {
+                query.validated_reduce(Some(self.binding_key()), count_roots, terms)
             }
 
-            fn decode(values: &[AttributeValue]) -> Result<Self::Output> {
-                let expected = [$(stringify!($owner)),+].len();
-                if values.len() != expected {
-                    return Err(Error::model_validation(
-                        ModelValidationPhase::Hydration,
-                        "wrong_result_shape",
-                        vec![],
-                        "tuple-field-grouped aggregate key has the wrong arity",
-                        None,
-                    ));
-                }
-                Ok(($(
-                    $value::from_group_scalar(encoded_group_scalar(&values[$index])?)
-                        .map_err(|error| {
-                            map_validation_error(error, ModelValidationPhase::Hydration)
-                        })?,
-                )+))
+            fn __decode<
+                B: Selectable<S>,
+                Target: QueryTarget,
+                T: crate::aggregate::AggregateTuple<S>,
+            >(
+                query: &Query<'_, '_, S, B, Target>,
+                validated: &ValidatedMatchRequest,
+                result: &ValidatedMatchResult,
+                deadline: QueryExecutionDeadline,
+            ) -> Result<Vec<(Self::Output, T::Output)>> {
+                binding_group_rows::<S, Self, B, Target, T>(query, validated, result, deadline)
             }
         }
     };
 }
 
-field_group_tuple!((O1, V1, 0), (O2, V2, 1));
-field_group_tuple!((O1, V1, 0), (O2, V2, 1), (O3, V3, 2));
-field_group_tuple!((O1, V1, 0), (O2, V2, 1), (O3, V3, 2), (O4, V4, 3));
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10),
-    (O12, V12, 11)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10),
-    (O12, V12, 11),
-    (O13, V13, 12)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10),
-    (O12, V12, 11),
-    (O13, V13, 12),
-    (O14, V14, 13)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10),
-    (O12, V12, 11),
-    (O13, V13, 12),
-    (O14, V14, 13),
-    (O15, V15, 14)
-);
-field_group_tuple!(
-    (O1, V1, 0),
-    (O2, V2, 1),
-    (O3, V3, 2),
-    (O4, V4, 3),
-    (O5, V5, 4),
-    (O6, V6, 5),
-    (O7, V7, 6),
-    (O8, V8, 7),
-    (O9, V9, 8),
-    (O10, V10, 9),
-    (O11, V11, 10),
-    (O12, V12, 11),
-    (O13, V13, 12),
-    (O14, V14, 13),
-    (O15, V15, 14),
-    (O16, V16, 15)
-);
+binding_group_key!(Exact, CompleteModel);
+binding_group_key!(Subtypes, SubtypeRootModel);
 
-/// One query lineage grouped by a generated owned-field tuple for
-/// aggregation.
-pub struct FieldTupleGroupedQuery<
-    's,
-    'db,
-    S: Schema,
-    B: Selectable<S>,
-    G: FieldGroupTuple<S>,
-    Target: QueryTarget = Direct,
-> {
-    query: Query<'s, 'db, S, B, Target>,
-    groups: G,
-}
-
-impl<'s, 'db, S, B, G, Target: QueryTarget> FieldTupleGroupedQuery<'s, 'db, S, B, G, Target>
+impl<S, Owner, V, M> group_key_sealed::Sealed<S> for BoundField<S, Owner, V, M>
 where
     S: Schema,
-    B: Selectable<S>,
-    G: FieldGroupTuple<S>,
+    Owner: Model<Schema = S>,
+    V: GroupedQueryValue,
+    M: 'static,
 {
-    /// Explicitly close this independently owned grouped-query lineage.
-    pub fn close(&self) {
-        self.query.close();
+}
+
+impl<S, Owner, V, M> GroupKey<S> for BoundField<S, Owner, V, M>
+where
+    S: Schema,
+    Owner: Model<Schema = S>,
+    V: GroupedQueryValue,
+    M: 'static,
+{
+    type Output = V;
+
+    fn __validated<B: Selectable<S>, Target: QueryTarget>(
+        self,
+        query: &Query<'_, '_, S, B, Target>,
+        count_roots: &[BindingKey],
+        terms: &[ReduceInput],
+    ) -> Result<ValidatedMatchRequest> {
+        query.validated_reduce_by_field((self.key, self.owns_id_json), count_roots, terms)
     }
 
-    /// Return whether this grouped query was explicitly closed.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.query.is_closed()
+    fn __decode<B: Selectable<S>, Target: QueryTarget, T: crate::aggregate::AggregateTuple<S>>(
+        query: &Query<'_, '_, S, B, Target>,
+        validated: &ValidatedMatchRequest,
+        result: &ValidatedMatchResult,
+        deadline: QueryExecutionDeadline,
+    ) -> Result<Vec<(Self::Output, T::Output)>> {
+        let rows = query.decoded_reduction_rows(validated, result, deadline)?;
+        let mut outputs = Vec::with_capacity(rows.len());
+        for row in rows {
+            query
+                .session
+                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            let value = row.field_group().ok_or_else(|| {
+                grouped_row_error("field-grouped aggregates require scalar group evidence per row")
+            })?;
+            let key = V::from_group_scalar(encoded_group_scalar(value)?)
+                .map_err(|error| map_validation_error(error, ModelValidationPhase::Hydration))?;
+            outputs.push((key, T::decode(row.values())?));
+        }
+        query
+            .session
+            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        Ok(outputs)
     }
+}
 
-    /// Reduce each witnessed distinct field-value tuple to one typed tuple,
-    /// returning exact generated attribute wrappers with the aggregates.
-    pub async fn reduce<T: crate::aggregate::AggregateTuple<S>>(
-        &self,
-        terms: T,
-    ) -> Result<Target::Out<Vec<(G::Output, T::Output)>>> {
-        let deadline = self.query.session.begin_invocation()?;
-        let term_list = terms.terms();
-        let group_fields = self.groups.fields();
-        let validated = self
-            .query
-            .validated_reduce_by_fields(&group_fields, &term_list)?;
-        self.query
-            .invoke(validated, deadline, |query, validated, result, deadline| {
+macro_rules! field_tuple_group_key {
+    ($(($owner:ident, $value:ident, $model:ident, $index:tt)),+) => {
+        impl<S, $($owner, $value, $model),+> group_key_sealed::Sealed<S>
+            for ($(BoundField<S, $owner, $value, $model>,)+)
+        where
+            S: Schema,
+            $($owner: Model<Schema = S>, $value: GroupedQueryValue, $model: 'static),+
+        {
+        }
+
+        impl<S, $($owner, $value, $model),+> GroupKey<S>
+            for ($(BoundField<S, $owner, $value, $model>,)+)
+        where
+            S: Schema,
+            $($owner: Model<Schema = S>, $value: GroupedQueryValue, $model: 'static),+
+        {
+            type Output = ($($value,)+);
+
+            fn __validated<B: Selectable<S>, Target: QueryTarget>(
+                self,
+                query: &Query<'_, '_, S, B, Target>,
+                count_roots: &[BindingKey],
+                terms: &[ReduceInput],
+            ) -> Result<ValidatedMatchRequest> {
+                let fields = [$((self.$index.key, self.$index.owns_id_json)),+];
+                query.validated_reduce_by_fields(&fields, count_roots, terms)
+            }
+
+            fn __decode<
+                B: Selectable<S>,
+                Target: QueryTarget,
+                T: crate::aggregate::AggregateTuple<S>,
+            >(
+                query: &Query<'_, '_, S, B, Target>,
+                validated: &ValidatedMatchRequest,
+                result: &ValidatedMatchResult,
+                deadline: QueryExecutionDeadline,
+            ) -> Result<Vec<(Self::Output, T::Output)>> {
+                let expected = [$(stringify!($owner)),+].len();
                 let rows = query.decoded_reduction_rows(validated, result, deadline)?;
                 let mut outputs = Vec::with_capacity(rows.len());
                 for row in rows {
@@ -4401,20 +4375,233 @@ where
                         .session
                         .check_invocation(deadline, ModelValidationPhase::Hydration)?;
                     let values = row.field_groups().ok_or_else(|| {
-                        Error::model_validation(
-                            ModelValidationPhase::Hydration,
-                            "wrong_result_shape",
-                            vec![],
+                        grouped_row_error(
                             "tuple-field-grouped aggregates require tuple group evidence per row",
-                            None,
                         )
                     })?;
-                    outputs.push((G::decode(values)?, T::decode(row.values())?));
+                    if values.len() != expected {
+                        return Err(grouped_row_error(
+                            "tuple-field-grouped aggregate key has the wrong arity",
+                        ));
+                    }
+                    let key = ($(
+                        $value::from_group_scalar(encoded_group_scalar(&values[$index])?)
+                            .map_err(|error| {
+                                map_validation_error(error, ModelValidationPhase::Hydration)
+                            })?,
+                    )+);
+                    outputs.push((key, T::decode(row.values())?));
                 }
                 query
                     .session
                     .check_invocation(deadline, ModelValidationPhase::Hydration)?;
                 Ok(outputs)
+            }
+        }
+    };
+}
+
+field_tuple_group_key!((O1, V1, M1, 0), (O2, V2, M2, 1));
+field_tuple_group_key!((O1, V1, M1, 0), (O2, V2, M2, 1), (O3, V3, M3, 2));
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10),
+    (O12, V12, M12, 11)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10),
+    (O12, V12, M12, 11),
+    (O13, V13, M13, 12)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10),
+    (O12, V12, M12, 11),
+    (O13, V13, M13, 12),
+    (O14, V14, M14, 13)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10),
+    (O12, V12, M12, 11),
+    (O13, V13, M13, 12),
+    (O14, V14, M14, 13),
+    (O15, V15, M15, 14)
+);
+field_tuple_group_key!(
+    (O1, V1, M1, 0),
+    (O2, V2, M2, 1),
+    (O3, V3, M3, 2),
+    (O4, V4, M4, 3),
+    (O5, V5, M5, 4),
+    (O6, V6, M6, 5),
+    (O7, V7, M7, 6),
+    (O8, V8, M8, 7),
+    (O9, V9, M9, 8),
+    (O10, V10, M10, 9),
+    (O11, V11, M11, 10),
+    (O12, V12, M12, 11),
+    (O13, V13, M13, 12),
+    (O14, V14, M14, 13),
+    (O15, V15, M15, 14),
+    (O16, V16, M16, 15)
+);
+
+/// One query lineage grouped by a [`GroupKey`] for aggregation.
+pub struct GroupedQuery<
+    's,
+    'db,
+    S: Schema,
+    B: Selectable<S>,
+    K: GroupKey<S>,
+    Target: QueryTarget = Direct,
+> {
+    query: Query<'s, 'db, S, B, Target>,
+    key: K,
+}
+
+impl<'s, 'db, S: Schema, B: Selectable<S>, K: GroupKey<S>, Target: QueryTarget>
+    GroupedQuery<'s, 'db, S, B, K, Target>
+{
+    /// Explicitly close this independently owned grouped-query lineage.
+    pub fn close(&self) {
+        self.query.close();
+    }
+
+    /// Return whether this grouped query was explicitly closed.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.query.is_closed()
+    }
+
+    /// Reduce each witnessed group to one typed tuple, returning the
+    /// materialized group key with its aggregate values. A `count` term
+    /// must name the selected binding.
+    pub async fn reduce<T: crate::aggregate::AggregateTuple<S>>(
+        &self,
+        terms: T,
+    ) -> Result<Target::Out<Vec<(K::Output, T::Output)>>> {
+        let deadline = self.query.session.begin_invocation()?;
+        let term_list = terms.terms();
+        let validated = self
+            .key
+            .__validated(&self.query, &terms.count_roots(), &term_list)?;
+        self.query
+            .invoke(validated, deadline, |query, validated, result, deadline| {
+                K::__decode::<B, Target, T>(query, validated, result, deadline)
             })
             .await
     }

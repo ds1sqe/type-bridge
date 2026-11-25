@@ -14,7 +14,7 @@ use crate::__codegen::Model;
 use crate::__codegen::NumericValued;
 use crate::Result;
 use crate::error::{Error, ModelValidationPhase};
-use crate::query::{BindingKey, BoundField};
+use crate::query::{BindingKey, BoundField, Selectable};
 use crate::schema::Schema;
 
 pub(crate) fn wrong_reduction_value() -> Error {
@@ -31,6 +31,7 @@ pub(crate) fn wrong_reduction_value() -> Error {
 pub struct Agg<S: Schema, Out> {
     pub(crate) reduction: Reduction,
     pub(crate) input: Option<(BindingKey, &'static str)>,
+    pub(crate) count_root: Option<BindingKey>,
     marker: PhantomData<fn() -> (S, Out)>,
 }
 
@@ -46,15 +47,23 @@ impl<S: Schema, Out> Agg<S, Out> {
         Self {
             reduction,
             input,
+            count_root: None,
             marker: PhantomData,
         }
     }
 }
 
-/// Count distinct selected identities; zero on an empty ungrouped stream.
+/// Count distinct identities of `binding`; zero on an empty ungrouped
+/// stream.
+///
+/// The core counts the reduced root stream, so `binding` must be the
+/// query's selected binding; another binding is refused by the terminal
+/// before provider I/O.
 #[must_use]
-pub fn count<S: Schema>() -> Agg<S, u64> {
-    Agg::new(Reduction::Count, None)
+pub fn count<S: Schema, B: Selectable<S>>(binding: B) -> Agg<S, u64> {
+    let mut term = Agg::new(Reduction::Count, None);
+    term.count_root = Some(binding.binding_key());
+    term
 }
 
 /// Sealed decoding of one typed reduced scalar into its facade output.
@@ -117,7 +126,7 @@ impl ReducedOutput for Option<f64> {
     }
 }
 
-impl<S, Owner, V> BoundField<S, Owner, V>
+impl<S, Owner, V, M> BoundField<S, Owner, V, M>
 where
     S: Schema,
     Owner: Model<Schema = S>,
@@ -180,6 +189,8 @@ pub trait AggregateTuple<S: Schema>: tuple_sealed::Sealed<S> {
     fn terms(&self) -> Vec<(Reduction, Option<(BindingKey, &'static str)>)>;
     #[doc(hidden)]
     fn decode(values: &[ReducedValue]) -> Result<Self::Output>;
+    #[doc(hidden)]
+    fn count_roots(&self) -> Vec<BindingKey>;
 }
 
 mod tuple_sealed {
@@ -196,6 +207,9 @@ macro_rules! aggregate_tuple {
             type Output = ($($out,)+);
             fn terms(&self) -> Vec<(Reduction, Option<(BindingKey, &'static str)>)> {
                 vec![$((self.$index.reduction, self.$index.input)),+]
+            }
+            fn count_roots(&self) -> Vec<BindingKey> {
+                [$(self.$index.count_root),+].into_iter().flatten().collect()
             }
             fn decode(values: &[ReducedValue]) -> Result<Self::Output> {
                 let expected = [$(stringify!($name)),+].len();

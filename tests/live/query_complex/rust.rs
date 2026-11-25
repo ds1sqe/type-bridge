@@ -84,17 +84,17 @@ async fn main() -> Result<()> {
                 let mut expected = if $prefix == "P" { party_ids.clone() } else { (1..=model_count).map(|i| format!("{}{i:04}", $prefix)).collect::<Vec<_>>() };
                 expected.sort();
                 let q = s.select(root);
-                let rows = q.rows(RowsOptions::new(model_count + 1).sort(field.asc())).await?;
+                let rows = q.sort(field.asc()).rows(RowsOptions::new(model_count + 1)).await?;
                 assert_eq!(rows.iter().map(|x| x.identifier().value()).collect::<Vec<_>>(), expected.iter().map(String::as_str).collect::<Vec<_>>());
-                assert_eq!(q.first(field.asc()).await?.unwrap().identifier().value(), &expected[0]);
+                assert_eq!(q.sort(field.asc()).first().await?.unwrap().identifier().value(), &expected[0]);
                 assert_eq!(q.clone().where_all([field.eq(Identifier::new(expected[0].clone())?)]).one().await?.identifier().value(), &expected[0]);
                 assert_eq!(q.count_by(root).await?, model_count);
                 assert!(q.exists_by(root).await?);
-                let page = q.page_by(root, PageOptions::new(model_count + 1).sort(field.asc()).include_total(true)).await?;
+                let page = q.sort(field.asc()).page_by(root, PageOptions::new(model_count + 1).include_total(true)).await?;
                 assert_eq!(page.items().len() as u64, model_count); assert_eq!(page.total(), Some(model_count));
-                assert_eq!(q.group_by_field(field)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
+                assert_eq!(q.group_by(field).reduce((aggregate::count(root),)).await?.len() as u64, model_count);
                 let link = edge.role($edge::$role).links(root);
-                assert_eq!(s.select(edge).matching(root).where_all([link.clone()]).group_by(root)?.reduce((aggregate::count(),)).await?.len() as u64, model_count);
+                assert_eq!(s.select(edge).matching(root).where_all([link.clone()]).group_by(root).reduce((aggregate::count(edge),)).await?.len() as u64, model_count);
                 assert_eq!(s.select(root).matching(edge).where_all([link.clone()]).count_by(root).await?, model_count);
                 let nested = s.select(edge).matching(root).where_all([link.clone()]).rows(RowsOptions::new(model_count + 1)).await?;
                 assert_eq!(nested.len() as u64, model_count);
@@ -236,24 +236,17 @@ async fn main() -> Result<()> {
     }
     let sort = p.field(Person::IDENTIFIER).asc();
     let rows = query
-        .rows(
-            RowsOptions::new(limit)
-                .sort(sort.clone())
-                .sort(e.field(Employment::NOTE).asc()),
-        )
+        .sort(sort)
+        .sort(e.field(Employment::NOTE).asc())
+        .rows(RowsOptions::new(limit))
         .await?;
-    let first = query.first(sort).await?;
+    let first = query.sort(sort).first().await?;
     let encode = |pair: &(PersonFamily, Employment)| {
         json!([pair.0.identifier().value(), pair.1.note().unwrap().value()])
     };
     let page = root_query
-        .page_by(
-            p,
-            PageOptions::new(1)
-                .offset(1)
-                .sort(p.field(Person::IDENTIFIER).asc())
-                .include_total(true),
-        )
+        .sort(p.field(Person::IDENTIFIER).asc())
+        .page_by(p, PageOptions::new(1).offset(1).include_total(true))
         .await?;
     assert_eq!(
         page.items()
@@ -268,19 +261,16 @@ async fn main() -> Result<()> {
     );
     assert_eq!(page.total(), Some(rows.len() as u64));
     let offset_rows = query
-        .rows(
-            RowsOptions::new(1)
-                .offset(1)
-                .sort(p.field(Person::IDENTIFIER).asc()),
-        )
+        .sort(p.field(Person::IDENTIFIER).asc())
+        .rows(RowsOptions::new(1).offset(1))
         .await?;
     assert_eq!(
         offset_rows.iter().map(encode).collect::<Vec<_>>(),
         rows.iter().skip(1).take(1).map(encode).collect::<Vec<_>>()
     );
     let grouped = root_query
-        .group_by_field(p.field(Person::IDENTIFIER))?
-        .reduce((aggregate::count(),))
+        .group_by(p.field(Person::IDENTIFIER))
+        .reduce((aggregate::count(p),))
         .await?;
     let mut actual_groups = grouped
         .iter()

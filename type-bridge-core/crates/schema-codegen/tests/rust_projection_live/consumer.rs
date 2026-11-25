@@ -1478,7 +1478,8 @@ async fn sdk_queries_query_observations(
         &session
             .select(person)
             .where_(score.is_present() & scope.clone())
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries score owner rows"),
     );
@@ -1490,7 +1491,8 @@ async fn sdk_queries_query_observations(
         &session
             .select(person)
             .where_(person.field(Person::NICKNAME).is_present() & scope.clone())
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries nickname presence rows"),
     );
@@ -1499,7 +1501,8 @@ async fn sdk_queries_query_observations(
         &session
             .select(person)
             .where_(person.iid_in(typed_iids(&[person_iids[0].clone(), person_iids[1].clone()]).iter()))
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries IID-set rows"),
     );
@@ -1521,7 +1524,8 @@ async fn sdk_queries_query_observations(
                 | employee_identifier
                     .eq(Identifier::new(manager_key.clone()).expect("queries manager key")),
         )
-        .rows(RowsOptions::new(2).sort(employee_identifier.asc()))
+        .sort(employee_identifier.asc())
+        .rows(RowsOptions::new(2))
         .await
         .expect("queries exact employee rows");
     let exact = exact_employees
@@ -1541,7 +1545,8 @@ async fn sdk_queries_query_observations(
     let subtypes = session
         .select(employee_family)
         .where_(employee_scope)
-        .rows(RowsOptions::new(2).sort(family_identifier.asc()))
+        .sort(family_identifier.asc())
+        .rows(RowsOptions::new(2))
         .await
         .expect("queries employee subtype rows")
         .iter()
@@ -1562,7 +1567,8 @@ async fn sdk_queries_query_observations(
                         .field(Person::VAL_BOOL)
                         .eq(ValBool::new(true).expect("queries true value")),
             )
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries conjunction rows"),
     );
@@ -1574,7 +1580,8 @@ async fn sdk_queries_query_observations(
                 identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
                     | identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
             )
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries disjunction rows"),
     );
@@ -1586,7 +1593,8 @@ async fn sdk_queries_query_observations(
                     .field(Person::VAL_BOOL)
                     .eq(ValBool::new(true).expect("queries true value")),
             )
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries negation rows"),
     );
@@ -1594,7 +1602,8 @@ async fn sdk_queries_query_observations(
     let field_comparison_keys = sdk_queries_keys(
         &people_query
             .where_(score.ge_field(score_gte))
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries field comparison rows"),
     );
@@ -1741,11 +1750,9 @@ async fn sdk_queries_query_observations(
         .select((cross_left, cross_right))
         .allow_cross_join(cross_left, cross_right)
         .where_(left_scope & right_scope)
-        .rows(
-            RowsOptions::new(4)
-                .sort(cross_left_identifier.asc())
-                .sort(cross_right_identifier.asc()),
-        )
+        .sort::<_, type_bridge::Slot<0>>(cross_left_identifier.asc())
+        .sort::<_, type_bridge::Slot<1>>(cross_right_identifier.asc())
+        .rows(RowsOptions::new(4))
         .await
         .expect("queries cross-join rows")
         .iter()
@@ -1774,12 +1781,8 @@ async fn sdk_queries_query_observations(
         .select((shape_origin, collected.clone()))
         .matching(shape_link)
         .where_(shape_predicate.clone())
-        .page_by(
-            shape_origin,
-            PageOptions::new(1)
-                .include_total(true)
-                .sort(shape_origin.field(Person::IDENTIFIER).asc()),
-        )
+        .sort(shape_origin.field(Person::IDENTIFIER).asc())
+        .page_by(shape_origin, PageOptions::new(1).include_total(true))
         .await
         .expect("queries positional page");
     let positional_rows = positional_page.items();
@@ -1802,12 +1805,8 @@ async fn sdk_queries_query_observations(
         .select(named_shape)
         .matching(shape_link)
         .where_(shape_predicate)
-        .page_by(
-            shape_origin,
-            PageOptions::new(1)
-                .include_total(true)
-                .sort(shape_origin.field(Person::IDENTIFIER).asc()),
-        )
+        .sort(shape_origin.field(Person::IDENTIFIER).asc())
+        .page_by(shape_origin, PageOptions::new(1).include_total(true))
         .await
         .expect("queries named page");
     let named_rows = named_page.items();
@@ -1848,7 +1847,8 @@ async fn sdk_queries_query_observations(
     let exchanges_after_one = exchange_count.map(|count| count.load(Ordering::SeqCst));
     witness_mark("terminals.first", exchange_count.is_some());
     let first = people_query
-        .first(identifier.asc())
+        .sort(identifier.asc())
+        .first()
         .await
         .expect("queries first terminal")
         .expect("queries first row exists")
@@ -1858,18 +1858,15 @@ async fn sdk_queries_query_observations(
     witness_mark("terminals.rows", exchange_count.is_some());
     let rows = sdk_queries_keys(
         &people_query
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries rows terminal"),
     );
     witness_mark("terminals.page", exchange_count.is_some());
     let page = people_query
-        .page_by(
-            person,
-            PageOptions::new(1)
-                .include_total(true)
-                .sort(identifier.asc()),
-        )
+        .sort(identifier.asc())
+        .page_by(person, PageOptions::new(1).include_total(true))
         .await
         .expect("queries page terminal");
     let page_items = sdk_queries_keys(page.items());
@@ -1905,7 +1902,7 @@ async fn sdk_queries_query_observations(
         Option<f64>,
     ) = people_query
         .reduce((
-            aggregate::count(),
+            aggregate::count(person),
             score.sum(),
             score.min(),
             score.max(),
@@ -1920,8 +1917,7 @@ async fn sdk_queries_query_observations(
         .matching(grouped_person)
         .where_(identifier.eq_field(grouped_identifier))
         .group_by(grouped_person)
-        .expect("queries binding groups")
-        .reduce((aggregate::count(),))
+        .reduce((aggregate::count(person),))
         .await
         .expect("queries binding-grouped reductions")
         .into_iter()
@@ -1936,9 +1932,8 @@ async fn sdk_queries_query_observations(
     binding_groups.sort_by(|left, right| left["key"].as_str().cmp(&right["key"].as_str()));
     witness_mark("grouped_reducer.field", exchange_count.is_some());
     let mut field_groups = people_query
-        .group_by_field(score)
-        .expect("queries score groups")
-        .reduce((aggregate::count(),))
+        .group_by(score)
+        .reduce((aggregate::count(person),))
         .await
         .expect("queries score-grouped reductions")
         .into_iter()
@@ -1947,9 +1942,8 @@ async fn sdk_queries_query_observations(
     field_groups.sort_by_key(|value| value["key"].as_i64());
     witness_mark("grouped_reducer.field_tuple", exchange_count.is_some());
     let mut tuple_groups = people_query
-        .group_by_fields((score, score_gte))
-        .expect("queries score tuple groups")
-        .reduce((aggregate::count(),))
+        .group_by((score, score_gte))
+        .reduce((aggregate::count(person),))
         .await
         .expect("queries score tuple-grouped reductions")
         .into_iter()
@@ -1984,7 +1978,8 @@ async fn sdk_queries_query_observations(
     let values = sdk_queries_keys(
         &people_query
             .where_(call.ge_field(score))
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries function field rows"),
     );
@@ -1993,7 +1988,8 @@ async fn sdk_queries_query_observations(
     witness_mark("schema_function.nested", exchange_count.is_some());
     let nested_people = people_query
         .where_(nested.ge_field(score))
-        .rows(RowsOptions::new(2).sort(identifier.asc()))
+        .sort(identifier.asc())
+        .rows(RowsOptions::new(2))
         .await
         .expect("queries nested function rows");
     let function_values = values
@@ -2022,7 +2018,8 @@ async fn sdk_queries_query_observations(
     let scalar_keys = sdk_queries_keys(
         &people_query
             .where_(score.ge(scalar_operand))
-            .rows(RowsOptions::new(2).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2))
             .await
             .expect("queries scalar rows"),
     );
@@ -3775,13 +3772,15 @@ async fn generated_inheritance_exact_and_subtype_reads() {
         assert_eq!(party_query.count().await.expect("party query count"), 3);
         assert!(party_query.exists().await.expect("party query exists"));
         let first = party_query
-            .first(party_name.asc())
+            .sort(party_name.asc())
+            .first()
             .await
             .expect("party first")
             .expect("party first row");
         assert_eq!(first.party_name().value(), "contractor");
         let page = party_query
-            .rows(RowsOptions::new(1).offset(1).sort(party_name.asc()))
+            .sort(party_name.asc())
+            .rows(RowsOptions::new(1).offset(1))
             .await
             .expect("party ordered page");
         assert_eq!(page.len(), 1);
@@ -4126,7 +4125,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
                     & source_identifier.eq(Identifier::new("p-200").expect("source key"))
                     & target_identifier.starts_with(Text::new("p-2").expect("target prefix")),
             )
-            .rows(RowsOptions::new(10).sort(target_identifier.asc()))
+            .sort::<_, type_bridge::Slot<1>>(target_identifier.asc())
+            .rows(RowsOptions::new(10))
             .await
             .expect("F5 reachable rows");
         assert_eq!(
@@ -4297,7 +4297,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         assert!(worker_query.exists().await.expect("worker exists"));
 
         let workers = worker_query
-            .rows(RowsOptions::new(2).offset(1).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(2).offset(1))
             .await
             .expect("worker ordered page");
         assert_eq!(
@@ -4308,7 +4309,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
             vec!["p-201", "p-202"]
         );
         let first_worker = worker_query
-            .first(identifier.asc())
+            .sort(identifier.asc())
+            .first()
             .await
             .expect("worker first")
             .expect("worker first row");
@@ -4335,7 +4337,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let workers_by_iid = session
             .select(person_binding)
             .where_(person_binding.iid_in([worker_a.iid(), worker_b.iid()]))
-            .rows(RowsOptions::new(10).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(10))
             .await
             .expect("worker IID set rows");
         assert_eq!(
@@ -4371,7 +4374,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             Option<f64>,
         ) = worker_query
             .reduce((
-                aggregate::count(),
+                aggregate::count(person_binding),
                 score.sum(),
                 score.min(),
                 score.max(),
@@ -4395,9 +4398,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         );
 
         let field_grouped = worker_query
-            .group_by_field(val_bool)
-            .expect("worker boolean field group")
-            .reduce((aggregate::count(), score.sum()))
+            .group_by(val_bool)
+            .reduce((aggregate::count(person_binding), score.sum()))
             .await
             .expect("worker field-grouped aggregate");
         assert_eq!(field_grouped.len(), 1);
@@ -4405,9 +4407,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         assert_eq!(field_grouped[0].1, (3, 210));
 
         let tuple_field_grouped = worker_query
-            .group_by_fields((val_bool, score))
-            .expect("worker tuple field group")
-            .reduce((aggregate::count(), score.sum()))
+            .group_by((val_bool, score))
+            .reduce((aggregate::count(person_binding), score.sum()))
             .await
             .expect("worker tuple-field-grouped aggregate");
         assert_eq!(tuple_field_grouped.len(), 1);
@@ -4419,8 +4420,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .select(employment_binding)
             .where_(employee_role.links(person_binding) & worker_predicate)
             .group_by(person_binding)
-            .expect("employment group")
-            .reduce((aggregate::count(), score.mean()))
+            .reduce((aggregate::count(employment_binding), score.mean()))
             .await
             .expect("employment grouped aggregate");
         let mut grouped = grouped
@@ -4478,12 +4478,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
                     & identifier.starts_with(Text::new("p-2").expect("F4 local worker prefix")),
             );
         let page = query
-            .page_by(
-                person_binding,
-                PageOptions::new(2)
-                    .include_total(true)
-                    .sort(identifier.asc()),
-            )
+            .sort(identifier.asc())
+            .page_by(person_binding, PageOptions::new(2).include_total(true))
             .await
             .expect("F4 local collected page");
         assert_eq!(page.offset(), 0);
@@ -4560,12 +4556,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
                 .expect("F4 remote distinct root exists")
         );
         let remote_page = query
-            .page_by(
-                person_binding,
-                PageOptions::new(2)
-                    .include_total(true)
-                    .sort(identifier.asc()),
-            )
+            .sort(identifier.asc())
+            .page_by(person_binding, PageOptions::new(2).include_total(true))
             .await
             .expect("F4 remote collected page");
         let observed_page = remote_page
@@ -4593,7 +4585,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             Option<f64>,
         ) = remote_worker_query
             .reduce((
-                aggregate::count(),
+                aggregate::count(person_binding),
                 remote_score.sum(),
                 remote_score.min(),
                 remote_score.max(),
@@ -4616,18 +4608,16 @@ async fn generated_relation_query_and_remote_lifecycle() {
             )
         );
         let remote_field_grouped = remote_worker_query
-            .group_by_field(remote_val_bool)
-            .expect("F4 remote field group")
-            .reduce((aggregate::count(), remote_score.sum()))
+            .group_by(remote_val_bool)
+            .reduce((aggregate::count(person_binding), remote_score.sum()))
             .await
             .expect("F4 remote field-grouped aggregate");
         assert_eq!(remote_field_grouped.len(), 1);
         assert_eq!(remote_field_grouped[0].0.value(), &true);
         assert_eq!(remote_field_grouped[0].1, (4, 280));
         let remote_tuple_grouped = remote_worker_query
-            .group_by_fields((remote_val_bool, remote_score))
-            .expect("F4 remote tuple group")
-            .reduce((aggregate::count(), remote_score.sum()))
+            .group_by((remote_val_bool, remote_score))
+            .reduce((aggregate::count(person_binding), remote_score.sum()))
             .await
             .expect("F4 remote tuple-field-grouped aggregate");
         assert_eq!(remote_tuple_grouped.len(), 1);
@@ -4642,8 +4632,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
             .select(remote_employment)
             .where_(remote_employee_role.links(person_binding) & remote_worker_predicate)
             .group_by(person_binding)
-            .expect("F4 remote binding group")
-            .reduce((aggregate::count(), remote_score.mean()))
+            .reduce((aggregate::count(remote_employment), remote_score.mean()))
             .await
             .expect("F4 remote binding-grouped aggregate");
         let mut remote_binding_grouped = remote_binding_grouped
@@ -4674,7 +4663,8 @@ async fn generated_relation_query_and_remote_lifecycle() {
         let remote_workers_by_iid = session
             .select(person_binding)
             .where_(person_binding.iid_in([worker_a.iid(), worker_b.iid()]))
-            .rows(RowsOptions::new(10).sort(identifier.asc()))
+            .sort(identifier.asc())
+            .rows(RowsOptions::new(10))
             .await
             .expect("F4 remote worker IID set rows");
         assert_eq!(
@@ -4909,25 +4899,23 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
             .collect::<Vec<_>>()
     };
     let rows = people
-        .rows(RowsOptions::new(10).sort(identifier.asc()))
+        .sort(identifier.asc())
+        .rows(RowsOptions::new(10))
         .await
         .expect("one-program rows");
     let first = people
-        .first(identifier.asc())
+        .sort(identifier.asc())
+        .first()
         .await
         .expect("one-program first")
         .expect("one-program first row");
     let page = people
-        .page_by(
-            person,
-            PageOptions::new(1)
-                .include_total(true)
-                .sort(identifier.asc()),
-        )
+        .sort(identifier.asc())
+        .page_by(person, PageOptions::new(1).include_total(true))
         .await
         .expect("one-program page");
     let totals: (u64, i64) = people
-        .reduce((aggregate::count(), score.sum()))
+        .reduce((aggregate::count(person), score.sum()))
         .await
         .expect("one-program aggregate");
     let employed = session
@@ -5489,7 +5477,8 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
         let ranged = session
             .select(robot)
             .where_(robot_id.ge(1_i64) & robot_id.le(100_i64))
-            .rows(RowsOptions::new(10).sort(robot_id.asc()))
+            .sort(robot_id.asc())
+            .rows(RowsOptions::new(10))
             .await
             .expect("ordered integer-key rows");
         assert_eq!(
@@ -5514,9 +5503,8 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
                         .field(Actor::NICKNAME)
                         .contains(Text::new("parity-actor").expect("shared actor nickname")),
             )
-            .rows(
-                RowsOptions::new(10).sort(interaction.field(Interaction::IDENTIFIER).asc()),
-            )
+            .sort(interaction.field(Interaction::IDENTIFIER).asc())
+            .rows(RowsOptions::new(10))
             .await
             .expect("polymorphic interaction rows")
             .into_iter()

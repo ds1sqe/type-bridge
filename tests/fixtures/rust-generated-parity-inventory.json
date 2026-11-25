@@ -109,7 +109,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["F3-06A", ".first(party_name.asc())", "F5 bounded reachability predicate", "F3 public generated query lifecycle: passed"]
+          "anchors": ["F3-06A", ".sort(party_name.asc())", "F5 bounded reachability predicate", "F3 public generated query lifecycle: passed"]
         }
       ]
     },
@@ -298,7 +298,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "F3-06A", ".first(party_name.asc())", "party query exists", "F3 public generated query lifecycle: passed"]
+          "anchors": ["generated_relation_query_and_remote_lifecycle", "F3-06A", ".sort(party_name.asc())", "party query exists", "F3 public generated query lifecycle: passed"]
         }
       ],
       "release_exclusion": null
@@ -322,7 +322,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "aggregate::count()", "score.mean()", ".group_by_fields((val_bool, score))", "role-grouped"]
+          "anchors": ["generated_relation_query_and_remote_lifecycle", "aggregate::count(person_binding)", "score.mean()", ".group_by((val_bool, score))", "role-grouped"]
         }
       ],
       "release_exclusion": null
