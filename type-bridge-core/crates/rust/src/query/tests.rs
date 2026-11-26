@@ -2475,6 +2475,28 @@ async fn explain_refuses_the_statement_ceiling_its_terminal_refuses() {
     assert_eq!(rows.read_statements.min, 1);
 }
 
+#[tokio::test]
+async fn explain_refuses_a_cancelled_session_like_its_terminal() {
+    let (database, state) = successor_test_db("explain-cancelled", SuccessorAnswer::Record);
+    let cancellation = type_bridge_orm::AnswerCancellation::default();
+    let mut session = database.query_with_resources(Default::default(), cancellation.clone());
+    let root = session.exact::<OriginRecord>();
+    let query = session.select(root);
+    query.explain().rows(10).unwrap();
+    cancellation.cancel();
+    let explained = query.explain().rows(10).unwrap_err();
+    let executed = query.rows(10).await.unwrap_err();
+    assert_eq!(explained.code(), Some("provider_cancelled"));
+    assert_eq!(executed.code(), explained.code());
+    assert_eq!(executed.category(), explained.category());
+    // The session's refusal comes before the arguments', as for the terminal.
+    assert_eq!(
+        query.explain().rows(0).unwrap_err().code(),
+        query.rows(0).await.unwrap_err().code()
+    );
+    assert_eq!(state.opened.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn explain_view_mirrors_each_terminal_without_io() {
     use crate::aggregate;

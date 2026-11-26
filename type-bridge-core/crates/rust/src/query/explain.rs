@@ -49,13 +49,21 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         QueryExplain { query: self }
     }
 
-    // Same refusal order as the terminal: closed first, then its arguments.
+    // Same refusals in the terminal's order: the session (closed, cancelled,
+    // expired), the arguments, then the query (a staged terminal queues
+    // without checking it again).
     fn explain_request(
         &self,
         request: impl FnOnce() -> Result<ValidatedMatchRequest>,
     ) -> Result<ExecutionProgramExplanation> {
-        self.ensure_open(ModelValidationPhase::Input)?;
-        self.session.explain_validated(&request()?)
+        let deadline = self.session.begin_invocation()?;
+        let request = request()?;
+        if !Target::STAGED {
+            self.ensure_open(ModelValidationPhase::Input)?;
+            self.session
+                .check_invocation(deadline, ModelValidationPhase::Input)?;
+        }
+        self.session.explain_validated(&request)
     }
 }
 

@@ -3898,6 +3898,41 @@ plays:
         assert_eq!(executed, explained);
     }
 
+    #[tokio::test]
+    async fn explain_refuses_a_cancelled_session_on_entry_like_its_terminal() {
+        let (query, _registry) = projected_query();
+        let (database, events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Read)
+            .await
+            .unwrap();
+        let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
+        let target = crate::plan_model_remote_runtime::match_explain_borrowed(
+            &crate::NodeRustTransactionContext::from_borrowed(context, runtime),
+        );
+        target
+            .explain(&query, || Ok(projected_rows_request(&query)))
+            .unwrap();
+        query.cancellation.cancel();
+        let code = |error: napi::Error| {
+            serde_json::from_str::<Value>(&error.reason).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        // Every terminal starts with begin_invocation; its twin refuses the same
+        // way, before validating its arguments.
+        let executed = code(query.begin_invocation().map(|_| ()).unwrap_err());
+        let explained = code(
+            target
+                .explain(&query, || panic!("arguments are validated after entry"))
+                .unwrap_err(),
+        );
+        assert_eq!(explained, "provider_cancelled");
+        assert_eq!(executed, explained);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn every_terminal_runs_through_the_shared_query_target() {
         let production = |source: &'static str| {

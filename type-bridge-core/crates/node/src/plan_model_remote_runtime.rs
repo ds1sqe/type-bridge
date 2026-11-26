@@ -331,8 +331,13 @@ enum ExplainTarget {
     Database(Arc<type_bridge_orm::Database>),
     Transaction(type_bridge_orm::TransactionContext),
     Proxy(Arc<ProxyQueryConnection>),
-    // An exchanged terminal runs under its context's resources.
-    Remote(Arc<ProxyQueryConnection>, QueryExecutionResourceLimits),
+    // An exchanged terminal runs under its context's resources and
+    // cancellation owner.
+    Remote(
+        Arc<ProxyQueryConnection>,
+        QueryExecutionResourceLimits,
+        AnswerCancellation,
+    ),
     // The commit's provider is unknown while staging.
     Staged,
 }
@@ -369,7 +374,11 @@ pub fn match_explain_proxy(
 #[napi(js_name = "matchExplainRemote")]
 pub fn match_explain_remote(context: &NodeRemoteModelQueryContext) -> NodeMatchExplainTarget {
     NodeMatchExplainTarget {
-        target: ExplainTarget::Remote(Arc::clone(&context.connection), context.resources),
+        target: ExplainTarget::Remote(
+            Arc::clone(&context.connection),
+            context.resources,
+            context.cancellation.clone(),
+        ),
     }
 }
 
@@ -388,8 +397,19 @@ impl NodeMatchExplainTarget {
         query: &NodeMatchQueryHandle,
         request: impl FnOnce() -> napi::Result<ValidatedMatchRequest>,
     ) -> napi::Result<String> {
-        query.ensure_open()?;
-        let request = request()?;
+        // Each target refuses on entry as its terminal does: a direct or
+        // staged terminal checks the session's cancellation and deadline
+        // first; an exchanged one checks its context's after validation.
+        let request = if let ExplainTarget::Remote(_, resources, cancellation) = &self.target {
+            query.ensure_open()?;
+            let deadline = QueryExecutionDeadline::for_limits(*resources);
+            let request = request()?;
+            deadline.check(cancellation).map_err(napi_sdk_diagnostic)?;
+            request
+        } else {
+            query.begin_invocation()?;
+            request()?
+        };
         let registry = query.inner().registry_arc();
         let resources = query.resources();
         let explanation = match &self.target {
@@ -401,7 +421,7 @@ impl NodeMatchExplainTarget {
             }
             ExplainTarget::Proxy(connection) => type_bridge_orm::QueryTarget::Proxy(connection)
                 .explain_match(&registry, &request, resources),
-            ExplainTarget::Remote(connection, resources) => {
+            ExplainTarget::Remote(connection, resources, _) => {
                 type_bridge_orm::QueryTarget::Proxy(connection)
                     .explain_match(&registry, &request, *resources)
             }
