@@ -503,6 +503,9 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_fn)(const type_bridge_proxy_connection_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_returning_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_many_returning_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *const *, size_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_batch_explain_fn)(const type_bridge_database_t *, const type_bridge_projected_batch_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_batch_explain_fn)(const type_bridge_write_transaction_t *, const type_bridge_projected_batch_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_batch_explain_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_batch_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *plan_explain_program_fn)(const type_bridge_plan_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
 
 #define TAKE(type, symbol) do { type value = &symbol; (void)value; } while (0)
@@ -517,6 +520,8 @@ void type_bridge_abi_probe(void) {
   TAKE(manager_filter_validate_fn, type_bridge_manager_filter_validate_model);
   TAKE(proxy_batch_execute_fn, type_bridge_proxy_connection_projected_batch_execute);
   TAKE(proxy_batch_execute_fn, type_bridge_proxy_connection_projected_batch_delete_returning);
+  TAKE(proxy_batch_explain_fn, type_bridge_proxy_connection_projected_batch_explain);
+  TAKE(proxy_batch_explain_fn, type_bridge_proxy_connection_projected_batch_explain_delete_returning);
   TAKE(database_manager_create_fn, type_bridge_database_manager_insert);
   TAKE(database_manager_create_fn, type_bridge_database_manager_put);
   TAKE(write_transaction_manager_create_fn, type_bridge_write_transaction_manager_insert);
@@ -599,6 +604,10 @@ void type_bridge_abi_probe(void) {
   TAKE(write_batch_execute_fn, type_bridge_write_transaction_projected_batch_execute_v1);
   TAKE(database_batch_execute_fn, type_bridge_database_projected_batch_delete_returning);
   TAKE(write_batch_execute_fn, type_bridge_write_transaction_projected_batch_delete_returning);
+  TAKE(database_batch_explain_fn, type_bridge_database_projected_batch_explain_v1);
+  TAKE(write_batch_explain_fn, type_bridge_write_transaction_projected_batch_explain_v1);
+  TAKE(database_batch_explain_fn, type_bridge_database_projected_batch_explain_delete_returning);
+  TAKE(write_batch_explain_fn, type_bridge_write_transaction_projected_batch_explain_delete_returning);
   TAKE(batch_result_count_fn, type_bridge_projected_batch_result_count);
   TAKE(batch_result_item_fn, type_bridge_projected_batch_result_item);
   TAKE(batch_result_thing_fn, type_bridge_projected_batch_result_thing_at);

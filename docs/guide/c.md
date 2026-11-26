@@ -88,7 +88,10 @@ Each execute call has an explain twin with the same arguments
 explanation in `type_bridge_canonical_bytes_t` instead of a result, without
 provider I/O. Generated packages add `{prefix}_{scope}_query_explain_{kind}`
 beside each `_query_execute_{kind}` and `{manager}_{scope}_explain_{op}` beside
-each manager operation; the runtime's `type_bridge_{scope}_manager_explain_{op}`
+each manager operation; the runtime's `type_bridge_{scope}_manager_explain_{op}`,
+the batch twins `type_bridge_{scope}_projected_batch_explain_v1` and
+`..._projected_batch_explain_delete_returning` (the proxy pair is
+`type_bridge_proxy_connection_projected_batch_explain[_delete_returning]`)
 and `type_bridge_plan_explain_program` complete the set. See
 [Debugging plans](debugging.md#typed-queries-and-managers).
 

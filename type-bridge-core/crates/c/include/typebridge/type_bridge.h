@@ -3637,6 +3637,25 @@ type_bridge_proxy_connection_projected_batch_delete_returning(
     const type_bridge_cancellation_t *cancellation,
     type_bridge_projected_batch_result_t **out_result,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Explain twins: same arguments and checks as the execute peers, returning the
+ * canonical typebridge.execution-program-explanation/v1 JSON instead of
+ * executing. No provider I/O. Close with type_bridge_canonical_bytes_close. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_projected_batch_explain(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_projected_batch_explain_delete_returning(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 
 /* Returning deletes retain complete snapshots and omit missing IIDs.
  * Empty IID lists perform no provider I/O. Inputs and outputs must be disjoint. */
@@ -4175,6 +4194,41 @@ type_bridge_write_transaction_projected_batch_delete_returning(
     const type_bridge_query_execution_limits_v1_t *limits,
     const type_bridge_cancellation_t *cancellation,
     type_bridge_projected_batch_result_t **out_result,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Explain twins of the four calls above: same arguments and checks, returning
+ * the canonical typebridge.execution-program-explanation/v1 JSON instead of
+ * executing. No provider I/O. Close with type_bridge_canonical_bytes_close. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_projected_batch_explain_v1(
+    const type_bridge_database_t *database,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_projected_batch_explain_v1(
+    const type_bridge_write_transaction_t *transaction,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_projected_batch_explain_delete_returning(
+    const type_bridge_database_t *target,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_projected_batch_explain_delete_returning(
+    const type_bridge_write_transaction_t *target,
+    const type_bridge_projected_batch_t *batch,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_batch_result_count(

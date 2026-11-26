@@ -14,7 +14,7 @@ use type_bridge_orm::projected_batch::ProjectedBatchConstructionControl;
 use type_bridge_orm::{
     AnswerCancellation, ProjectedBatch, ProjectedBatchExecutor, ProjectedBatchInvocationControl,
     ProjectedBatchOperation, ProjectedBatchResult, ProjectedBatchRow, ProjectedThing,
-    QueryExecutionResourceLimits,
+    QueryExecutionResourceLimits, QueryTarget,
 };
 
 use crate::abi::{
@@ -23,6 +23,7 @@ use crate::abi::{
 use crate::allocation::{
     AllocationSite, ReservedBox, allocation_checkpoint, allocation_exhausted, try_reserve,
 };
+use crate::canonical_archive::TypeBridgeCanonicalBytes;
 use crate::execution_diagnostic::{
     TypeBridgeExecutionDiagnostics, initialize_execution_outputs, return_execution_error,
 };
@@ -45,6 +46,7 @@ use crate::runtime::{
 };
 
 use crate::iid::TypeBridgeIid;
+use crate::manager_target::WriteOutput;
 
 /// Stable C integer tag for one homogeneous projected-batch operation.
 pub type TypeBridgeProjectedBatchOperation = i32;
@@ -1014,7 +1016,7 @@ unsafe fn execute_impl(
     batch: *const TypeBridgeProjectedBatch,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out_result: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     return_deleted: bool,
 ) -> TypeBridgeStatus {
@@ -1032,7 +1034,10 @@ unsafe fn execute_impl(
             return return_execution_error(invalid_operation(), out_diagnostics);
         }
 
-        if batch.value.is_empty() {
+        // An empty explanation is the core's: it still parses limits below.
+        if batch.value.is_empty()
+            && let WriteOutput::Result(out_result) = out
+        {
             if let Err(diagnostic) = batch
                 .value
                 .validate_for(&target.package_state().installed_projection)
@@ -1079,6 +1084,34 @@ unsafe fn execute_impl(
                 out_diagnostics,
             );
         }
+        let executor = ProjectedBatchExecutor::new(&target.package_state().installed_projection);
+        let executor = if return_deleted {
+            executor.returning_deleted()
+        } else {
+            executor
+        };
+        let out_result = match out {
+            WriteOutput::Result(out_result) => out_result,
+            WriteOutput::Explain(out_bytes) => {
+                let query_target = match target {
+                    BatchExecutionTarget::Database(database) => {
+                        QueryTarget::Database(database.orm_database())
+                    }
+                    BatchExecutionTarget::WriteTransaction(transaction) => {
+                        let Some(context) = transaction.context() else {
+                            return return_execution_error(inactive_transaction(), out_diagnostics);
+                        };
+                        QueryTarget::Transaction(context)
+                    }
+                    BatchExecutionTarget::Proxy(proxy) => proxy.manager_target(),
+                };
+                let program = executor.explain_on_target(query_target, &batch.value, control);
+                // SAFETY: both outputs were fenced and initialized by the caller.
+                return unsafe {
+                    crate::staged::publish_explanation(program, out_bytes, out_diagnostics)
+                };
+            }
+        };
         let reservation = match ReservedBox::try_new(AllocationSite::ProjectedBatchResultHandle) {
             Ok(value) => value,
             Err(_) => return return_execution_error(allocation_exhausted(), out_diagnostics),
@@ -1097,12 +1130,6 @@ unsafe fn execute_impl(
                 Ok(value) => value,
                 Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
             };
-        let executor = ProjectedBatchExecutor::new(&target.package_state().installed_projection);
-        let executor = if return_deleted {
-            executor.returning_deleted()
-        } else {
-            executor
-        };
         let executed = match target {
             BatchExecutionTarget::Proxy(proxy) => proxy
                 .manager_block_on(executor.execute_on_target_mapped(
@@ -1191,6 +1218,19 @@ unsafe fn execute_input_preflight(
     Ok(())
 }
 
+fn execution_outputs(
+    out: WriteOutput,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> Result<DirectOutputPreflight, TypeBridgeStatus> {
+    preflight_outputs(&[
+        out.range(),
+        (
+            out_diagnostics.cast(),
+            size_of::<*mut TypeBridgeExecutionDiagnostics>(),
+        ),
+    ])
+}
+
 /// Execute one batch through an owned database transaction.
 #[unsafe(export_name = "type_bridge_database_projected_batch_execute_v1")]
 pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_execute_v1_impl(
@@ -1208,7 +1248,7 @@ pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_execute_v1_
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
             out_diagnostics,
             false,
         )
@@ -1231,7 +1271,55 @@ pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_delete_retu
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
+            out_diagnostics,
+            true,
+        )
+    }
+}
+
+/// Explain one database batch without provider I/O.
+#[unsafe(export_name = "type_bridge_database_projected_batch_explain_v1")]
+pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_explain_v1_impl(
+    database: *const TypeBridgeDatabase,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: helper fences all caller-owned inputs and outputs before use.
+    unsafe {
+        database_execute(
+            database,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
+            out_diagnostics,
+            false,
+        )
+    }
+}
+
+/// Explain one database returning delete without provider I/O.
+#[unsafe(export_name = "type_bridge_database_projected_batch_explain_delete_returning")]
+pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_explain_delete_returning_impl(
+    database: *const TypeBridgeDatabase,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: helper fences all caller-owned inputs and outputs before use.
+    unsafe {
+        database_execute(
+            database,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
             out_diagnostics,
             true,
         )
@@ -1243,20 +1331,11 @@ unsafe fn database_execute(
     batch: *const TypeBridgeProjectedBatch,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out_result: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     return_deleted: bool,
 ) -> TypeBridgeStatus {
-    let preflight = match preflight_outputs(&[
-        (
-            out_result.cast(),
-            size_of::<*mut TypeBridgeProjectedBatchResult>(),
-        ),
-        (
-            out_diagnostics.cast(),
-            size_of::<*mut TypeBridgeExecutionDiagnostics>(),
-        ),
-    ]) {
+    let preflight = match execution_outputs(out, out_diagnostics) {
         Ok(value) => value,
         Err(status) => return status,
     };
@@ -1275,7 +1354,7 @@ unsafe fn database_execute(
         return status;
     }
     // SAFETY: output preflight proved both slots pairwise and input disjoint.
-    if let Err(status) = unsafe { initialize_execution_outputs(out_result, out_diagnostics) } {
+    if let Err(status) = unsafe { out.initialize(out_diagnostics) } {
         return status;
     }
     if database.is_null() {
@@ -1288,7 +1367,7 @@ unsafe fn database_execute(
             batch,
             limits,
             cancellation,
-            out_result,
+            out,
             out_diagnostics,
             return_deleted,
         )
@@ -1312,7 +1391,7 @@ pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_ex
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
             out_diagnostics,
             false,
         )
@@ -1335,7 +1414,55 @@ pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_de
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
+            out_diagnostics,
+            true,
+        )
+    }
+}
+
+/// Explain one write-transaction batch without provider I/O.
+#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_v1")]
+pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_explain_v1_impl(
+    transaction: *const TypeBridgeWriteTransaction,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: helper fences all caller-owned inputs and outputs before use.
+    unsafe {
+        write_transaction_execute(
+            transaction,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
+            out_diagnostics,
+            false,
+        )
+    }
+}
+
+/// Explain one write-transaction returning delete without provider I/O.
+#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_delete_returning")]
+pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_explain_delete_returning_impl(
+    transaction: *const TypeBridgeWriteTransaction,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: helper fences all caller-owned inputs and outputs before use.
+    unsafe {
+        write_transaction_execute(
+            transaction,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
             out_diagnostics,
             true,
         )
@@ -1347,20 +1474,11 @@ unsafe fn write_transaction_execute(
     batch: *const TypeBridgeProjectedBatch,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out_result: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     return_deleted: bool,
 ) -> TypeBridgeStatus {
-    let preflight = match preflight_outputs(&[
-        (
-            out_result.cast(),
-            size_of::<*mut TypeBridgeProjectedBatchResult>(),
-        ),
-        (
-            out_diagnostics.cast(),
-            size_of::<*mut TypeBridgeExecutionDiagnostics>(),
-        ),
-    ]) {
+    let preflight = match execution_outputs(out, out_diagnostics) {
         Ok(value) => value,
         Err(status) => return status,
     };
@@ -1383,7 +1501,7 @@ unsafe fn write_transaction_execute(
         return status;
     }
     // SAFETY: output preflight proved both slots pairwise and input disjoint.
-    if let Err(status) = unsafe { initialize_execution_outputs(out_result, out_diagnostics) } {
+    if let Err(status) = unsafe { out.initialize(out_diagnostics) } {
         return status;
     }
     if transaction.is_null() {
@@ -1396,7 +1514,7 @@ unsafe fn write_transaction_execute(
             batch,
             limits,
             cancellation,
-            out_result,
+            out,
             out_diagnostics,
             return_deleted,
         )
@@ -1420,7 +1538,7 @@ pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_exe
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
             out_diagnostics,
             false,
         )
@@ -1444,7 +1562,55 @@ pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_del
             batch,
             limits,
             cancellation,
-            out_result,
+            WriteOutput::Result(out_result),
+            out_diagnostics,
+            true,
+        )
+    }
+}
+
+/// Explain the proxy's staged batch request without provider I/O.
+#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain")]
+pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_explain(
+    proxy: *const TypeBridgeProxyConnection,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: common helper fences the retained owner graph and writable outputs.
+    unsafe {
+        proxy_execute(
+            proxy,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
+            out_diagnostics,
+            false,
+        )
+    }
+}
+
+/// Explain the proxy's staged returning delete without provider I/O.
+#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain_delete_returning")]
+pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_explain_delete_returning(
+    proxy: *const TypeBridgeProxyConnection,
+    batch: *const TypeBridgeProjectedBatch,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: common helper fences the retained owner graph and writable outputs.
+    unsafe {
+        proxy_execute(
+            proxy,
+            batch,
+            limits,
+            cancellation,
+            WriteOutput::Explain(out_bytes),
             out_diagnostics,
             true,
         )
@@ -1456,20 +1622,11 @@ unsafe fn proxy_execute(
     batch: *const TypeBridgeProjectedBatch,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out_result: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     return_deleted: bool,
 ) -> TypeBridgeStatus {
-    let preflight = match preflight_outputs(&[
-        (
-            out_result.cast(),
-            size_of::<*mut TypeBridgeProjectedBatchResult>(),
-        ),
-        (
-            out_diagnostics.cast(),
-            size_of::<*mut TypeBridgeExecutionDiagnostics>(),
-        ),
-    ]) {
+    let preflight = match execution_outputs(out, out_diagnostics) {
         Ok(value) => value,
         Err(status) => return status,
     };
@@ -1482,7 +1639,7 @@ unsafe fn proxy_execute(
         return status;
     }
     // SAFETY: output slots are pairwise and input disjoint.
-    if let Err(status) = unsafe { initialize_execution_outputs(out_result, out_diagnostics) } {
+    if let Err(status) = unsafe { out.initialize(out_diagnostics) } {
         return status;
     }
     if proxy.is_null() {
@@ -1495,7 +1652,7 @@ unsafe fn proxy_execute(
             batch,
             limits,
             cancellation,
-            out_result,
+            out,
             out_diagnostics,
             return_deleted,
         )
@@ -3996,7 +4153,188 @@ plays:
     }
 
     #[test]
-    fn source_activates_exactly_the_fifteen_compiler_anchored_batch_entries() {
+    fn batch_explains_match_the_core_programs_without_io() {
+        let package = make_package("batchexplain");
+        let token = model_token(&package, type_id(TypeKind::Entity));
+        let creates = [
+            create(&package, TypeKind::Entity, "alpha", "0x10"),
+            create(&package, TypeKind::Entity, "beta", "0x10"),
+        ];
+        let (database, state) = make_database(&package, vec![], CommitBehavior::Success, None);
+        let context = database
+            .open_transaction_context(TxType::Write)
+            .expect("borrowed write transaction opens");
+        let mut transaction = Box::into_raw(Box::new(
+            TypeBridgeWriteTransaction::from_test_context(&database, context),
+        ));
+        let core = |target: BatchExecutionTarget<'_>, batch: &ProjectedBatch, returning: bool| {
+            let limits = parse_common_limits(None, type_bridge_orm::AnswerTransport::Direct)
+                .unwrap()
+                .constrained_by(batch.resource_ceiling());
+            let control = ProjectedBatchInvocationControl::capture(
+                target.constrain(limits),
+                AnswerCancellation::default(),
+            );
+            let executor = ProjectedBatchExecutor::new(&package.state.installed_projection);
+            let executor = if returning {
+                executor.returning_deleted()
+            } else {
+                executor
+            };
+            let query_target = match target {
+                BatchExecutionTarget::Database(database) => {
+                    QueryTarget::Database(database.orm_database())
+                }
+                BatchExecutionTarget::WriteTransaction(transaction) => {
+                    QueryTarget::Transaction(transaction.context().unwrap())
+                }
+                BatchExecutionTarget::Proxy(proxy) => proxy.manager_target(),
+            };
+            executor
+                .explain_on_target(query_target, batch, control)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        };
+        let empty = {
+            let builder = open_builder(
+                &package,
+                &token,
+                ProjectedBatchOperation::Delete,
+                ptr::null(),
+                ptr::null(),
+            );
+            finish_builder(builder).0
+        };
+        let mut batches = [
+            build_batch(
+                &package,
+                &token,
+                TypeKind::Entity,
+                ProjectedBatchOperation::Insert,
+                &creates,
+            ),
+            build_batch(
+                &package,
+                &token,
+                TypeKind::Entity,
+                ProjectedBatchOperation::Delete,
+                &creates,
+            ),
+            empty,
+        ];
+        let mut bytes: *mut TypeBridgeCanonicalBytes = ptr::dangling_mut();
+        let mut diagnostics = ptr::dangling_mut();
+        for &batch in &batches {
+            // SAFETY: the batch handle is live for the loop.
+            let value = unsafe { &(*batch).value };
+            let delete = value.operation() == ProjectedBatchOperation::Delete;
+            for (write, returning) in [(false, false), (false, true), (true, false), (true, true)] {
+                // SAFETY: owners, batch and distinct output slots are live.
+                let (status, target) = unsafe {
+                    match (write, returning) {
+                        (false, false) => (
+                            type_bridge_database_projected_batch_explain_v1_impl(
+                                &*database,
+                                batch,
+                                ptr::null(),
+                                ptr::null(),
+                                &mut bytes,
+                                &mut diagnostics,
+                            ),
+                            BatchExecutionTarget::Database(&database),
+                        ),
+                        (false, true) => (
+                            type_bridge_database_projected_batch_explain_delete_returning_impl(
+                                &*database,
+                                batch,
+                                ptr::null(),
+                                ptr::null(),
+                                &mut bytes,
+                                &mut diagnostics,
+                            ),
+                            BatchExecutionTarget::Database(&database),
+                        ),
+                        (true, false) => (
+                            type_bridge_write_transaction_projected_batch_explain_v1_impl(
+                                transaction,
+                                batch,
+                                ptr::null(),
+                                ptr::null(),
+                                &mut bytes,
+                                &mut diagnostics,
+                            ),
+                            BatchExecutionTarget::WriteTransaction(&*transaction),
+                        ),
+                        (true, true) => (
+                            type_bridge_write_transaction_projected_batch_explain_delete_returning_impl(
+                                transaction,
+                                batch,
+                                ptr::null(),
+                                ptr::null(),
+                                &mut bytes,
+                                &mut diagnostics,
+                            ),
+                            BatchExecutionTarget::WriteTransaction(&*transaction),
+                        ),
+                    }
+                };
+                if returning && !delete {
+                    // Delete-returning refuses a non-delete batch exactly like execute.
+                    assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+                    assert!(bytes.is_null());
+                    assert_eq!(
+                        diagnostic_code(diagnostics),
+                        "c_projected_batch_operation_invalid"
+                    );
+                    close_diagnostics(&mut diagnostics);
+                    continue;
+                }
+                assert_eq!(status, TypeBridgeStatus::Ok);
+                assert!(diagnostics.is_null());
+                // SAFETY: a successful call published one owned buffer.
+                assert_eq!(unsafe { &*bytes }.bytes, core(target, value, returning));
+                assert_eq!(
+                    // SAFETY: the exclusively owned buffer slot is live.
+                    unsafe {
+                        crate::canonical_archive::type_bridge_canonical_bytes_close(&mut bytes)
+                    },
+                    TypeBridgeStatus::Ok
+                );
+            }
+        }
+        // Aliased outputs are refused before any work.
+        assert_eq!(
+            // SAFETY: owners are live; the output slots deliberately alias.
+            unsafe {
+                type_bridge_database_projected_batch_explain_v1_impl(
+                    &*database,
+                    batches[0],
+                    ptr::null(),
+                    ptr::null(),
+                    (&mut diagnostics as *mut *mut TypeBridgeExecutionDiagnostics).cast(),
+                    &mut diagnostics,
+                )
+            },
+            TypeBridgeStatus::InvalidArgument
+        );
+        {
+            let state = state.lock().unwrap();
+            assert!(state.calls.is_empty());
+            assert_eq!((state.commits, state.rollbacks), (0, 0));
+        }
+        assert_eq!(
+            // SAFETY: the transaction owner and diagnostics slots are live.
+            unsafe { type_bridge_write_transaction_close(&mut transaction, &mut diagnostics) },
+            TypeBridgeStatus::Ok
+        );
+        for batch in &mut batches {
+            close_batch(batch);
+        }
+    }
+
+    #[test]
+    fn source_activates_exactly_the_compiler_anchored_batch_entries() {
         let source = include_str!("projected_batch.rs");
         for name in [
             "type_bridge_projected_batch_builder_open_v1",
@@ -4010,6 +4348,12 @@ plays:
             "type_bridge_write_transaction_projected_batch_delete_returning",
             "type_bridge_proxy_connection_projected_batch_execute",
             "type_bridge_proxy_connection_projected_batch_delete_returning",
+            "type_bridge_database_projected_batch_explain_v1",
+            "type_bridge_database_projected_batch_explain_delete_returning",
+            "type_bridge_write_transaction_projected_batch_explain_v1",
+            "type_bridge_write_transaction_projected_batch_explain_delete_returning",
+            "type_bridge_proxy_connection_projected_batch_explain",
+            "type_bridge_proxy_connection_projected_batch_explain_delete_returning",
             "type_bridge_projected_batch_result_count",
             "type_bridge_projected_batch_result_thing_at",
             "type_bridge_projected_batch_result_item",
@@ -4024,13 +4368,13 @@ plays:
             source
                 .matches("#[unsafe(export_name = \"type_bridge_")
                 .count(),
-            15
+            21
         );
         assert_eq!(
             source
                 .matches("pub(crate) unsafe extern \"C\" fn type_bridge_")
                 .count(),
-            15
+            21
         );
     }
     #[test]
