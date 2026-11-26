@@ -28,6 +28,7 @@ use type_bridge_contract::projection::{
     ProjectedMultiplicity, ProjectedTokenIdentity, ProjectionConfig, RuntimeProjection,
 };
 use type_bridge_contract::projection_wire::decode_runtime_projection_verified;
+use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 use type_bridge_contract::sdk_diagnostic::{
     SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
     SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
@@ -58,10 +59,11 @@ use type_bridge_orm::{
     ProjectedBatchInvocationControl, ProjectedBatchOperation, ProjectedBatchResult,
     ProjectedBatchRow, ProjectedCodecValue, ProjectedCreate, ProjectedCreateBudget,
     ProjectedCrudExecutor, ProjectedManagerComparison, ProjectedManagerFilter,
-    ProjectedManagerFilterExecutor, ProjectedManagerFilterInvocationControl, ProjectedReference,
-    ProjectedReferenceOrigin, ProjectedRolePlayer, ProjectedThing, QueryExecutionResourceLimits,
-    QueryTarget, ThingKind, resolve_generated_manager_lookup,
-    validate_projected_create_member_count, validate_projected_hydrated_member_count,
+    ProjectedManagerFilterExecutor, ProjectedManagerFilterInvocationControl,
+    ProjectedManagerReadTerminal, ProjectedReference, ProjectedReferenceOrigin,
+    ProjectedRolePlayer, ProjectedThing, QueryExecutionResourceLimits, QueryTarget, ThingKind,
+    resolve_generated_manager_lookup, validate_projected_create_member_count,
+    validate_projected_hydrated_member_count,
 };
 use type_bridge_orm::{InstalledRuntimeProjection, ProviderRuntimeOwner};
 use type_bridge_schema::VerifiedSchemaAuthority;
@@ -2714,17 +2716,7 @@ impl PyProjectedManagerFilter {
 
     /// Replace every match without running generated instance CRUD hooks.
     fn update(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        let manager = PyProjectedModelManager {
-            package: Arc::clone(&self.package),
-            type_id: self.filter.model().clone(),
-            target: self.target.clone(),
-            successor_batch_marker: self.successor_batch_marker.clone(),
-            runtime: Arc::clone(&self.runtime),
-            filters: vec![],
-            compatibility_filter: None,
-            use_compatibility_reads: false,
-            has_empty_iid_input: false,
-        };
+        let manager = self.single_write_manager();
         manager.ensure_instance(py, &instance)?;
         let input = project_create(py, self.package.as_ref(), self.filter.model(), &instance)?;
         input.validate_native_write().map_err(py_sdk_diagnostic)?;
@@ -2848,14 +2840,82 @@ impl PyProjectedManagerFilter {
         })
         .map_err(py_sdk_diagnostic)
     }
+
+    /// Explain `all`, `first`, `count` or `exists`: canonical program JSON, no provider I/O.
+    fn explain_read(&self, terminal: &str) -> PyResult<String> {
+        let terminal = Self::read_terminal(terminal)?;
+        explained(
+            ProjectedManagerFilterExecutor::new(&self.package.projection).explain_on_target(
+                self.target()?,
+                &self.filter,
+                terminal,
+                self.control(),
+            ),
+            SdkProviderOperation::Read,
+        )
+    }
+
+    /// Explain `delete` without provider I/O.
+    fn explain_delete(&self) -> PyResult<String> {
+        explained(
+            ProjectedManagerFilterExecutor::new(&self.package.projection).explain_delete_on_target(
+                self.target()?,
+                &self.filter,
+                self.control(),
+            ),
+            SdkProviderOperation::Write,
+        )
+    }
+
+    /// Explain `update(instance)` without provider I/O or hooks.
+    fn explain_update(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
+        let manager = self.single_write_manager();
+        manager.ensure_instance(py, &instance)?;
+        let input = project_create(py, self.package.as_ref(), self.filter.model(), &instance)?;
+        input.validate_native_write().map_err(py_sdk_diagnostic)?;
+        explained(
+            ProjectedManagerFilterExecutor::new(&self.package.projection).explain_update_on_target(
+                self.target()?,
+                &self.filter,
+                input,
+                self.control(),
+            ),
+            SdkProviderOperation::Write,
+        )
+    }
 }
 
 impl PyProjectedManagerFilter {
+    fn read_terminal(terminal: &str) -> PyResult<ProjectedManagerReadTerminal> {
+        Ok(match terminal {
+            "all" => ProjectedManagerReadTerminal::All,
+            "first" => ProjectedManagerReadTerminal::First,
+            "count" => ProjectedManagerReadTerminal::Count,
+            "exists" => ProjectedManagerReadTerminal::Exists,
+            _ => return Err(py_value_error("unknown manager read terminal")),
+        })
+    }
+
     fn target(&self) -> PyResult<QueryTarget<'_>> {
         self.target
             .as_ref()
             .map(OwnedQueryTarget::as_target)
             .ok_or_else(|| py_runtime_error("projected filter has no execution target"))
+    }
+
+    /// The exact-model manager whose single-write path `update` reuses.
+    fn single_write_manager(&self) -> PyProjectedModelManager {
+        PyProjectedModelManager {
+            package: Arc::clone(&self.package),
+            type_id: self.filter.model().clone(),
+            target: self.target.clone(),
+            successor_batch_marker: self.successor_batch_marker.clone(),
+            runtime: Arc::clone(&self.runtime),
+            filters: vec![],
+            compatibility_filter: None,
+            use_compatibility_reads: false,
+            has_empty_iid_input: false,
+        }
     }
 
     fn control(&self) -> ProjectedManagerFilterInvocationControl {
@@ -3158,9 +3218,186 @@ impl PyProjectedModelManager {
     fn get_by_iid(&self, py: Python<'_>, iid: PyRef<'_, PyIid>) -> PyResult<Py<PyAny>> {
         self.filter_iid(&iid.inner)?.first(py)
     }
+
+    // Explain twins of the terminals above: canonical program JSON, no
+    // provider I/O, no hooks. Each takes its terminal's selection branch.
+
+    fn explain_insert(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_single_write(py, &instance, ProjectedBatchOperation::Insert)
+    }
+
+    fn explain_put(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_single_write(py, &instance, ProjectedBatchOperation::Put)
+    }
+
+    fn explain_update(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
+        self.ensure_instance(py, &instance)?;
+        let iid = required_projected_iid(&instance)?;
+        self.filter_iid(&iid.get().inner)?
+            .explain_update(py, instance)
+    }
+
+    fn explain_insert_many(&self, py: Python<'_>, instances: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_many(py, &instances, ProjectedBatchOperation::Insert)
+    }
+
+    fn explain_put_many(&self, py: Python<'_>, instances: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_many(py, &instances, ProjectedBatchOperation::Put)
+    }
+
+    fn explain_update_many(&self, py: Python<'_>, instances: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_many(py, &instances, ProjectedBatchOperation::Update)
+    }
+
+    fn explain_delete(
+        &self,
+        py: Python<'_>,
+        instance_or_iid: Bound<'_, PyAny>,
+    ) -> PyResult<String> {
+        if let Ok(iid) = instance_or_iid.cast::<PyIid>() {
+            return self.filter_iid(&iid.get().inner)?.explain_delete();
+        }
+        self.ensure_instance(py, &instance_or_iid)?;
+        let iid = required_projected_iid(&instance_or_iid)?;
+        let filter =
+            ProjectedManagerFilter::try_new(&self.package.projection, self.type_id.clone())
+                .and_then(|filter| filter.try_and_iid(&self.package.projection, &iid.get().inner))
+                .map_err(py_sdk_diagnostic)?;
+        self.compatibility_filter_handle(filter).explain_delete()
+    }
+
+    fn explain_delete_by_iid_returning(&self, iid: PyRef<'_, PyIid>) -> PyResult<String> {
+        self.explain_delete_returning(vec![copy_projected_iid(&iid.inner)?])
+    }
+
+    fn explain_delete_many_returning(&self, iids: Bound<'_, PyAny>) -> PyResult<String> {
+        self.explain_delete_returning(
+            bounded_projected_iids(&iids)?
+                .into_iter()
+                .map(Iid::into_string)
+                .collect(),
+        )
+    }
+
+    fn explain_delete_many(&self, iids: Bound<'_, PyAny>) -> PyResult<String> {
+        self.filter_iids(bounded_projected_iids(&iids)?)?
+            .explain_delete()
+    }
+
+    /// Explain `all`, `first`, `count` or `exists` on this manager's selection.
+    fn explain_read(&self, terminal: &str) -> PyResult<String> {
+        let kind = PyProjectedManagerFilter::read_terminal(terminal)?;
+        let canonical = match kind {
+            // `first` keeps the identity-strict filter only for IID selections.
+            ProjectedManagerReadTerminal::First => {
+                if self.has_empty_iid_input
+                    || self.compatibility_filter.as_ref().is_some_and(|filter| {
+                        filter.exact_iids().is_some_and(|iids| iids.len() == 1)
+                    })
+                {
+                    self.canonical_read_filter()?
+                } else {
+                    None
+                }
+            }
+            _ => self.canonical_read_filter()?,
+        };
+        if let Some(filter) = canonical {
+            return self
+                .compatibility_filter_handle(filter)
+                .explain_read(terminal);
+        }
+        explained(
+            ProjectedManagerFilterExecutor::new(self.package.projection.as_ref())
+                .explain_compatibility_on_target(
+                    self.execution_target()?,
+                    &self.type_id,
+                    &self.filters,
+                    type_bridge_orm::MatchMode::Exact,
+                    kind,
+                    ProjectedManagerFilterInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                ),
+            SdkProviderOperation::Read,
+        )
+    }
+
+    fn explain_get_by_iid(&self, iid: PyRef<'_, PyIid>) -> PyResult<String> {
+        self.filter_iid(&iid.inner)?.explain_read("first")
+    }
 }
 
 impl PyProjectedModelManager {
+    fn explain_single_write(
+        &self,
+        py: Python<'_>,
+        instance: &Bound<'_, PyAny>,
+        operation: ProjectedBatchOperation,
+    ) -> PyResult<String> {
+        self.ensure_instance(py, instance)?;
+        let input = project_create(py, self.package.as_ref(), &self.type_id, instance)?;
+        input.validate_native_write().map_err(py_sdk_diagnostic)?;
+        let control = ProjectedBatchInvocationControl::capture(
+            QueryExecutionResourceLimits::default(),
+            AnswerCancellation::default(),
+        );
+        let executor = ProjectedCrudExecutor::new(self.package.projection.as_ref());
+        let batch = executor
+            .single_controlled_write_batch(
+                &self.type_id,
+                operation,
+                ProjectedBatchRow::Create(input),
+                &control,
+            )
+            .map_err(py_sdk_diagnostic)?;
+        explained(
+            executor.explain_single_write_on_target(self.execution_target()?, &batch, control),
+            SdkProviderOperation::Write,
+        )
+    }
+
+    fn explain_many(
+        &self,
+        py: Python<'_>,
+        instances: &Bound<'_, PyAny>,
+        operation: ProjectedBatchOperation,
+    ) -> PyResult<String> {
+        let instances = bounded_projected_facades(instances)?;
+        ProjectedBatch::validate_binding_row_count(instances.len()).map_err(py_sdk_diagnostic)?;
+        let control = ProjectedBatchInvocationControl::capture(
+            QueryExecutionResourceLimits::default(),
+            AnswerCancellation::default(),
+        );
+        let slots = self.package.batch_slots(&self.type_id)?;
+        let (batch, _) = lower_projected_batch(
+            py,
+            self.package.as_ref(),
+            &self.type_id,
+            slots.as_ref(),
+            &instances,
+            operation,
+            &control,
+        )?;
+        explained(
+            ProjectedBatchExecutor::new(self.package.projection.as_ref())
+                .explain_on_target(self.execution_target()?, &batch, control)
+                .map_err(Into::into),
+            SdkProviderOperation::Write,
+        )
+    }
+
+    fn explain_delete_returning(&self, iids: Vec<String>) -> PyResult<String> {
+        let (batch, control) = self.prepare_delete_batch(iids)?;
+        explained(
+            ProjectedBatchExecutor::new(self.package.projection.as_ref())
+                .returning_deleted()
+                .explain_on_target(self.execution_target()?, &batch, control)
+                .map_err(Into::into),
+            SdkProviderOperation::Write,
+        )
+    }
     fn filter_iid(&self, iid: &Iid) -> PyResult<PyProjectedManagerFilter> {
         let mut selected = self.canonical_filter()?;
         selected.filter = selected
@@ -3441,69 +3678,15 @@ impl PyProjectedModelManager {
                     QueryExecutionResourceLimits::default(),
                     AnswerCancellation::default(),
                 );
-                let mut budget = ProjectedBatchBindingBudget::try_new_for_invocation(
-                    package.projection.as_ref(),
-                    type_id.clone(),
+                let (batch, staged_facades) = lower_projected_batch(
+                    py,
+                    package.as_ref(),
+                    &type_id,
+                    slots.as_ref(),
+                    &instances,
                     operation,
                     &control,
-                )
-                .map_err(py_sdk_diagnostic)?;
-                let mut staged_facades =
-                    reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
-                let mut rows = reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
-                let mut identities =
-                    reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
-
-                for (ordinal, instance) in instances.into_iter().enumerate() {
-                    budget.checkpoint().map_err(py_sdk_diagnostic)?;
-                    let instance = instance.bind(py);
-                    ensure_batch_instance_at(py, package.as_ref(), &type_id, instance, ordinal)?;
-                    let snapshot = slots.snapshot(py, instance).map_err(|_| {
-                        py_sdk_diagnostic(batch_input_shape_diagnostic(
-                            "generated_model_layout_mismatch",
-                            "The exact generated model no longer has its installed runtime slots",
-                            &projected_batch_row_path(ordinal),
-                        ))
-                    })?;
-                    let path = projected_batch_row_path(ordinal);
-                    let replacement = project_create_from_snapshot_at(
-                        py,
-                        package.as_ref(),
-                        &type_id,
-                        &snapshot,
-                        &path,
-                        &budget,
-                    )?;
-                    let row = if operation == ProjectedBatchOperation::Update {
-                        ProjectedBatchRow::Update {
-                            iid: projected_iid_from_snapshot(py, &snapshot, ordinal)?,
-                            replacement,
-                        }
-                    } else {
-                        ProjectedBatchRow::Create(replacement)
-                    };
-                    budget
-                        .try_add_row(package.projection.as_ref(), &row)
-                        .map_err(py_sdk_diagnostic)?;
-                    rows.push(row);
-                    identities.push((instance.as_ptr() as usize, ordinal));
-                    staged_facades.push(StagedBatchFacade {
-                        snapshot,
-                        instance: instance.clone().unbind(),
-                    });
-                }
-                drop(budget);
-                let batch = ProjectedBatch::try_new_for_invocation(
-                    package.projection.as_ref(),
-                    type_id.clone(),
-                    operation,
-                    rows,
-                    &control,
-                )
-                .map_err(py_sdk_diagnostic)?;
-                // Common duplicate-key/target precedence is authoritative.
-                // Only aliases that survive it are binding-unrepresentable.
-                reject_duplicate_batch_facades(&mut identities)?;
+                )?;
                 let output = PreparedWriteResult::batch(py)?;
                 if batch.is_empty() {
                     let empty = output.output;
@@ -3919,6 +4102,75 @@ fn reserved_binding_rows<T>(capacity: usize) -> Result<Vec<T>, SdkExecutionDiagn
     rows.try_reserve_exact(capacity)
         .map_err(|_| ProjectedBatch::binding_allocation_failure())?;
     Ok(rows)
+}
+
+/// Lower generated instances into one validated projected batch, refusing
+/// inputs exactly as the batch write does before any provider work.
+fn lower_projected_batch(
+    py: Python<'_>,
+    package: &InstalledPackage,
+    type_id: &TypeId,
+    slots: &ProjectedFacadeSlots,
+    instances: &[Py<PyAny>],
+    operation: ProjectedBatchOperation,
+    control: &ProjectedBatchInvocationControl,
+) -> PyResult<(ProjectedBatch, Vec<StagedBatchFacade>)> {
+    let mut budget = ProjectedBatchBindingBudget::try_new_for_invocation(
+        package.projection.as_ref(),
+        type_id.clone(),
+        operation,
+        control,
+    )
+    .map_err(py_sdk_diagnostic)?;
+    let mut staged_facades = reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
+    let mut rows = reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
+    let mut identities = reserved_binding_rows(instances.len()).map_err(py_sdk_diagnostic)?;
+
+    for (ordinal, instance) in instances.iter().enumerate() {
+        budget.checkpoint().map_err(py_sdk_diagnostic)?;
+        let instance = instance.bind(py);
+        ensure_batch_instance_at(py, package, type_id, instance, ordinal)?;
+        let snapshot = slots.snapshot(py, instance).map_err(|_| {
+            py_sdk_diagnostic(batch_input_shape_diagnostic(
+                "generated_model_layout_mismatch",
+                "The exact generated model no longer has its installed runtime slots",
+                &projected_batch_row_path(ordinal),
+            ))
+        })?;
+        let path = projected_batch_row_path(ordinal);
+        let replacement =
+            project_create_from_snapshot_at(py, package, type_id, &snapshot, &path, &budget)?;
+        let row = if operation == ProjectedBatchOperation::Update {
+            ProjectedBatchRow::Update {
+                iid: projected_iid_from_snapshot(py, &snapshot, ordinal)?,
+                replacement,
+            }
+        } else {
+            ProjectedBatchRow::Create(replacement)
+        };
+        budget
+            .try_add_row(package.projection.as_ref(), &row)
+            .map_err(py_sdk_diagnostic)?;
+        rows.push(row);
+        identities.push((instance.as_ptr() as usize, ordinal));
+        staged_facades.push(StagedBatchFacade {
+            snapshot,
+            instance: instance.clone().unbind(),
+        });
+    }
+    drop(budget);
+    let batch = ProjectedBatch::try_new_for_invocation(
+        package.projection.as_ref(),
+        type_id.clone(),
+        operation,
+        rows,
+        control,
+    )
+    .map_err(py_sdk_diagnostic)?;
+    // Common duplicate-key/target precedence is authoritative.
+    // Only aliases that survive it are binding-unrepresentable.
+    reject_duplicate_batch_facades(&mut identities)?;
+    Ok((batch, staged_facades))
 }
 
 fn reject_duplicate_batch_facades(identities: &mut [(usize, usize)]) -> PyResult<()> {
@@ -18834,4 +19086,17 @@ class CyclicFinalizer:
             );
         });
     }
+}
+
+/// Canonical JSON of one manager explanation, refusing as execution does.
+fn explained(
+    program: Result<
+        type_bridge_orm::execution_program::ExecutionProgramExplanation,
+        type_bridge_orm::QueryTargetError,
+    >,
+    operation: SdkProviderOperation,
+) -> PyResult<String> {
+    crate::match_runtime::explanation_json(
+        program.map_err(|error| py_sdk_diagnostic(error.into_diagnostic(operation)))?,
+    )
 }

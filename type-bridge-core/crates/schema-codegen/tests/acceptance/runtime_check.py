@@ -1387,6 +1387,67 @@ except MatchRequestError as error:
 else:
     raise AssertionError("a count of another binding was accepted")
 
+# The explain view mirrors every terminal on the query's own connection and
+# sends nothing: the caller transport is never reached.
+explain_exchanges: list[bytes] = []
+
+
+async def explain_exchange(request: bytes) -> bytes:
+    explain_exchanges.append(request)
+    raise AssertionError("an explained terminal reached the caller transport")
+
+
+explain_session = QuerySession(ExchangeConnection(generated_advertisement, explain_exchange))
+explain_person = explain_session.exact(Person)
+explain_other = explain_session.exact(Person)
+explain_score = explain_person.field(Person.score)
+explain_query = explain_session.select(explain_person).sort(explain_score.desc())
+explain_view = explain_query.explain
+explained_programs = [
+    explain_view.one(),
+    explain_view.first(),
+    explain_view.rows(limit=10, offset=2),
+    explain_view.page_by(explain_person, limit=5, include_total=True),
+    explain_view.count_by(explain_person),
+    explain_view.exists_by(explain_person),
+    explain_view.count(),
+    explain_view.exists(),
+    explain_view.reduce(count(explain_person), sum_(explain_score)),
+    explain_query.match(explain_other)
+    .allow_cross_join(explain_person, explain_other)
+    .group_by(explain_other)
+    .explain.reduce(count(explain_person)),
+    explain_query.group_by(explain_score).explain.reduce(count(explain_person)),
+]
+for program in explained_programs:
+    assert program.format == "typebridge.execution-program-explanation/v1", program
+    assert program.steps, program
+    assert program.read_statements["min"] > 0, program
+    assert program.write_statements == {"min": 0, "max": 0}, program
+assert explain_exchanges == []
+# The sort comes from the query: rows explained on the sorted and the unsorted
+# query differ, and an equal request explains to an equal program.
+assert explain_view.rows(limit=10) == explain_query.explain.rows(limit=10)
+assert (
+    explain_session.select(explain_person).explain.rows(limit=10).fingerprint
+    != explain_view.rows(limit=10).fingerprint
+)
+# The terminal's own refusals, before any work.
+for explain_refusal, explain_code in (
+    (lambda: explain_view.rows(limit=0), "zero_window_limit"),
+    (lambda: explain_view.reduce(count(explain_other)), "reduce_count_binding_mismatch"),
+):
+    try:
+        explain_refusal()
+    except MatchRequestError as error:
+        assert error.code == explain_code, (error.code, explain_code)
+    else:
+        raise AssertionError(f"explain accepted what its terminal refuses: {explain_code}")
+explain_query.close()
+assert closed_code(lambda: explain_view.rows(limit=1)) == "query_resource_closed"
+assert explain_exchanges == []
+explain_session.close()
+
 
 for session_slots in (None, 4):
     core_rule_session = QuerySession(

@@ -38,6 +38,12 @@ pub(crate) struct PyRemoteModelQueryContext {
     cancellation: AnswerCancellation,
 }
 
+impl PyRemoteModelQueryContext {
+    pub(crate) fn connection(&self) -> &ProxyQueryConnection {
+        &self.connection
+    }
+}
+
 /// One prepared model request with an atomic one-shot reply decoder.
 #[pyclass(name = "PendingRemoteModelQuery", frozen)]
 pub(crate) struct PyPendingRemoteModelQuery {

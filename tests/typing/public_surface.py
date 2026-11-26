@@ -29,6 +29,7 @@ from type_bridge import (
     CommitRejected,
     Connection,
     Database,
+    ExecutionProgramExplanation,
     Failure,
     Iid,
     Plan,
@@ -66,6 +67,7 @@ async def public_surface(
     assert_type(Iid("0x1"), Iid)
     assert_type(Plan.builder(), PlanBuilder)
     assert_type(plan.explain(), PlanExplanation)
+    assert_type(plan.explain_program(), ExecutionProgramExplanation)
     assert_type(rejected.failure, Failure)
     assert_type(raw.code, str)
     assert_type(raw.details, dict[str, str | int | bool] | None)
@@ -113,6 +115,13 @@ async def public_surface(
     assert_type(await query.reduce(count(root)), tuple[int])
     grouped = query.group_by(root.field(Person.score))
     assert_type(await grouped.reduce(count(root)), tuple[tuple[Score, tuple[int]], ...])
+    assert_type(query.explain.rows(limit=1), ExecutionProgramExplanation)
+    assert_type(query.explain.page_by(root, limit=1), ExecutionProgramExplanation)
+    assert_type(query.explain.reduce(count(root)), ExecutionProgramExplanation)
+    assert_type(grouped.explain.reduce(count(root)), ExecutionProgramExplanation)
+    assert_type(manager.explain.insert(person), ExecutionProgramExplanation)
+    assert_type(manager.explain.delete(Iid("0x1")), ExecutionProgramExplanation)
+    assert_type(manager.where().explain.count(), ExecutionProgramExplanation)
     with db.transaction() as transaction:
         assert_type(transaction, TransactionContext)
     with db.staged_transaction() as staged:

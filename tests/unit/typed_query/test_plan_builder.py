@@ -302,6 +302,31 @@ def test_explanation_matches_plan_and_omits_given_values() -> None:
     assert asdict(explanation) == json.loads(plan.explain_json())
 
 
+def test_explain_program_wraps_every_staged_plan_through_the_core_lowerer() -> None:
+    from dataclasses import asdict
+
+    from type_bridge.plan import ExecutionProgramExplanation
+
+    plan = purchase("PROGRAM_SECRET", "I1", "A1")
+    program = plan.explain_program()
+    assert isinstance(program, ExecutionProgramExplanation)
+    assert program.format == "typebridge.execution-program-explanation/v1"
+    assert program.provisional is None
+    [step] = program.steps
+    assert step["kind"] == "bound"
+    # The step carries the single-plan explanation unchanged.
+    assert step["plan"] == asdict(plan.explain())
+    assert program.write_statements == {"min": 1, "max": 1}
+    assert program.read_statements == {"min": 0, "max": 0}
+    # Absent optional members decode to None.
+    assert asdict(program) == {
+        "provisional": None,
+        "possible_statement_limit_refusal": None,
+        **json.loads(plan.explain_program_json()),
+    }
+    assert "PROGRAM_SECRET" not in plan.explain_program_json()
+
+
 def test_staged_builder_keeps_typed_iid_references_and_rejects_invalid_templates() -> None:
     from type_bridge.plan import StagedResultRef
 

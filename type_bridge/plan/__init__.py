@@ -37,6 +37,7 @@ from type_bridge_core import (
     Documents,
     Exists,
     Iid,
+    JsonValue,
     Matched,
     Pending,
     PlanAnswer,
@@ -57,6 +58,7 @@ __all__ = [
     "Count",
     "Documents",
     "Exists",
+    "ExecutionProgramExplanation",
     "Expr",
     "FieldToken",
     "Handle",
@@ -777,6 +779,142 @@ class PlanExplanation:
     write_statements: int
 
 
+class ExplainedPlan(TypedDict):
+    """One plan's explanation inside a program step; `PlanExplanation`'s JSON."""
+
+    fingerprint: ExplainedFingerprint
+    format: str
+    required_capabilities: list[str]
+    operation: ExplainedOperation
+    bindings: list[ExplainedBinding]
+    inputs: list[ExplainedInput]
+    given: ExplainedGiven
+    statements: list[str]
+    read_statements: int
+    write_statements: int
+
+
+class ExplainedStatementCount(TypedDict):
+    """Statement bounds over the possible branches; `max` is None when unbounded."""
+
+    min: int
+    max: int | None
+
+
+class ExplainedTemplateGiven(TypedDict):
+    """Authored template rows; runtime sizes stay unknown until answers bind."""
+
+    template_rows: int
+    row_count: int | None
+    canonical_bytes: int | None
+
+
+class ExplainedProvisional(TypedDict):
+    """Query limits assumed before a proxy policy was negotiated."""
+
+    assumed_query_limits: dict[str, int]
+
+
+class ExplainedBoundStep(TypedDict):
+    """An exact rendered provider program."""
+
+    kind: Literal["bound"]
+    plan: ExplainedPlan
+    statement_kinds: list[Literal["read", "write"]]
+    inlined_inputs: list[str]
+
+
+class ExplainedProviderStatementStep(TypedDict):
+    """One physical dispatch of a plan whose snapshot and mutation are separated."""
+
+    kind: Literal["provider_statement"]
+    statement_kind: Literal["read", "write"]
+    inlined_inputs: list[str]
+    plan: ExplainedPlan
+
+
+class ExplainedResultTemplateStep(TypedDict):
+    """A plan template bound to preceding answers at execution."""
+
+    kind: Literal["result_template"]
+    plan: JsonValue
+    fingerprint: ExplainedFingerprint
+    result_refs: list[JsonValue]
+    given: ExplainedTemplateGiven
+    dependency: JsonValue
+    read_statements: int
+    write_statements: int
+
+
+class ExplainedGuardStep(TypedDict):
+    """A dispatched guard whose evidence must hold before the next step."""
+
+    kind: Literal["guard"]
+    condition: JsonValue
+    known: bool | None
+    step: ExplainedStep
+
+
+class ExplainedScopeStep(TypedDict):
+    """A nested program with local result-slot identities."""
+
+    kind: Literal["scope"]
+    steps: list[ExplainedStep]
+
+
+class ExplainedConditionalStep(TypedDict):
+    """Provider evidence chooses one branch at execution."""
+
+    kind: Literal["conditional"]
+    condition: JsonValue
+    known: bool | None
+    when_true: list[ExplainedStep]
+    when_false: list[ExplainedStep]
+
+
+class ExplainedDeferredProgramStep(TypedDict):
+    """A native builder that constructs its plans from lookup evidence."""
+
+    kind: Literal["deferred_program"]
+    template: JsonValue
+    read_statements: ExplainedStatementCount
+    write_statements: ExplainedStatementCount
+
+
+type ExplainedStep = (
+    ExplainedBoundStep
+    | ExplainedProviderStatementStep
+    | ExplainedResultTemplateStep
+    | ExplainedGuardStep
+    | ExplainedScopeStep
+    | ExplainedConditionalStep
+    | ExplainedDeferredProgramStep
+)
+
+
+@dataclass(frozen=True)
+class ExecutionProgramExplanation:
+    """The ordered program one call sends (`typebridge.execution-program-explanation/v1`).
+
+    Given values are omitted; embedded plan constants remain. Returned by
+    every explain view and by `Plan.explain_program`, with the same JSON in
+    every SDK.
+    """
+
+    format: str
+    fingerprint: ExplainedFingerprint
+    steps: list[ExplainedStep]
+    read_statements: ExplainedStatementCount
+    write_statements: ExplainedStatementCount
+    provisional: ExplainedProvisional | None = None
+    possible_statement_limit_refusal: int | None = None
+
+    @classmethod
+    def from_json(cls, text: str) -> ExecutionProgramExplanation:
+        """Decode the canonical JSON a native explain call returns."""
+        return cls(**json.loads(text))
+
+
 _current_plan: ContextVar[Plan[Any] | None] = ContextVar("type_bridge_plan", default=None)
 _MISSING = object()
 Condition = PlanCondition
@@ -900,6 +1038,14 @@ class Plan[R](_Plan):
     def explain(self) -> PlanExplanation:
         """Inspect the statements execution sends, omitting given values."""
         return PlanExplanation(**json.loads(self.explain_json()))
+
+    def explain_program(self) -> ExecutionProgramExplanation:
+        """Inspect every plan this plan stages, in order, without provider I/O.
+
+        Covers model-row stacks and split bulks that `explain` refuses with
+        `plan_batch_split`.
+        """
+        return ExecutionProgramExplanation.from_json(self.explain_program_json())
 
     def __new__(cls, plan: _Plan | None = None, *, query_limits: QueryLimits | None = None) -> Self:
         return super().__new__(cls, plan)

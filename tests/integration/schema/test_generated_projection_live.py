@@ -3555,6 +3555,108 @@ def test_generated_filter_reads_uncommitted_writes_live(
         assert refused.value.code == "borrowed_target_not_read_only"
 
 
+def test_explain_views_send_nothing_and_run_no_hooks_live(
+    clean_db: Database,
+    generated_package: ModuleType,
+) -> None:
+    generated = generated_package
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
+    people = generated.Person.manager(clean_db)
+    stored = _make_generated_person(generated, "explain-stored", 3)
+    people.insert(stored)
+    events: list[str] = []
+
+    class RecordingHook(generated.CrudHook):
+        def should_run(self, event, sender) -> bool:
+            events.append(event.value)
+            return True
+
+    people.add_hook(RecordingHook())
+    pending = _make_generated_person(generated, "explain-pending", 4)
+    other = _make_generated_person(generated, "explain-other", 5)
+    explain = people.explain
+    filtered = people.filter(identifier=generated.Identifier("explain-stored"))
+    selection = people.where(
+        generated.Person.score, generated.ProjectedManagerComparison.GE, generated.Score(1)
+    )
+    programs = {
+        "insert": explain.insert(pending),
+        "put": explain.put(pending),
+        "insert_many": explain.insert_many([pending, other]),
+        "put_many": explain.put_many([pending, other]),
+        "update": explain.update(stored),
+        "update_many": explain.update_many([stored]),
+        "delete": explain.delete(stored),
+        "delete_iid": explain.delete(stored.iid),
+        "delete_returning": explain.delete_returning(stored),
+        "delete_many_returning": explain.delete_many_returning([stored]),
+        "delete_many": explain.delete_many([stored]),
+        "all": explain.all(),
+        "first": explain.first(),
+        "count": explain.count(),
+        "exists": explain.exists(),
+        "get_by_iid": explain.get_by_iid(stored.iid),
+        "filtered_update": filtered.explain.update(stored),
+        "filtered_delete": filtered.explain.delete(),
+        "filter_update": selection.explain.update(stored),
+        "filter_delete": selection.explain.delete(),
+        "filter_all": selection.explain.all(),
+        "filter_key_first": people.where(
+            generated.Person.identifier,
+            generated.ProjectedManagerComparison.EQ,
+            generated.Identifier("explain-stored"),
+        ).explain.first(),
+        "filter_count": selection.explain.count(),
+        "filter_exists": selection.explain.exists(),
+    }
+    for name, program in programs.items():
+        assert program.format == "typebridge.execution-program-explanation/v1", name
+        assert program.steps, name
+        statements = program.read_statements["min"] + program.write_statements["min"]
+        assert statements > 0, name
+    for name in ("insert", "put", "update", "delete", "filter_update", "filter_delete"):
+        assert programs[name].write_statements["min"] > 0, name
+    # Nothing was written, no hook ran and the inputs stay unattached.
+    assert events == []
+    assert pending.iid is None and other.iid is None
+    assert people.count() == 1
+    assert people.get_by_iid(stored.iid).score.value == 3
+    # Identity-strict first refuses a field selection the same way when explained.
+    with pytest.raises(MatchRequestError) as executed_first:
+        selection.first()
+    with pytest.raises(MatchRequestError) as explained_first:
+        selection.explain.first()
+    assert explained_first.value.code == executed_first.value.code
+    # The delete redirects explain the redirect's program.
+    assert programs["delete_iid"] == people.filter(iid=stored.iid).where().explain.delete()
+    assert programs["get_by_iid"] == people.filter(iid=stored.iid).where().explain.first()
+
+    session = generated.QuerySession(clean_db)
+    person = session.exact(generated.Person)
+    query = session.select(person)
+    view = query.explain
+    for program in (
+        view.one(),
+        view.first(),
+        view.rows(limit=3),
+        view.page_by(person, limit=2),
+        view.count(),
+        view.exists(),
+        view.count_by(person),
+        view.exists_by(person),
+        view.reduce(generated.count(person)),
+    ):
+        assert program.provisional is None
+        assert program.read_statements["min"] > 0
+    with pytest.raises(MatchRequestError) as executed:
+        asyncio.run(query.rows(limit=0))
+    with pytest.raises(MatchRequestError) as explained:
+        view.rows(limit=0)
+    assert explained.value.code == executed.value.code
+    session.close()
+
+
 def test_generated_iid_keyword_selection_live(
     clean_db: Database,
     generated_package: ModuleType,

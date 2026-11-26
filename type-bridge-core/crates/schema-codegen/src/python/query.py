@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
 from dataclasses import fields, is_dataclass
 from os import PathLike
 from typing import (
@@ -66,6 +66,7 @@ from typing_extensions import TypeVar
 
 from type_bridge._native import core_database_for, core_transaction_for
 from type_bridge.migration import MigrationTransaction
+from type_bridge.plan import ExecutionProgramExplanation
 from type_bridge.session import Database, TransactionContext
 
 from ._authority import SCHEMA_AUTHORITY_BYTES
@@ -841,6 +842,13 @@ class Collected(_Frozen):
 
 
 type _Cardinality = Literal["exactly_one", "bounded_many"]
+type _ExplainTarget = (
+    PyDatabase
+    | PyTransactionContext
+    | ProxyConnection
+    | RemoteModelQueryContext
+    | StagedTransaction
+)
 type _Group = BoundVar | BoundField | tuple[BoundField, ...]
 
 
@@ -858,7 +866,7 @@ class _Terminal[*ArgsT]:
     A terminal is written once and `_execute` picks the entry point.
     """
 
-    __slots__ = ("borrowed", "owned", "prepare", "proxy", "staged")
+    __slots__ = ("borrowed", "explain", "owned", "prepare", "proxy", "staged")
 
     def __init__(
         self,
@@ -879,12 +887,14 @@ class _Terminal[*ArgsT]:
             ],
             Pending[object],
         ],
+        explain: Callable[[MatchQueryHandle, _ExplainTarget, *ArgsT], str],
     ) -> None:
         self.owned = owned
         self.borrowed = borrowed
         self.proxy = proxy
         self.prepare = prepare
         self.staged = staged
+        self.explain = explain
 
 
 _FETCH_ROWS: _Terminal[list[MatchOrderHandle], int, int, _Cardinality] = _Terminal(
@@ -893,6 +903,7 @@ _FETCH_ROWS: _Terminal[list[MatchOrderHandle], int, int, _Cardinality] = _Termin
     MatchQueryHandle.execute_fetch_rows_proxy,
     plan_prepare_remote_model_rows,
     MatchQueryHandle.stage_fetch_rows,
+    MatchQueryHandle.explain_fetch_rows,
 )
 _PAGE_BY: _Terminal[MatchBindingHandle, list[MatchOrderHandle], int, int, bool] = _Terminal(
     MatchQueryHandle.execute_page_by_owned,
@@ -900,6 +911,7 @@ _PAGE_BY: _Terminal[MatchBindingHandle, list[MatchOrderHandle], int, int, bool] 
     MatchQueryHandle.execute_page_by_proxy,
     plan_prepare_remote_model_page,
     MatchQueryHandle.stage_page_by,
+    MatchQueryHandle.explain_page_by,
 )
 _COUNT_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_count_by_owned,
@@ -907,6 +919,7 @@ _COUNT_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_count_by_proxy,
     plan_prepare_remote_model_count,
     MatchQueryHandle.stage_count_by,
+    MatchQueryHandle.explain_count_by,
 )
 _EXISTS_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_exists_by_owned,
@@ -914,6 +927,7 @@ _EXISTS_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_exists_by_proxy,
     plan_prepare_remote_model_exists,
     MatchQueryHandle.stage_exists_by,
+    MatchQueryHandle.explain_exists_by,
 )
 _REDUCE_BY: _Terminal[
     MatchBindingHandle,
@@ -926,6 +940,7 @@ _REDUCE_BY: _Terminal[
     MatchQueryHandle.execute_reduce_by_proxy,
     plan_prepare_remote_model_reduce,
     MatchQueryHandle.stage_reduce_by,
+    MatchQueryHandle.explain_reduce_by,
 )
 _REDUCE_BY_FIELD: _Terminal[
     MatchBindingHandle,
@@ -938,6 +953,7 @@ _REDUCE_BY_FIELD: _Terminal[
     MatchQueryHandle.execute_reduce_by_field_proxy,
     plan_prepare_remote_model_reduce_by_field,
     MatchQueryHandle.stage_reduce_by_field,
+    MatchQueryHandle.explain_reduce_by_field,
 )
 _REDUCE_BY_FIELDS: _Terminal[
     MatchBindingHandle,
@@ -950,6 +966,7 @@ _REDUCE_BY_FIELDS: _Terminal[
     MatchQueryHandle.execute_reduce_by_fields_proxy,
     plan_prepare_remote_model_reduce_by_fields,
     MatchQueryHandle.stage_reduce_by_fields,
+    MatchQueryHandle.explain_reduce_by_fields,
 )
 
 
@@ -1154,11 +1171,44 @@ async def _execute[*ArgsT](
     return decode(result)
 
 
+def _explain[*ArgsT](
+    target: _Target,
+    query: MatchQueryHandle,
+    terminal: _Terminal[*ArgsT],
+    *arguments: *ArgsT,
+) -> ExecutionProgramExplanation:
+    """Explain one terminal on the connection `_execute` would run it on."""
+    native: _ExplainTarget
+    if isinstance(target, _ExchangeTarget):
+        native = target.context
+    elif isinstance(target, (ProxyConnection, StagedTransaction)):
+        native = target
+    elif isinstance(target, (TransactionContext, MigrationTransaction)):
+        transaction = core_transaction_for(target)
+        if transaction is None:
+            raise RuntimeError("generated query transaction is not active")
+        native = transaction
+    else:
+        native = core_database_for(target)
+    return ExecutionProgramExplanation.from_json(terminal.explain(query, native, *arguments))
+
+
+def _complete[T](terminal: Coroutine[object, object, T]) -> T:
+    """Run an explaining terminal, which never suspends, to its result."""
+    try:
+        terminal.send(None)
+    except StopIteration as done:
+        return cast(T, done.value)
+    terminal.close()
+    raise RuntimeError("an explained terminal must not await provider I/O")
+
+
 class Query(_Frozen):
     __slots__ = (
         "__collected",
         "__connection",
         "__declaration",
+        "__explaining",
         "__handle",
         "__names",
         "__matched",
@@ -1169,6 +1219,7 @@ class Query(_Frozen):
     __collected: tuple[bool, ...]
     __connection: _Target
     __declaration: type[object] | None
+    __explaining: bool
     __handle: MatchQueryHandle
     __names: tuple[str, ...] | None
     __matched: tuple[MatchBindingHandle, ...]
@@ -1188,7 +1239,9 @@ class Query(_Frozen):
         root: BoundVar | None = None,
         orders: tuple[QueryOrder, ...] = (),
         matched: tuple[MatchBindingHandle, ...] = (),
+        explaining: bool = False,
     ) -> None:
+        object.__setattr__(self, "_Query__explaining", explaining)
         object.__setattr__(self, "_Query__handle", handle)
         object.__setattr__(self, "_Query__projection", projection)
         object.__setattr__(self, "_Query__connection", connection)
@@ -1210,6 +1263,11 @@ class Query(_Frozen):
     def clone(self) -> Query:
         """Return an independently closable value-equivalent query."""
         return self.__clone(self.__handle.fork())
+
+    @property
+    def explain(self) -> QueryExplain:
+        """This query's terminals, returning the program each would send."""
+        return QueryExplain(self.__clone(self.__handle, explaining=True))
 
     def match(self, *bindings: object) -> Query:
         if not bindings:
@@ -1477,6 +1535,10 @@ class Query(_Frozen):
         decode: Callable[[ValidatedMatchResultHandle], OutputT],
         *arguments: *ArgsT,
     ) -> OutputT | Pending[OutputT]:
+        if self.__explaining:
+            # The explain view drives this terminal: same arguments, no I/O.
+            explained: object = _explain(self.__connection, self.__handle, terminal, *arguments)
+            return cast(OutputT, explained)
         return cast(
             OutputT | Pending[OutputT],
             await _execute(self.__connection, self.__handle, terminal, decode, *arguments),
@@ -1548,6 +1610,7 @@ class Query(_Frozen):
         orders: tuple[QueryOrder, ...] | None = None,
         *,
         matched: tuple[MatchBindingHandle, ...] | None = None,
+        explaining: bool | None = None,
     ) -> Query:
         return Query(
             handle,
@@ -1559,6 +1622,7 @@ class Query(_Frozen):
             root=self.__root,
             orders=self.__orders if orders is None else orders,
             matched=self.__matched if matched is None else matched,
+            explaining=self.__explaining if explaining is None else explaining,
         )
 
     def with_group_bindings(self, group: _Group) -> Query:
@@ -1645,8 +1709,89 @@ class GroupedQuery(_Frozen):
         """The query the reduction runs on, with unattached group bindings matched."""
         return self.__query.with_group_bindings(self.__group)
 
+    @property
+    def explain(self) -> GroupedQueryExplain:
+        """This grouped query's `reduce`, returning the program it would send."""
+        return GroupedQueryExplain(GroupedQuery(self.__query.explain.query, self.__group))
+
     def native_handle(self) -> MatchQueryHandle:
         return self.reduction_query().native_handle()
+
+
+class QueryExplain(_Frozen):
+    """The terminals of one query, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program that terminal would send on the query's connection, without
+    provider I/O. Sort comes from the query, as for the terminals.
+    """
+
+    __slots__ = ("__query",)
+    __query: Query
+
+    def __init__(self, query: Query) -> None:
+        object.__setattr__(self, "_QueryExplain__query", query)
+
+    @property
+    def query(self) -> Query:
+        """The explaining query whose terminals return explanations."""
+        return self.__query
+
+    def one(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.one())
+
+    def first(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.first())
+
+    def rows(self, *, limit: int, offset: int = 0) -> ExecutionProgramExplanation:
+        return _explained(self.__query.rows(limit=limit, offset=offset))
+
+    def page_by(
+        self,
+        root: BoundVar,
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> ExecutionProgramExplanation:
+        return _explained(
+            self.__query.page_by(root, limit=limit, offset=offset, include_total=include_total)
+        )
+
+    def count_by(self, root: BoundVar) -> ExecutionProgramExplanation:
+        return _explained(self.__query.count_by(root))
+
+    def exists_by(self, root: BoundVar) -> ExecutionProgramExplanation:
+        return _explained(self.__query.exists_by(root))
+
+    def count(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.count())
+
+    def exists(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.exists())
+
+    def reduce(self, *terms: Aggregate) -> ExecutionProgramExplanation:
+        return _explained(self.__query.reduce(*terms))
+
+
+class GroupedQueryExplain(_Frozen):
+    """The `reduce` terminal of one grouped query, explained instead of executed."""
+
+    __slots__ = ("__grouped",)
+    __grouped: GroupedQuery
+
+    def __init__(self, grouped: GroupedQuery) -> None:
+        object.__setattr__(self, "_GroupedQueryExplain__grouped", grouped)
+
+    def reduce(self, *terms: Aggregate) -> ExecutionProgramExplanation:
+        return _explained(self.__grouped.reduce(*terms))
+
+
+def _explained(terminal: Coroutine[object, object, object]) -> ExecutionProgramExplanation:
+    explained = _complete(terminal)
+    if not isinstance(explained, ExecutionProgramExplanation):
+        raise RuntimeError("an explaining terminal returned no explanation")
+    return explained
 
 
 class _Selection(Protocol):

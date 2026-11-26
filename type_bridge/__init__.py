@@ -5,7 +5,13 @@ from __future__ import annotations
 from type_bridge_core import Iid, RawQueryError, RawTransaction
 
 from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected, Failure
-from type_bridge.plan import Plan, PlanExplanation, StagedPlan, StagedResultRef
+from type_bridge.plan import (
+    ExecutionProgramExplanation,
+    Plan,
+    PlanExplanation,
+    StagedPlan,
+    StagedResultRef,
+)
 from type_bridge.session import (
     Connection,
     Database,
@@ -31,6 +37,7 @@ __all__ = [
     "Database",
     "TransactionContext",
     # Typed plans for staged transactions
+    "ExecutionProgramExplanation",
     "Plan",
     "PlanExplanation",
     "StagedPlan",

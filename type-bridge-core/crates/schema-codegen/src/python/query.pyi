@@ -25,6 +25,7 @@ from type_bridge_core import Transaction as StagedTransaction
 from typing_extensions import TypeVar, deprecated
 
 from type_bridge.migration import MigrationTransaction
+from type_bridge.plan import ExecutionProgramExplanation
 from type_bridge.session import Database, TransactionContext
 
 from ._runtime import (
@@ -348,6 +349,10 @@ class _Query[ModeT: bool, *Slots]:
     def is_closed(self) -> bool: ...
     def close(self) -> None: ...
     def clone(self) -> _Query[ModeT, *Slots]: ...
+    @property
+    def explain(self) -> QueryExplain[*Slots]:
+        """This query's terminals, returning the program each would send."""
+        ...
     def match(self, *bindings: _MatchBinding) -> _Query[ModeT, *Slots]: ...
     def where(self, *predicates: Predicate) -> _Query[ModeT, *Slots]: ...
     def allow_cross_join[LeftT: ModelBase, RightT: ModelBase](
@@ -3838,12 +3843,54 @@ class _NamedQuery[ModeT: bool, RowT](_Query[ModeT, RowT]):
     ) -> _NamedQuery[ModeT, RowT]: ...
 
 type NamedQuery[RowT] = _NamedQuery[Literal[False], RowT]
+
+class QueryExplain[*Slots]:
+    """The terminals of one query, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program that terminal would send on the query's connection, without
+    provider I/O. Sort comes from the query, as for the terminals.
+    """
+    def one(self) -> ExecutionProgramExplanation: ...
+    def first(self) -> ExecutionProgramExplanation: ...
+    def rows(self, *, limit: int, offset: int = ...) -> ExecutionProgramExplanation: ...
+    def page_by[RootT: ModelBase](
+        self,
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> ExecutionProgramExplanation: ...
+    def count_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> ExecutionProgramExplanation: ...
+    def exists_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> ExecutionProgramExplanation: ...
+    def count[RootT: ModelBase](self: QueryExplain[RootT]) -> ExecutionProgramExplanation: ...
+    def exists[RootT: ModelBase](self: QueryExplain[RootT]) -> ExecutionProgramExplanation: ...
+    def reduce[RootT: ModelBase](
+        self: QueryExplain[RootT],
+        term: Aggregate[object],
+        /,
+        *terms: Aggregate[object],
+    ) -> ExecutionProgramExplanation: ...
+
+class GroupedQueryExplain:
+    """The `reduce` terminal of one grouped query, explained instead of executed."""
+    def reduce(
+        self,
+        term: Aggregate[object],
+        /,
+        *terms: Aggregate[object],
+    ) -> ExecutionProgramExplanation: ...
 type GroupedQuery[GroupT] = _GroupedQuery[Literal[False], GroupT]
 
 class _GroupedQuery[ModeT: bool, GroupT]:
     @property
     def is_closed(self) -> bool: ...
     def close(self) -> None: ...
+    @property
+    def explain(self) -> GroupedQueryExplain:
+        """This grouped query's `reduce`, returning the program it would send."""
+        ...
     def match(
         self,
         *bindings: _MatchBinding,

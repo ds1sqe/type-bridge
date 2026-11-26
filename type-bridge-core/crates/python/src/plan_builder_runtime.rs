@@ -1055,6 +1055,15 @@ impl PyPlan {
             .map_err(|diagnostic| value_error(&diagnostic))
     }
 
+    /// Canonical execution-program JSON over every staged plan, in order.
+    fn explain_program_json(&self) -> PyResult<String> {
+        type_bridge_orm::execution_program::ExecutionProgram::Bound(self.built()?.plans())
+            .explain()
+            .and_then(|program| program.canonical_bytes())
+            .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+            .map_err(|diagnostic| value_error(&diagnostic))
+    }
+
     /// The plan fingerprint digest in hex.
     fn fingerprint(&self) -> PyResult<String> {
         self.inner()?

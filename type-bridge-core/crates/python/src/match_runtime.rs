@@ -31,6 +31,7 @@ use type_bridge_orm::{
 use crate::orm_runtime::{
     PyDatabase, PyDescriptorRegistry, PyDynamicValue, PyTransactionContext, provider_block_on,
 };
+use crate::plan_model_remote_runtime::PyRemoteModelQueryContext;
 use crate::proxy_connection_runtime::PyProxyConnection;
 use crate::staged_transaction_runtime::{PyPending, PyStagedTransaction};
 use crate::validated_result_runtime::{MatchInvocation, PyValidatedMatchResultHandle};
@@ -213,6 +214,52 @@ impl MatchExecutionTarget for StagedQueryTarget<'_> {
             self.decoder,
         )
     }
+}
+
+/// Explain on the connection object a terminal would run on: the program
+/// that connection's executor runs, from policy it already captured.
+struct ExplainTarget<'a, 'py>(&'a Bound<'py, PyAny>);
+impl MatchExecutionTarget for ExplainTarget<'_, '_> {
+    type Output = String;
+    fn execute(
+        self,
+        _py: Python<'_>,
+        _installed: Option<&Arc<InstalledRuntimeProjection>>,
+        validated: ValidatedMatchRequest,
+        registry: Arc<DescriptorRegistry>,
+        _budget: PyQueryInvocationBudget,
+    ) -> PyResult<Self::Output> {
+        let target = self.0;
+        let program = if let Ok(database) = target.cast::<PyDatabase>() {
+            let (database, _) = database.borrow().handles();
+            QueryTarget::Database(database.as_ref()).explain_match(&registry, &validated)
+        } else if let Ok(transaction) = target.cast::<PyTransactionContext>() {
+            let (transaction, _) = transaction.borrow().handles();
+            QueryTarget::Transaction(&transaction).explain_match(&registry, &validated)
+        } else if let Ok(connection) = target.cast::<PyProxyConnection>() {
+            QueryTarget::Proxy(connection.get().connection()).explain_match(&registry, &validated)
+        } else if let Ok(context) = target.cast::<PyRemoteModelQueryContext>() {
+            QueryTarget::Proxy(context.get().connection()).explain_match(&registry, &validated)
+        } else if target.is_instance_of::<PyStagedTransaction>() {
+            // The commit's provider is unknown while staging.
+            type_bridge_orm::execution_program::explain_staged_match(&registry, &validated)
+        } else {
+            return Err(PyTypeError::new_err(
+                "explain requires the query's database, transaction, proxy or staged transaction",
+            ));
+        };
+        explanation_json(program.map_err(py_query_target_error)?)
+    }
+}
+
+/// Canonical JSON of one explanation, as every SDK serializes it.
+pub(crate) fn explanation_json(
+    program: type_bridge_orm::execution_program::ExecutionProgramExplanation,
+) -> PyResult<String> {
+    program
+        .canonical_bytes()
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(|diagnostic| py_sdk_diagnostic(lower_remote_query_diagnostic(diagnostic)))
 }
 
 /// Canonical cross-binding generated-query execution budgets.
@@ -1685,6 +1732,118 @@ impl PyMatchQueryHandle {
             transaction,
             decoder,
         };
+        self.reduce_by_fields_on(py, target, &root.inner, &groups, &reducers, &inputs)
+    }
+
+    // The explain twins take the connection object a terminal would run on
+    // and return canonical execution-program JSON instead of executing.
+    fn explain_fetch_rows(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        cardinality: &str,
+    ) -> PyResult<String> {
+        self.fetch_rows_on(
+            py,
+            ExplainTarget(target),
+            &order,
+            offset,
+            limit,
+            cardinality,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn explain_page_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        include_total: bool,
+    ) -> PyResult<String> {
+        self.page_by_on(
+            py,
+            ExplainTarget(target),
+            &root.inner,
+            &order,
+            offset,
+            limit,
+            include_total,
+        )
+    }
+
+    fn explain_count_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<String> {
+        self.run_terminal(py, ExplainTarget(target), |query| {
+            query.validate_count_by(&root.inner)
+        })
+    }
+
+    fn explain_exists_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<String> {
+        self.run_terminal(py, ExplainTarget(target), |query| {
+            query.validate_exists_by(&root.inner)
+        })
+    }
+
+    #[pyo3(signature = (target, root, group, reducers, inputs))]
+    fn explain_reduce_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: Option<PyRef<'_, PyMatchBindingHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let group = group.as_ref().map(|group| &group.inner);
+        self.reduce_by_on(
+            py,
+            ExplainTarget(target),
+            &root.inner,
+            group,
+            &reducers,
+            &inputs,
+        )
+    }
+
+    fn explain_reduce_by_field(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: PyRef<'_, PyMatchFieldHandle>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let target = ExplainTarget(target);
+        self.reduce_by_field_on(py, target, &root.inner, &group.inner, &reducers, &inputs)
+    }
+
+    fn explain_reduce_by_fields(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        groups: Vec<Py<PyMatchFieldHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let target = ExplainTarget(target);
         self.reduce_by_fields_on(py, target, &root.inner, &groups, &reducers, &inputs)
     }
 }

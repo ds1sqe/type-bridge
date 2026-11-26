@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -33,6 +33,7 @@ from type_bridge_core import (
 )
 
 from type_bridge._runtime_projection import GeneratedEntityProjection, GeneratedRelationProjection
+from type_bridge.plan import ExecutionProgramExplanation
 from type_bridge.plan import FieldToken as _AuthoringFieldToken
 from type_bridge.write_result import BatchWriteResult, WriteResult
 
@@ -450,6 +451,42 @@ class ProjectedModelFilter[ModelT: ModelBase]:
     def exists(self) -> bool:
         return self._native.exists()
 
+    @property
+    def explain(self) -> FilterExplain[ModelT]:
+        """This filter's terminals, returning the program each would send."""
+        return FilterExplain(self._native)
+
+
+class FilterExplain[ModelT: ModelBase]:
+    """The terminals of one filter, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program it would send, without provider I/O.
+    """
+
+    __slots__ = ("_native",)
+
+    def __init__(self, native: PyProjectedManagerFilter) -> None:
+        self._native = native
+
+    def update(self, instance: ModelT) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_update(instance))
+
+    def delete(self) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_delete())
+
+    def all(self) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_read("all"))
+
+    def first(self) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_read("first"))
+
+    def count(self) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_read("count"))
+
+    def exists(self) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(self._native.explain_read("exists"))
+
 
 class ProjectedModelManager[ModelT: ModelBase]:
     __slots__ = ("_filtered", "_hooks", "_model", "_native")
@@ -621,6 +658,14 @@ class ProjectedModelManager[ModelT: ModelBase]:
         """Permanent redirect to ``filter(iid=iid).first()``."""
         return cast(ModelT | None, self._native.get_by_iid(iid))
 
+    @property
+    def explain(self) -> ManagerExplain[ModelT]:
+        """This manager's terminals, returning the program each would send.
+
+        No CRUD hook runs; the explanation covers the instance as given.
+        """
+        return ManagerExplain(self._native, self.where if self._filtered else None)
+
     def _run_pre(self, event: CrudEvent, instance: ModelT) -> None:
         require_live(instance)
         for hook in self._hooks:
@@ -653,6 +698,115 @@ class ProjectedModelManager[ModelT: ModelBase]:
     def _run_post_many(self, event: CrudEvent, instances: Sequence[ModelT]) -> None:
         for instance in instances:
             self._run_post(event, instance)
+
+
+class ManagerExplain[ModelT: ModelBase]:
+    """The terminals of one manager, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program it would send, without provider I/O. CRUD hooks never run.
+    """
+
+    __slots__ = ("_native", "_selection")
+
+    def __init__(
+        self,
+        native: PyProjectedModelManager,
+        selection: Callable[[], ProjectedModelFilter[ModelT]] | None,
+    ) -> None:
+        self._native = native
+        # A filtered manager's update/delete redirect to its filter.
+        self._selection = selection
+
+    def _explained(self, text: str) -> ExecutionProgramExplanation:
+        return ExecutionProgramExplanation.from_json(text)
+
+    def insert(self, instance: ModelT) -> ExecutionProgramExplanation:
+        require_live(instance)
+        return self._explained(self._native.explain_insert(instance))
+
+    def insert_many(self, instances: Sequence[ModelT]) -> ExecutionProgramExplanation:
+        values = list(instances)
+        for value in values:
+            require_live(value)
+        return self._explained(self._native.explain_insert_many(values))
+
+    def put(self, instance: ModelT) -> ExecutionProgramExplanation:
+        require_live(instance)
+        return self._explained(self._native.explain_put(instance))
+
+    def put_many(self, instances: Sequence[ModelT]) -> ExecutionProgramExplanation:
+        values = list(instances)
+        for value in values:
+            require_live(value)
+        return self._explained(self._native.explain_put_many(values))
+
+    def update(self, instance: ModelT) -> ExecutionProgramExplanation:
+        if self._selection is not None:
+            return self._selection().explain.update(instance)
+        require_live(instance)
+        if instance.iid is None:
+            type(instance).__runtime_projection__.validate_create(type(instance), instance)
+        return self._explained(self._native.explain_update(instance))
+
+    def update_many(self, instances: Sequence[ModelT]) -> ExecutionProgramExplanation:
+        values = list(instances)
+        for value in values:
+            require_live(value)
+        return self._explained(self._native.explain_update_many(values))
+
+    def delete(self, instance_or_iid: ModelT | Iid | None = None) -> ExecutionProgramExplanation:
+        if instance_or_iid is None:
+            if self._selection is None:
+                raise TypeError("delete() without an instance requires filter(...)")
+            return self._selection().explain.delete()
+        if isinstance(instance_or_iid, str):
+            raise TypeError("delete IID arguments require Iid, not a plain string")
+        if not isinstance(instance_or_iid, Iid):
+            require_live(instance_or_iid)
+        return self._explained(self._native.explain_delete(instance_or_iid))
+
+    def delete_returning(self, instance: ModelT) -> ExecutionProgramExplanation:
+        require_live(instance)
+        return self._explained(
+            self._native.explain_delete_by_iid_returning(cast(Iid, instance.iid))
+        )
+
+    def delete_many_returning(self, instances: Sequence[ModelT]) -> ExecutionProgramExplanation:
+        values = list(instances)
+        for value in values:
+            require_live(value)
+        return self._explained(
+            self._native.explain_delete_many_returning([cast(Iid, value.iid) for value in values])
+        )
+
+    def delete_many(
+        self,
+        instances: Sequence[ModelT],
+        *,
+        strict: bool = False,
+    ) -> ExecutionProgramExplanation:
+        values = list(instances)
+        for value in values:
+            require_live(value)
+        return self._explained(
+            self._native.explain_delete_many([cast(Iid, value.iid) for value in values])
+        )
+
+    def all(self) -> ExecutionProgramExplanation:
+        return self._explained(self._native.explain_read("all"))
+
+    def first(self) -> ExecutionProgramExplanation:
+        return self._explained(self._native.explain_read("first"))
+
+    def count(self) -> ExecutionProgramExplanation:
+        return self._explained(self._native.explain_read("count"))
+
+    def exists(self) -> ExecutionProgramExplanation:
+        return self._explained(self._native.explain_read("exists"))
+
+    def get_by_iid(self, iid: Iid) -> ExecutionProgramExplanation:
+        return self._explained(self._native.explain_get_by_iid(iid))
 
 
 class AttributeBase(ModelBase):

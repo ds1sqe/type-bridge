@@ -94,6 +94,8 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
          from ._runtime import FunctionRef as FunctionRef\n\
          from ._runtime import HookCancelled as HookCancelled\n\
          from ._runtime import ProjectedManagerComparison as ProjectedManagerComparison\n\
+         from ._runtime import FilterExplain as FilterExplain\n\
+         from ._runtime import ManagerExplain as ManagerExplain\n\
          from ._runtime import ProjectedModelFilter as ProjectedModelFilter\n\
          from ._runtime import ProjectedModelManager as ProjectedModelManager\n\
          from ._runtime import ProjectedModelNotFoundError as ProjectedModelNotFoundError\n\
@@ -119,11 +121,13 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
          from ._query import FunctionCall as FunctionCall\n\
          from ._query import FunctionInput as FunctionInput\n\
          from ._query import GroupedQuery as GroupedQuery\n\
+         from ._query import GroupedQueryExplain as GroupedQueryExplain\n\
          from ._query import NamedQuery as NamedQuery\n\
          from ._query import Page as Page\n\
          from ._query import Predicate as Predicate\n\
          from ._query import ProxyConnection as ProxyConnection\n\
          from ._query import Query as Query\n\
+         from ._query import QueryExplain as QueryExplain\n\
          from ._query import QueryCancellation as QueryCancellation\n\
          from ._query import QueryConnection as QueryConnection\n\
          from ._query import QueryExecutionResourceLimits as QueryExecutionResourceLimits\n\
