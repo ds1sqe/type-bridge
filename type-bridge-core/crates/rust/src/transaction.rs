@@ -5,19 +5,16 @@ use crate::plan::recording::WriteInputFor;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use type_bridge_contract::id::TypeId;
-use type_bridge_orm::_descriptor::{EntityDescriptor, RelationDescriptor};
-use type_bridge_orm::_manager::{DynamicEntityManager, DynamicRelationManager};
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::session::backend::TxType;
 use type_bridge_orm::session::context::TransactionContext;
 use type_bridge_orm::{
-    AnswerCancellation, InstalledRuntimeProjection, ProjectedBatchOperation, ProjectedCrudExecutor,
+    AnswerCancellation, InstalledRuntimeProjection, ProjectedBatchOperation, ProjectedBatchRow,
     QueryExecutionResourceLimits,
 };
 
-use crate::__codegen::{CompleteModel, EntityModel, HydrationCapability, RelationModel};
-use crate::entity_codec::{hydrate_entity, map_validation_error, resolve_entity_authority};
+use crate::__codegen::{CompleteModel, EntityModel, RelationModel};
+use crate::entity_codec::resolve_entity_authority;
 use crate::error::{Error, ModelValidationPhase};
 use crate::hooks::{CrudOperation, ModelKind};
 use crate::projected_batch::{
@@ -25,7 +22,7 @@ use crate::projected_batch::{
     update_rows, validate_binding_row_count,
 };
 use crate::projected_codec::project_create;
-use crate::relation_codec::{hydrate_relation, resolve_relation_authority};
+use crate::relation_codec::resolve_relation_authority;
 use crate::schema::Schema;
 use crate::{Database, Result, WriteResult};
 
@@ -250,39 +247,16 @@ where
     /// Start an immutable exact-model filter in this open write transaction.
     pub fn filter(&self) -> Result<crate::ProjectedEntityFilter<'t, S, M>> {
         crate::ProjectedEntityFilter::for_target(
-            crate::manager_target::ManagerTarget {
-                installed: installed_schema(self.db)?,
-                target: type_bridge_orm::QueryTarget::Transaction(self.tx),
-            },
+            self.manager_target()?,
             crate::hooks::HookRunner::default(),
         )
     }
 
-    fn exact(
-        &self,
-    ) -> Result<(
-        TypeId,
-        &InstalledRuntimeProjection,
-        DynamicEntityManager<'static>,
-    )> {
-        let installed = installed_schema(self.db)?;
-        let (id, descriptor): (TypeId, EntityDescriptor) = resolve_entity_authority(
-            M::TYPE_ID_JSON,
-            installed,
-            ModelValidationPhase::Input,
-            true,
-        )?;
-        let manager = DynamicEntityManager::with_registry_transaction(
-            self.tx.clone(),
-            installed.manager_registry().map_err(Error::from_orm)?,
-            Arc::new(descriptor),
-        );
-        let manager = if self.db.inner_orm().supports_given_stage() {
-            manager
-        } else {
-            manager.literal_values()
-        };
-        Ok((id, installed, manager))
+    fn manager_target(&self) -> Result<crate::manager_target::ManagerTarget<'t>> {
+        Ok(crate::manager_target::ManagerTarget {
+            installed: installed_schema(self.db)?,
+            target: type_bridge_orm::QueryTarget::Transaction(self.tx),
+        })
     }
 
     /// Inserts one exact entity in the open transaction and returns its
@@ -460,30 +434,26 @@ where
     /// Reads all exact models through the open transaction, observing this
     /// transaction's uncommitted writes.
     pub async fn all(&self) -> Result<Vec<M>> {
-        let (id, installed, manager) = self.exact()?;
-        let rows = manager.all_exact().await.map_err(Error::from_orm)?;
-        rows.into_iter()
-            .map(|row| {
-                let hydrated = hydrate_entity(row, &id, installed)?;
-                M::materialize(&hydrated, &HydrationCapability::new())
-                    .map_err(|error| map_validation_error(error, ModelValidationPhase::Hydration))
-            })
-            .collect()
+        let context = self.manager_target()?;
+        let (id, _) = resolve_entity_authority(
+            M::TYPE_ID_JSON,
+            context.installed,
+            ModelValidationPhase::Input,
+            true,
+        )?;
+        context.all(&id).await
     }
 
     /// Counts only exact models through the open transaction.
     pub async fn count(&self) -> Result<u64> {
-        let installed = installed_schema(self.db)?;
+        let context = self.manager_target()?;
         let (id, _descriptor) = resolve_entity_authority(
             M::TYPE_ID_JSON,
-            installed,
+            context.installed,
             ModelValidationPhase::Input,
             true,
         )?;
-        ProjectedCrudExecutor::new(installed)
-            .count_entities_in_transaction_with_compatibility(self.tx, &id)
-            .await
-            .map_err(|error| Error::from_projected_crud(error, ModelKind::Entity, None))
+        context.count(&id).await
     }
 }
 
@@ -521,39 +491,16 @@ where
     /// Start an immutable exact-model filter in this open write transaction.
     pub fn filter(&self) -> Result<crate::ProjectedRelationFilter<'t, S, M>> {
         crate::ProjectedRelationFilter::for_target(
-            crate::manager_target::ManagerTarget {
-                installed: installed_schema(self.db)?,
-                target: type_bridge_orm::QueryTarget::Transaction(self.tx),
-            },
+            self.manager_target()?,
             crate::hooks::HookRunner::default(),
         )
     }
 
-    fn exact(
-        &self,
-    ) -> Result<(
-        TypeId,
-        &InstalledRuntimeProjection,
-        DynamicRelationManager<'static>,
-    )> {
-        let installed = installed_schema(self.db)?;
-        let (id, descriptor): (TypeId, RelationDescriptor) = resolve_relation_authority(
-            M::TYPE_ID_JSON,
-            installed,
-            ModelValidationPhase::Input,
-            true,
-        )?;
-        let manager = DynamicRelationManager::with_registry_transaction(
-            self.tx.clone(),
-            installed.manager_registry().map_err(Error::from_orm)?,
-            Arc::new(descriptor),
-        );
-        let manager = if self.db.inner_orm().supports_given_stage() {
-            manager
-        } else {
-            manager.literal_values()
-        };
-        Ok((id, installed, manager))
+    fn manager_target(&self) -> Result<crate::manager_target::ManagerTarget<'t>> {
+        Ok(crate::manager_target::ManagerTarget {
+            installed: installed_schema(self.db)?,
+            target: type_bridge_orm::QueryTarget::Transaction(self.tx),
+        })
     }
 
     /// Inserts one exact relation with its complete active role players in the
@@ -732,29 +679,38 @@ where
     /// Reads all exact coalesced relations through the open transaction,
     /// observing this transaction's uncommitted writes.
     pub async fn all(&self) -> Result<Vec<M>> {
-        let (id, installed, manager) = self.exact()?;
-        let rows = manager.all_exact().await.map_err(Error::from_orm)?;
-        rows.into_iter()
-            .map(|row| {
-                let hydrated = hydrate_relation(row, &id, installed)?;
-                M::materialize(&hydrated, &HydrationCapability::new())
-                    .map_err(|error| map_validation_error(error, ModelValidationPhase::Hydration))
-            })
-            .collect()
+        let context = self.manager_target()?;
+        let (id, _) = resolve_relation_authority(
+            M::TYPE_ID_JSON,
+            context.installed,
+            ModelValidationPhase::Input,
+            true,
+        )?;
+        context.all(&id).await
     }
 
     /// Counts only exact relations through the open transaction.
     pub async fn count(&self) -> Result<u64> {
-        let installed = installed_schema(self.db)?;
+        let context = self.manager_target()?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
-            installed,
+            context.installed,
             ModelValidationPhase::Input,
             true,
         )?;
-        ProjectedCrudExecutor::new(installed)
-            .count_relations_in_transaction_with_compatibility(self.tx, &id)
-            .await
-            .map_err(|error| Error::from_projected_crud(error, ModelKind::Relation, None))
+        context.count(&id).await
     }
 }
+
+crate::manager_target::exact_manager_explain!(
+    TransactionEntityManager,
+    EntityModel,
+    resolve_entity_authority,
+    ModelKind::Entity
+);
+crate::manager_target::exact_manager_explain!(
+    TransactionRelationManager,
+    RelationModel,
+    resolve_relation_authority,
+    ModelKind::Relation
+);

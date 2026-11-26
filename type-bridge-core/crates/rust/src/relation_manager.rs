@@ -17,7 +17,7 @@ use crate::projected_batch::{
     execute_owned_things, prepare_batch, project_encoded_batch_create, reserved_binding_vec,
     validate_binding_row_count,
 };
-use crate::projected_codec::{materialize_projected, project_create};
+use crate::projected_codec::project_create;
 use type_bridge_orm::{ProjectedManagerFilterExecutor, QueryTarget};
 
 use crate::manager_target::{ManagerTarget, schema_not_bound};
@@ -461,17 +461,18 @@ where
 
     /// Counts only exact relations, excluding subtypes.
     pub async fn count(&self) -> Result<u64> {
-        let ManagerTarget { installed, target } = self.context.ok_or_else(schema_not_bound)?;
+        let context = self.manager_target()?;
         let (id, _descriptor) = resolve_relation_authority(
             M::TYPE_ID_JSON,
-            installed,
+            context.installed,
             ModelValidationPhase::Input,
             true,
         )?;
-        ProjectedManagerFilterExecutor::new(installed)
-            .compatibility_count_on_target(target, &id, &[], manager_read_control(target))
-            .await
-            .map_err(crate::remote::target_error)
+        context.count(&id).await
+    }
+
+    fn manager_target(&self) -> Result<ManagerTarget<'db>> {
+        self.context.ok_or_else(schema_not_bound)
     }
 
     /// Redirect to `filter()?.iid(iid)?.first()`, preserving the manager's model scope.
@@ -482,20 +483,14 @@ where
     /// Reads all exact coalesced relations in application result order, excluding subtypes;
     /// each result is a complete hydrated model.
     pub async fn all(&self) -> Result<Vec<M>> {
-        let ManagerTarget { installed, target } = self.context.ok_or_else(schema_not_bound)?;
+        let context = self.manager_target()?;
         let (id, _) = resolve_relation_authority(
             M::TYPE_ID_JSON,
-            installed,
+            context.installed,
             ModelValidationPhase::Input,
             true,
         )?;
-        ProjectedManagerFilterExecutor::new(installed)
-            .compatibility_all_on_target(target, &id, &[], manager_read_control(target))
-            .await
-            .map_err(crate::remote::target_error)?
-            .into_iter()
-            .map(|thing| materialize_projected(thing, installed))
-            .collect()
+        context.all(&id).await
     }
 }
 

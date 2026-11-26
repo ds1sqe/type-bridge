@@ -88,6 +88,38 @@ impl ManagerTarget<'_> {
         )
     }
 
+    /// Count the exact `model` through the shared manager read.
+    pub(crate) async fn count(self, model: &type_bridge_contract::id::TypeId) -> Result<u64> {
+        type_bridge_orm::ProjectedManagerFilterExecutor::new(self.installed)
+            .compatibility_count_on_target(
+                self.target,
+                model,
+                &[],
+                crate::projected_filter::manager_read_control(self.target),
+            )
+            .await
+            .map_err(crate::remote::target_error)
+    }
+
+    /// Read every exact `model` through the shared manager read.
+    pub(crate) async fn all<M: CompleteModel>(
+        self,
+        model: &type_bridge_contract::id::TypeId,
+    ) -> Result<Vec<M>> {
+        type_bridge_orm::ProjectedManagerFilterExecutor::new(self.installed)
+            .compatibility_all_on_target(
+                self.target,
+                model,
+                &[],
+                crate::projected_filter::manager_read_control(self.target),
+            )
+            .await
+            .map_err(crate::remote::target_error)?
+            .into_iter()
+            .map(|thing| crate::projected_codec::materialize_projected(thing, self.installed))
+            .collect()
+    }
+
     /// Explain one keyword-free manager read over `model` in `mode`.
     pub(crate) fn explain_read(
         self,
@@ -131,7 +163,7 @@ pub(crate) fn schema_not_bound() -> Error {
 }
 
 /// One explain view per exact manager kind; expanded in the manager's own
-/// module so it reads the same private context as the executing methods.
+/// module so it reads the same `manager_target()` as the executing methods.
 macro_rules! exact_manager_explain {
     ($manager:ident, $model:ident, $resolve:path, $kind:expr) => {
         impl<'db, S, M> $manager<'db, S, M>
@@ -151,7 +183,7 @@ macro_rules! exact_manager_explain {
                 $crate::manager_target::ManagerTarget<'db>,
                 type_bridge_contract::id::TypeId,
             )> {
-                let context = self.context.ok_or_else(schema_not_bound)?;
+                let context = self.manager_target()?;
                 let (id, _) = $resolve(
                     M::TYPE_ID_JSON,
                     context.installed,

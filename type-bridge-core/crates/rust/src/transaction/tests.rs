@@ -939,3 +939,71 @@ async fn rollback_keep_accepts_more_work_and_commit() {
     );
     assert!(matches!(events.last(), Some(Event::Commit)));
 }
+
+/// Every statement an explanation lists, in program order.
+fn explained_statements(program: &crate::plan::ExecutionProgramExplanation) -> Vec<String> {
+    use crate::plan::ExplainedStep;
+    program
+        .steps
+        .iter()
+        .flat_map(|step| match step {
+            ExplainedStep::Bound { plan, .. } => plan.statements.clone(),
+            other => panic!("a manager read explains bound steps: {other:?}"),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn transaction_manager_reads_send_their_explained_database_manager_program() {
+    let count = || Response::Result(QueryResult::Rows(vec![json!({"$count": 0})]));
+    let none = || Response::Result(QueryResult::Documents(vec![]));
+    let (db, state) = test_db(vec![count(), none(), count(), none()]);
+    let tx = db.write().await.unwrap();
+    let workers = tx.entities::<Worker>();
+    let assignments = tx.relations::<Assignment>();
+    let programs = [
+        workers.explain().count().unwrap(),
+        workers.explain().all().unwrap(),
+        assignments.explain().count().unwrap(),
+        assignments.explain().all().unwrap(),
+    ];
+    // The same calls on the database manager explain the same statements.
+    for (program, database) in programs.iter().zip([
+        db.entities::<Worker>().explain().count().unwrap(),
+        db.entities::<Worker>().explain().all().unwrap(),
+        db.relations::<Assignment>().explain().count().unwrap(),
+        db.relations::<Assignment>().explain().all().unwrap(),
+    ]) {
+        assert_eq!(
+            explained_statements(program),
+            explained_statements(&database)
+        );
+    }
+    assert_eq!(
+        state.lock().unwrap().events,
+        vec![Event::Open(TxType::Write)]
+    );
+
+    assert_eq!(workers.count().await.unwrap(), 0);
+    assert!(workers.all().await.unwrap().is_empty());
+    assert_eq!(assignments.count().await.unwrap(), 0);
+    assert!(assignments.all().await.unwrap().is_empty());
+    let sent = state
+        .lock()
+        .unwrap()
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Query(query) => Some(query.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sent,
+        programs
+            .iter()
+            .flat_map(explained_statements)
+            .collect::<Vec<_>>()
+    );
+    tx.rollback().await.unwrap();
+}
