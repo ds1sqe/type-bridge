@@ -4803,3 +4803,119 @@ async fn ordered_repeated_players_keep_positions_until_all_write_entrypoints_ref
         assert_eq!((state.commits, state.rollbacks, state.closes), (0, 0, 0));
     }
 }
+
+#[tokio::test]
+async fn keyword_and_iid_manager_reads_explain_the_statement_ceiling_execution_applies() {
+    use type_bridge_orm::_dynamic::DynamicExpr;
+    use type_bridge_orm::{
+        MatchMode, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
+        ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal, QueryTarget,
+    };
+    let installed = installed_with_authority();
+    let model = type_id(TypeKind::Entity, "person");
+    let executor = ProjectedManagerFilterExecutor::new(&installed);
+    let control = |statements| {
+        ProjectedManagerFilterInvocationControl::capture(
+            type_bridge_orm::QueryExecutionResourceLimits {
+                statements,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+    };
+    let code = |error: type_bridge_orm::QueryTargetError| {
+        error
+            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read)
+            .code()
+            .as_str()
+            .to_owned()
+    };
+    let iid_filter = ProjectedManagerFilter::try_new(&installed, model.clone())
+        .and_then(|filter| {
+            filter.try_and_iid(
+                &installed,
+                &type_bridge_contract::id::Iid::new("0x10").unwrap(),
+            )
+        })
+        .unwrap();
+    for statements in [Some(0), Some(1), None] {
+        for read in ["keyword_all", "keyword_count", "iid_first"] {
+            let (backend, state) = RecordingBackend::new(
+                vec![documents(vec![person_document("0x10")])],
+                CommitBehavior::Success,
+            );
+            let database = Database::with_backend(Box::new(backend), "manager-read-ceiling");
+            let target = QueryTarget::Database(&database);
+            let (explained, executed) = match read {
+                "keyword_all" => (
+                    executor.explain_compatibility_on_target(
+                        target,
+                        &model,
+                        &[DynamicExpr::Iid { iid: "0x10".into() }],
+                        MatchMode::Exact,
+                        ProjectedManagerReadTerminal::All,
+                        control(statements),
+                    ),
+                    executor
+                        .compatibility_all_on_target(
+                            target,
+                            &model,
+                            &[DynamicExpr::Iid { iid: "0x10".into() }],
+                            control(statements),
+                        )
+                        .await
+                        .map(|_| ()),
+                ),
+                "keyword_count" => (
+                    executor.explain_compatibility_on_target(
+                        target,
+                        &model,
+                        &[],
+                        MatchMode::Exact,
+                        ProjectedManagerReadTerminal::Count,
+                        control(statements),
+                    ),
+                    executor
+                        .compatibility_count_on_target(target, &model, &[], control(statements))
+                        .await
+                        .map(|_| ()),
+                ),
+                _ => (
+                    executor.explain_on_target(
+                        target,
+                        &iid_filter,
+                        ProjectedManagerReadTerminal::First,
+                        control(statements),
+                    ),
+                    executor
+                        .first_on_target(target, &iid_filter, control(statements))
+                        .await
+                        .map(|_| ()),
+                ),
+            };
+            let sent = state.lock().unwrap().queries.len();
+            match statements {
+                Some(0) => {
+                    // Execution refuses before sending a statement; explain refuses alike.
+                    assert_eq!(sent, 0, "{read}");
+                    let executed = code(executed.unwrap_err());
+                    assert_eq!(
+                        executed,
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        "{read}"
+                    );
+                    assert_eq!(code(explained.unwrap_err()), executed, "{read}");
+                }
+                _ => {
+                    let explained = explained.unwrap();
+                    assert!(sent > 0, "{read}");
+                    assert_eq!(
+                        explained.possible_statement_limit_refusal,
+                        statements.filter(|_| explained.read_statements.max.is_none()),
+                        "{read}"
+                    );
+                }
+            }
+        }
+    }
+}

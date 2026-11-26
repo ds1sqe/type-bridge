@@ -1212,6 +1212,31 @@ impl QueryTarget<'_> {
         }
     }
 
+    /// Apply [`Self::execute_manager_read`]'s statement ceiling to its
+    /// explained program: a direct target refuses fixed statements above it
+    /// before sending any, as execution does; a ceiling only deferred
+    /// statements could exceed is reported. A proxy enforces it server-side.
+    pub(crate) fn explain_manager_read_statements(
+        &self,
+        program: &crate::plan_builders::manager::ManagerRead,
+        resources: QueryExecutionResourceLimits,
+        explanation: crate::execution_program::ExecutionProgramExplanation,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        if !matches!(self, Self::Proxy(_)) {
+            let resolved = match program {
+                crate::plan_builders::manager::ManagerRead::Fetch(stack) => {
+                    stack.execution_limits(resources)
+                }
+                _ => resources,
+            };
+            crate::query_plan_exec::check_fixed_statements(
+                program.execution_program(),
+                self.constrain(resolved),
+            )?;
+        }
+        Ok(explanation.with_statement_limit(self.constrain(resources).statements))
+    }
+
     fn compatibility_read_route(&self) -> Result<CompatibilityReadRoute<'_>, QueryTargetError> {
         Ok(match self {
             Self::Database(database) => CompatibilityReadRoute::Owned(database),

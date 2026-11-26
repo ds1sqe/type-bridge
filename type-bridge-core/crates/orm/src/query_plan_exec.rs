@@ -472,6 +472,35 @@ pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
     )
 }
 
+/// Refuse a program whose fixed (non-deferred) statements exceed the
+/// ceiling, before any statement is sent.
+pub(crate) fn check_fixed_statements(
+    stack: ExecutionProgram<'_>,
+    policy: crate::QueryExecutionResourceLimits,
+) -> crate::error::Result<()> {
+    let fixed_entries = match stack {
+        ExecutionProgram::Bound(plans) => plans.len(),
+        ExecutionProgram::Staged { entries, .. } => entries
+            .iter()
+            .filter(|entry| entry.hydration().is_none())
+            .count(),
+    };
+    if fixed_entries > policy.statement_limit() as usize {
+        return Err(crate::match_request::MatchError::new(
+            crate::match_request::MatchErrorCategory::ResourceLimit,
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            "plan stack exceeds the provider-statement ceiling",
+        )
+        .measurement(
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+            fixed_entries as u64,
+            u64::from(policy.statement_limit()),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(
     clippy::manual_async_fn,
@@ -499,26 +528,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 "one-shot plan execution requires read-only plans",
             ));
         }
-        let fixed_entries = match stack {
-            ExecutionProgram::Bound(plans) => plans.len(),
-            ExecutionProgram::Staged { entries, .. } => entries
-                .iter()
-                .filter(|entry| entry.hydration().is_none())
-                .count(),
-        };
-        if fixed_entries > policy.statement_limit() as usize {
-            return Err(crate::match_request::MatchError::new(
-                crate::match_request::MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-                "plan stack exceeds the provider-statement ceiling",
-            )
-            .measurement(
-                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                fixed_entries as u64,
-                u64::from(policy.statement_limit()),
-            )
-            .into());
-        }
+        check_fixed_statements(stack, policy)?;
         let mut prepared = if let Some(prepared) = prepared {
             prepared
         } else {

@@ -983,11 +983,16 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     limits.supports_hydration,
                     control.limits.bytes,
                 )?;
-                return program
+                let explanation = program
                     .execution_program()
                     .explain_for(target.captured_compatibility_read_plan_inspector()?)
                     .map(|program| limits.annotate(program))
-                    .map_err(diagnostic);
+                    .map_err(diagnostic)?;
+                return target.explain_manager_read_statements(
+                    &program,
+                    control.limits,
+                    explanation,
+                );
             }
             Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
         };
@@ -1033,13 +1038,14 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             limits.as_ref(),
         )?;
         program.prepare_hydration(&registry, limits.supports_hydration, control.limits.bytes)?;
-        program
+        let explanation = program
             .execution_program()
             .explain_for(target.captured_compatibility_read_plan_inspector()?)
             .map(|program| limits.annotate(program))
             .map_err(|error| {
                 crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-            })
+            })?;
+        target.explain_manager_read_statements(&program, control.limits, explanation)
     }
 
     /// Preserve keyword-filter selection while using the native plan and hydration owners.
