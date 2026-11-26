@@ -732,6 +732,23 @@ function explainManagerTerminals(package_, manager, inserted, fresh) {
     "explain_executed",
     "explaining a manager terminal changed stored data",
   );
+  // The filter terminals every binding reports, compared byte for byte.
+  const conjunction = manager
+    .where(package_.Person.fooBar, "ge", package_.FooBar.create(7n))
+    .where(package_.Person.score, "gt", package_.Score.create(40n));
+  const identity = manager.where(
+    package_.Person.identifier,
+    "eq",
+    package_.Identifier.create("data-ada"),
+  );
+  return {
+    all: conjunction.explain.all(),
+    count: conjunction.explain.count(),
+    delete: conjunction.explain.delete(),
+    exists: conjunction.explain.exists(),
+    first: identity.explain.first(),
+    update: identity.explain.update(fresh),
+  };
 }
 
 function preIoRejections(local, foreign, database) {
@@ -1001,6 +1018,7 @@ async function runOwnedDatabase({
   let ownsDatabase = false;
   let failure;
   let observation;
+  let explanations;
   try {
     requireCondition(
       !bootstrap.databaseExists(),
@@ -1057,7 +1075,7 @@ async function runOwnedDatabase({
       "seed_mismatch",
       "manager fixture insertion drifted",
     );
-    explainManagerTerminals(local, manager, inserted, personValue(local, records[0]));
+    explanations = explainManagerTerminals(local, manager, inserted, personValue(local, records[0]));
     exerciseProviderFreeManagerSurfaceChecks(local, providerFreeFilters);
     observation = await runManagerJourney(local, database);
     observation.rejections = hostile.rejections;
@@ -1102,7 +1120,7 @@ async function runOwnedDatabase({
     "missing_observation",
     "manager journey produced no observation",
   );
-  return observation;
+  return { observation, explanations };
 }
 
 export async function main(environment = process.env) {
@@ -1136,7 +1154,7 @@ export async function main(environment = process.env) {
     const providerSchema = new TextDecoder("utf-8", { fatal: true }).decode(
       sources.provider,
     );
-    const observation = await runOwnedDatabase({
+    const { observation, explanations } = await runOwnedDatabase({
       local,
       foreign,
       runtime,
@@ -1151,6 +1169,7 @@ export async function main(environment = process.env) {
     publishReport(output, {
       authority,
       binding: "node",
+      explanations,
       format: REPORT_FORMAT,
       observation,
       semantic_profile: identity.semanticProfile,

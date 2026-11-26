@@ -63,13 +63,17 @@ def _reports(module: ModuleType, contracts: Any, profile: str) -> dict[str, dict
     fingerprints = matrix.select(
         contracts.catalog.value["fixture"]["id"], profile
     ).expected_fingerprints
+    # A profile without explanation pins borrows the next profile's rows; its
+    # set is refused on the missing pin before any row is compared.
+    pinned = contracts.profile_observations.get(profile, contracts.profile_observations[NEXT])
+    expected = contracts.observations | pinned
     reports = {}
     for binding in module.REPORT_BINDINGS:
         results = [
             {
                 "capability_id": contracts.cases[case_id]["capability"]["id"],
                 "case_id": case_id,
-                "observation": copy.deepcopy(contracts.observations[observation_ref]),
+                "observation": copy.deepcopy(expected[observation_ref]),
                 "outcome": "passed",
                 "proof_kind": proof_kind,
             }
@@ -113,8 +117,16 @@ def _write(module: ModuleType, directory: Path, reports: dict[str, dict[str, Any
 def test_queries_report_set_compares_against_its_profile_entry(
     tmp_path: Path, profile: str
 ) -> None:
-    reports = _reports(v2, v2.load_contracts(), profile)
+    contracts = v2.load_contracts()
+    reports = _reports(v2, contracts, profile)
 
+    if profile not in contracts.profile_observations:
+        # Explanations are recorded per profile on a live server; a profile
+        # nobody recorded yet is refused rather than compared against another.
+        with pytest.raises(v2.ContractError) as rejected:
+            v2.compare_reports(_write(v2, tmp_path, reports))
+        assert rejected.value.code == "profile_observation_unpinned"
+        return
     summary = v2.compare_reports(_write(v2, tmp_path, reports))
 
     assert summary["fixture"]["semantic_profile"] == profile

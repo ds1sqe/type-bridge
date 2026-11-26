@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import functools
 import hashlib
 import importlib
@@ -396,9 +397,16 @@ def _sdk_results(
     catalog: dict[str, object],
     journey: dict[str, object],
     observed: dict[tuple[str, str], dict[str, object]],
+    semantic_profile: str | None = None,
 ) -> list[dict[str, object]]:
     expected = journey["expected_observations"]
     assert isinstance(expected, dict)
+    if semantic_profile is not None:
+        # Explanations are pinned per semantic profile.
+        pinned = journey["profile_observations"]
+        assert isinstance(pinned, dict)
+        assert semantic_profile in pinned, f"journey pins no explanations for {semantic_profile}"
+        expected = expected | pinned[semantic_profile]
     cases = catalog["cases"]
     assert isinstance(cases, list)
     capability_by_case = {
@@ -742,10 +750,10 @@ def _sdk_queries_reducers(
     query: Any,
     person: Any,
     mark: Callable[[str], None] = lambda _: None,
+    explanations: dict[str, object] | None = None,
 ) -> dict[str, object]:
     score = person.field(generated.Person.score)
-    mark("grouped_reducer.global")
-    values = query.reduce(
+    aggregates = (
         generated.count(person),
         generated.sum_(score),
         generated.min_(score),
@@ -754,15 +762,22 @@ def _sdk_queries_reducers(
         generated.median(score),
         generated.std(score),
     )
+    mark("grouped_reducer.global")
+    values = query.reduce(*aggregates)
     group_person = session.exact(generated.Person)
     group_identifier = group_person.field(generated.Person.identifier)
-    mark("grouped_reducer.binding")
-    binding = (
+    grouped = (
         query.match(group_person)
         .where(person.field(generated.Person.identifier).eq_field(group_identifier))
         .group_by(group_person)
-        .reduce(generated.count(person))
     )
+    mark("grouped_reducer.binding")
+    binding = grouped.reduce(generated.count(person))
+    if explanations is not None:
+        explanations["reduce"] = _sdk_explained(query.explain.reduce(*aggregates))
+        explanations["grouped_reduce"] = _sdk_explained(
+            grouped.explain.reduce(generated.count(person))
+        )
     mark("grouped_reducer.field")
     field = query.group_by(score).reduce(generated.count(person))
     score_gte = person.field(generated.Person.score__gte)
@@ -803,6 +818,13 @@ def _sdk_queries_reducers(
                 for (score_group, score_gte_group), group_values in field_tuple
             ],
         },
+    }
+
+
+def _sdk_explained(explanation: Any) -> dict[str, object]:
+    """The explanation's JSON: absent optional fields are omitted, as natively."""
+    return {
+        key: value for key, value in dataclasses.asdict(explanation).items() if value is not None
     }
 
 
@@ -1457,11 +1479,33 @@ def _run_sdk_queries_journey(
             .sort(direct_identifier.asc())
             .rows(limit=2)
         )
+        terminal_explanations = {
+            "one": _sdk_explained(
+                direct_session.select(direct_person)
+                .where(direct_identifier.eq(generated.Identifier("query-dana")))
+                .explain.one()
+            ),
+            "first": _sdk_explained(direct_query.sort(direct_identifier.asc()).explain.first()),
+            "rows": _sdk_explained(
+                direct_query.sort(direct_identifier.asc()).explain.rows(limit=2)
+            ),
+            "page_by": _sdk_explained(
+                direct_query.sort(direct_identifier.asc()).explain.page_by(
+                    direct_person, limit=1, include_total=True
+                )
+            ),
+            "count_by": _sdk_explained(direct_query.explain.count_by(direct_person)),
+            "exists_by": _sdk_explained(direct_query.explain.exists_by(direct_person)),
+            "count": _sdk_explained(direct_query.explain.count()),
+            "exists": _sdk_explained(direct_query.explain.exists()),
+        }
+        reducer_explanations: dict[str, object] = {}
         direct_reducers = _sdk_queries_reducers(
             generated,
             direct_session,
             direct_query,
             direct_person,
+            explanations=reducer_explanations,
         )
         assert direct_reducers == expected["grouped_reducer"]
 
@@ -2007,15 +2051,17 @@ def _run_sdk_queries_journey(
             "nested_values": remote_nested_function_values,
         }
         observed[("structured_query_diagnostic", "diagnostic")] = structured_query_diagnostic
+        observed[("terminal_explanations", "diagnostic")] = terminal_explanations
+        observed[("reducer_explanations", "diagnostic")] = reducer_explanations
         observed[("resource_limits", "direct_runtime")] = resource_limits
         observed[("resource_limits", "remote_runtime")] = resource_limits
         observed[("query_resource_lifecycle", "lifecycle")] = query_resource_lifecycle
-        assert len(observed) == 29, "queries must measure exactly 29 pre-cleanup live lanes"
+        assert len(observed) == 31, "queries must measure exactly 31 pre-cleanup live lanes"
         assert len(proof_observations) == 3
         overlap = set(observed).intersection(proof_observations)
         assert not overlap, f"queries proof fragments duplicate live lanes: {sorted(overlap)!r}"
         observed.update(proof_observations)
-        assert len(observed) == 32
+        assert len(observed) == 34
         if plan_capture is not None:
             plan_capture.finish()
             setattr(remote_exchange, "_plan_witness", None)
@@ -2045,8 +2091,9 @@ def _run_sdk_queries_journey(
         "player_key": _sdk_queries_key(people[0]),
         "role": "member",
     }
-    assert len(observed) == 34, "queries requires 31 live and 3 proof lanes"
-    return _sdk_results(catalog, journey, observed)
+    assert len(observed) == 36, "queries requires 33 live and 3 proof lanes"
+    semantic_profile = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)["semantic_profile"]
+    return _sdk_results(catalog, journey, observed, semantic_profile)
 
 
 def _capture_v2_exchange(request: bytes, reply: bytes, advertisement: bytes) -> None:

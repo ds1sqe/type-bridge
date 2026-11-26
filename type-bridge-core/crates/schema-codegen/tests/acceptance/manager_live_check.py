@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import importlib
 import importlib.util
@@ -502,6 +503,34 @@ def _field_token_observation(package: ModuleType) -> dict[str, str]:
     }
 
 
+def _explained(explanation: Any) -> dict[str, object]:
+    """The explanation's JSON: absent optional fields are omitted, as natively."""
+    return {
+        key: value for key, value in dataclasses.asdict(explanation).items() if value is not None
+    }
+
+
+def _filter_explanations(
+    package: ModuleType, manager: Any, ada: dict[str, Any]
+) -> dict[str, object]:
+    """Explain each filter terminal on the owned database without executing it."""
+    comparison = package.ProjectedManagerComparison
+    conjunction = manager.where(package.Person.foo__bar, comparison.GE, package.FooBar(7)).where(
+        package.Person.score, comparison.GT, package.Score(40)
+    )
+    identity = manager.where(
+        package.Person.identifier, comparison.EQ, package.Identifier("data-ada")
+    )
+    return {
+        "all": _explained(conjunction.explain.all()),
+        "count": _explained(conjunction.explain.count()),
+        "delete": _explained(conjunction.explain.delete()),
+        "exists": _explained(conjunction.explain.exists()),
+        "first": _explained(identity.explain.first()),
+        "update": _explained(identity.explain.update(_person(package, ada))),
+    }
+
+
 def _plan_mark(name: str = "") -> None:
     path = os.environ.get("TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL")
     if path is not None:
@@ -614,7 +643,7 @@ def _run_owned_database(
     dana: dict[str, Any],
     tls_root_ca: str | None,
     live_server_version: str,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], dict[str, object]]:
     bootstrap = Database(
         address=address,
         database=database_name,
@@ -626,6 +655,7 @@ def _run_owned_database(
     owns_database = False
     failure: BaseException | None = None
     observation: dict[str, object] | None = None
+    explanations: dict[str, object] = {}
     try:
         bootstrap.connect()
         detected = bootstrap.detected_server_version()
@@ -682,6 +712,7 @@ def _run_owned_database(
         if _keys(package, inserted) != ["data-ada", "data-dana"]:
             raise ProducerError("seed_mismatch", "manager fixture insertion drifted")
         observation = _run_manager_journey(package, database)
+        explanations = _filter_explanations(package, manager, ada)
         for value in reversed(inserted):
             manager.delete(value)
         if manager.count() != 0:
@@ -712,7 +743,7 @@ def _run_owned_database(
         raise failure
     if observation is None:
         raise ProducerError("missing_observation", "manager journey produced no observation")
-    return observation
+    return observation, explanations
 
 
 def _http_port(environment: Mapping[str, str]) -> int:
@@ -770,7 +801,7 @@ def main(environment: Mapping[str, str] = os.environ) -> int:
         finally:
             preflight_database.close()
 
-        observation = _run_owned_database(
+        observation, explanations = _run_owned_database(
             local,
             address,
             database_name,
@@ -789,6 +820,7 @@ def main(environment: Mapping[str, str] = os.environ) -> int:
         report = {
             "authority": authority,
             "binding": "python",
+            "explanations": explanations,
             "format": REPORT_FORMAT,
             "observation": observation,
             "semantic_profile": identity.semantic_profile,

@@ -754,11 +754,53 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
     }
 }
 
+/// Explain each filter terminal on the owned database without executing it.
+fn filter_explanations(
+    database: &GeneratedDatabase<AppSchema>,
+    ada: &PersonInput,
+) -> ProducerResult<Value> {
+    let explained = |program: type_bridge::Result<type_bridge::plan::ExecutionProgramExplanation>,
+                     context: &'static str| {
+        live(program, context).and_then(|program| {
+            serde_json::to_value(program).map_err(|error| {
+                ProducerError::caused("explanation_encoding", context, error)
+            })
+        })
+    };
+    let manager = database.entities::<Person>();
+    let seven = generated(FooBar::new(7), "explain conjunction literal")?;
+    let forty = generated(Score::new(40), "explain conjunction score")?;
+    let conjunction = live(
+        live(
+            manager.where_(Person::FOO__BAR, ProjectedManagerComparison::Ge, &seven),
+            "compose explained conjunction",
+        )?
+        .where_(Person::SCORE, ProjectedManagerComparison::Gt, &forty),
+        "compose explained conjunction score",
+    )?;
+    let ada_key = generated(Identifier::new("data-ada"), "explain identity literal")?;
+    let identity = live(
+        manager.where_(Person::IDENTIFIER, ProjectedManagerComparison::Eq, &ada_key),
+        "compose explained identity filter",
+    )?;
+    Ok(json!({
+        "all": explained(conjunction.explain().all(), "explain all")?,
+        "count": explained(conjunction.explain().count(), "explain count")?,
+        "delete": explained(conjunction.explain().delete(), "explain delete")?,
+        "exists": explained(conjunction.explain().exists(), "explain exists")?,
+        "first": explained(identity.explain().first(), "explain first")?,
+        "update": explained(
+            identity.explain().update(person_create(ada)?),
+            "explain update",
+        )?,
+    }))
+}
+
 async fn run_database(
     config: &Config,
     server_version: &str,
     authority: &Authority,
-) -> ProducerResult<Value> {
+) -> ProducerResult<(Value, Value)> {
     let admin = live(
         AdminDatabase::connect_with_options(
             &config.address,
@@ -809,12 +851,13 @@ options
             "connect generated database",
         )?;
         let database = live(unbound.with_schema(SCHEMA), "bind generated package")?;
-        let ada = person_input(&authority.journey, "data-ada")?;
+        let ada_input = person_input(&authority.journey, "data-ada")?;
+        let ada = &ada_input;
         let dana = person_input(&authority.journey, "data-dana")?;
         let ada_result = live(
             database
                 .entities::<Person>()
-                .insert(person_create(&ada)?)
+                .insert(person_create(ada)?)
                 .await,
             "insert Ada",
         )?;
@@ -828,6 +871,7 @@ options
         )?;
         let dana = dana_result.item().ok_or_else(|| ProducerError::new("seed_mismatch", "single-person insert did not return exactly one item"))?;
         let observation = manager_observation(&database).await?;
+        let explanations = filter_explanations(&database, &ada_input)?;
         live(
             database.entities::<Person>().delete(dana.iid()).await,
             "delete Dana",
@@ -847,7 +891,7 @@ options
             ));
         }
         drop(database);
-        Ok(observation)
+        Ok((observation, explanations))
     }
     .await;
 
@@ -945,12 +989,14 @@ async fn run() -> ProducerResult<()> {
     }
     let config = parse_config()?;
     let authority = load_authority(&config.repository)?;
-    let observation = run_database(&config, &profile.server_version, &authority).await?;
+    let (observation, explanations) =
+        run_database(&config, &profile.server_version, &authority).await?;
     publish(
         &config.output,
         json!({
             "authority": authority.report,
             "binding": "rust",
+            "explanations": explanations,
             "format": REPORT_FORMAT,
             "observation": observation,
             "semantic_profile": profile.semantic_profile,

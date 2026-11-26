@@ -1103,6 +1103,72 @@ int main(void) {
   CHECK(type_bridge_read_transaction_close(&read, &diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
         read == NULL && diagnostics == NULL);
+  {
+    /* The filter terminals every binding reports, explained on the owned
+     * database without executing them; keys are in canonical order. */
+    static const char *const names[6] = {"all",    "count", "delete",
+                                         "exists", "first", "update"};
+    static char explained[6][16384];
+    static char line[6u * 16384u + 64u];
+    type_bridge_canonical_bytes_t *bytes[6] = {NULL};
+    type_bridge_status_t statuses[6];
+    size_t length = 0u;
+    CHECK(manager_person_manager_filter_foo_zubar_ge(
+              &manager, manager_person_manager_filter_root(&manager), seven,
+              &filter, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+          manager_person_manager_filter_score_gt(
+              &manager, manager_person_manager_filter_ref(filter), forty,
+              &conjunction, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+          manager_person_manager_filter_identifier_eq(
+              &manager, manager_person_manager_filter_root(&manager),
+              ada_identifier, &identity, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    statuses[0] = manager_person_manager_database_explain_all(
+        database, &manager, manager_person_manager_filter_ref(conjunction),
+        NULL, NULL, &bytes[0], &diagnostics);
+    statuses[1] = manager_person_manager_database_explain_count(
+        database, &manager, manager_person_manager_filter_ref(conjunction),
+        NULL, NULL, &bytes[1], &diagnostics);
+    statuses[2] = manager_person_manager_database_explain_delete(
+        database, &manager, manager_person_manager_filter_ref(conjunction),
+        NULL, NULL, &bytes[2], &diagnostics);
+    statuses[3] = manager_person_manager_database_explain_exists(
+        database, &manager, manager_person_manager_filter_ref(conjunction),
+        NULL, NULL, &bytes[3], &diagnostics);
+    statuses[4] = manager_person_manager_database_explain_first(
+        database, &manager, manager_person_manager_filter_ref(identity), NULL,
+        NULL, &bytes[4], &diagnostics);
+    statuses[5] = manager_person_manager_database_explain_update(
+        database, &manager, manager_person_manager_filter_ref(identity),
+        ada_create, NULL, NULL, &bytes[5], &diagnostics);
+    for (index = 0u; index < 6u; ++index) {
+      type_bridge_byte_view_t view = {NULL, 0u};
+      CHECK(statuses[index] == TYPE_BRIDGE_STATUS_OK && bytes[index] != NULL &&
+            type_bridge_canonical_bytes_view(bytes[index], &view) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            view.length < sizeof(explained[index]));
+      memcpy(explained[index], view.data, view.length);
+      explained[index][view.length] = '\0';
+      CHECK(type_bridge_canonical_bytes_close(&bytes[index]) ==
+            TYPE_BRIDGE_STATUS_OK);
+    }
+    line[length++] = '{';
+    for (index = 0u; index < 6u; ++index) {
+      int written = snprintf(line + length, sizeof(line) - length,
+                             "%s\"%s\":%s", index == 0u ? "" : ",",
+                             names[index], explained[index]);
+      CHECK(written > 0 && (size_t)written < sizeof(line) - length);
+      length += (size_t)written;
+    }
+    CHECK(length + 2u <= sizeof(line));
+    line[length++] = '}';
+    line[length] = '\0';
+    printf("TYPE_BRIDGE_C_MANAGER_LIVE_EXPLANATIONS\t%s\n", line);
+    CHECK(manager_person_manager_filter_close(&identity) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          manager_person_manager_filter_close(&conjunction) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          manager_person_manager_filter_close(&filter) == TYPE_BRIDGE_STATUS_OK);
+  }
   CHECK(check_manager_http_if_requested(package, database, ada_iid.typed, &diagnostics) == 0);
   CHECK(check_raw_live(database, NULL) == 0);
   CHECK(check_returning_link(package, database, NULL, 0, ada_iid.typed, &diagnostics) == 0);

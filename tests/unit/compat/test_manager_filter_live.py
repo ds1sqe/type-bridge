@@ -28,6 +28,16 @@ def _load_comparator():
 
 
 comparator = _load_comparator()
+_committed_pins = comparator._explanation_pins
+
+
+@pytest.fixture(autouse=True)
+def _catalog_profile_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reports here declare the catalog profile; pin its explanations from the
+    # recorded live profile so the fixture is complete.
+    pins = _committed_pins()
+    pins.setdefault(comparator.SEMANTIC_PROFILE, copy.deepcopy(pins["typedb-3.13.6/v1"]))
+    monkeypatch.setattr(comparator, "_explanation_pins", lambda: copy.deepcopy(pins))
 
 
 def _write_reports(tmp_path: Path) -> list[Path]:
@@ -264,3 +274,24 @@ def test_report_never_accepts_provider_local_identity_or_endpoint(tmp_path: Path
     with pytest.raises(comparator.ContractError) as rejected:
         comparator.compare_reports(paths)
     assert rejected.value.code == "forbidden_report_claim"
+
+
+def test_explanations_are_pinned_per_profile_and_equal_across_bindings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pins = _committed_pins()
+    assert set(pins["typedb-3.13.6/v1"]) == comparator.EXPLAINED_TERMINALS
+    paths = _write_reports(tmp_path / "drift")
+    report = json.loads(paths[0].read_text(encoding="utf-8"))
+    report["explanations"]["count"]["steps"] = []
+    paths[0].write_bytes(comparator.canonical_json_bytes(report))
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(paths)
+    assert rejected.value.code == "manager_live_observation_mismatch"
+
+    paths = _write_reports(tmp_path / "unpinned")
+    monkeypatch.setattr(comparator, "_explanation_pins", _committed_pins)
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(paths)
+    assert rejected.value.code == "explanation_profile_unpinned"

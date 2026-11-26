@@ -109,6 +109,11 @@ EXPECTED_SELECTED_PROOFS = (
     ("sdk.query.owner-iid-set", "remote_runtime", "owner_iid_set"),
     (
         "sdk.query.reducers-direct",
+        "diagnostic",
+        "reducer_explanations",
+    ),
+    (
+        "sdk.query.reducers-direct",
         "direct_runtime",
         "grouped_reducer",
     ),
@@ -164,6 +169,7 @@ EXPECTED_SELECTED_PROOFS = (
         "remote_runtime",
         "selection_shapes",
     ),
+    ("sdk.query.terminals", "diagnostic", "terminal_explanations"),
     ("sdk.query.terminals", "direct_runtime", "terminals"),
     ("sdk.query.terminals", "remote_runtime", "terminals"),
     ("sdk.query.topology", "direct_runtime", "topology"),
@@ -228,6 +234,9 @@ CONTRACT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*$")
 EXPECTED_OBSERVATION_REFS = frozenset(
     observation_ref for _, _, observation_ref in EXPECTED_SELECTED_PROOFS
 )
+# Explanations carry plan-shape fingerprints, which cover the managed semantic
+# schema, so they are pinned per semantic profile rather than once.
+PROFILE_OBSERVATION_REFS = frozenset({"terminal_explanations", "reducer_explanations"})
 
 
 @dataclass(frozen=True)
@@ -243,6 +252,7 @@ class Contracts:
     selected: tuple[tuple[str, str, str], ...]
     manifest_transition_cases: tuple[str, ...]
     observations: dict[str, dict[str, Any]]
+    profile_observations: dict[str, dict[str, dict[str, Any]]]
     projection_targets: dict[str, str]
     semantic_fingerprint: dict[str, Any]
     projection_fingerprints: dict[str, dict[str, Any]]
@@ -257,7 +267,9 @@ def _validate_report_schema(value: Any) -> None:
     validate_report_schema(value, REPORT_FORMAT, REPORT_BINDINGS, len(EXPECTED_SELECTED_PROOFS))
 
 
-def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
+def _validate_journey(
+    value: Any,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, dict[str, Any]]]]:
     journey = _exact_object(
         value,
         {
@@ -269,6 +281,7 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
             "create_order",
             "cleanup_order",
             "expected_observations",
+            "profile_observations",
         },
         "journey",
     )
@@ -323,14 +336,43 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
 
     observations = _exact_object(
         journey["expected_observations"],
-        set(EXPECTED_OBSERVATION_REFS),
+        set(EXPECTED_OBSERVATION_REFS - PROFILE_OBSERVATION_REFS),
         "expected observations",
     )
     for name, observation in observations.items():
         if type(observation) is not dict:
             raise ContractError("invalid_observation", f"observation {name!r} must be an object")
         _inspect_observation(observation, f"journey observation {name}")
-    return observations
+    pinned = journey["profile_observations"]
+    if type(pinned) is not dict or not set(pinned) <= set(
+        profile_matrix.supported_profiles("queries")
+    ):
+        raise ContractError(
+            "invalid_profile_observations", "profile observations name unsupported profiles"
+        )
+    profile_observations: dict[str, dict[str, dict[str, Any]]] = {}
+    for profile, value in pinned.items():
+        entry = _exact_object(value, set(PROFILE_OBSERVATION_REFS), f"{profile} observations")
+        for name, observation in entry.items():
+            if type(observation) is not dict:
+                raise ContractError(
+                    "invalid_observation", f"{profile} observation {name!r} must be an object"
+                )
+            _inspect_observation(observation, f"journey {profile} observation {name}")
+        profile_observations[profile] = entry
+    return observations, profile_observations
+
+
+def _expected_observation(contracts: Contracts, observation_ref: str) -> dict[str, Any]:
+    if observation_ref not in PROFILE_OBSERVATION_REFS:
+        return contracts.observations[observation_ref]
+    pinned = contracts.profile_observations.get(contracts.semantic_profile)
+    if pinned is None:
+        raise ContractError(
+            "profile_observation_unpinned",
+            f"the journey pins no {observation_ref!r} for {contracts.semantic_profile}",
+        )
+    return pinned[observation_ref]
 
 
 def _validate_catalog(
@@ -600,7 +642,7 @@ def load_contracts() -> Contracts:
     report_schema = _load_json(report_schema_path, "report schema")
     schema = LoadedJson(schema_path, schema_path.read_bytes(), None)
     provider_schema = LoadedJson(provider_path, provider_path.read_bytes(), None)
-    observations = _validate_journey(journey.value)
+    observations, profile_observations = _validate_journey(journey.value)
     _validate_report_schema(report_schema.value)
     return Contracts(
         manifest=manifest,
@@ -614,6 +656,7 @@ def load_contracts() -> Contracts:
         selected=selected,
         manifest_transition_cases=manifest_transition_cases,
         observations=observations,
+        profile_observations=profile_observations,
         projection_targets=projection_targets,
         semantic_fingerprint=semantic_fingerprint,
         projection_fingerprints=projection_fingerprints,
@@ -765,7 +808,7 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
                 f"{binding} rows for {observation_ref!r} differ",
             )
     for observation_ref, observation in by_ref.items():
-        if observation != contracts.observations[observation_ref]:
+        if observation != _expected_observation(contracts, observation_ref):
             raise ContractError(
                 "observation_mismatch",
                 f"{binding} observation {observation_ref!r} differs from the journey",
@@ -780,7 +823,27 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
 
 
 def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) -> dict[str, Any]:
-    compare_oracle_answers("queries", reports)
+    # The frozen oracle predates explain; explanation rows are checked
+    # against the journey's per-profile pins instead.
+    explained = {
+        (case_id, proof_kind)
+        for case_id, proof_kind, observation_ref in contracts.selected
+        if observation_ref in PROFILE_OBSERVATION_REFS
+    }
+    compare_oracle_answers(
+        "queries",
+        {
+            binding: report
+            | {
+                "results": [
+                    result
+                    for result in report["results"]
+                    if (result["case_id"], result["proof_kind"]) not in explained
+                ]
+            }
+            for binding, report in reports.items()
+        },
+    )
     first = reports[REPORT_BINDINGS[0]]
     passed_proofs = [
         {

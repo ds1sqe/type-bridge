@@ -1,0 +1,814 @@
+{
+  "format": "typebridge.manager-filter-explanations/v1",
+  "profiles": {
+    "typedb-3.13.6/v1": {
+      "all": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "35459cbed9e638a5937695021ac1e2029c9035067fbadc36eed41032accefea7",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 1,
+          "min": 1
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "b0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "foo__bar"
+                    }
+                  ],
+                  "variable": "b1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "score"
+                    }
+                  ],
+                  "variable": "b2"
+                },
+                {
+                  "id": 3,
+                  "possible_types": [],
+                  "variable": "b3"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "b7cfa6bb4d9f3eab8f70e4903ef502e003c1994e7bafc6f1d2b727f81f4d9a7d",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 32,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "input0",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "input1",
+                  "value_type": "integer"
+                }
+              ],
+              "operation": {
+                "kind": "rows"
+              },
+              "read_statements": 1,
+              "required_capabilities": [
+                "query.expr.iid",
+                "query.fetch.thing",
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.let",
+                "query.output.rows",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.stage.distinct",
+                "query.stage.limit",
+                "query.stage.select",
+                "query.stage.sort"
+              ],
+              "statements": [
+                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; let $b3 = iid($b0); select $b0, $b3; distinct; sort $b3 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { \"_iid\": iid($b0), \"_type\": label($PlanFetchType), \"attributes\": {  $b0.*}};"
+              ],
+              "write_statements": 0
+            },
+            "statement_kinds": [
+              "read"
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 0,
+          "min": 0
+        }
+      },
+      "count": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "f429684007f31323b6739f4baf2ed33aaeb623228c110aee59ffeaa3c93b1882",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 1,
+          "min": 1
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "b0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "foo__bar"
+                    }
+                  ],
+                  "variable": "b1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "score"
+                    }
+                  ],
+                  "variable": "b2"
+                },
+                {
+                  "id": 3,
+                  "possible_types": [],
+                  "variable": "b3"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "f4d8218a2cf1f293394a44d4e486876c79e14c88ab4d856ac5286c2f8bd9fcc6",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 32,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "input0",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "input1",
+                  "value_type": "integer"
+                }
+              ],
+              "operation": {
+                "kind": "rows"
+              },
+              "read_statements": 1,
+              "required_capabilities": [
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.output.rows",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.stage.distinct",
+                "query.stage.reduce",
+                "query.stage.select"
+              ],
+              "statements": [
+                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; select $b0; distinct; reduce $b3 = count; select $b3;"
+              ],
+              "write_statements": 0
+            },
+            "statement_kinds": [
+              "read"
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 0,
+          "min": 0
+        }
+      },
+      "delete": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "b23504ff7f4229cf36c126daed6d03eea5fe410c9372d8e36eb54d3328c34034",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 0,
+          "min": 0
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "root0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "foo__bar"
+                    }
+                  ],
+                  "variable": "field1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "score"
+                    }
+                  ],
+                  "variable": "field2"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "6aa0653a0a50ebb049ae72a05f43d01733ace36e28cc4d4249f7df7ee0d006c2",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 32,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "in0",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in1",
+                  "value_type": "integer"
+                }
+              ],
+              "operation": {
+                "kind": "write",
+                "returns": "matched"
+              },
+              "read_statements": 0,
+              "required_capabilities": [
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.output.rows",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.write.delete"
+              ],
+              "statements": [
+                "given $in0: integer, $in1: integer; match $root0 isa! person; $root0 has foo__bar $field1; $field1 >= $in0; $root0 has score $field2; $field2 > $in1; delete $root0;"
+              ],
+              "write_statements": 1
+            },
+            "statement_kinds": [
+              "write"
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 1,
+          "min": 1
+        }
+      },
+      "exists": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "610c1a638bbd7b1ee696eb2e1f13acb635ab7529676850c289c85f31ab68dd3e",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 1,
+          "min": 1
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "b0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "foo__bar"
+                    }
+                  ],
+                  "variable": "b1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "score"
+                    }
+                  ],
+                  "variable": "b2"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "71ec53a8ab06ecdedb40bef78716ced7415e66d41d245d8a8bc81b5bfbb8282e",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 32,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "input0",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "input1",
+                  "value_type": "integer"
+                }
+              ],
+              "operation": {
+                "kind": "exists"
+              },
+              "read_statements": 1,
+              "required_capabilities": [
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.output.rows",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.stage.distinct",
+                "query.stage.select"
+              ],
+              "statements": [
+                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; select $b0; distinct; limit 1;"
+              ],
+              "write_statements": 0
+            },
+            "statement_kinds": [
+              "read"
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 0,
+          "min": 0
+        }
+      },
+      "first": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "d0735e60a01e063926117e5ff2aca730036b4eb04710733e79eae703afa1e9dd",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 1,
+          "min": 1
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "b0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "identifier"
+                    }
+                  ],
+                  "variable": "b1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [],
+                  "variable": "b2"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "ad19e4a0e1305cd6415f83e063bdc6fe1979997e9f6ede2b95ab2afd4fa88921",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 25,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "input0",
+                  "value_type": "string"
+                }
+              ],
+              "operation": {
+                "kind": "rows"
+              },
+              "read_statements": 1,
+              "required_capabilities": [
+                "query.expr.iid",
+                "query.fetch.thing",
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.let",
+                "query.output.rows",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.stage.distinct",
+                "query.stage.limit",
+                "query.stage.select",
+                "query.stage.sort"
+              ],
+              "statements": [
+                "given $input0: string; match $b0 isa! person; $b0 has identifier $b1; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 2; match $b0 isa! $PlanFetchType; fetch { \"_iid\": iid($b0), \"_type\": label($PlanFetchType), \"attributes\": {  $b0.*}};"
+              ],
+              "write_statements": 0
+            },
+            "statement_kinds": [
+              "read"
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 0,
+          "min": 0
+        }
+      },
+      "update": {
+        "fingerprint": {
+          "algorithm": "sha256",
+          "canonicalization": "typebridge.canonical-json/v1",
+          "digest": "6ad78800e880954c4914759484ecae3b23bfbd8b84476c88fa17022be4b24d7e",
+          "domain": "typebridge.execution-program-shape"
+        },
+        "format": "typebridge.execution-program-explanation/v1",
+        "read_statements": {
+          "max": 1,
+          "min": 0
+        },
+        "steps": [
+          {
+            "inlined_inputs": [],
+            "kind": "bound",
+            "plan": {
+              "bindings": [
+                {
+                  "id": 0,
+                  "possible_types": [
+                    {
+                      "kind": "entity",
+                      "label": "person"
+                    }
+                  ],
+                  "variable": "thing0"
+                },
+                {
+                  "id": 1,
+                  "possible_types": [],
+                  "variable": "key_guard1"
+                },
+                {
+                  "id": 2,
+                  "possible_types": [],
+                  "variable": "field2"
+                },
+                {
+                  "id": 3,
+                  "possible_types": [],
+                  "variable": "key_value3"
+                },
+                {
+                  "id": 4,
+                  "possible_types": [
+                    {
+                      "kind": "attribute",
+                      "label": "identifier"
+                    }
+                  ],
+                  "variable": "field4"
+                }
+              ],
+              "fingerprint": {
+                "algorithm": "sha256",
+                "canonicalization": "typebridge.query-plan-c14n/v3",
+                "digest": "1e556440167bdb522e40624c7d014cf67828e48875e75bb46b08a790b7997970",
+                "domain": "typebridge.query.plan-shape"
+              },
+              "format": "typebridge.query-plan/v3",
+              "given": {
+                "canonical_bytes": 409,
+                "row_count": 1
+              },
+              "inputs": [
+                {
+                  "optional": false,
+                  "public_name": "in0",
+                  "value_type": "string"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in1",
+                  "value_type": "string"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in2",
+                  "value_type": "string"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in3",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in4",
+                  "value_type": "string"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in5",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in6",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in7",
+                  "value_type": "boolean"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in8",
+                  "value_type": "integer"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in9",
+                  "value_type": "date"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in10",
+                  "value_type": "datetime"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in11",
+                  "value_type": "datetime_tz"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in12",
+                  "value_type": "decimal"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in13",
+                  "value_type": "double"
+                },
+                {
+                  "optional": false,
+                  "public_name": "in14",
+                  "value_type": "duration"
+                }
+              ],
+              "operation": {
+                "kind": "write",
+                "returns": "rows"
+              },
+              "read_statements": 0,
+              "required_capabilities": [
+                "query.fetch.thing",
+                "query.input.columns",
+                "query.input.given-rows",
+                "query.output.rows",
+                "query.pattern.disjunction",
+                "query.pattern.has",
+                "query.pattern.isa",
+                "query.pattern.negation",
+                "query.pattern.value",
+                "query.plan",
+                "query.plan.v3",
+                "query.stage.distinct",
+                "query.stage.select",
+                "query.write.attach",
+                "query.write.delete"
+              ],
+              "statements": [
+                "given $in0: string, $in1: string, $in2: string, $in3: integer, $in4: string, $in5: integer, $in6: integer, $in7: boolean, $in8: integer, $in9: date, $in10: datetime, $in11: datetime-tz, $in12: decimal, $in13: double, $in14: duration; match $thing0 isa! person; not { $key_guard1 isa! person; \n $key_guard1 has identifier $field2; \n $field2 == $in0; \n { $key_guard1 has identifier $key_value3; $key_value3 != $in1; }; \n}; $thing0 has identifier $field4; $field4 == $in2; match try { $thing0 has nickname $PlanHas1x0; \n $PlanHas1x0 isa! nickname; \n}; delete try { has $PlanHas1x0 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has foo__bar $PlanHas1x1; \n $PlanHas1x1 isa! foo__bar; \n}; delete try { has $PlanHas1x1 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has score $PlanHas1x2; \n $PlanHas1x2 isa! score; \n}; delete try { has $PlanHas1x2 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has score__gte $PlanHas1x3; \n $PlanHas1x3 isa! score__gte; \n}; delete try { has $PlanHas1x3 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_bool $PlanHas1x4; \n $PlanHas1x4 isa! val_bool; \n}; delete try { has $PlanHas1x4 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_constrained $PlanHas1x5; \n $PlanHas1x5 isa! val_constrained; \n}; delete try { has $PlanHas1x5 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_date $PlanHas1x6; \n $PlanHas1x6 isa! val_date; \n}; delete try { has $PlanHas1x6 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_datetime $PlanHas1x7; \n $PlanHas1x7 isa! val_datetime; \n}; delete try { has $PlanHas1x7 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_datetime_tz $PlanHas1x8; \n $PlanHas1x8 isa! val_datetime_tz; \n}; delete try { has $PlanHas1x8 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_decimal $PlanHas1x9; \n $PlanHas1x9 isa! val_decimal; \n}; delete try { has $PlanHas1x9 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_double $PlanHas1x10; \n $PlanHas1x10 isa! val_double; \n}; delete try { has $PlanHas1x10 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; match try { $thing0 has val_duration $PlanHas1x11; \n $PlanHas1x11 isa! val_duration; \n}; delete try { has $PlanHas1x11 of $thing0; }; select $thing0, $field4, $in0, $in1, $in10, $in11, $in12, $in13, $in14, $in2, $in3, $in4, $in5, $in6, $in7, $in8, $in9; distinct; insert $thing0 has foo__bar == $in3; $thing0 has nickname == $in4; $thing0 has score == $in5; $thing0 has score__gte == $in6; $thing0 has val_bool == $in7; $thing0 has val_constrained == $in8; $thing0 has val_date == $in9; $thing0 has val_datetime == $in10; $thing0 has val_datetime_tz == $in11; $thing0 has val_decimal == $in12; $thing0 has val_double == $in13; $thing0 has val_duration == $in14; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": {  $thing0.*}};"
+              ],
+              "write_statements": 1
+            },
+            "statement_kinds": [
+              "write"
+            ]
+          },
+          {
+            "condition": {
+              "kind": "empty_mutation_documents",
+              "source_step": 0
+            },
+            "kind": "conditional",
+            "known": null,
+            "when_false": [],
+            "when_true": [
+              {
+                "condition": {
+                  "kind": "unchanged_update_keys",
+                  "on_failure": "refuse_changed_update_keys"
+                },
+                "kind": "guard",
+                "known": null,
+                "step": {
+                  "inlined_inputs": [],
+                  "kind": "bound",
+                  "plan": {
+                    "bindings": [
+                      {
+                        "id": 0,
+                        "possible_types": [
+                          {
+                            "kind": "entity",
+                            "label": "person"
+                          }
+                        ],
+                        "variable": "thing0"
+                      },
+                      {
+                        "id": 1,
+                        "possible_types": [
+                          {
+                            "kind": "attribute",
+                            "label": "identifier"
+                          }
+                        ],
+                        "variable": "field1"
+                      },
+                      {
+                        "id": 2,
+                        "possible_types": [
+                          {
+                            "kind": "attribute",
+                            "label": "identifier"
+                          }
+                        ],
+                        "variable": "key_value2"
+                      }
+                    ],
+                    "fingerprint": {
+                      "algorithm": "sha256",
+                      "canonicalization": "typebridge.query-plan-c14n/v3",
+                      "digest": "2ffe25ab69ec9b31a674d80509da2de2311c625b0f1e358660321d5ccd5f7c6c",
+                      "domain": "typebridge.query.plan-shape"
+                    },
+                    "format": "typebridge.query-plan/v3",
+                    "given": {
+                      "canonical_bytes": 47,
+                      "row_count": 1
+                    },
+                    "inputs": [
+                      {
+                        "optional": false,
+                        "public_name": "in0",
+                        "value_type": "string"
+                      },
+                      {
+                        "optional": false,
+                        "public_name": "in1",
+                        "value_type": "string"
+                      }
+                    ],
+                    "operation": {
+                      "kind": "exists"
+                    },
+                    "read_statements": 1,
+                    "required_capabilities": [
+                      "query.input.columns",
+                      "query.input.given-rows",
+                      "query.output.rows",
+                      "query.pattern.disjunction",
+                      "query.pattern.has",
+                      "query.pattern.isa",
+                      "query.pattern.value",
+                      "query.plan",
+                      "query.plan.v3"
+                    ],
+                    "statements": [
+                      "given $in0: string, $in1: string; match $thing0 isa! person; $thing0 has identifier $field1; $field1 == $in0; { $thing0 has identifier $key_value2; $key_value2 != $in1; }; limit 1;"
+                    ],
+                    "write_statements": 0
+                  },
+                  "statement_kinds": [
+                    "read"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "write_statements": {
+          "max": 1,
+          "min": 1
+        }
+      }
+    }
+  }
+}

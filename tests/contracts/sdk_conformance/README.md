@@ -26,7 +26,7 @@ use `TYPE_BRIDGE_SDK_<SUITE>_*`.
 
 The former three-binding smoke journey is folded into the four-binding queries
 suite. It has no separate report, comparer or output. Queries preserves its
-34 selected observations, including the smoke rows, across Python, Node,
+36 selected observations, including the smoke rows, across Python, Node,
 Rust and C. Its cancellation, resource, diagnostic and close observations are
 query-scoped evidence; broad transitions require the cross-slice artifacts
 suite.

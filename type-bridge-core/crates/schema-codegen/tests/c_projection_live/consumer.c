@@ -109,6 +109,54 @@ static int emit_observationf(const char *observation_ref,
   return emit_observation(observation_ref, proof_kind, canonical_json);
 }
 
+/* One explained terminal, as the runtime's canonical explanation JSON. */
+#define SDK_EXPLANATION_CAPACITY 16384u
+typedef char sdk_explanation_t[SDK_EXPLANATION_CAPACITY];
+
+static int read_explanation(type_bridge_status_t status,
+                            type_bridge_canonical_bytes_t **bytes,
+                            char *output) {
+  type_bridge_byte_view_t view = {NULL, 0u};
+  int read = status == TYPE_BRIDGE_STATUS_OK && *bytes != NULL &&
+             type_bridge_canonical_bytes_view(*bytes, &view) ==
+                 TYPE_BRIDGE_STATUS_OK &&
+             view.length < SDK_EXPLANATION_CAPACITY;
+  if (read) {
+    memcpy(output, view.data, view.length);
+    output[view.length] = '\0';
+  }
+  if (*bytes != NULL) {
+    (void)type_bridge_canonical_bytes_close(bytes);
+  }
+  return read;
+}
+
+/* Emits {"name":<explanation>,...}; names are given in sorted order so the
+ * object is canonical. */
+static int emit_explanations(const char *observation_ref, size_t count,
+                             const char *const *names,
+                             sdk_explanation_t *values) {
+  static char json[SDK_EXPLANATION_CAPACITY * 9u];
+  size_t length = 0u;
+  size_t index;
+  int written;
+  json[length++] = '{';
+  for (index = 0u; index < count; ++index) {
+    written = snprintf(json + length, sizeof(json) - length, "%s\"%s\":%s",
+                       index == 0u ? "" : ",", names[index], values[index]);
+    if (written < 0 || (size_t)written >= sizeof(json) - length) {
+      return 0;
+    }
+    length += (size_t)written;
+  }
+  if (length + 2u > sizeof(json)) {
+    return 0;
+  }
+  json[length++] = '}';
+  json[length] = '\0';
+  return emit_observation(observation_ref, "diagnostic", json);
+}
+
 typedef struct sdk_person_rows_observation {
   size_t count;
   char keys[4][64];
@@ -2923,6 +2971,41 @@ static int run_typed_query_function_and_remote(
   CHECK(exists_value == 1u);
   direct_terminal_exists = exists_value;
   puts("C13/C15/C18/C19 direct one/first/rows/page/count/exists: passed");
+  {
+    /* Rootless count/exists are count_by/exists_by on the one selected root. */
+    static const char *const names[] = {"count",  "count_by", "exists",
+                                        "exists_by", "first", "one",
+                                        "page_by", "rows"};
+    static sdk_explanation_t explained[8];
+    type_bridge_canonical_bytes_t *bytes = NULL;
+    CHECK(read_explanation(fixture_database_query_explain_count(
+                               database, count_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[0]));
+    memcpy(explained[1], explained[0], sizeof(explained[0]));
+    CHECK(read_explanation(fixture_database_query_explain_exists(
+                               database, exists_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[2]));
+    memcpy(explained[3], explained[2], sizeof(explained[2]));
+    CHECK(read_explanation(fixture_database_query_explain_first(
+                               database, first_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[4]));
+    CHECK(read_explanation(fixture_database_query_explain_rows(
+                               database, one_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[5]));
+    CHECK(read_explanation(fixture_database_query_explain_page(
+                               database, page_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[6]));
+    CHECK(read_explanation(fixture_database_query_explain_rows(
+                               database, rows_terminal, NULL, NULL, &bytes,
+                               out_diagnostics),
+                           &bytes, explained[7]));
+    CHECK(emit_explanations("terminal_explanations", 8u, names, explained));
+  }
   CHECK(fixture_query_count_result_close(&count_result) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_exists_result_close(&exists_result) ==
@@ -4150,6 +4233,21 @@ static int run_typed_query_function_and_remote(
               &remote_reducers, out_diagnostics) == 0);
     CHECK(fixture_query_reduction_result_close(&binding_result) ==
           TYPE_BRIDGE_STATUS_OK);
+
+    {
+      static const char *const names[] = {"grouped_reduce", "reduce"};
+      static sdk_explanation_t explained[2];
+      type_bridge_canonical_bytes_t *bytes = NULL;
+      CHECK(read_explanation(fixture_database_query_explain_reduction(
+                                 database, binding_terminal, NULL, NULL,
+                                 &bytes, out_diagnostics),
+                             &bytes, explained[0]));
+      CHECK(read_explanation(fixture_database_query_explain_reduction(
+                                 database, global_terminal, NULL, NULL,
+                                 &bytes, out_diagnostics),
+                             &bytes, explained[1]));
+      CHECK(emit_explanations("reducer_explanations", 2u, names, explained));
+    }
 
     CHECK(fixture_query_reduce_field(
               root,

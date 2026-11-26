@@ -31,8 +31,8 @@ def test_sdk_queries_report_schema_freezes_four_bindings_and_34_rows() -> None:
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-queries-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 34
-    assert schema["properties"]["results"]["maxItems"] == 34
+    assert schema["properties"]["results"]["minItems"] == 36
+    assert schema["properties"]["results"]["maxItems"] == 36
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "queries"}

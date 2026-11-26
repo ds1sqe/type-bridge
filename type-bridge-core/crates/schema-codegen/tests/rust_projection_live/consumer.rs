@@ -954,7 +954,7 @@ fn sdk_queries_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 34, "queries report requires 34 proofs");
+    assert_eq!(selected.len(), 36, "queries report requires 36 proofs");
     let mut required = BTreeMap::new();
     let mut rows = selected
         .iter()
@@ -1912,11 +1912,12 @@ async fn sdk_queries_query_observations(
         ))
         .await
         .expect("queries reductions");
-    witness_mark("grouped_reducer.binding", exchange_count.is_some());
-    let mut binding_groups = people_query
+    let binding_grouped = people_query
         .matching(grouped_person)
         .where_(identifier.eq_field(grouped_identifier))
-        .group_by(grouped_person)
+        .group_by(grouped_person);
+    witness_mark("grouped_reducer.binding", exchange_count.is_some());
+    let mut binding_groups = binding_grouped
         .reduce((aggregate::count(person),))
         .await
         .expect("queries binding-grouped reductions")
@@ -2037,6 +2038,52 @@ async fn sdk_queries_query_observations(
         .expect_err("queries two rows must refuse one");
     assert_eq!(sdk_queries_query_category(&error), Some("cardinality"));
 
+    let explanations = exchange_count.is_none().then(|| {
+        let explained = |program: type_bridge::Result<type_bridge::plan::ExecutionProgramExplanation>| {
+            serde_json::to_value(program.expect("queries explain")).expect("explanation is JSON")
+        };
+        let sorted = people_query.sort(identifier.asc());
+        let one = session
+            .select(person)
+            .where_(identifier.eq(
+                Identifier::new(sdk_field_string(
+                    &people_records[1]["fields"],
+                    "identifier",
+                    "string",
+                ))
+                .expect("queries Dana key"),
+            ));
+        (
+            json!({
+                "one": explained(one.explain().one()),
+                "first": explained(sorted.explain().first()),
+                "rows": explained(sorted.explain().rows(RowsOptions::new(2))),
+                "page_by": explained(
+                    sorted
+                        .explain()
+                        .page_by(person, PageOptions::new(1).include_total(true)),
+                ),
+                "count_by": explained(people_query.explain().count_by(person)),
+                "exists_by": explained(people_query.explain().exists_by(person)),
+                "count": explained(people_query.explain().count()),
+                "exists": explained(people_query.explain().exists()),
+            }),
+            json!({
+                "reduce": explained(people_query.explain().reduce((
+                    aggregate::count(person),
+                    score.sum(),
+                    score.min(),
+                    score.max(),
+                    score.mean(),
+                    score.median(),
+                    score.stddev(),
+                ))),
+                "grouped_reduce": explained(
+                    binding_grouped.explain().reduce((aggregate::count(person),)),
+                ),
+            }),
+        )
+    });
     let mut observations = BTreeMap::from([
         ("model_values_and_references".to_owned(), model_values),
         ("owner_iid_set".to_owned(), owner_iid_set),
@@ -2061,6 +2108,10 @@ async fn sdk_queries_query_observations(
             "remote_one_exchange".to_owned(),
             json!({"exchange_count": after - before, "terminal": one_terminal}),
         );
+    }
+    if let Some((terminal_explanations, reducer_explanations)) = explanations {
+        observations.insert("terminal_explanations".to_owned(), terminal_explanations);
+        observations.insert("reducer_explanations".to_owned(), reducer_explanations);
     }
     witness_stop();
     observations
@@ -2862,6 +2913,16 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "remote_runtime",
         remote_observations["remote_one_exchange"].clone(),
     );
+    for name in ["terminal_explanations", "reducer_explanations"] {
+        insert(
+            name,
+            "diagnostic",
+            direct_observations
+                .get(name)
+                .unwrap_or_else(|| panic!("queries direct explanation is absent: {name}"))
+                .clone(),
+        );
+    }
     insert(
         "cancellation_direct",
         "direct_runtime",
@@ -2881,11 +2942,19 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     insert("resource_limits", "direct_runtime", direct_limits);
     insert("resource_limits", "remote_runtime", remote_limits);
     drop(insert);
-    assert_eq!(actual.len(), 34, "queries producer requires 34 rows");
+    assert_eq!(actual.len(), 36, "queries producer requires 36 rows");
 
-    let expected_observations = journey["expected_observations"]
+    // Explanations are pinned per semantic profile.
+    let mut expected_observations = journey["expected_observations"]
         .as_object()
-        .expect("queries expected observations must be an object");
+        .expect("queries expected observations must be an object")
+        .clone();
+    expected_observations.extend(
+        journey["profile_observations"][sdk_profile]
+            .as_object()
+            .unwrap_or_else(|| panic!("journey pins no explanations for {sdk_profile}"))
+            .clone(),
+    );
     let actual_observation_refs = actual
         .keys()
         .map(|(observation_ref, _)| observation_ref.as_str())

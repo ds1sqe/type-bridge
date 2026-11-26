@@ -48,7 +48,7 @@ const SDK_QUERIES_CATALOG_PATH: &str = "tests/contracts/sdk_conformance/queries/
 const SDK_SCHEMA_PATH: &str = "type-bridge-core/crates/schema-codegen/tests/acceptance/schema.yaml";
 const SDK_PROVIDER_SCHEMA_PATH: &str =
     "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql";
-const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
+const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 36] = [
     (
         "sdk.crud.entity-single",
         "direct_runtime",
@@ -91,6 +91,11 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
     ),
     ("sdk.query.owner-iid-set", "direct_runtime", "owner_iid_set"),
     ("sdk.query.owner-iid-set", "remote_runtime", "owner_iid_set"),
+    (
+        "sdk.query.reducers-direct",
+        "diagnostic",
+        "reducer_explanations",
+    ),
     (
         "sdk.query.reducers-direct",
         "direct_runtime",
@@ -148,6 +153,7 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
         "remote_runtime",
         "selection_shapes",
     ),
+    ("sdk.query.terminals", "diagnostic", "terminal_explanations"),
     ("sdk.query.terminals", "direct_runtime", "terminals"),
     ("sdk.query.terminals", "remote_runtime", "terminals"),
     ("sdk.query.topology", "direct_runtime", "topology"),
@@ -188,7 +194,9 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
         "scalar_domain",
     ),
 ];
-const SDK_QUERIES_LIVE_LANES: [(&str, &str); 31] = [
+const SDK_QUERIES_LIVE_LANES: [(&str, &str); 33] = [
+    ("terminal_explanations", "diagnostic"),
+    ("reducer_explanations", "diagnostic"),
     ("entity_lifecycle", "direct_runtime"),
     ("relation_lifecycle", "direct_runtime"),
     ("structured_query_diagnostic", "diagnostic"),
@@ -822,6 +830,22 @@ fn parse_sdk_queries_live_facts(
     observations
 }
 
+/// The journey's observations with the requested profile's explanation pins.
+fn sdk_queries_expected_observations(journey: &Value) -> serde_json::Map<String, Value> {
+    let profile = support::sdk_profile_matrix::requested("queries").semantic_profile;
+    let mut expected = journey["expected_observations"]
+        .as_object()
+        .expect("queries expected observations are an object")
+        .clone();
+    expected.extend(
+        journey["profile_observations"][profile.as_str()]
+            .as_object()
+            .unwrap_or_else(|| panic!("journey pins no explanations for {profile}"))
+            .clone(),
+    );
+    expected
+}
+
 fn assert_sdk_queries_observations_match_journey(
     root: &Path,
     observations: &BTreeMap<support::SdkProofLane, Value>,
@@ -830,9 +854,7 @@ fn assert_sdk_queries_observations_match_journey(
         fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable");
     let journey: Value =
         serde_json::from_slice(&journey_bytes).expect("queries journey is valid JSON");
-    let expected_observations = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected_observations = sdk_queries_expected_observations(&journey);
     for ((observation_ref, proof_kind), observation) in observations {
         assert_eq!(
             observation,
@@ -869,7 +891,7 @@ fn sdk_queries_report_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 34, "queries report requires 34 proofs");
+    assert_eq!(selected.len(), 36, "queries report requires 36 proofs");
     let selected_contract = selected
         .iter()
         .map(|proof| {
@@ -1119,9 +1141,7 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected = sdk_queries_expected_observations(&journey);
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1245,9 +1265,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected = sdk_queries_expected_observations(&journey);
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1264,14 +1282,14 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         .expect("fact line formats");
     }
     let mut observations = parse_sdk_queries_live_facts(&root, &stdout);
-    assert_eq!(observations.len(), 31);
+    assert_eq!(observations.len(), 33);
     for (lane, observation) in fragment_observations {
         assert!(
             observations.insert(lane.clone(), observation).is_none(),
             "validated proof lane collides with a live lane: {lane:?}"
         );
     }
-    assert_eq!(observations.len(), 34);
+    assert_eq!(observations.len(), 36);
     assert_sdk_queries_observations_match_journey(&root, &observations);
 
     let profile = sdk_profile_matrix::requested("queries");
@@ -1304,7 +1322,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
             .as_array()
             .expect("C queries report results are an array")
             .len(),
-        34
+        36
     );
     to_canonical_json(&report).expect("provider-free C queries report canonicalizes");
     assert!(
@@ -1812,8 +1830,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         }
         assert_eq!(
             sdk_queries_observations.len(),
-            34,
-            "C queries producer requires exactly 34 observation lanes"
+            36,
+            "C queries producer requires exactly 36 observation lanes"
         );
         assert_sdk_queries_observations_match_journey(&repository_root, &sdk_queries_observations);
     } else {

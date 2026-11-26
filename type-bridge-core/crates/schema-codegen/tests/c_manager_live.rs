@@ -35,6 +35,7 @@ const WRONG_OWNER_COMPILE_FAIL: &str = include_str!("c_manager_live/wrong_owner_
 const WRONG_SCALAR_COMPILE_FAIL: &str = include_str!("c_manager_live/wrong_scalar_compile_fail.c");
 
 const REPORT_FORMAT: &str = "typebridge.manager-filter-live-report/v1";
+const EXPLANATIONS_PREFIX: &str = "TYPE_BRIDGE_C_MANAGER_LIVE_EXPLANATIONS\t";
 const FACT_PREFIX: &str = "TYPE_BRIDGE_C_MANAGER_LIVE_FACT\t";
 const REPORT_ENV: &str = "TYPE_BRIDGE_MANAGER_LIVE_REPORT";
 const ADDRESS_ENV: &str = "TYPE_BRIDGE_MANAGER_LIVE_ADDRESS";
@@ -241,6 +242,26 @@ fn parse_observation(stdout: &[u8]) -> Value {
     value
 }
 
+fn parse_explanations(stdout: &[u8]) -> Value {
+    let text = std::str::from_utf8(stdout).expect("C manager facts are UTF-8");
+    let lines = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(EXPLANATIONS_PREFIX))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines.len(),
+        1,
+        "C manager emits exactly one explanation set"
+    );
+    let value: Value = serde_json::from_str(lines[0]).expect("C manager explanations are JSON");
+    assert_eq!(
+        to_canonical_json(&value).expect("C explanations canonicalize"),
+        lines[0].as_bytes(),
+        "C manager explanations are canonical JSON",
+    );
+    value
+}
+
 fn report_authority(root: &Path) -> BTreeMap<&'static str, Value> {
     AUTHORITIES
         .into_iter()
@@ -257,10 +278,16 @@ fn report_authority(root: &Path) -> BTreeMap<&'static str, Value> {
         .collect()
 }
 
-fn publish_report(path: &Path, root: &Path, profile: &SdkProfile, observation: Value) {
+fn publish_report(
+    path: &Path,
+    root: &Path,
+    profile: &SdkProfile,
+    (observation, explanations): (Value, Value),
+) {
     let report = json!({
         "authority": report_authority(root),
         "binding": "c",
+        "explanations": explanations,
         "format": REPORT_FORMAT,
         "observation": observation,
         "semantic_profile": profile.semantic_profile,
@@ -471,7 +498,10 @@ fn c_manager_live_runs_when_explicitly_configured() {
     let output = command.output().expect("C manager producer launches");
     let primary = output.status.success();
     let observation = if primary {
-        Some(parse_observation(&output.stdout))
+        Some((
+            parse_observation(&output.stdout),
+            parse_explanations(&output.stdout),
+        ))
     } else {
         None
     };

@@ -7,8 +7,8 @@
     "query-remote": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "5364638f00cfe3037395885462f6e3d2cbb5afa7e159e9cb948a09f8667f55f7"},
-        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "e03d136c6b8f98aa7d24d483c95112615f97483107e2f7c48175a782d6b842f0"}
+        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "29d625d23f74bcc08241429196360759b623540711a85dca65a2fe5fbe47116d"},
+        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "76e975211d2858f09256c924527268fb864364207a5582f2a304d99ec0b14168"}
       ]
     },
     "data-model": {

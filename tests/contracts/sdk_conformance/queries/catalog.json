@@ -132,6 +132,11 @@
     },
     {
       "case_id": "sdk.query.reducers-direct",
+      "proof_kind": "diagnostic",
+      "observation_ref": "reducer_explanations"
+    },
+    {
+      "case_id": "sdk.query.reducers-direct",
       "proof_kind": "direct_runtime",
       "observation_ref": "grouped_reducer"
     },
@@ -194,6 +199,11 @@
       "case_id": "sdk.query.selection-shapes",
       "proof_kind": "remote_runtime",
       "observation_ref": "selection_shapes"
+    },
+    {
+      "case_id": "sdk.query.terminals",
+      "proof_kind": "diagnostic",
+      "observation_ref": "terminal_explanations"
     },
     {
       "case_id": "sdk.query.terminals",

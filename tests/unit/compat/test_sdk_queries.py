@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import sys
@@ -101,6 +102,12 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
     _write_json(root / comparator.MANIFEST_RELATIVE, manifest)
 
     journey = json.loads((SOURCE_ROOT / comparator.JOURNEY_RELATIVE).read_text(encoding="utf-8"))
+    # These reports declare the catalog profile; pin its explanations from
+    # the recorded live profile so the fixture is complete.
+    journey["profile_observations"].setdefault(
+        "typedb-3.12.1/v1",
+        copy.deepcopy(journey["profile_observations"]["typedb-3.13.6/v1"]),
+    )
     report_schema = json.loads(
         (SOURCE_ROOT / comparator.REPORT_SCHEMA_RELATIVE).read_text(encoding="utf-8")
     )
@@ -190,7 +197,9 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
             {
                 "capability_id": contracts.cases[case_id]["capability"]["id"],
                 "case_id": case_id,
-                "observation": copy.deepcopy(contracts.observations[observation_ref]),
+                "observation": copy.deepcopy(
+                    comparator._expected_observation(contracts, observation_ref)
+                ),
                 "outcome": "passed",
                 "proof_kind": proof_kind,
             }
@@ -289,7 +298,7 @@ def test_artifact_reports_pass_only_as_explicit_pending_manifest_promotions(
 
     summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
 
-    assert len(summary["passed_proofs"]) == 34
+    assert len(summary["passed_proofs"]) == 36
     assert [promotion["case_id"] for promotion in summary["pending_manifest_promotions"]] == list(
         comparator.EXPECTED_MANIFEST_TRANSITION_CASES
     )
@@ -310,6 +319,30 @@ def test_artifact_reports_pass_only_as_explicit_pending_manifest_promotions(
     encoded = comparator.canonical_json_bytes(summary).decode()
     assert '"accepted":true' not in encoded
     assert "full_support" not in encoded
+
+
+def test_explanation_rows_require_a_pin_for_the_report_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_authority(tmp_path, promoted=False)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    contracts = comparator.load_contracts()
+    paths = _write_reports(tmp_path, contracts)
+    journey_path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(journey_path.read_text(encoding="utf-8"))
+    del journey["profile_observations"]["typedb-3.12.1/v1"]
+    _write_json(journey_path, journey)
+    reports = {}
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report["fixture"]["journey"]["sha256"] = hashlib.sha256(
+            journey_path.read_bytes()
+        ).hexdigest()
+        reports[report["binding"]] = report
+
+    with pytest.raises(comparator.ContractError, match="profile_observation_unpinned"):
+        comparator.compare_reports(_write_report_values(tmp_path, reports))
 
 
 def test_final_promoted_reports_have_no_pending_manifest_transition(

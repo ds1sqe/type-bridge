@@ -28,6 +28,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/schema.yaml"
 JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/models/journey.json"
 PROVIDER_RELATIVE = "tests/contracts/sdk_conformance/models/provider-3.12.1.tql"
+# Filter-terminal explanations carry plan-shape fingerprints, which cover the
+# profile's managed semantics, so they are pinned per semantic profile.
+EXPLANATIONS_RELATIVE = "tests/contracts/sdk_conformance/models/manager-filter-explanations.json"
+EXPLANATIONS_FORMAT = "typebridge.manager-filter-explanations/v1"
+EXPLAINED_TERMINALS = frozenset({"all", "count", "delete", "exists", "first", "update"})
 
 REPORT_FORMAT = "typebridge.manager-filter-live-report/v1"
 SUMMARY_FORMAT = "typebridge.manager-filter-live-summary/v1"
@@ -76,6 +81,7 @@ ENDPOINT_RE = re.compile(r"^(?:https?|typedb)://", re.IGNORECASE)
 class ManagerManagerLiveContract:
     authority: dict[str, dict[str, str]]
     observation: dict[str, Any]
+    explanations: dict[str, dict[str, Any]]
 
 
 def _reject_forbidden_claims(value: Any, path: str = "report") -> None:
@@ -285,7 +291,23 @@ def load_contract() -> ManagerManagerLiveContract:
     return ManagerManagerLiveContract(
         authority=authority,
         observation=_manager_observation(journey),
+        explanations=_explanation_pins(),
     )
+
+
+def _explanation_pins() -> dict[str, dict[str, Any]]:
+    raw = _regular_bytes(ROOT / EXPLANATIONS_RELATIVE, "explanation pins", MAX_AUTHORITY_BYTES)
+    pins = _exact_object(_json_value(raw, "explanation pins"), {"format", "profiles"}, "pins")
+    if pins["format"] != EXPLANATIONS_FORMAT or type(pins["profiles"]) is not dict:
+        raise ContractError("invalid_explanation_pins", "explanation pins are malformed")
+    profiles: dict[str, dict[str, Any]] = {}
+    for profile, value in pins["profiles"].items():
+        if profile not in profile_matrix.supported_profiles("models"):
+            raise ContractError("invalid_explanation_pins", f"{profile} is not a models profile")
+        entry = _exact_object(value, set(EXPLAINED_TERMINALS), f"{profile} explanation pins")
+        _reject_forbidden_claims(entry, f"pins.{profile}")
+        profiles[profile] = entry
+    return profiles
 
 
 def expected_report(
@@ -295,9 +317,16 @@ def expected_report(
 
     if binding not in REPORT_BINDINGS:
         raise ContractError("unknown_binding", f"unknown Manager binding {binding!r}")
+    explanations = contract.explanations.get(semantic_profile)
+    if explanations is None:
+        raise ContractError(
+            "explanation_profile_unpinned",
+            f"{EXPLANATIONS_RELATIVE} pins no explanations for {semantic_profile}",
+        )
     return {
         "authority": copy.deepcopy(contract.authority),
         "binding": binding,
+        "explanations": copy.deepcopy(explanations),
         "format": REPORT_FORMAT,
         "observation": copy.deepcopy(contract.observation),
         "semantic_profile": semantic_profile,
@@ -317,7 +346,7 @@ def _load_report(
         )
     report = _exact_object(
         value,
-        {"authority", "binding", "format", "observation", "semantic_profile"},
+        {"authority", "binding", "explanations", "format", "observation", "semantic_profile"},
         f"report {path}",
     )
     _reject_forbidden_claims(report)
