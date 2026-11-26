@@ -80,6 +80,65 @@ possible types, including admitted subtypes; scalar bindings have an empty
 list. `required_capabilities` lists what the receiving executor must advertise.
 See the [complete explanation shape](../reference/query-plan.md#explaining-a-plan).
 
+## Typed queries and managers
+
+Typed queries, grouped queries, managers and filters have an `explain` view
+whose methods mirror their terminals: same names, same arguments, same
+applicability. A view method returns the `ExecutionProgramExplanation` of the
+ordered statements that terminal would send on the object's own target, and
+does no provider I/O. It runs no lifecycle hook, and a staged query returns its
+explanation immediately. Refusals carry the terminal's codes.
+
+=== "Python"
+
+    ```python
+    program = session.select(person).sort(person.name.asc()).explain.rows(limit=100)
+    people.explain.insert(ada)
+    people.where().explain.delete()
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const program = session.select(person).sort(person.name.asc()).explain.rows({ limit: 100 });
+    people.explain.insert(ada);
+    people.where().explain.delete();
+    ```
+
+=== "Rust"
+
+    ```rust
+    let program = query.sort(person.name().asc()).explain().rows(100)?;
+    people.explain().insert(ada)?;
+    people.filter()?.explain().delete()?;
+    ```
+
+=== "C"
+
+    ```c
+    /* Same arguments as the execute call; the result is canonical JSON. */
+    status = tb_sdk_database_query_explain_rows(database, terminal, NULL, NULL,
+                                                &json, &diagnostics);
+    status = tb_sdk_person_manager_database_explain_insert(
+        database, manager, create, NULL, NULL, &json, &diagnostics);
+    ```
+
+`Plan.explain()` keeps its single-plan shape and still refuses split bulks and
+model-row plans with `plan_batch_split`. `Plan.explain_program()`
+(`explainProgram()` in TypeScript, `type_bridge_plan_explain_program` in C)
+returns the program explanation for every plan, including those.
+
+The program explanation (`typebridge.execution-program-explanation/v1`) lists
+steps in execution order. A `bound` step carries a plan explanation as above,
+with `statement_kinds` and the `inlined_inputs` whose values are redacted from
+the statement text. Steps that depend on earlier answers (`result_template`,
+`deferred_program`, `guard`, `conditional`) describe the template, not runtime
+values. `read_statements` and `write_statements` are `{min, max}` ranges over
+the possible branches. On a proxy whose server policy has not been fetched yet,
+`provisional` lists the assumed limits. Direct and borrowed targets use their
+captured provider capabilities; provider capability checks themselves need an
+open transaction and run only on execution.
+
 ## Inspect committed documents
 
 For a staged plan that returns documents, `pending.documents()` exposes the
@@ -170,6 +229,9 @@ Python builds keep subscriber ownership with their stage recorder.
 | --- | --- |
 | `type_bridge.plan.build` | Origin (`builder`), plan-shape fingerprint, stage count, write flag |
 | `type_bridge.plan.lower` | Plan-shape fingerprint, stage count, write flag |
+| `type_bridge.plan.program` | The whole call's program explanation (TRACE), or its refusal code |
+| `type_bridge.plan.execute` | Transport (`direct`, `borrowed`, `proxy_server`) of one typed-query execution |
+| `type_bridge.plan.phase` | Phase name, offset from the anchor, statement index, failing phase |
 | `type_bridge.plan.stage` | Plan-shape fingerprint and execution context |
 | `type_bridge.plan.commit` | Plan count, outcome, duration; proxy request nonce |
 | `type_bridge.plan.answer` | Plan-shape fingerprint, item and byte metering, outcome |

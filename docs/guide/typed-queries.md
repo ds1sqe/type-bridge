@@ -258,6 +258,26 @@ query.sort(by_id).page_by(person, PageOptions::new(25).include_total(true)).awai
 query.count().await?;
 ```
 
+### Explain a terminal
+
+Every terminal has a twin on the query's `explain` view with the same
+arguments. It returns the statements the terminal would send, without I/O:
+
+```python
+query.sort(by_id).explain.rows(limit=100)   # Python
+```
+
+```ts
+query.sort(byId).explain.rows({ limit: 100 }); // TypeScript
+```
+
+```rust
+query.sort(by_id).explain().rows(100)?; // Rust
+```
+
+Grouped queries, managers and filters have the same view. See
+[Debugging plans](debugging.md#typed-queries-and-managers).
+
 ## Direct reductions and grouping
 
 ```python
