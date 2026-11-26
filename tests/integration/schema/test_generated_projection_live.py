@@ -1479,7 +1479,7 @@ def _run_sdk_queries_journey(
             .sort(direct_identifier.asc())
             .rows(limit=2)
         )
-        terminal_explanations = {
+        terminal_explanations: dict[str, object] = {
             "one": _sdk_explained(
                 direct_session.select(direct_person)
                 .where(direct_identifier.eq(generated.Identifier("query-dana")))
