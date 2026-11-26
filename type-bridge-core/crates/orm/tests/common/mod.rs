@@ -545,7 +545,7 @@ pub fn manager_registry_for_schema(
             .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(

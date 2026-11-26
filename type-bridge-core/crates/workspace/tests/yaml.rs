@@ -21,7 +21,7 @@ schema:
   ownership: exclusive
   managed-scope: example-schema
 compatibility:
-  semantic-profile: typedb-3.12.1/v1
+  semantic-profile: typedb-3.13.6/v1
   require:
     - schema.doc-meta
     - schema.annotations
@@ -110,7 +110,7 @@ fn programmatic(
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .require_capabilities(CapabilitySet::from_iter([
             CapabilityId::new("schema.doc-meta").unwrap(),

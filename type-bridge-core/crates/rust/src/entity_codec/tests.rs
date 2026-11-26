@@ -90,7 +90,7 @@ relations:
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let emitter = RustEmitter::new();
     let projection = project(

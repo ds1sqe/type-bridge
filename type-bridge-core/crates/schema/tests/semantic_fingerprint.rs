@@ -17,7 +17,7 @@ fn document(source: &str) -> SchemaDocumentSet {
 }
 
 fn profile() -> SemanticProfileId {
-    SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile is valid")
+    SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile is valid")
 }
 
 #[test]
@@ -34,7 +34,7 @@ entities:
     ))
     .expect("ordered schema normalizes");
     canonical_semantic_schema_bytes(&declared, &profile())
-        .expect("3.12.1 semantic bytes preserve ordered collections");
+        .expect("3.13.6 semantic bytes preserve ordered collections");
 
     let legacy = SemanticProfileId::new(format!("typedb-3.{}.5/v1", 12 - 1)).unwrap();
     let error = canonical_semantic_schema_bytes(&declared, &legacy)
@@ -170,7 +170,8 @@ fn managed_fingerprints_bind_scope_profile_and_semantic_profile() {
         managed_semantic_schema_fingerprint(&declared, &profile(), &second_scope).unwrap(),
     );
 
-    let previous_profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+    // The retired profile still resolves for history replay.
+    let previous_profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
     assert_ne!(
         managed_semantic_schema_fingerprint(&declared, &profile(), &first_scope).unwrap(),
         managed_semantic_schema_fingerprint(&declared, &previous_profile, &first_scope).unwrap(),
@@ -228,7 +229,7 @@ fn managed_schema_preimages_and_fingerprints_have_fixed_goldens() {
         canonical_managed_semantic_schema_bytes(&declared, &profile(), &scope).unwrap();
     assert_eq!(
         semantic_bytes,
-        br#"{"facts":[{"id":{"kind":"type","value":{"kind":"entity","label":"person"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"entity","label":"person"}}}}}],"format_version":1,"managed_scope":{"id":"example-schema","profile":{"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.managed-scope-profile/v1","digest":"833c78025a775fdad6803a4f399a9edc4c7dd6b79fdb2efd3f48b6e1f751cf74","domain":"typebridge.schema.managed-scope-profile"},"id":"typebridge.managed-scope/exclusive/v1"}},"required_capabilities":[],"semantic_profile":"typedb-3.12.1/v1","semantic_profile_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.semantic-profile/v1","digest":"ac7e4d41e9123690a302ca8d25ae20dd6fb44a6cde078d2ac155d2b2056d7308","domain":"typebridge.schema.semantic-profile"},"timezone_policy":"typedb-iana-2024a/v1"}"#,
+        br#"{"facts":[{"id":{"kind":"type","value":{"kind":"entity","label":"person"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"entity","label":"person"}}}}}],"format_version":1,"managed_scope":{"id":"example-schema","profile":{"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.managed-scope-profile/v1","digest":"833c78025a775fdad6803a4f399a9edc4c7dd6b79fdb2efd3f48b6e1f751cf74","domain":"typebridge.schema.managed-scope-profile"},"id":"typebridge.managed-scope/exclusive/v1"}},"required_capabilities":[],"semantic_profile":"typedb-3.13.6/v1","semantic_profile_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.semantic-profile/v1","digest":"4c6420b8f04f41f45e0f22157037ebdc1fbff65400e6e8294fb25da0780d1ec6","domain":"typebridge.schema.semantic-profile"},"timezone_policy":"typedb-iana-2024a/v1"}"#,
     );
     assert_eq!(
         managed_semantic_schema_fingerprint(&declared, &profile(), &scope)
@@ -236,7 +237,7 @@ fn managed_schema_preimages_and_fingerprints_have_fixed_goldens() {
             .as_fingerprint()
             .digest()
             .to_hex(),
-        "68fce8298d9dfe8b861e3e99b8f6a32ec7636486b033b94de27f2cad58a76c62",
+        "f3db4f70427ba8bef62c2f65ee96f2a914d3b311dcac931eecb655726fc4e0a9",
     );
 }
 
@@ -363,10 +364,10 @@ fn schema_fingerprints_and_semantic_bytes_have_fixed_goldens() {
     );
     assert_eq!(
         semantic.as_fingerprint().digest().to_hex(),
-        "c06028d61573f712d711e593544505366dfa506715090124df8cb7ec9a529752"
+        "f7d734f16e9616566a0935ed7c524f9a2e27213ab5458150d728f14e2cb33af1"
     );
     assert_eq!(
         String::from_utf8(bytes).expect("canonical JSON is UTF-8"),
-        r#"{"facts":[{"id":{"kind":"type","value":{"kind":"entity","label":"person"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"entity","label":"person"}}}}},{"id":{"kind":"type","value":{"kind":"attribute","label":"name"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"attribute","label":"name"}}}}},{"id":{"kind":"value","value":"name"},"value":{"kind":"direct","value":{"kind":"value","value":{"id":"name","value_type":"string"}}}},{"id":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}},"value":{"kind":"direct","value":{"kind":"owns","value":{"id":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}}},{"id":{"kind":"annotation","value":{"kind":{"kind":"card"},"subject":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}},"value":{"kind":"materialized_cardinality","value":{"cardinality":{"kind":"cardinality","max":"1","min":"0"},"subject":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}}}],"format_version":1,"required_capabilities":[],"semantic_profile":"typedb-3.12.1/v1","timezone_policy":"typedb-iana-2024a/v1"}"#
+        r#"{"facts":[{"id":{"kind":"type","value":{"kind":"entity","label":"person"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"entity","label":"person"}}}}},{"id":{"kind":"type","value":{"kind":"attribute","label":"name"}},"value":{"kind":"direct","value":{"kind":"type","value":{"id":{"kind":"attribute","label":"name"}}}}},{"id":{"kind":"value","value":"name"},"value":{"kind":"direct","value":{"kind":"value","value":{"id":"name","value_type":"string"}}}},{"id":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}},"value":{"kind":"direct","value":{"kind":"owns","value":{"id":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}}},{"id":{"kind":"annotation","value":{"kind":{"kind":"card"},"subject":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}},"value":{"kind":"materialized_cardinality","value":{"cardinality":{"kind":"cardinality","max":"1","min":"0"},"subject":{"kind":"owns","value":{"attribute":"name","owner":{"kind":"entity","label":"person"}}}}}}],"format_version":1,"required_capabilities":[],"semantic_profile":"typedb-3.13.6/v1","timezone_policy":"typedb-iana-2024a/v1"}"#
     );
 }

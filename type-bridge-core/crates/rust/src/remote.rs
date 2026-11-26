@@ -1307,7 +1307,7 @@ mod tests {
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let authority = build_schema_authority(
             &declared,
@@ -1338,7 +1338,7 @@ mod tests {
             leak(encode_schema_authority(&authority)),
             leak(encode_declared_schema(&declared).unwrap()),
             "rust-client-test",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
     }
 
@@ -1425,7 +1425,7 @@ mod tests {
             ProxyConnectionPolicy::with_exchange(transport(format!(
                 "{{\"fingerprint\":\"{fingerprint}\"}}"
             )))
-            .authority("rust-client-test", "typedb-3.12.1/v1"),
+            .authority("rust-client-test", "typedb-3.13.6/v1"),
         );
         assert_eq!(unbound.authority_fingerprint().await.unwrap(), fingerprint);
         let downloaded = unbound.schema_authority().await.unwrap();
@@ -1519,7 +1519,7 @@ mod tests {
     fn generated_authority_accepts_matching_legacy_options_and_rejects_overrides() {
         let limits = small_limits;
         let matching = ProxyConnectionPolicy::with_exchange(UnusedTransport)
-            .authority("rust-client-test", "typedb-3.12.1/v1")
+            .authority("rust-client-test", "typedb-3.13.6/v1")
             .answer_limits(limits());
         unconnected_remote(matching)
             .with_schema(package())
@@ -1527,10 +1527,10 @@ mod tests {
 
         for mismatched in [
             ProxyConnectionPolicy::with_exchange(UnusedTransport)
-                .authority("other-scope", "typedb-3.12.1/v1")
+                .authority("other-scope", "typedb-3.13.6/v1")
                 .answer_limits(limits()),
             ProxyConnectionPolicy::with_exchange(UnusedTransport)
-                .authority("rust-client-test", "typedb-3.13.6/v1")
+                .authority("rust-client-test", "typedb-9.9.9/v1")
                 .answer_limits(limits()),
         ] {
             let error = unconnected_remote(mismatched)
@@ -1549,7 +1549,7 @@ mod tests {
     fn released_declared_package_retains_explicit_remote_options_compatibility() {
         let limits = small_limits;
         let options = ProxyConnectionPolicy::with_exchange(UnusedTransport)
-            .authority("rust-client-test", "typedb-3.12.1/v1")
+            .authority("rust-client-test", "typedb-3.13.6/v1")
             .answer_limits(limits());
         unconnected_remote(options)
             .with_schema(released_declared_package())
@@ -1567,7 +1567,7 @@ mod tests {
         QueryAuthority::from_declared_bytes(
             package().declared_schema_json().unwrap().as_bytes(),
             "rust-client-test",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
         .unwrap()
     }

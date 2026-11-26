@@ -5,7 +5,7 @@ use type_bridge_schema_compat::{
 };
 
 fn profile() -> SemanticProfileId {
-    SemanticProfileId::new("typedb-3.12.1/v1").expect("the test profile is frozen")
+    SemanticProfileId::new("typedb-3.13.6/v1").expect("the test profile is frozen")
 }
 
 #[test]

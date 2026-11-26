@@ -23,8 +23,11 @@ fn fixture(
 ) {
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("data-test").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
-        typedb_3_12_1_profile().required_capabilities.clone(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+        MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .clone(),
     );
     let schema = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), []).unwrap();
     let step = DataStep::new(

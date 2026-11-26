@@ -32,7 +32,7 @@ table.
 | `curve25519-dalek` | 4.1.3 | BSD-3-Clause; exact upstream license text, including the original Go-derived portions notice, reproduced below |
 
 The official 3.14.0 Rust driver is currently the newest non-yanked stable
-3.14.x release and is exercised against TypeDB Server 3.12.3. There is no
+3.14.x release and is exercised against TypeDB Server 3.14.0. There is no
 active, consumed, or release-input TypeBridge band-9 driver or protocol fork.
 Band 9 consumes the exact official upstream packages listed above.
 

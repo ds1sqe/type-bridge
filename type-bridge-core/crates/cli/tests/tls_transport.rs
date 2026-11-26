@@ -10,13 +10,13 @@ const PASSWORD_ENV: &str = "TYPEBRIDGE_TLS_TEST_PASSWORD_MUST_NOT_EXIST";
 /// Environment variable naming the semantic profile of the lane under test.
 const SEMANTIC_PROFILE_ENV: &str = "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE";
 
-/// The lane's workspace profile, else `typedb-3.12.1/v1`. These checks never
+/// The lane's workspace profile, else `typedb-3.13.6/v1`. These checks never
 /// reach a server, so the profile only has to be one the workspace accepts.
 fn semantic_profile() -> String {
     std::env::var(SEMANTIC_PROFILE_ENV)
         .ok()
         .filter(|profile| !profile.is_empty())
-        .unwrap_or_else(|| "typedb-3.12.1/v1".to_owned())
+        .unwrap_or_else(|| "typedb-3.13.6/v1".to_owned())
 }
 
 fn write_workspace(root: &Path, transport: &str) {

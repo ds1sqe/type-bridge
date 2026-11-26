@@ -1,4 +1,4 @@
-//! Deterministic offline lowering of validated schema deltas to TypeDB 3.12.1 TypeQL.
+//! Deterministic offline lowering of validated schema deltas to TypeDB TypeQL.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -556,7 +556,7 @@ fn gate_safety(
         ),
         SafetyClass::Unsupported => (
             CODE_UNSUPPORTED,
-            "schema transition is unsupported by the TypeDB 3.12.1 lowering profile",
+            "schema transition is unsupported by the TypeDB schema-lowering profile",
         ),
     };
     Err(SchemaLoweringDiagnostic::new(code, message)
@@ -767,7 +767,7 @@ fn definition_node(
         SchemaFact::Struct(_) => {
             return Err(RenderFailure {
                 code: CODE_UNSUPPORTED,
-                message: "TypeDB 3.12.1 does not admit the pinned struct transition grammar",
+                message: "TypeDB does not admit the pinned struct transition grammar",
             });
         }
     };
@@ -817,7 +817,7 @@ fn undefinition_node(
         SchemaFact::Struct(_) => {
             return Err(RenderFailure {
                 code: CODE_UNSUPPORTED,
-                message: "TypeDB 3.12.1 does not admit the pinned struct transition grammar",
+                message: "TypeDB does not admit the pinned struct transition grammar",
             });
         }
     };
@@ -969,7 +969,7 @@ fn reject_distinct_lowering(kind: &AnnotationKindId) -> Result<(), RenderFailure
     if kind == &AnnotationKindId::Distinct {
         return Err(RenderFailure {
             code: CODE_UNSUPPORTED,
-            message: "schema transition is unsupported by the TypeDB 3.12.1 lowering profile",
+            message: "schema transition is unsupported by the TypeDB schema-lowering profile",
         });
     }
     Ok(())
@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     fn full_binding() -> SchemaLoweringBinding {
-        let profile = MigrationProfile::Typedb3_12_1;
+        let profile = MigrationProfile::Typedb3_13_6;
         SchemaLoweringBinding::for_semantic_profile(
             &profile.semantic_profile_id(),
             profile.profile().required_capabilities.clone(),
@@ -1592,7 +1592,7 @@ mod tests {
             output.push('\n');
         }
         let no_capabilities = SchemaLoweringBinding::for_semantic_profile(
-            &MigrationProfile::Typedb3_12_1.semantic_profile_id(),
+            &MigrationProfile::Typedb3_13_6.semantic_profile_id(),
             CapabilitySet::new(),
         )
         .unwrap();
@@ -1610,9 +1610,9 @@ mod tests {
         output.push_str(capability_error.code());
         output.push('\n');
         let profile_error = SchemaLoweringBinding::new(
-            SchemaLoweringProfileId::typedb_3_12_1(),
+            SchemaLoweringProfileId::typedb_3_13_6(),
             SchemaLoweringProfileFingerprint::compute_for_profile(
-                &SchemaLoweringProfileId::typedb_3_12_1(),
+                &SchemaLoweringProfileId::typedb_3_13_6(),
                 b"wrong profile bytes",
             ),
             CapabilitySet::new(),
@@ -1655,7 +1655,7 @@ mod tests {
             assert_eq!(error.code(), CODE_UNSUPPORTED);
             assert_eq!(
                 error.message(),
-                "schema transition is unsupported by the TypeDB 3.12.1 lowering profile",
+                "schema transition is unsupported by the TypeDB schema-lowering profile",
             );
             assert_eq!(error.operation_index(), Some(index));
             assert_eq!(error.safety(), Some(SafetyClass::Unsupported));

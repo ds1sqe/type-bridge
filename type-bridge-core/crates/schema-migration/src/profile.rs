@@ -5,6 +5,7 @@
 //! identity: provider version, semantic profile, lowering profile id, and so
 //! the content fingerprint. The TypeDB 3.13.6 rules are the 3.12.1 rules;
 //! the connected migration live suites verify them against a 3.13.6 server.
+//! The 3.12.1 registry is retired: it only replays recorded history.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -1017,7 +1018,7 @@ fn safety_rule(scenario: SafetyScenario) -> SafetyScenarioRule {
 /// Declaration order defines it, so new lines are appended last.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum MigrationProfile {
-    /// Semantic profile `typedb-3.12.1/v1`.
+    /// Semantic profile `typedb-3.12.1/v1`, retired (see [`Self::is_retired`]).
     Typedb3_12_1,
     /// Semantic profile `typedb-3.13.6/v1`.
     Typedb3_13_6,
@@ -1026,6 +1027,16 @@ pub enum MigrationProfile {
 impl MigrationProfile {
     /// Every registry profile, oldest first.
     pub const ALL: [Self; 2] = [Self::Typedb3_12_1, Self::Typedb3_13_6];
+
+    /// Whether this registry only replays recorded history.
+    ///
+    /// TypeBridge 3.0 dropped TypeDB 3.12. Histories recorded on
+    /// `typedb-3.12.1/v1`, including ones bridged to 3.13.6 by 2.3.x
+    /// `migration upgrade-profile`, still verify and replay. No workspace,
+    /// server or new profile bridge starts from a retired registry.
+    pub const fn is_retired(self) -> bool {
+        matches!(self, Self::Typedb3_12_1)
+    }
 
     /// Select the registry for a workspace or context semantic profile.
     pub fn for_semantic_profile(semantic_profile: &SemanticProfileId) -> Option<Self> {
@@ -1156,26 +1167,4 @@ pub fn lowering_profile_binding(
             )
         })?
         .binding()
-}
-
-/// Return the immutable TypeDB 3.12.1 lowering profile.
-pub fn typedb_3_12_1_profile() -> &'static SchemaLoweringProfile {
-    MigrationProfile::Typedb3_12_1.profile()
-}
-
-/// Encode the TypeDB 3.12.1 lowering profile as canonical JSON bytes.
-///
-/// Workspace-driven callers select a registry with [`MigrationProfile`].
-pub fn canonical_profile_bytes() -> Vec<u8> {
-    MigrationProfile::Typedb3_12_1.canonical_bytes()
-}
-
-/// Compute the canonical fingerprint of the TypeDB 3.12.1 lowering profile.
-pub fn profile_fingerprint() -> SchemaLoweringProfileFingerprint {
-    MigrationProfile::Typedb3_12_1.fingerprint()
-}
-
-/// Resolve the TypeDB 3.12.1 registry's exact canonical profile binding.
-pub fn schema_lowering_profile_binding() -> Result<SchemaLoweringProfileBinding, Diagnostic> {
-    MigrationProfile::Typedb3_12_1.binding()
 }

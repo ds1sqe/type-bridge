@@ -2331,6 +2331,7 @@ mod tests {
     #[tokio::test]
     async fn mutation_lease_refuses_unsafe_provider_plans_before_io() {
         let (mut context, calls) = active_context();
+        // Below the provider capability floor, which predates admission.
         context.server_version = Some(Version::new(3, 12, 3));
         let plan = crate::query_plan_exec::race::scoped_given_iid("0x10", true, false);
         let mut lease = context.acquire_mutation_lease().await.unwrap();

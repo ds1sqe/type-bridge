@@ -123,7 +123,7 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: bindings-only\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: bindingsonly\n\
          bindings:\n  python:\n    output: generated/python\n  typescript:\n    \
          output: generated/typescript\n  rust:\n    output: generated/rust\n  c:\n    output: generated/c\n",
@@ -222,7 +222,7 @@ fn schema_generate_emits_all_configured_projections_deterministically() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: gen-smoke\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n  require: [schema.transition.define]\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n  require: [schema.transition.define]\n\
          migrations:\n  directory: migrations/v2\n  app-label: gen-smoke_v1\n\
          bindings:\n  python:\n    output: generated/python\n  typescript:\n    \
          output: generated/typescript\n  rust:\n    output: generated/rust\n  c:\n    output: generated/c\n\
@@ -405,7 +405,7 @@ fn schema_generate_supports_a_root_level_schema_set_and_json_authority() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema.yaml\n  ownership: exclusive\n  managed-scope: root-smoke\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: rootsmoke\n\
          bindings:\n  python:\n    output: generated/python\n\
          artifacts:\n  schema-authority:\n    output: generated/schema-authority.json\n",
@@ -448,7 +448,7 @@ fn schema_generate_rejects_symlinked_output_directory() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: gen-link\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: genlink\n\
          bindings:\n  python:\n    output: generated/python\n",
     )
@@ -538,7 +538,7 @@ fn schema_generate_rejects_hostile_c_target_before_publishing_any_new_output() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: gen-batch\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: genbatch\n\
          bindings:\n  python:\n    output: generated/python\n",
     )
@@ -570,7 +570,7 @@ fn schema_generate_rejects_hostile_c_target_before_publishing_any_new_output() {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: gen-batch\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: genbatch\n\
          bindings:\n  python:\n    output: generated/python\n  c:\n    output: generated/c\n\
          artifacts:\n  schema-authority:\n    output: generated/schema-authority.json\n",

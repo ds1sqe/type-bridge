@@ -11,7 +11,7 @@ use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 
 fn semantics() -> ManagedSemanticSchemaFingerprint {
     ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("semantic profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("semantic profile"),
         b"migration-backfill-intermediate-schema",
     )
     .expect("managed semantic fingerprint")

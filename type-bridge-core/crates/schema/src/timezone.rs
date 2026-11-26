@@ -5,13 +5,17 @@ use type_bridge_contract::temporal::{
 };
 use type_bridge_contract::value::CanonicalValue;
 
-/// Exact named-timezone database policy used by the TypeDB 3.12.1 schema profile.
+/// Exact named-timezone database policy of every TypeDB schema profile.
 ///
-/// `chrono-tz` 0.9.0 embeds IANA tzdb 2024a, matching TypeDB 3.12.1. A policy
+/// `chrono-tz` 0.9.0 embeds IANA tzdb 2024a, matching the TypeDB release the
+/// policy was measured on (3.12.1, the source of the frozen name). A policy
 /// change must use a new identifier because it can change resolved UTC instants.
 pub const TYPEDB_3_12_1_TIMEZONE_POLICY_ID: &str = "typedb-iana-2024a/v1";
 
-/// Exact temporal scalar domain accepted by the TypeDB 3.12.1 Rust driver.
+/// Exact temporal scalar domain accepted by the TypeDB Rust driver.
+///
+/// The frozen name records the release it was measured on; the domain is
+/// unchanged on every supported line.
 pub const TYPEDB_3_12_1_TEMPORAL_POLICY_ID: &str = "typedb-3.12.1-temporal/v1";
 
 /// Parse provider or legacy local datetime spelling without losing precision.
@@ -209,8 +213,8 @@ pub fn validate_provider_datetime_tz(value: &CanonicalDateTimeTz) -> Result<(), 
     Ok(())
 }
 
-/// Validate the exact unsigned component domain used by the TypeDB 3.12.1
-/// driver duration type (`u32` months/days and `u64` total nanoseconds).
+/// Validate the exact unsigned component domain used by the TypeDB driver
+/// duration type (`u32` months/days and `u64` total nanoseconds).
 pub fn validate_provider_duration(value: CanonicalDuration) -> Result<(), Diagnostic> {
     let (negative, months, days, seconds, nanosecond) = value.components();
     let nanos = seconds
@@ -220,13 +224,13 @@ pub fn validate_provider_duration(value: CanonicalDuration) -> Result<(), Diagno
     {
         return Err(temporal_diagnostic(
             "provider_duration_out_of_range",
-            "duration is outside the exact TypeDB 3.12.1 driver scalar domain",
+            "duration is outside the exact TypeDB driver scalar domain",
         ));
     }
     Ok(())
 }
 
-/// Validate temporal values that may cross the TypeDB 3.12.1 driver API.
+/// Validate temporal values that may cross the TypeDB driver API.
 pub fn validate_provider_temporal_value(value: &CanonicalValue) -> Result<(), Diagnostic> {
     match value {
         CanonicalValue::DateTimeTz(value) => validate_provider_datetime_tz(value),
@@ -243,7 +247,7 @@ pub fn validate_provider_temporal_value(value: &CanonicalValue) -> Result<(), Di
 
 /// Validate temporal values that must be written as TypeQL literals.
 ///
-/// The 3.12.1 grammar admits fixed datetime-tz offsets only to minute
+/// The TypeQL grammar admits fixed datetime-tz offsets only to minute
 /// resolution. Driver-bound `given` values retain seconds and use the broader
 /// validator above; literal-only paths fail closed instead of truncating.
 pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), Diagnostic> {
@@ -259,7 +263,7 @@ pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), 
             TimeZoneDesignator::OffsetSeconds(seconds) if seconds % 60 != 0 => {
                 return Err(temporal_diagnostic(
                     "provider_datetime_tz_literal_offset_precision",
-                    "TypeDB 3.12.1 TypeQL literals cannot represent fixed offsets with seconds",
+                    "TypeDB TypeQL literals cannot represent fixed offsets with seconds",
                 ));
             }
             TimeZoneDesignator::Utc | TimeZoneDesignator::OffsetSeconds(_) => {}

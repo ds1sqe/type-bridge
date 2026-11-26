@@ -27,7 +27,7 @@ fn observed(fact: SchemaFact, provenance: ObservedFactProvenance) -> ObservedSch
 
 fn profile() -> SemanticProfile {
     SemanticProfile::resolve(
-        &SemanticProfileId::new("typedb-3.12.1/v1").expect("semantic profile identifier is valid"),
+        &SemanticProfileId::new("typedb-3.13.6/v1").expect("semantic profile identifier is valid"),
     )
     .expect("semantic profile is supported")
 }

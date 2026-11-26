@@ -915,7 +915,7 @@ mod tests {
             .collect::<Vec<_>>();
         let declared = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), sourced)
             .expect("declared schema");
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
         let resolved = resolve(&declared, &profile).expect("resolved schema");
         let managed = managed_schema_state(
             &declared,
@@ -1822,7 +1822,7 @@ limit 1;\nselect $person;\n"
             fixture.managed.declared_identity().clone(),
             fixture.managed.managed_declared_identity().clone(),
             ManagedSemanticSchemaFingerprint::compute(
-                SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+                SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
                 b"wrong-source-semantic",
             )
             .unwrap(),

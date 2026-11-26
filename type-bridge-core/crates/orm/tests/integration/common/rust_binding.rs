@@ -46,7 +46,7 @@ pub async fn setup_db() -> Database {
 ///
 /// The V2 conformance probes (native `given` transport, prepared semantic
 /// profiles, `@doc`/`@meta` on subtypes and functions) are defined against the
-/// TypeDB 3.12.1 semantic baseline. Custom backends must prove a compatible
+/// TypeDB semantic baseline. Custom backends must prove a compatible
 /// server identity before the conformance probes execute.
 pub fn server_supports_conformance(db: &Database) -> bool {
     db.server_version()

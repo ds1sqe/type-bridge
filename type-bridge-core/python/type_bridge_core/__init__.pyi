@@ -181,11 +181,11 @@ class VersionError(Exception):
     ...
 
 def min_supported_version() -> str:
-    """Return the minimum supported TypeDB version as ``"3.12.0"``."""
+    """Return the minimum supported TypeDB version as ``"3.13.0"``."""
     ...
 
 def max_supported_line() -> str:
-    """Return the maximum supported TypeDB line as ``"major.minor"`` (e.g. ``"3.12"``)."""
+    """Return the maximum supported TypeDB line as ``"major.minor"`` (e.g. ``"3.14"``)."""
     ...
 
 def band(version: str) -> int | None:
@@ -239,7 +239,7 @@ def server_version(
 ) -> str:
     """Query the TypeDB HTTP API for the server version.
 
-    Returns the detected version as a string (e.g. ``"3.12.3"``).
+    Returns the detected version as a string (e.g. ``"3.14.0"``).
     Raises ``VersionError`` when the endpoint is unreachable or the response
     cannot be parsed, and ``ValueError`` for invalid custom-root configuration.
     """

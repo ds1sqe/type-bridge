@@ -114,7 +114,7 @@ entities:
     let declared = normalize_documents(&docs).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();
@@ -132,7 +132,7 @@ entities:
     }
     let context = type_bridge_schema::ManagedDeltaContext::new(
         type_bridge_contract::managed_scope::ManagedScopeId::new("entity-tests").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         type_bridge_schema::schema_authority_capability_vocabulary(),
     );
     let authority = type_bridge_schema::build_schema_authority(

@@ -1,18 +1,13 @@
-//! Live profile upgrade: a history applied on TypeDB 3.12.3 continues on
-//! TypeDB 3.13.6 after a profile-upgrade bridge.
+//! Live replay of a history 2.3.x bridged from TypeDB 3.12 to 3.13.
 //!
-//! No production seam writes a 3.12.1-bound ledger on a 3.13.6 server, so the
-//! test needs both servers:
+//! TypeBridge 3.0 refuses TypeDB 3.12, so it can neither apply a
+//! `typedb-3.12.1/v1` history nor author its bridge. A history recorded by
+//! 2.x on that retired profile and bridged by 2.3.x `migration upgrade-profile`
+//! must still replay: the 3.12.1 ancestors under their own profile, the
+//! bridge as a profile flip, then the 3.13.6 steps.
 //!
-//! - `TYPE_BRIDGE_MIGRATION_UPGRADE_FROM`: address of a TypeDB 3.12.3 server.
-//! - `TYPE_BRIDGE_MIGRATION_UPGRADE_TO`: address of a TypeDB 3.13.6 server.
-//! - `TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT` /
-//!   `TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT` (optional, default 8000):
-//!   each server's HTTP port, so both servers can run on one host.
-//!
-//! `TYPEDB_USERNAME`/`TYPEDB_PASSWORD` apply to both servers. The databases
-//! move between them with the TypeDB driver's export and import. Without the
-//! two addresses the test returns immediately.
+//! The test runs on the server `TYPEDB_ADDRESS` names (HTTP port
+//! `TYPEDB_HTTP_PORT`), which must be paired with `typedb-3.13.6/v1`.
 
 use std::env;
 use std::fs;
@@ -42,20 +37,6 @@ use type_bridge_schema_migration_typedb::{
     MigrationDirectoryApplyOutcome, TypeDbMigrationRunner, derived_journal_database_name,
     execution_capability_vocabulary,
 };
-
-#[path = "../../../../tests/support/typedb_database_move.rs"]
-mod database_move;
-
-use database_move::move_database;
-
-/// Address of the TypeDB 3.12.3 server the history is first applied on.
-const UPGRADE_FROM_ENV: &str = "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM";
-/// Address of the TypeDB 3.13.6 server the history moves to.
-const UPGRADE_TO_ENV: &str = "TYPE_BRIDGE_MIGRATION_UPGRADE_TO";
-/// Optional HTTP ports of the two servers; both default to TypeDB's 8000,
-/// which two servers on one host cannot share.
-const UPGRADE_FROM_HTTP_PORT_ENV: &str = "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT";
-const UPGRADE_TO_HTTP_PORT_ENV: &str = "TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT";
 
 const OLD: MigrationProfile = MigrationProfile::Typedb3_12_1;
 const NEW: MigrationProfile = MigrationProfile::Typedb3_13_6;
@@ -87,57 +68,29 @@ impl Drop for TempDirectory {
     }
 }
 
-fn credentials() -> (String, String) {
-    (
-        env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned()),
-        env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".to_owned()),
-    )
-}
-
-/// Connect options for `address`, with the HTTP port set for that endpoint.
-fn connect_options(address: &str) -> ConnectOptions {
-    let port = [
-        (UPGRADE_FROM_ENV, UPGRADE_FROM_HTTP_PORT_ENV),
-        (UPGRADE_TO_ENV, UPGRADE_TO_HTTP_PORT_ENV),
-    ]
-    .into_iter()
-    .find(|(endpoint, _)| env::var(endpoint).as_deref() == Ok(address))
-    .and_then(|(_, port_env)| env::var(port_env).ok().map(|port| (port_env, port)));
-    let Some((port_env, port)) = port else {
-        return ConnectOptions::default();
-    };
-    let http_port = port
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0)
-        .unwrap_or_else(|| {
-            panic!("{port_env} must be an integer from 1 through 65535, got {port:?}")
-        });
-    {
-        let mut options = ConnectOptions::default();
-        options.http_port = http_port;
-        options
+async fn connect(name: &str) -> Arc<Database> {
+    let address = env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".to_owned());
+    let username = env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned());
+    let password = env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".to_owned());
+    let mut options = ConnectOptions::default();
+    if let Ok(port) = env::var("TYPEDB_HTTP_PORT") {
+        options.http_port = port.parse().expect("TYPEDB_HTTP_PORT must be a u16");
     }
-}
-
-async fn connect(address: &str, name: &str, profile: MigrationProfile) -> Arc<Database> {
-    let (username, password) = credentials();
-    let options = connect_options(address);
-    type_bridge_orm::ensure_database_exists(address, name, &username, &password, options)
+    type_bridge_orm::ensure_database_exists(&address, name, &username, &password, options)
         .await
         .expect("create isolated database");
-    let database = Database::connect_with_options(address, name, &username, &password, options)
+    let database = Database::connect_with_options(&address, name, &username, &password, options)
         .await
         .expect("connect isolated database");
-    let release = GeneratedPackageRelease::for_profile(profile.semantic_profile_id().as_str())
-        .expect("the upgrade lane's profiles run connected migrations");
+    let release = GeneratedPackageRelease::for_profile(NEW.semantic_profile_id().as_str())
+        .expect("the current profile runs connected migrations");
     let server = database
         .server_version()
         .expect("negotiated server version");
     assert!(
         release.admits(&server),
         "{address} must run a TypeDB server paired with {} ({release}), got {server}",
-        profile.semantic_profile_id().as_str()
+        NEW.semantic_profile_id().as_str()
     );
     Arc::new(database)
 }
@@ -242,13 +195,8 @@ fn applied(outcome: &MigrationDirectoryApplyOutcome) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires TYPE_BRIDGE_MIGRATION_UPGRADE_FROM (TypeDB 3.12.3) and \
-            TYPE_BRIDGE_MIGRATION_UPGRADE_TO (TypeDB 3.13.6)"]
-async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_it() {
-    let (Ok(from), Ok(to)) = (env::var(UPGRADE_FROM_ENV), env::var(UPGRADE_TO_ENV)) else {
-        eprintln!("{UPGRADE_FROM_ENV} and {UPGRADE_TO_ENV} are unset; skipping");
-        return;
-    };
+#[ignore = "requires an isolated TypeDB server paired with typedb-3.13.6/v1"]
+async fn a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock follows Unix epoch")
@@ -256,11 +204,10 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
     let prefix =
         env::var("TYPE_BRIDGE_TEST_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".into());
     let managed_name = format!("{prefix}upgrade_{}_{unique:x}", std::process::id());
-    let journal_name = derived_journal_database_name(&managed_name);
     let history = TempDirectory::new("history");
     let holder = LeaseHolderId::new("live-upgrade").expect("holder");
 
-    // 1. Apply a small history on the 3.12.3 server.
+    // 1. The history 2.x recorded on the retired 3.12.1 profile.
     let old_context = context(OLD);
     let root = step_manifest("0001_person", None, &["person"], &old_context);
     let more = step_manifest(
@@ -271,30 +218,9 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
     );
     write_manifest(history.path(), &root);
     write_manifest(history.path(), &more);
-    let from_managed = connect(&from, &managed_name, OLD).await;
-    let from_journal = connect(&from, &journal_name, OLD).await;
-    let outcome = runner(&from_managed, &from_journal, OLD)
-        .apply(
-            history.path(),
-            &MigrationApplyTarget::DefaultHead,
-            &holder,
-            &[],
-        )
-        .await
-        .expect("apply the 3.12.1 history");
-    assert!(applied(&outcome), "{outcome:?}");
-
-    // 2. Move both databases to the 3.13.6 server.
-    let files = TempDirectory::new("export");
-    let (username, password) = credentials();
-    for name in [&managed_name, &journal_name] {
-        move_database(name, &from, &to, &username, &password, files.path()).await;
-    }
-    let to_managed = connect(&to, &managed_name, NEW).await;
-    let to_journal = connect(&to, &journal_name, NEW).await;
-
-    // 3. The workspace moves to 3.13.6; ordinary commands require the bridge.
-    let new_runner = runner(&to_managed, &to_journal, NEW);
+    let managed = connect(&managed_name).await;
+    let journal = connect(&derived_journal_database_name(&managed_name)).await;
+    let new_runner = runner(&managed, &journal, NEW);
     let error = new_runner
         .apply(
             history.path(),
@@ -303,7 +229,7 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
             &[],
         )
         .await
-        .expect_err("an unbridged 3.12.1 history needs an upgrade");
+        .expect_err("an unbridged 3.12.1 history needs the 2.3.x upgrade");
     assert!(
         error
             .to_string()
@@ -311,7 +237,8 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
         "{error}"
     );
 
-    // 4. Author and publish the bridge from the discovered head.
+    // 2. The bridge 2.3.x `migration upgrade-profile` authors, then one
+    // 3.13.6 step after it.
     let new_context = context(NEW);
     let directory = MigrationDirectory::open_ambient(history.path()).expect("history directory");
     let MigrationProfileUpgrade::Pending {
@@ -324,6 +251,7 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
         panic!("the history has no bridge yet");
     };
     assert_eq!(from_profile, OLD);
+    assert!(from_profile.is_retired());
     assert_eq!(&parent, more.id());
     let draft = SchemaMigrationDraft::profile_bridge(
         migration_id("0003_profile_upgrade"),
@@ -335,56 +263,6 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
     let bridge =
         build_verified_manifest(draft, (parent_schema, &new_context)).expect("bridge manifest");
     write_manifest(history.path(), &bridge);
-
-    // The 3.12.3 server is not the upgrade target.
-    let error = runner(&from_managed, &from_journal, NEW)
-        .upgrade_profile_in(&directory, &holder)
-        .await
-        .expect_err("the old server cannot record the bridge");
-    assert!(
-        error
-            .to_string()
-            .contains("migration_typedb_server_version_unsupported"),
-        "{error}"
-    );
-
-    // 5. Live drift refuses the upgrade before the ledger changes.
-    let mut drift = to_managed.schema_transaction().await.expect("drift tx");
-    drift
-        .query("define entity intruder;")
-        .await
-        .expect("add out-of-band type");
-    drift.commit().await.expect("commit out-of-band type");
-    let error = new_runner
-        .upgrade_profile_in(&directory, &holder)
-        .await
-        .expect_err("live drift refuses the upgrade");
-    assert!(
-        error
-            .to_string()
-            .contains("migration_upgrade_profile_live_drift"),
-        "{error}"
-    );
-    let mut repair = to_managed.schema_transaction().await.expect("repair tx");
-    repair
-        .query("undefine intruder;")
-        .await
-        .expect("remove out-of-band type");
-    repair.commit().await.expect("commit repair");
-
-    // 6. Record the bridge, then again as a no-op.
-    let outcome = new_runner
-        .upgrade_profile_in(&directory, &holder)
-        .await
-        .expect("record the bridge");
-    assert!(applied(&outcome), "{outcome:?}");
-    let outcome = new_runner
-        .upgrade_profile_in(&directory, &holder)
-        .await
-        .expect("repeat the upgrade");
-    assert!(matches!(outcome, MigrationDirectoryApplyOutcome::UpToDate));
-
-    // 7. The history continues on 3.13.6 and verifies clean.
     let after = step_manifest(
         "0004_project",
         Some(&bridge),
@@ -392,31 +270,9 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
         &new_context,
     );
     write_manifest(history.path(), &after);
-    let outcome = new_runner
-        .apply(
-            history.path(),
-            &MigrationApplyTarget::DefaultHead,
-            &holder,
-            &[],
-        )
-        .await
-        .expect("apply past the bridge");
-    assert!(applied(&outcome), "{outcome:?}");
-    let report = new_runner
-        .verify(history.path(), Some(after.target_schema()))
-        .await
-        .expect("verify the bridged history");
-    assert!(report.is_clean(), "findings: {:?}", report.findings());
-    assert_eq!(report.applied_frontier(), &[after.id().clone()]);
 
-    // 8. A new environment on 3.13.6 replays the bridged history from empty:
-    // the 3.12.1 ancestors under their own profile, the bridge as a profile
-    // flip, then the 3.13.6 step.
-    let replay_name = format!("{managed_name}_replay");
-    let replay_managed = connect(&to, &replay_name, NEW).await;
-    let replay_journal = connect(&to, &derived_journal_database_name(&replay_name), NEW).await;
-    let replay_runner = runner(&replay_managed, &replay_journal, NEW);
-    let outcome = replay_runner
+    // 3. A new environment replays the bridged history from empty.
+    let outcome = new_runner
         .apply(
             history.path(),
             &MigrationApplyTarget::DefaultHead,
@@ -426,21 +282,21 @@ async fn runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_
         .await
         .expect("replay the bridged history into an empty database");
     assert!(applied(&outcome), "{outcome:?}");
-    let report = replay_runner
+    let report = new_runner
         .verify(history.path(), Some(after.target_schema()))
         .await
         .expect("verify the replayed history");
     assert!(report.is_clean(), "findings: {:?}", report.findings());
     assert_eq!(report.applied_frontier(), &[after.id().clone()]);
 
-    for database in [
-        to_journal,
-        to_managed,
-        from_journal,
-        from_managed,
-        replay_journal,
-        replay_managed,
-    ] {
+    // 4. Recording the bridge again is a no-op.
+    let outcome = new_runner
+        .upgrade_profile_in(&directory, &holder)
+        .await
+        .expect("repeat the upgrade");
+    assert!(matches!(outcome, MigrationDirectoryApplyOutcome::UpToDate));
+
+    for database in [journal, managed] {
         database
             .delete_database()
             .await

@@ -1,4 +1,4 @@
-//! End-to-end migration assertion execution against TypeDB 3.12.1.
+//! End-to-end migration assertion execution against TypeDB.
 
 use crate::common::dynamic_crud::unique_schema_suffix;
 use crate::common::rust_binding::setup_db;
@@ -113,7 +113,7 @@ fn live_schema_fixture(suffix: &str) -> LiveSchemaFixture {
         sourced_facts(facts),
     )
     .unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let managed = managed_schema_state(
         &declared,
@@ -212,7 +212,7 @@ fn wrong_source_state(source: &ManagedSchemaState) -> ManagedSchemaState {
         source.declared_identity().clone(),
         source.managed_declared_identity().clone(),
         ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"wrong-live-source",
         )
         .unwrap(),

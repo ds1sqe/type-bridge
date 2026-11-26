@@ -30,9 +30,9 @@ use type_bridge_schema_migration::{
     BackfillExecutionDirection, ExecutionScope, GroupCommitCertainty, LeaseHolderId,
     MigrationApplyTarget, MigrationExecutionControl, MigrationExecutionJournal,
     MigrationExecutionOutcome, MigrationExecutionProvider, MigrationHistoryGraph,
-    MigrationLeaseStore, MigrationSafetyPolicy, SchemaLoweringBinding, SchemaMigrationDraft,
-    VerifiedSchemaMigrationManifest, build_verified_manifest, build_verified_migration_apply_plan,
-    execute_verified_migration_apply_plan, schema_lowering_profile_binding,
+    MigrationLeaseStore, MigrationProfile, MigrationSafetyPolicy, SchemaLoweringBinding,
+    SchemaMigrationDraft, VerifiedSchemaMigrationManifest, build_verified_manifest,
+    build_verified_migration_apply_plan, execute_verified_migration_apply_plan,
 };
 use type_bridge_schema_migration_typedb::{
     TypeDbExecutionBinding, TypeDbMigrationProvider, TypeDbMigrationStore,
@@ -156,7 +156,7 @@ fn migration_id(name: &str) -> MigrationId {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn raw_attribute_type_undefinition_removes_its_dependencies_on_3_12_3() {
+async fn raw_attribute_type_undefinition_removes_its_dependencies() {
     let (managed, journal) = databases().await;
     let mut define = managed
         .schema_transaction()
@@ -199,7 +199,9 @@ fn derived_assertion_step(
     let safety_profile = SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(context.semantic_profile().clone())
             .expect("semantic profile binding"),
-        schema_lowering_profile_binding().expect("lowering profile binding"),
+        MigrationProfile::Typedb3_13_6
+            .binding()
+            .expect("lowering profile binding"),
     )
     .expect("safety profile");
     let derived =
@@ -280,7 +282,7 @@ fn conditional_manifest(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn coordinator_applies_verified_plan_through_live_provider_on_3_12_3() {
+async fn coordinator_applies_verified_plan_through_live_provider() {
     let (managed, journal_database) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());
@@ -399,7 +401,7 @@ async fn coordinator_applies_verified_plan_through_live_provider_on_3_12_3() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn closed_backfill_conflict_retry_and_reverse_round_trip_on_3_12_3() {
+async fn closed_backfill_conflict_retry_and_reverse_round_trip() {
     let (managed, journal_database) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());

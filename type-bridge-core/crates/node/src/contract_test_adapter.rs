@@ -134,7 +134,7 @@ impl DriverBackend for ProjectionRecordingBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        Some(Version::new(3, 12, 1))
+        Some(Version::new(3, 13, 6))
     }
 
     fn supports_given_rows(&self) -> bool {

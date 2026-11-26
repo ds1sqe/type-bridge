@@ -459,7 +459,7 @@ impl DriverBackend for Backend {
     }
 
     fn server_version(&self) -> Option<_ProviderVersion> {
-        Some(_ProviderVersion::new(3, 12, 1))
+        Some(_ProviderVersion::new(3, 13, 6))
     }
 
     fn supports_given_rows(&self) -> bool {
@@ -618,7 +618,7 @@ fn installed_from(source: &str, successor: bool) -> InstalledRuntimeProjection {
         SchemaDocumentSet::parse([(DocumentId::new("rust-batch.yaml").unwrap(), source)]).unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();

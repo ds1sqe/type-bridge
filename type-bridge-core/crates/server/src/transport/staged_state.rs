@@ -800,7 +800,7 @@ mod tests {
         fn new(metrics: Arc<BackendMetrics>) -> Self {
             Self {
                 metrics,
-                server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+                server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
             }
         }
     }
@@ -1039,7 +1039,7 @@ mod tests {
         });
         let declared = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), sourced)
             .expect("declared schema");
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
         let delta_context = ManagedDeltaContext::new(
             ManagedScopeId::new("server-staged-route").expect("scope"),
             profile,

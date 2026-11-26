@@ -2357,7 +2357,8 @@ mod native_input_tests {
             &SchemaDocumentSet::parse([(DocumentId::new("models.yaml").unwrap(), source)]).unwrap(),
         )
         .unwrap();
-        for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+        const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+        for profile in MEASURED_PROFILES.iter().copied() {
             let resolved = resolve(&declared, &SemanticProfileId::new(profile).unwrap()).unwrap();
             let authority = type_bridge_schema::build_schema_authority(
                 &declared,

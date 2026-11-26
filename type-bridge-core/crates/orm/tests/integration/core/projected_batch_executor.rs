@@ -1,4 +1,4 @@
-//! Ignored exact TypeDB 3.12.1 journey for the common projected batch executor.
+//! Ignored exact TypeDB journey for the common projected batch executor.
 
 use std::sync::{Arc, Mutex};
 
@@ -324,7 +324,7 @@ plays:
     .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let installed = InstalledRuntimeProjection::try_new(
@@ -408,7 +408,7 @@ relation {container},
 }
 
 #[tokio::test]
-#[ignore = "requires the exact TypeDB CE 3.12.1 live fixture"]
+#[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     let _guard = crate::common::integration_test_guard().await;
     let database = setup_db().await;
@@ -1884,7 +1884,7 @@ async fn person_count(database: &Database, ids: &LiveIds) -> usize {
 
 /// A batch under every limit is one complete mutation pipeline.
 #[tokio::test]
-#[ignore = "requires the exact TypeDB CE 3.12.1 live fixture"]
+#[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_thousand_rows_fire_one_mutation_live() {
     let _guard = crate::common::integration_test_guard().await;
     let Some((database, counted, installed, ids, log)) = counted_fixture("batch-1k").await else {
@@ -1916,7 +1916,7 @@ async fn projected_batch_thousand_rows_fire_one_mutation_live() {
 
 /// Rows past 4,096 split into same-shape chunks on one Write with one commit.
 #[tokio::test]
-#[ignore = "requires the exact TypeDB CE 3.12.1 live fixture"]
+#[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_past_row_limit_splits_in_one_transaction_live() {
     let _guard = crate::common::integration_test_guard().await;
     let Some((database, counted, installed, ids, log)) = counted_fixture("batch-split").await
@@ -1955,7 +1955,7 @@ async fn projected_batch_past_row_limit_splits_in_one_transaction_live() {
 
 /// A key clash in the last chunk rolls back the chunks before it.
 #[tokio::test]
-#[ignore = "requires the exact TypeDB CE 3.12.1 live fixture"]
+#[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_split_key_clash_in_last_chunk_stores_nothing_live() {
     let _guard = crate::common::integration_test_guard().await;
     let Some((database, counted, installed, ids, log)) = counted_fixture("batch-split-clash").await

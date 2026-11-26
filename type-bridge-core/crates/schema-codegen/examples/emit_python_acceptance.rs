@@ -30,7 +30,7 @@ fn main() {
     .expect("acceptance schema parses");
     let declared = normalize_documents(&documents).expect("acceptance schema normalizes");
     let profile_name = env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
-        .unwrap_or_else(|_| "typedb-3.12.1/v1".to_owned());
+        .unwrap_or_else(|_| "typedb-3.13.6/v1".to_owned());
     let profile = SemanticProfileId::new(&profile_name).expect("semantic profile is valid");
     let resolved = resolve(&declared, &profile).expect("acceptance schema resolves");
     let emitter = PythonEmitter::new();

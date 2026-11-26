@@ -99,9 +99,8 @@ pub use profile::{
     AnnotationKind, AnnotationSubjectKind, AnnotationTransition, EvidenceFlag, EvidenceRequirement,
     FactKind, FactTransition, InterfaceDefault, InterfaceKind, LoweringMechanism, MigrationProfile,
     SafetyScenario, SafetyScenarioRule, SchemaLoweringProfile, TransitionRule,
-    annotation_transition_rule, canonical_profile_bytes, fact_transition_rule,
-    lowering_profile_binding, migration_runtime_capability_vocabulary, profile_fingerprint,
-    schema_lowering_profile_binding, typedb_3_12_1_profile,
+    annotation_transition_rule, fact_transition_rule, lowering_profile_binding,
+    migration_runtime_capability_vocabulary,
 };
 pub use type_bridge_contract::schema_lowering::{
     SCHEMA_LOWERING_PROFILE_CANONICALIZATION, SCHEMA_LOWERING_PROFILE_FINGERPRINT_DOMAIN,

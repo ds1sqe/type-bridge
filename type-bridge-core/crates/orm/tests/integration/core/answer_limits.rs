@@ -67,7 +67,7 @@ fn authority(define: &str) -> QueryAuthority {
     QueryAuthority::from_declared_bytes(
         &encode_declared_schema(&declared).expect("declared schema bytes"),
         "typebridge-v1-descriptor-registry",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
     )
     .expect("matching query authority")
 }

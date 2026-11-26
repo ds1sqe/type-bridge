@@ -1900,7 +1900,7 @@ password = "password"
         for removed in [
             "declared_schema_file = \"declared-schema.json\"",
             "scope = \"prod\"",
-            "profile = \"typedb-3.12.1/v1\"",
+            "profile = \"typedb-3.13.6/v1\"",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("server.toml");

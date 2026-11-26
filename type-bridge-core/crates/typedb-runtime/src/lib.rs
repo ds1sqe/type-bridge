@@ -276,10 +276,7 @@ mod commit_failure_tests {
 
     #[test]
     fn live_error_fixtures_use_structural_root_codes_and_redact_display() {
-        for fixture in [
-            include_str!("../tests/fixtures/commit-errors-3.12.3.json"),
-            include_str!("../tests/fixtures/commit-errors-3.13.6.json"),
-        ] {
+        for fixture in [include_str!("../tests/fixtures/commit-errors-3.13.6.json")] {
             let messages: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(fixture).unwrap();
             for (case, code) in [("stc2", "STC2"), ("cnt5", "CNT5")] {
@@ -538,7 +535,7 @@ impl RuntimeConnectionControl {
 /// Answers the server may stream ahead of a bounded consumer per batch.
 ///
 /// Keep this at two or more. When a transaction closes while a query stream
-/// is paused, TypeDB 3.12 interrupts the query worker, re-arms one batch
+/// is paused, TypeDB 3.13 interrupts the query worker, re-arms one batch
 /// of `prefetch_size` messages, then waits for the worker to exit. The
 /// worker's queue to that batch holds `prefetch_size` messages, and after
 /// the interrupt it may still owe one in-flight answer plus a final status
@@ -1572,7 +1569,7 @@ fn run_driver_shutdown_locked(
         }
         DRIVER_CLOSING => {
             // A prior shutdown attempt failed or panicked. Keep admission
-            // terminal, but retry cleanup: the upstream 3.12 line can return before
+            // terminal, but retry cleanup: the upstream driver can return before
             // closing its background runtime when server cleanup fails.
         }
         _ => unreachable!("driver shutdown state is internal and validated"),
@@ -2895,7 +2892,7 @@ impl RuntimeTransaction {
     /// Execute TypeQL with `given`-stage input rows within this transaction.
     ///
     /// Rows travel through the driver API, not the query string, so this
-    /// path uses the supported TypeDB 3.12+ driver.
+    /// path uses the supported band-9 driver.
     pub fn query_with_rows(
         &mut self,
         typeql: &str,
@@ -3993,7 +3990,7 @@ mod tests {
     #[test]
     fn post_credential_connection_traces_drop_raw_address_identity() {
         const ADDRESS_SENTINEL: &str = "TB_POST_CREDENTIAL_ADDRESS_SECRET";
-        let server_version = core_version::Version::new(3, 12, 1);
+        let server_version = core_version::Version::new(3, 13, 6);
         let output = capture_traces(|| {
             trace_version_gate_passed(ADDRESS_SENTINEL, 9, server_version);
             trace_runtime_connected(ADDRESS_SENTINEL, 9, Some(server_version));
@@ -4002,13 +3999,13 @@ mod tests {
         assert!(!output.contains(ADDRESS_SENTINEL), "{output}");
         assert!(output.contains(TRACE_CODE_VERSION_GATE_PASSED), "{output}");
         assert!(output.contains(TRACE_CODE_CONNECTED), "{output}");
-        assert!(output.contains("3.12.1"), "{output}");
+        assert!(output.contains("3.13.6"), "{output}");
     }
 
     #[test]
     fn retained_server_trace_is_warning_free() {
         for (driver_band, server_version) in [
-            (9, Some(core_version::Version::new(3, 12, 1))),
+            (9, Some(core_version::Version::new(3, 13, 6))),
             (9, Some(core_version::Version::new(3, 14, 1))),
             (9, None),
         ] {
@@ -4086,7 +4083,7 @@ mod tests {
             .credential_safe_diagnostic()
             .expect("closed version diagnostics remain actionable");
         assert!(diagnostic.contains("server version 3.10.4"), "{diagnostic}");
-        assert!(diagnostic.contains("3.12.0 or newer"), "{diagnostic}");
+        assert!(diagnostic.contains("3.13.0 or newer"), "{diagnostic}");
     }
 
     #[test]
@@ -4880,7 +4877,7 @@ mod tests {
 
     #[test]
     fn controlled_connection_meter_proves_direct_success_and_dispatch_ceiling() {
-        let version = core_version::Version::new(3, 12, 1);
+        let version = core_version::Version::new(3, 13, 6);
         let version_bytes = u64::try_from(version.to_string().len()).unwrap();
 
         let mut direct = ConnectionMeter::new(test_connection_control(
@@ -4945,7 +4942,7 @@ mod tests {
         for _ in 0..16 {
             meter.charge_statement().unwrap();
             meter
-                .charge_version_evidence(core_version::Version::new(3, 12, 1))
+                .charge_version_evidence(core_version::Version::new(3, 13, 6))
                 .unwrap();
             meter.admit_connection().unwrap();
         }
@@ -4975,7 +4972,7 @@ mod tests {
                 prepared_controlled_probe(control),
                 move |_address, _port, _mode| {
                     *captured.lock().unwrap() = true;
-                    Ok(core_version::Version::new(3, 12, 1))
+                    Ok(core_version::Version::new(3, 13, 6))
                 },
             )
             .await
@@ -5007,7 +5004,7 @@ mod tests {
             )),
             move |_address, _port, _mode| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 12, 1))
+                Ok(core_version::Version::new(3, 13, 6))
             },
         )
         .await
@@ -5027,10 +5024,6 @@ mod tests {
     #[test]
     fn generated_patch_floor_gate_uses_core_admission_and_diagnostics() {
         for (profile, observed) in [
-            (
-                core_version::TYPEDB_3_12_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 12, 7),
-            ),
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
                 core_version::Version::new(3, 13, 9),
@@ -5068,15 +5061,10 @@ mod tests {
     #[tokio::test]
     async fn generated_patch_floor_rejects_after_one_probe_before_driver_construction() {
         for (profile, observed, expected) in [
-            (
-                core_version::TYPEDB_3_12_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 12, 0),
-                core_version::Version::new(3, 12, 3),
-            ),
             // The refusal names the profile's newest admitted release.
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 12, 3),
+                core_version::Version::new(3, 13, 5),
                 core_version::Version::new(3, 14, 0),
             ),
         ] {
@@ -5223,13 +5211,13 @@ mod tests {
         let disabled = SecureConnectOptions::from(ConnectOptions {
             http_port: 8123,
             tls: false,
-            server_version: Some(core_version::Version::new(3, 12, 0)),
+            server_version: Some(core_version::Version::new(3, 13, 0)),
         });
         assert_eq!(disabled.http_port, 8123);
         assert_eq!(disabled.tls_mode, TlsMode::Disabled);
         assert_eq!(
             disabled.server_version,
-            Some(core_version::Version::new(3, 12, 0))
+            Some(core_version::Version::new(3, 13, 0))
         );
 
         let native = SecureConnectOptions::from(ConnectOptions {
@@ -5519,7 +5507,7 @@ mod tests {
         let options = SecureConnectOptions {
             http_port: 8123,
             tls_mode: TlsMode::CustomRootCa(missing.clone()),
-            server_version: Some(core_version::Version::new(3, 12, 0)),
+            server_version: Some(core_version::Version::new(3, 13, 0)),
         };
 
         let error = options
@@ -5551,11 +5539,11 @@ mod tests {
             SecureConnectOptions {
                 http_port: 8123,
                 tls_mode: TlsMode::CustomRootCa(missing.clone()),
-                server_version: Some(core_version::Version::new(3, 12, 0)),
+                server_version: Some(core_version::Version::new(3, 13, 0)),
             },
             move |_address, _port, _mode| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 12, 0))
+                Ok(core_version::Version::new(3, 13, 0))
             },
         )
         .await
@@ -5622,7 +5610,7 @@ mod tests {
             },
             move |_addr, port, _tls| {
                 *captured.lock().unwrap() = Some(port);
-                Ok(core_version::Version::new(3, 12, 0))
+                Ok(core_version::Version::new(3, 13, 0))
             },
         )
         .await;
@@ -5710,11 +5698,11 @@ mod tests {
             ConnectOptions {
                 http_port: 9123,
                 tls: false,
-                server_version: Some(core_version::Version::new(3, 12, 0)),
+                server_version: Some(core_version::Version::new(3, 13, 0)),
             },
             move |_addr, _port, _tls| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 12, 0))
+                Ok(core_version::Version::new(3, 13, 0))
             },
         )
         .await;
@@ -5747,7 +5735,7 @@ mod tests {
             },
             move |_addr, _port, _tls| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 12, 0))
+                Ok(core_version::Version::new(3, 13, 0))
             },
         )
         .await;

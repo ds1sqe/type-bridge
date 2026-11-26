@@ -66,7 +66,7 @@ plays:
     )])
     .unwrap();
     let declared = normalize_documents(&docs).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     if target == BindingTarget::Python {
         let emitter = PythonEmitter::new();

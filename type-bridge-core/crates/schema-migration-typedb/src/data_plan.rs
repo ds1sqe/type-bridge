@@ -84,7 +84,7 @@ static AUTHORITY: std::sync::LazyLock<
     )
     .map_err(|_| shape())?;
     let semantics = ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1")?,
+        SemanticProfileId::new("typedb-3.13.6/v1")?,
         JOURNAL_CONTROL_SCHEMA_TYPEQL.as_bytes(),
     )?;
     Ok((schema, semantics))
@@ -230,7 +230,7 @@ pub(crate) fn read_managed_anchor(bound: &[(&str, &str)]) -> Result<DataQuery, D
         )
         .map_err(|_| shape())?;
         let semantics = ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1")?,
+            SemanticProfileId::new("typedb-3.13.6/v1")?,
             MANAGED_FENCE_SCHEMA_TYPEQL.as_bytes(),
         )?;
         Ok((schema, semantics))
@@ -354,7 +354,7 @@ pub(crate) fn read_import_legacy(
         )
         .map_err(|_| shape())?;
         let semantics = ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1")?,
+            SemanticProfileId::new("typedb-3.13.6/v1")?,
             source.as_bytes(),
         )?;
         Ok((schema, semantics))
@@ -430,7 +430,7 @@ pub(crate) fn insert_managed_anchor(fields: &[(&str, &str)]) -> Result<QueryPlan
         )
         .map_err(|_| shape())?;
         let semantics = ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1")?,
+            SemanticProfileId::new("typedb-3.13.6/v1")?,
             MANAGED_FENCE_SCHEMA_TYPEQL.as_bytes(),
         )?;
         Ok((schema, semantics))
@@ -461,7 +461,7 @@ static MANAGED_AUTHORITY: std::sync::LazyLock<
     )
     .map_err(|_| shape())?;
     let fingerprint = ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1")?,
+        SemanticProfileId::new("typedb-3.13.6/v1")?,
         source.as_bytes(),
     )?;
     Ok((schema, fingerprint))

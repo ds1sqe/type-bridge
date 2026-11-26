@@ -251,7 +251,7 @@ fn installed() -> InstalledRuntimeProjection {
             .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -277,7 +277,7 @@ fn installed_ordered_with_schema(schema: &str) -> InstalledRuntimeProjection {
     .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -2365,7 +2365,7 @@ fn installed_polymorphic() -> InstalledRuntimeProjection {
     .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -2663,7 +2663,7 @@ plays:
     .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents_set).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let installed = InstalledRuntimeProjection::try_new(
@@ -2729,7 +2729,7 @@ fn installed_with_authority() -> InstalledRuntimeProjection {
     .unwrap();
     let context = type_bridge_schema::ManagedDeltaContext::new(
         type_bridge_contract::managed_scope::ManagedScopeId::new("manager-test").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         type_bridge_schema::schema_authority_capability_vocabulary(),
     );
     let authority = type_bridge_schema::build_schema_authority(

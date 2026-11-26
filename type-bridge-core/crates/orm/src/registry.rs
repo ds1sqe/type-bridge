@@ -993,7 +993,7 @@ mod tests {
         use type_bridge_contract::schema_fingerprint::SemanticSchemaFingerprint;
 
         let semantic_fingerprint = SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"registry-test",
         )
         .unwrap();

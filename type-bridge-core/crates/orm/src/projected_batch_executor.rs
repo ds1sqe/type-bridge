@@ -3384,7 +3384,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 1))
+            Some(Version::new(3, 13, 6))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -3563,7 +3563,7 @@ plays:
         .unwrap();
         let resolved = resolve(
             &normalize_documents(&documents).unwrap(),
-            &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         )
         .unwrap();
         InstalledRuntimeProjection::try_new(

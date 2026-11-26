@@ -22,7 +22,7 @@ DECLARED_B64 = (
     "cGVyc29uIn19fX1dLCJmb3JtYXRfdmVyc2lvbiI6MSwicmVxdWlyZWRfY2FwYWJpbGl0aWVzIjpbXX0="
 )
 SCOPE = "binding-smoke"
-PROFILE = "typedb-3.12.1/v1"
+PROFILE = "typedb-3.13.6/v1"
 
 
 def _canonical(payload: dict) -> bytes:

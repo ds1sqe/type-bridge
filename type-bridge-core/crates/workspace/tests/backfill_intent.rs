@@ -26,7 +26,7 @@ fn schema() -> DeclaredSchema {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("intent-test").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         CapabilitySet::new(),
     )
 }

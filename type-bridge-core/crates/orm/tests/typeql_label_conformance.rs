@@ -160,7 +160,7 @@ entities:
     )])
     .expect("YAML parses");
     let declared = normalize_documents(&documents).expect("YAML labels normalize");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("semantic profile");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("semantic profile");
     let delta_context = ManagedDeltaContext::new(
         ManagedScopeId::new("unicode-label-conformance").expect("managed scope"),
         profile.clone(),

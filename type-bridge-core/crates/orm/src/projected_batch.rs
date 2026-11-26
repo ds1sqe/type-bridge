@@ -1727,7 +1727,7 @@ plays:
         .unwrap();
         let resolved = resolve(
             &normalize_documents(&documents).unwrap(),
-            &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         )
         .unwrap();
         InstalledRuntimeProjection::try_new(

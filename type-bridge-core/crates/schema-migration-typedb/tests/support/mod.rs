@@ -1,7 +1,7 @@
 //! Semantic profile selection for the connected-migration live suites.
 //!
 //! `TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE` names the workspace profile the
-//! suite runs under (default `typedb-3.12.1/v1`). The admitted servers come
+//! suite runs under (default `typedb-3.13.6/v1`). The admitted servers come
 //! from that profile's migration pairing, and every live connection is
 //! checked against them before a test proceeds.
 
@@ -14,7 +14,7 @@ pub const PROFILE_ENV: &str = "TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE";
 
 /// The semantic profile the live suite runs under.
 pub fn live_profile() -> SemanticProfileId {
-    let profile = std::env::var(PROFILE_ENV).unwrap_or_else(|_| "typedb-3.12.1/v1".to_owned());
+    let profile = std::env::var(PROFILE_ENV).unwrap_or_else(|_| "typedb-3.13.6/v1".to_owned());
     let profile = SemanticProfileId::new(&profile)
         .unwrap_or_else(|error| panic!("{PROFILE_ENV}={profile:?} is invalid: {error}"));
     live_release_for(&profile);

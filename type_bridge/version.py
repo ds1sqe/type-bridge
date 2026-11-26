@@ -65,7 +65,7 @@ def ensure_runtime_supported(server: str) -> None:
 
     Every TypeBridge transaction executes through the Rust runtime's own
     typedb-driver, and the default build embeds drivers covering the full
-    measured lines (3.12–3.14) through the retained band-9 provider.
+    measured lines (3.13–3.14) through the retained band-9 provider.
     Newer versions are admitted using the newest measured assumptions and
     are not tested or supported by this TypeBridge release. The runtime emits
     one warning per connection to a newer line. Core makes

@@ -843,7 +843,7 @@ mod tests {
         let bytes = encode_verified_migration_history_bundle(&bundle).unwrap();
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("node-migration-approval").unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             migration_runtime_capability_vocabulary().unwrap(),
         );
         let catalog = NodeMigrationCatalog {

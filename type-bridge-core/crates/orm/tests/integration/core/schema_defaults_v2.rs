@@ -23,7 +23,7 @@ async fn type_and_struct_labels_share_typedb_namespace() {
             TxType::Schema,
         )
         .await
-        .expect_err("TypeDB 3.12.1 must reject a struct and type with the same label");
+        .expect_err("TypeDB must reject a struct and type with the same label");
     assert!(
         matches!(
             error.failure(),
@@ -59,12 +59,12 @@ async fn omitted_interface_cards_match_typedb_defaults() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept omitted interface cardinalities");
+    .expect("TypeDB must accept omitted interface cardinalities");
 
     let exported = db
         .schema_text()
         .await
-        .expect("TypeDB 3.12.1 must export the probe schema");
+        .expect("TypeDB must export the probe schema");
 
     for clause in [
         format!("owns {attribute}"),
@@ -173,7 +173,7 @@ async fn specialized_roles_require_explicit_child_role_players() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept specialized roles");
+    .expect("TypeDB must accept specialized roles");
 
     let parent_error = db
         .execute_raw(
@@ -208,7 +208,7 @@ async fn specialized_roles_require_explicit_child_role_players() {
 }
 
 #[tokio::test]
-async fn key_owns_enforces_exactly_one_on_typedb_3_12_1() {
+async fn key_owns_enforces_exactly_one() {
     let _guard = crate::common::integration_test_guard().await;
     let db = setup_db().await;
     let suffix = unique_schema_suffix("rust", "schema-v2-key-cardinality");
@@ -222,7 +222,7 @@ async fn key_owns_enforces_exactly_one_on_typedb_3_12_1() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 accepts @key ownership");
+    .expect("TypeDB accepts @key ownership");
 
     let zero = db
         .execute_raw(&format!("insert $x isa {owner};"), TxType::Write)
@@ -277,7 +277,7 @@ async fn has_attribute_label_includes_subtypes_but_isa_exact_filters_them() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 accepts the attribute-subtype fixture");
+    .expect("TypeDB accepts the attribute-subtype fixture");
     db.execute_raw(
         &format!(
             "insert $owner isa {owner}, \
@@ -324,7 +324,7 @@ async fn has_attribute_label_includes_subtypes_but_isa_exact_filters_them() {
 
     assert!(
         matches!(broad, QueryResult::Rows(rows) if rows.len() == 1),
-        "TypeDB 3.12.1 must expose the subtype through the broad has pattern"
+        "TypeDB must expose the subtype through the broad has pattern"
     );
     assert!(
         matches!(exact_child, QueryResult::Rows(rows) if rows.is_empty()),

@@ -72,7 +72,7 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         CapabilitySet::new(),
     )
 }

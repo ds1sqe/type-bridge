@@ -578,7 +578,9 @@ pub enum MigrationProfileUpgrade {
 /// older-profile head to author a bridge from or the bridge already present.
 /// It refuses an empty history, several heads, a history already on the
 /// workspace profile (`migration_upgrade_profile_same_profile`) and one on a
-/// newer profile (`migration_upgrade_profile_downgrade`).
+/// newer profile (`migration_upgrade_profile_downgrade`). A `Pending` source
+/// may be retired (see [`MigrationProfile::is_retired`]); callers that author
+/// bridges decide whether to accept it.
 pub fn discover_history_for_profile_upgrade_in(
     directory: &MigrationDirectory,
     genesis_source: &DeclaredSchema,
@@ -862,12 +864,15 @@ pub(crate) fn require_workspace_profile_heads(
             .manifests
             .values()
             .any(VerifiedSchemaMigrationManifest::is_profile_bridge);
-        let older = match (
-            MigrationProfile::for_semantic_profile(head_profile),
-            MigrationProfile::for_semantic_profile(workspace),
-        ) {
+        let history = MigrationProfile::for_semantic_profile(head_profile);
+        let older = match (history, MigrationProfile::for_semantic_profile(workspace)) {
             (Some(history), Some(workspace)) => history < workspace,
             _ => false,
+        };
+        let release = if history.is_some_and(MigrationProfile::is_retired) {
+            "TypeBridge 2.3.x "
+        } else {
+            ""
         };
         let diagnostic = if older && !bridged {
             graph_failure(
@@ -877,7 +882,7 @@ pub(crate) fn require_workspace_profile_heads(
             .with_detail(
                 "hint",
                 format!(
-                    "run `migration upgrade-profile --to {}`",
+                    "run {release}`migration upgrade-profile --to {}`",
                     workspace.as_str()
                 ),
             )

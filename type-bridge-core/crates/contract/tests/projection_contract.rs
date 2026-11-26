@@ -11,7 +11,7 @@ use type_bridge_contract::schema::{
 use type_bridge_contract::schema_fingerprint::SemanticSchemaFingerprint;
 
 fn semantic(bytes: &[u8]) -> SemanticSchemaFingerprint {
-    SemanticSchemaFingerprint::compute(SemanticProfileId::new("typedb-3.12.1/v1").unwrap(), bytes)
+    SemanticSchemaFingerprint::compute(SemanticProfileId::new("typedb-3.13.6/v1").unwrap(), bytes)
         .unwrap()
 }
 
@@ -83,7 +83,7 @@ fn python_projection_has_byte_exact_config_preimage_and_fingerprint_goldens() {
             .unwrap();
     assert_eq!(
         String::from_utf8(canonical).unwrap(),
-        r#"{"config":{"binding":"python","naming_policy":"typebridge.python/v2"},"format_version":1,"generator_handlers":[{"id":"typebridge.generator.python","version":1}],"referenced_code_resources":[{"content_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.raw-bytes/v1","digest":"03a67069f51f5ea767249959c1fd48f0500290671d251c09a8bca3a974cc9215","domain":"typebridge.binding.code-resource"},"id":"typebridge.python.runtime-support"}],"semantic_schema_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"ac1cccede374d406fc8e5aa6d20adbd3a13f0454906d888784f9a2be50bb08cc","domain":"typebridge.schema.semantic","semantic_profile":"typedb-3.12.1/v1"},"target":"python"}"#,
+        r#"{"config":{"binding":"python","naming_policy":"typebridge.python/v2"},"format_version":1,"generator_handlers":[{"id":"typebridge.generator.python","version":1}],"referenced_code_resources":[{"content_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.raw-bytes/v1","digest":"03a67069f51f5ea767249959c1fd48f0500290671d251c09a8bca3a974cc9215","domain":"typebridge.binding.code-resource"},"id":"typebridge.python.runtime-support"}],"semantic_schema_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"29f3e1310b3799ab0b311614e8689c55fa381815f2058d641122321aa5fc05b8","domain":"typebridge.schema.semantic","semantic_profile":"typedb-3.13.6/v1"},"target":"python"}"#,
     );
 
     let fingerprint =
@@ -91,11 +91,11 @@ fn python_projection_has_byte_exact_config_preimage_and_fingerprint_goldens() {
             .unwrap();
     assert_eq!(
         fingerprint.as_fingerprint().digest().to_hex(),
-        "bedf5b92aa9416ed4f9dc702f3a23af4025d8667747462b9e0f163ba4ac591f5",
+        "3b97c13c5c95b6e37c38ef8cf9fd83cb567bf8fd25588380d8b525a429e78bfe",
     );
     assert_eq!(
         to_canonical_json(&fingerprint).unwrap(),
-        br#"{"algorithm":"sha256","canonicalization":"typebridge.binding-projection/v1","digest":"bedf5b92aa9416ed4f9dc702f3a23af4025d8667747462b9e0f163ba4ac591f5","domain":"typebridge.binding.projection","semantic_profile":"typedb-3.12.1/v1"}"#,
+        br#"{"algorithm":"sha256","canonicalization":"typebridge.binding-projection/v1","digest":"3b97c13c5c95b6e37c38ef8cf9fd83cb567bf8fd25588380d8b525a429e78bfe","domain":"typebridge.binding.projection","semantic_profile":"typedb-3.13.6/v1"}"#,
     );
 }
 

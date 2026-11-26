@@ -736,7 +736,7 @@ mod tests {
         QueryAuthority::from_declared_bytes(
             &encode_declared_schema(&declared).expect("declared schema bytes"),
             "typebridge-v1-descriptor-registry",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
         .expect("matching query authority")
     }
@@ -772,7 +772,7 @@ functions:
         )])
         .expect("function schema documents");
         let declared = normalize_documents(&documents).expect("normalized function schema");
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
         let resolved = resolve(&declared, &profile).expect("resolved function schema");
         let installed = InstalledRuntimeProjection::try_new(
             project(

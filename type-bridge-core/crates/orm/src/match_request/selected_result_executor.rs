@@ -1227,7 +1227,7 @@ mod tests {
         )])
         .expect("schema documents");
         let declared = normalize_documents(&documents).expect("normalized schema");
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
         let resolved = resolve(&declared, &profile).expect("resolved schema");
         let mut installed = crate::InstalledRuntimeProjection::try_new(
             project(

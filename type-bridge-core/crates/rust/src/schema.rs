@@ -1276,7 +1276,7 @@ mod tests {
             SchemaDocumentSet::parse([(DocumentId::new("authority-test.yaml").unwrap(), source)])
                 .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let authority = build_schema_authority(
             &declared,
@@ -1306,7 +1306,7 @@ mod tests {
             leak(encode_schema_authority(&authority)),
             leak(encode_declared_schema(&declared).unwrap()),
             Box::leak(scope.to_owned().into_boxed_str()),
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
     }
 
@@ -1648,7 +1648,7 @@ mod tests {
             SchemaDocumentSet::parse([(DocumentId::new("forged-resource.yaml").unwrap(), ORDERED)])
                 .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let mut forged_resources = emitter.code_resources_for(&resolved).unwrap();
         let first_id = forged_resources[0].id().as_str().to_owned();
@@ -1722,7 +1722,7 @@ mod tests {
             SchemaDocumentSet::parse([(DocumentId::new("stale-resource.yaml").unwrap(), ORDERED)])
                 .unwrap();
         let ordered_declared = normalize_documents(&ordered_documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let ordered_resolved = resolve(&ordered_declared, &profile).unwrap();
         let stale_successor = package_with_evidence(
             UNORDERED,
@@ -1884,7 +1884,7 @@ mod tests {
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let emitter = RustEmitter::new();
         let resources = emitter.code_resources().unwrap();
@@ -1935,7 +1935,7 @@ mod tests {
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let py_emitter = PythonEmitter::new();
         let py_resources = py_emitter.code_resources().unwrap();

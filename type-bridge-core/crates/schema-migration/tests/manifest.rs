@@ -27,8 +27,8 @@ use type_bridge_schema::{
     diff_managed, inverse_delta, managed_schema_state, resolve,
 };
 use type_bridge_schema_migration::{
-    SchemaMigrationDraft, build_verified_manifest, decode_verified_manifest,
-    encode_verified_manifest, schema_lowering_profile_binding, verified_manifest_digest,
+    MigrationProfile, SchemaMigrationDraft, build_verified_manifest, decode_verified_manifest,
+    encode_verified_manifest, verified_manifest_digest,
 };
 
 fn type_fact(label: &str) -> SchemaFact {
@@ -144,7 +144,7 @@ fn context() -> ManagedDeltaContext {
 fn context_with_capabilities(available: CapabilitySet) -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         available,
     )
 }
@@ -173,10 +173,12 @@ fn assertion_context() -> ManagedDeltaContext {
 fn safety_derivation_profile() -> SafetyDerivationProfile {
     SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         )
         .expect("semantic binding"),
-        schema_lowering_profile_binding().expect("lowering binding"),
+        MigrationProfile::Typedb3_13_6
+            .binding()
+            .expect("lowering binding"),
     )
     .expect("safety profile")
 }

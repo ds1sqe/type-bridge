@@ -378,7 +378,7 @@ fn emitted_fixture() -> EmittedFixture {
     let declared = normalize_documents(&documents).expect("C ABI fixture normalizes");
     let profile = SemanticProfileId::new(
         std::env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
-            .unwrap_or_else(|_| "typedb-3.12.1/v1".to_owned()),
+            .unwrap_or_else(|_| "typedb-3.13.6/v1".to_owned()),
     )
     .expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("C ABI fixture resolves");
@@ -435,7 +435,7 @@ fn emitted_relation_fixture() -> RelationEmittedFixture {
     )])
     .expect("relation C ABI fixture parses");
     let declared = normalize_documents(&documents).expect("relation C ABI fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("relation C ABI fixture resolves");
     let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()
@@ -475,7 +475,7 @@ fn emitted_ordered_projected_fixture() -> OrderedProjectedEmittedFixture {
     .expect("ordered Projected C ABI fixture parses");
     let declared =
         normalize_documents(&documents).expect("ordered Projected C ABI fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("ordered Projected C ABI fixture resolves");
     let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()

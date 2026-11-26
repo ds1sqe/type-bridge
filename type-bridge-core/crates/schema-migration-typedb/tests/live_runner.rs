@@ -29,9 +29,9 @@ use type_bridge_schema::{
 use type_bridge_schema_compat::{MANAGED_FENCE_SCHEMA_TYPEQL, typeql_to_declared};
 use type_bridge_schema_migration::{
     LeaseHolderId, MigrationApplyApproval, MigrationApplyTarget, MigrationDriftFinding,
-    MigrationExecutionOutcome, MigrationRollbackOutcome, MigrationSafetyPolicy,
+    MigrationExecutionOutcome, MigrationProfile, MigrationRollbackOutcome, MigrationSafetyPolicy,
     SchemaLoweringBinding, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
-    build_verified_manifest, encode_verified_manifest, schema_lowering_profile_binding,
+    build_verified_manifest, encode_verified_manifest,
 };
 use type_bridge_schema_migration_typedb::{
     MigrationDirectoryApplyError, MigrationDirectoryApplyOutcome,
@@ -172,7 +172,9 @@ fn manifest_with_derived_assertions(
     let safety_profile = SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(context.semantic_profile().clone())
             .expect("semantic profile binding"),
-        schema_lowering_profile_binding().expect("lowering profile binding"),
+        MigrationProfile::Typedb3_13_6
+            .binding()
+            .expect("lowering profile binding"),
     )
     .expect("safety profile");
     let resolved = resolve(source, context.semantic_profile()).expect("resolved assertion source");
@@ -225,7 +227,7 @@ fn write_manifest(directory: &Path, manifest: &VerifiedSchemaMigrationManifest) 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn runner_applies_discovered_chain_incrementally_on_3_12_3() {
+async fn runner_applies_discovered_chain_incrementally() {
     let (managed, journal) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());
@@ -374,7 +376,7 @@ async fn runner_applies_discovered_chain_incrementally_on_3_12_3() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn runner_rejects_fresh_list_projection_drift_before_target_or_checkpoint_on_3_12_3() {
+async fn runner_rejects_fresh_list_projection_drift_before_target_or_checkpoint() {
     let (managed, journal) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());
@@ -504,7 +506,7 @@ async fn runner_rejects_fresh_list_projection_drift_before_target_or_checkpoint_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3() {
+async fn runner_rolls_back_the_applied_head_and_reapplies() {
     let (managed, journal) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());
@@ -644,7 +646,7 @@ async fn runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn runner_verifies_the_migration_state_triad_on_3_12_3() {
+async fn runner_verifies_the_migration_state_triad() {
     let (managed, journal) = databases().await;
     let context = context();
     let genesis = declared_facts(Vec::new());

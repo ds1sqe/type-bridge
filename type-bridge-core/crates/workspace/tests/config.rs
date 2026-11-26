@@ -129,7 +129,7 @@ fn base_builder() -> TypeBridgeConfigBuilder {
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
 }
 
@@ -138,7 +138,7 @@ fn builder_with_paths(schema_set: &str, migration_directory: &str) -> TypeBridge
         .schema_set(SchemaSetPath::new(schema_set).unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new(migration_directory).unwrap())
 }
 
@@ -205,7 +205,7 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
         config.managed_scope().profile().id().as_str(),
         EXCLUSIVE_MANAGED_SCOPE_PROFILE_ID
     );
-    assert_eq!(config.semantic_profile().as_str(), "typedb-3.12.1/v1");
+    assert_eq!(config.semantic_profile().as_str(), "typedb-3.13.6/v1");
     assert_eq!(config.outputs().len(), 4);
     assert_eq!(
         config.schema_authority_output().unwrap().as_path(),

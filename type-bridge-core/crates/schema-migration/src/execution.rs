@@ -2276,7 +2276,6 @@ mod tests {
             "migration_execution_deadline_exceeded"
         );
     }
-    use crate::schema_lowering_profile_binding;
 
     #[derive(Default)]
     struct ScopeState {
@@ -2760,7 +2759,7 @@ mod tests {
 
     fn semantic_fingerprint(bytes: &[u8]) -> ManagedSemanticSchemaFingerprint {
         ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             bytes,
         )
         .expect("semantic fingerprint")
@@ -2769,7 +2768,7 @@ mod tests {
     fn fake_plan(lease: &MigrationLease) -> PlanRecord {
         let id = migration_id();
         let semantic = SemanticProfileBinding::resolve(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
         )
         .expect("semantic binding");
         PlanRecord {
@@ -2790,7 +2789,8 @@ mod tests {
             source_semantics: semantic_fingerprint(b"source"),
             target_semantics: semantic_fingerprint(b"target"),
             semantic_profile: semantic.fingerprint().clone(),
-            lowering_profile: schema_lowering_profile_binding()
+            lowering_profile: crate::MigrationProfile::Typedb3_13_6
+                .binding()
                 .expect("lowering binding")
                 .fingerprint()
                 .clone(),

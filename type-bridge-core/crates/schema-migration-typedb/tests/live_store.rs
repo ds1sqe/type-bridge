@@ -410,7 +410,7 @@ async fn concurrent_bootstrap_is_singleton_and_read_only_verify_never_bootstraps
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
-async fn control_schema_and_fenced_lease_round_trip_on_3_12_3() {
+async fn control_schema_and_fenced_lease_round_trip() {
     let (managed_database, journal_database) = databases().await;
     let scope_id = ManagedScopeId::new("journal-live-scope").expect("managed scope id");
     let context = context_for_scope(scope_id.clone());

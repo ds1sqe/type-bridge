@@ -59,7 +59,7 @@ def _write_workspace(root: Path) -> Path:
         "format: typebridge.workspace/v1\n"
         "schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n"
         "  managed-scope: shim-smoke\n"
-        "compatibility:\n  semantic-profile: typedb-3.12.1/v1\n"
+        "compatibility:\n  semantic-profile: typedb-3.13.6/v1\n"
         "migrations:\n  directory: migrations/v2\n  app-label: shimsmoke\n"
     )
     (root / "schema/schema.yaml").write_text(

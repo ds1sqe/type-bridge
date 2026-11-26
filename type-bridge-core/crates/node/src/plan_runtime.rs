@@ -530,7 +530,7 @@ mod tests {
             .collect();
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("node-generated-authority").expect("scope"),
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             available,
         );
         let authority =

@@ -2031,7 +2031,7 @@ plays:
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
             .iter()
@@ -2165,7 +2165,7 @@ plays:
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 1))
+            Some(Version::new(3, 13, 6))
         }
 
         fn supports_given_rows(&self) -> bool {

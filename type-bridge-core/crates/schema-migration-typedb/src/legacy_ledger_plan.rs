@@ -43,7 +43,7 @@ static AUTHORITY: std::sync::LazyLock<
     )
     .map_err(|error| error.to_string())?;
     let semantics = ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1").map_err(|error| error.to_string())?,
+        SemanticProfileId::new("typedb-3.13.6/v1").map_err(|error| error.to_string())?,
         schema_text.as_bytes(),
     )
     .map_err(|error| error.to_string())?;

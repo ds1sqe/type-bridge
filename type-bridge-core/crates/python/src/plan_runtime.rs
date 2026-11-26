@@ -450,7 +450,7 @@ mod tests {
             .collect();
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("python-generated-authority").expect("scope"),
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             available,
         );
         let authority =
@@ -594,7 +594,7 @@ mod tests {
                 py,
                 PyBytes::new(py, &bytes).as_any(),
                 PyString::new(py, "python-authority-constructor").as_any(),
-                PyString::new(py, "typedb-3.12.1/v1").as_any(),
+                PyString::new(py, "typedb-3.13.6/v1").as_any(),
             )
             .expect("public class constructor");
             build_person_plan(&authority.authority());

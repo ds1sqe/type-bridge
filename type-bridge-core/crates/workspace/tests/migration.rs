@@ -13,8 +13,9 @@ use type_bridge_schema::{BUILTIN_SCHEMA_CAPABILITY_IDS, SystemSchemaSourceServic
 use type_bridge_schema_compat::{ADOPTED_GENESIS_FILE_NAME, parse_adopted_genesis};
 use type_bridge_schema_migration::{
     LegacyAppliedSetDigest, LegacyMigrationChecksum, LegacyMigrationReference,
-    MigrationGenerationOutcome, SafetyClass, SafetyPolicyDecision, build_legacy_frontier_bridge,
-    decode_verified_migration_history_bundle, encode_verified_manifest, typedb_3_12_1_profile,
+    MigrationGenerationOutcome, MigrationProfile, SafetyClass, SafetyPolicyDecision,
+    build_legacy_frontier_bridge, decode_verified_migration_history_bundle,
+    encode_verified_manifest,
 };
 use type_bridge_workspace::{
     ConfigOrigin, ExtensionRegistryService, ExtensionRequirement, MigrationDirectory,
@@ -89,7 +90,10 @@ impl ExtensionRegistryService for AcceptExtensions {
 }
 
 fn capabilities() -> CapabilitySet {
-    let mut capabilities = typedb_3_12_1_profile().required_capabilities.clone();
+    let mut capabilities = MigrationProfile::Typedb3_13_6
+        .profile()
+        .required_capabilities
+        .clone();
     for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
         capabilities.insert(CapabilityId::new(*capability).unwrap());
     }
@@ -119,7 +123,7 @@ fn load_workspace(
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .build(&TypeBridgeConfigServices::new(
             &authority, secrets, extensions,
@@ -383,7 +387,7 @@ fn manifest_destructive_policy_tightens_but_never_forces() {
         format!(
             "format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  \
              ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  \
-             semantic-profile: typedb-3.12.1/v1\nmigrations:\n  directory: \
+             semantic-profile: typedb-3.13.6/v1\nmigrations:\n  directory: \
              migrations/v2\n  app-label: example\n  destructive: {destructive}\n"
         )
     };
@@ -435,7 +439,7 @@ fn environments_parse_with_symbolic_credentials_and_optin_migrate() {
         format!(
             "format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  \
              ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  \
-             semantic-profile: typedb-3.12.1/v1\nmigrations:\n  directory: \
+             semantic-profile: typedb-3.13.6/v1\nmigrations:\n  directory: \
              migrations/v2\n  app-label: example\nenvironments:\n{environments}"
         )
     };
@@ -893,7 +897,7 @@ fn implicit_history_refuses_old_layout_then_replays_the_moved_bytes() {
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .build(&TypeBridgeConfigServices::new(
             &authority,
             &secrets,

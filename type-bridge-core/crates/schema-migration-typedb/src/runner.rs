@@ -2328,9 +2328,9 @@ mod tests {
             SemanticProfileId::new(profile).expect("semantic profile"),
             capabilities.clone(),
         );
-        // A valid 3.12.1 lowering binding, so only the context profile can refuse.
+        // A valid lowering binding, so only the context profile can refuse.
         let lowering = SchemaLoweringBinding::for_semantic_profile(
-            &type_bridge_schema_migration::MigrationProfile::Typedb3_12_1.semantic_profile_id(),
+            &type_bridge_schema_migration::MigrationProfile::Typedb3_13_6.semantic_profile_id(),
             capabilities,
         )
         .expect("schema lowering binding");
@@ -2432,7 +2432,7 @@ mod tests {
         .await;
 
         let (pair_runner, pair_calls) =
-            no_io_runner_with_pair("typedb-3.12.1/v1", "managed__tb_journal", false);
+            no_io_runner_with_pair("typedb-3.13.6/v1", "managed__tb_journal", false);
         assert_every_connected_runner_path_rejects_without_database_io(
             &pair_runner,
             &pair_calls,
@@ -2440,7 +2440,7 @@ mod tests {
         )
         .await;
 
-        let (server_runner, server_calls) = no_io_runner("typedb-3.12.1/v1");
+        let (server_runner, server_calls) = no_io_runner("typedb-3.13.6/v1");
         assert_every_connected_runner_path_rejects_without_database_io(
             &server_runner,
             &server_calls,
@@ -2591,7 +2591,7 @@ mod tests {
 
     #[test]
     fn runner_binding_checks_server_only_after_exact_profile_without_database_io() {
-        let (runner, calls) = no_io_runner("typedb-3.12.1/v1");
+        let (runner, calls) = no_io_runner("typedb-3.13.6/v1");
         let error = runner
             .require_supported_execution_binding()
             .expect_err("missing negotiated server identity must reject");
@@ -2618,7 +2618,7 @@ mod tests {
             ),
         ] {
             let (runner, calls) =
-                no_io_runner_with_pair("typedb-3.12.1/v1", journal_name, shared_authority);
+                no_io_runner_with_pair("typedb-3.13.6/v1", journal_name, shared_authority);
             let error = runner
                 .require_supported_execution_binding()
                 .expect_err("invalid pair identity must reject inside the execution gate");

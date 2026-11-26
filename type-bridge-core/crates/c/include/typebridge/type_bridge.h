@@ -3080,8 +3080,8 @@ typedef int32_t type_bridge_projected_batch_operation_t;
  * or [IPv6]:port endpoint; comma-delimited endpoint lists are rejected.
  * http_port is the authoritative TypeDB HTTP version-probe port. The runtime
  * verifies the server version against the package semantic profile, never a
- * caller-claimed version: 3.12.3+ on the 3.12 line for typedb-3.12.1/v1;
- * 3.13.6+, 3.14.0+, and newer lines for typedb-3.13.6/v1. Newer lines are not
+ * caller-claimed version: 3.13.6+, 3.14.0+, and newer lines for
+ * typedb-3.13.6/v1. Newer lines are not
  * tested or supported by this release and emit a connection warning. Other
  * profiles return UNSUPPORTED before provider I/O. TLS mode retains values
  * DISABLED and NATIVE_ROOTS; CUSTOM_ROOT_CA requires custom_root_ca_pem.

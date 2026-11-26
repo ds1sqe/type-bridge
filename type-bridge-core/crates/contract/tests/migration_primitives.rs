@@ -167,18 +167,20 @@ fn external_manifest_digest_is_raw_full_sha256() {
 
 #[test]
 fn registry_owned_profile_bindings_are_exact_and_closed() {
-    let semantic = SemanticProfileBinding::typedb_3_12_1().unwrap();
-    assert_eq!(semantic.id().as_str(), "typedb-3.12.1/v1");
+    let semantic =
+        SemanticProfileBinding::resolve(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+            .unwrap();
+    assert_eq!(semantic.id().as_str(), "typedb-3.13.6/v1");
     assert_eq!(
         semantic.fingerprint().as_fingerprint().domain().as_str(),
         "typebridge.schema.semantic-profile",
     );
 
     let lowering = SchemaLoweringProfileBinding::from_canonical_profile_bytes(
-        br#"{"id":"typedb-3.12.1-schema-lowering/v1","rules":[]}"#,
+        br#"{"id":"typedb-3.13.6-schema-lowering/v1","rules":[]}"#,
     )
     .unwrap();
-    assert_eq!(lowering.id().as_str(), "typedb-3.12.1-schema-lowering/v1",);
+    assert_eq!(lowering.id().as_str(), "typedb-3.13.6-schema-lowering/v1",);
     assert!(
         SchemaLoweringProfileBinding::from_canonical_profile_bytes(
             br#"{"id":"typedb-3.12.0-schema-lowering/v1","rules":[]}"#,
@@ -196,6 +198,7 @@ fn registry_owned_profile_bindings_are_exact_and_closed() {
 
 #[test]
 fn schema_lowering_profile_ids_are_a_closed_per_semantic_profile_set() {
+    // The retired 3.12.1 pair stays so recorded histories still replay.
     let pairs = [
         ("typedb-3.12.1/v1", "typedb-3.12.1-schema-lowering/v1"),
         ("typedb-3.13.6/v1", "typedb-3.13.6-schema-lowering/v1"),

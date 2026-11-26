@@ -59,7 +59,7 @@ fn configured_staged_fixture(
         allow_unauthenticated_writes,
         timeout,
         ceilings,
-        type_bridge_core_lib::version::Version::new(3, 12, 1),
+        type_bridge_core_lib::version::Version::new(3, 13, 6),
     )
 }
 
@@ -2232,19 +2232,21 @@ async fn execute_and_discovery_requests_never_export_the_schema() {
 }
 
 #[tokio::test]
-async fn staged_requests_refuse_a_semantic_profile_mismatch() {
+async fn staged_requests_refuse_a_server_without_a_semantic_profile() {
+    // Every admitted line shares the one profile, so a retired server is the
+    // remaining way the executor and its authority disagree.
     let fixture = staged_fixture_on_server(
         default_pipeline(),
         false,
         None,
         AnswerLimits::default(),
-        type_bridge_core_lib::version::Version::new(3, 14, 0),
+        type_bridge_core_lib::version::Version::new(3, 12, 3),
     );
     let request = staged(&fixture, &[count_plan(&fixture.declared)], TEST_NONCE);
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
     assert_eq!(
         failure_code(&reply),
-        "query_remote_semantic_profile_mismatch"
+        "query_remote_server_profile_unsupported"
     );
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);

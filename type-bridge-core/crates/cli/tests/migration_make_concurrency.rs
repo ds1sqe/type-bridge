@@ -12,7 +12,7 @@ fn write_workspace(root: &Path) {
         root.join("typebridge.yaml"),
         "format: typebridge.workspace/v1\n\
          schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: race\n\
-         compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+         compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
          migrations:\n  directory: migrations/v2\n  app-label: race\n",
     )
     .expect("manifest writes");

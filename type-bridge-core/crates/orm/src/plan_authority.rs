@@ -477,7 +477,7 @@ fn current_authority_presence_plans()
             )
         })?;
         let semantics = ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1")?,
+            SemanticProfileId::new("typedb-3.13.6/v1")?,
             MANAGED_FENCE_SCHEMA_TYPEQL.as_bytes(),
         )?;
         [
@@ -728,7 +728,7 @@ fn build_managed_control_plans(
         )
     })?;
     let semantics = ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1")?,
+        SemanticProfileId::new("typedb-3.13.6/v1")?,
         source.as_bytes(),
     )?;
     let read = |columns: &[(&str, &str)], limit: Option<u64>| {

@@ -76,7 +76,8 @@ impl<'de> Deserialize<'de> for Iid {
     }
 }
 
-// TypeDB 3.12.1 pins the TypeQL 3.12.0 grammar. Keep this vocabulary
+// The vocabulary was frozen from the TypeQL 3.12 grammar and is checked
+// against the pinned TypeQL crate by `typeql_label_conformance`. Keep it
 // explicit at the identifier boundary so every schema, plan, and local
 // function projection rejects spellings the target semantic validator reserves.
 const TYPEQL_3_12_1_RESERVED_LABELS: [&str; 42] = [

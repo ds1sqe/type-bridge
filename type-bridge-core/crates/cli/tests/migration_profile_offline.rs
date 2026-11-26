@@ -79,11 +79,25 @@ fn assert_make_and_plan_bind(semantic_profile: &str, lowering: &str, other_lower
 }
 
 #[test]
-fn typedb_3_12_1_workspace_binds_its_lowering_profile() {
-    assert_make_and_plan_bind(
-        "typedb-3.12.1/v1",
-        "typedb-3.12.1-schema-lowering/v1",
-        "typedb-3.13.6-schema-lowering/v1",
+fn retired_typedb_3_12_1_workspace_is_refused_before_authoring() {
+    let workspace = tempfile::tempdir().expect("workspace directory");
+    write_workspace(workspace.path(), "typedb-3.12.1/v1");
+    let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
+        .current_dir(workspace.path())
+        .args(["migration", "make", "--name", "init"])
+        .output()
+        .expect("the type-bridge binary runs");
+    assert!(!output.status.success(), "a retired profile must refuse");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("workspace requires the frozen TypeDB 3.13.6 semantic profile"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read_dir(workspace.path().join("migrations/v2"))
+            .expect("migration directory reads")
+            .count(),
+        0
     );
 }
 

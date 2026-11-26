@@ -110,7 +110,7 @@ fn workspace_with_c_prefix(
         .schema_set(SchemaSetPath::new("schema-set.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .require_capability(CapabilityId::new("schema.doc-meta").unwrap())
         .require_extension(extension())
@@ -165,7 +165,7 @@ fn context() -> BundleVerificationContext {
 
 fn context_with_c_prefix(c_symbol_prefix: CSymbolPrefix) -> BundleVerificationContext {
     BundleVerificationContext::new(
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         ManagedScopeBinding::exclusive(ManagedScopeId::new("example-schema").unwrap()).unwrap(),
         capabilities(),
         [extension()],
@@ -229,7 +229,7 @@ fn resources(target: BindingTarget) -> Vec<CodeResourceDigest> {
 
 fn ordered_context() -> BundleVerificationContext {
     BundleVerificationContext::new(
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         ManagedScopeBinding::exclusive(ManagedScopeId::new("example-schema").unwrap()).unwrap(),
         capabilities(),
         [extension()],

@@ -1043,7 +1043,7 @@ mod schema_generation_atomicity_tests {
         let source = include_bytes!("lib.rs");
         let artifact = json!({
             "format": ARTIFACT_FORMAT,
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "producer": {
                 "id": "type-bridge-cli.sdk-models-atomic-multibinding-artifact",
                 "source": {
@@ -1109,7 +1109,7 @@ mod schema_generation_atomicity_tests {
             root.join("typebridge.yaml"),
             "format: typebridge.workspace/v1\n\
              schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: ordered-atomic\n\
-             compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+             compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
              migrations:\n  directory: migrations/v2\n  app-label: ordered_atomic\n\
              bindings:\n  python:\n    output: generated/python\n  typescript:\n    output: generated/typescript\n  rust:\n    output: generated/rust\n  c:\n    output: generated/c\n\
              artifacts:\n  schema-authority:\n    output: generated/schema-authority.json\n",
@@ -1252,7 +1252,7 @@ mod schema_generation_atomicity_tests {
             "targets": ["python", "typescript", "rust", "c"],
             "common_authority_identity": {
                 "schema_source_equal": true,
-                "semantic_profile": "typedb-3.12.1/v1",
+                "semantic_profile": "typedb-3.13.6/v1",
                 "semantic_fingerprint_equal": true,
                 "resource_ledger_equal": true,
             },
@@ -1840,6 +1840,32 @@ struct ProfileUpgradeBridge {
 /// A file created here is removed again when the published history does
 /// not replay-verify. An already bridged history reuses the committed bridge
 /// and repairs only its derived preview before retrying the connection.
+/// TypeBridge 3.0 replays histories on a retired profile but never authors
+/// their bridge: the release that still supports that TypeDB line does.
+fn retired_profile_upgrade_refusal(
+    from: type_bridge_schema_migration::MigrationProfile,
+    to: &type_bridge_contract::fingerprint::SemanticProfileId,
+) -> Diagnostic {
+    Diagnostic::new(
+        type_bridge_contract::diagnostic::DiagnosticCategory::UnsupportedCapability,
+        type_bridge_contract::diagnostic::DiagnosticCode::new(
+            "migration_upgrade_profile_retired_history",
+        )
+        .expect("static diagnostic code"),
+        format!(
+            "the migration history is on the retired profile {}; this release cannot bridge it",
+            from.semantic_profile_id().as_str()
+        ),
+    )
+    .with_detail(
+        "hint",
+        format!(
+            "run TypeBridge 2.3.x `migration upgrade-profile --to {}` first",
+            to.as_str()
+        ),
+    )
+}
+
 fn publish_profile_upgrade_bridge(
     workspace: &TypeBridgeWorkspace,
     migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
@@ -1880,6 +1906,14 @@ fn publish_profile_upgrade_bridge(
                         preview.as_bytes(),
                     )?;
                 return Ok(ProfileUpgradeBridge { id: bridge });
+            }
+            type_bridge_schema_migration::MigrationProfileUpgrade::Pending { from, .. }
+                if from.is_retired() =>
+            {
+                return Err(display_diagnostic(retired_profile_upgrade_refusal(
+                    from,
+                    workspace.config().semantic_profile(),
+                )));
             }
             type_bridge_schema_migration::MigrationProfileUpgrade::Pending {
                 graph,
@@ -2488,7 +2522,7 @@ mod transport_option_tests {
             &manifest,
             "format: typebridge.workspace/v1\n\
              schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: tls-test\n\
-             compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+             compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
              migrations:\n  directory: migrations/v2\n  app-label: tlstest\n\
              environments:\n  dev:\n    database: tls_test\n    uri: never-contact.invalid:1729\n    \
              tls: 'true'\n    tls-root-ca: certs/root.pem\n    credential:\n      username: \
@@ -2726,7 +2760,7 @@ mod migration_command_tests {
     #[test]
     fn migration_make_creates_its_missing_authoring_directory() {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), "typedb-3.12.1/v1");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
         let migration_directory = directory.path().join("migrations/v2");
         assert!(!migration_directory.exists());
 
@@ -2753,7 +2787,7 @@ mod migration_command_tests {
     #[test]
     fn migration_make_accepts_a_confined_backfill_intent() {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), "typedb-3.12.1/v1");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
         fs::write(
             directory.path().join("schema/fragments/model.yaml"),
             "format: typebridge.schema/v2\nattributes:\n  display-name: { value: string }\n  legacy-name: { value: string }\n  person-id: { value: string }\nentities:\n  person:\n    owns:\n      display-name: {}\n      legacy-name: {}\n      person-id: { key: true }\n",
@@ -2799,7 +2833,7 @@ mod migration_command_tests {
     #[test]
     fn migration_make_authors_ordered_repeatable_data_intents() {
         let directory = tempfile::tempdir().unwrap();
-        let manifest = write_workspace_manifest(directory.path(), "typedb-3.12.1/v1");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
         run(&Cli {
             manifest: manifest.clone(),
             command: Command::Migration {
@@ -2871,75 +2905,167 @@ mod migration_command_tests {
 
     #[test]
     fn retired_workspace_profile_rejects_before_credentials_or_filesystem_mutation() {
-        let profile = format!("typedb-3.{}.5/v1", 12 - 1);
-        let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), &profile);
-        let error = load_workspace(&manifest)
-            .err()
-            .expect("retired workspace profile must refuse");
-        assert!(
-            error.contains("workspace requires a frozen TypeDB 3.12.1 or 3.13.6 semantic profile"),
-            "{error}"
-        );
-        assert!(error.contains(&profile), "{error}");
-        assert!(
-            !error.contains("credential environment variable")
-                && !error.contains("cannot connect")
-                && !error.contains("cannot check database"),
-            "profile gate ran after external setup: {error}"
-        );
-        assert!(
-            !directory.path().join("migrations/v2").exists(),
-            "profile rejection must not create the migration directory"
-        );
+        for retired in [11, 12] {
+            let profile = format!(
+                "typedb-3.{retired}.{}/v1",
+                if retired == 11 { 5 } else { 1 }
+            );
+            let directory = tempfile::tempdir().expect("workspace directory");
+            let manifest = write_workspace_manifest(directory.path(), &profile);
+            let error = load_workspace(&manifest)
+                .err()
+                .expect("retired workspace profile must refuse");
+            assert!(
+                error.contains("workspace requires the frozen TypeDB 3.13.6 semantic profile"),
+                "{error}"
+            );
+            assert!(error.contains(&profile), "{error}");
+            assert!(
+                !error.contains("credential environment variable")
+                    && !error.contains("cannot connect")
+                    && !error.contains("cannot check database"),
+                "profile gate ran after external setup: {error}"
+            );
+            assert!(
+                !directory.path().join("migrations/v2").exists(),
+                "profile rejection must not create the migration directory"
+            );
+        }
     }
 
     #[test]
     fn paired_execution_profiles_pass_the_profile_gate() {
-        for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
-            let directory = tempfile::tempdir().expect("workspace directory");
-            let manifest = write_workspace_manifest(directory.path(), profile);
-            let workspace = load_workspace(&manifest).expect("workspace loads");
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), NEW_PROFILE);
+        let workspace = load_workspace(&manifest).expect("workspace loads");
 
-            for action in connected_actions(directory.path()) {
-                // The fixture has no migration directory or archive, so each
-                // action stops at the directory step after the profile gate.
-                let error = run_connected(&workspace, "dev", action)
-                    .expect_err("the fixture cannot complete a connected operation");
-                assert!(
-                    !error.contains("migration_typedb_semantic_profile_unsupported"),
-                    "{profile} must pass the profile gate: {error}"
-                );
-                assert!(error.contains("migration directory"), "{error}");
-            }
+        for action in connected_actions(directory.path()) {
+            // The fixture has no migration directory or archive, so each
+            // action stops at the directory step after the profile gate.
+            let error = run_connected(&workspace, "dev", action)
+                .expect_err("the fixture cannot complete a connected operation");
+            assert!(
+                !error.contains("migration_typedb_semantic_profile_unsupported"),
+                "{NEW_PROFILE} must pass the profile gate: {error}"
+            );
+            assert!(error.contains("migration directory"), "{error}");
         }
     }
 
+    /// The retired profile 2.x histories may still be recorded on.
     const OLD_PROFILE: &str = "typedb-3.12.1/v1";
     const NEW_PROFILE: &str = "typedb-3.13.6/v1";
 
-    /// A workspace whose one-migration history was authored on `history`
-    /// and whose manifest now names `workspace_profile`.
-    fn profiled_history(
-        history: &str,
-        workspace_profile: &str,
-    ) -> (tempfile::TempDir, PathBuf, TypeBridgeWorkspace) {
+    /// A workspace on `NEW_PROFILE` with a one-migration history authored on
+    /// `history`. A retired history is authored through the library, as a
+    /// 2.x release recorded it.
+    fn profiled_history(history: &str) -> (tempfile::TempDir, PathBuf, TypeBridgeWorkspace) {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), history);
-        run(&Cli {
-            manifest: manifest.clone(),
-            command: Command::Migration {
-                command: MigrationCommand::Make {
-                    name: "initial".to_owned(),
-                    backfill_intent: None,
-                    data_step: Vec::new(),
+        let manifest = write_workspace_manifest(directory.path(), NEW_PROFILE);
+        if history == NEW_PROFILE {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Make {
+                        name: "initial".to_owned(),
+                        backfill_intent: None,
+                        data_step: Vec::new(),
+                    },
                 },
-            },
-        })
-        .expect("the history authors on its own profile");
-        write_workspace_manifest(directory.path(), workspace_profile);
+            })
+            .expect("the history authors on its own profile");
+        } else {
+            let history_directory = directory.path().join("migrations/v2");
+            fs::create_dir_all(&history_directory).expect("migration directory");
+            let workspace = load_workspace(&manifest).expect("workspace loads");
+            let context = type_bridge_schema::ManagedDeltaContext::new(
+                workspace.delta_context().scope_id().clone(),
+                type_bridge_contract::fingerprint::SemanticProfileId::new(history)
+                    .expect("history profile"),
+                workspace.delta_context().available_capabilities().clone(),
+            );
+            let genesis = workspace.migration_genesis().expect("genesis");
+            let graph =
+                type_bridge_schema_migration::MigrationHistoryGraph::from_verified(Vec::new())
+                    .expect("empty history");
+            let type_bridge_schema_migration::MigrationGenerationOutcome::Generated(generated) =
+                type_bridge_schema_migration::generate_next_migration(
+                    &graph,
+                    &type_bridge_schema_migration::MigrationGenerationRequest {
+                        app_label: workspace.config().app_label().as_str(),
+                        base_name: "initial",
+                        genesis_source: &genesis,
+                        desired: workspace.declared_schema(),
+                        context: &context,
+                    },
+                )
+                .expect("the retired history authors offline")
+            else {
+                panic!("expected a migration")
+            };
+            fs::write(
+                history_directory.join(generated.file_name()),
+                generated.canonical_bytes(),
+            )
+            .expect("manifest writes");
+            fs::write(
+                history_directory.join(generated.preview_file_name()),
+                type_bridge_schema_migration::render_migration_preview(
+                    generated.manifest(),
+                    &context,
+                )
+                .expect("preview renders"),
+            )
+            .expect("preview writes");
+        }
         let workspace = load_workspace(&manifest).expect("workspace loads");
         (directory, manifest, workspace)
+    }
+
+    /// Record the bridge 2.3.x `migration upgrade-profile` authored.
+    fn bridge_retired_history(directory: &Path, workspace: &TypeBridgeWorkspace) {
+        let history = type_bridge_schema_migration::MigrationDirectory::open_ambient(
+            &directory.join("migrations/v2"),
+        )
+        .expect("history opens");
+        let genesis = workspace.migration_genesis().expect("genesis");
+        let type_bridge_schema_migration::MigrationProfileUpgrade::Pending {
+            graph,
+            from,
+            parent,
+        } = type_bridge_schema_migration::discover_history_for_profile_upgrade_in(
+            &history,
+            &genesis,
+            workspace.delta_context(),
+        )
+        .expect("the retired history needs a bridge")
+        else {
+            panic!("the retired history carries no bridge")
+        };
+        let id = type_bridge_contract::migration::MigrationId::new(
+            "commandtest",
+            "0002_profile_upgrade_typedb_3_13_6",
+        )
+        .expect("bridge id");
+        let parent_schema = graph.manifest(&parent).expect("parent").target_schema();
+        let draft =
+            type_bridge_schema_migration::SchemaMigrationDraft::profile_bridge(id, parent, from)
+                .expect("bridge draft");
+        let bridge = type_bridge_schema_migration::build_verified_manifest(
+            draft,
+            (parent_schema, workspace.delta_context()),
+        )
+        .expect("bridge builds");
+        fs::write(
+            directory.join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json"),
+            type_bridge_schema_migration::encode_verified_manifest(&bridge).expect("encodes"),
+        )
+        .expect("bridge writes");
+        fs::write(
+            directory.join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql"),
+            b"\n",
+        )
+        .expect("preview writes");
     }
 
     fn upgrade(to: &str, name: Option<&str>) -> ConnectedAction {
@@ -3031,31 +3157,21 @@ mod migration_command_tests {
 
     #[test]
     fn upgrade_profile_refuses_targets_before_credentials_or_writes() {
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
         let before = canonical_files(directory.path());
 
-        let unknown = run_connected(&workspace, "dev", upgrade("typedb-9.9.9/v1", None))
-            .expect_err("an unknown target is refused");
-        assert!(
-            unknown.contains("migration_typedb_semantic_profile_unsupported"),
-            "{unknown}"
-        );
-        assert_before_credentials(&unknown);
+        for target in ["typedb-9.9.9/v1", OLD_PROFILE] {
+            let unknown = run_connected(&workspace, "dev", upgrade(target, None))
+                .expect_err("a target without connected migrations is refused");
+            assert!(
+                unknown.contains("migration_typedb_semantic_profile_unsupported"),
+                "{unknown}"
+            );
+            assert_before_credentials(&unknown);
+        }
 
-        let stale = run_connected(&workspace, "dev", upgrade(OLD_PROFILE, None))
-            .expect_err("a target other than the workspace profile is refused");
-        assert!(
-            stale.contains("migration_upgrade_profile_target_not_workspace_profile"),
-            "{stale}"
-        );
-        assert!(
-            stale.contains("hint: set `compatibility.semantic-profile: typedb-3.12.1/v1`"),
-            "{stale}"
-        );
-        assert_before_credentials(&stale);
-
-        let (same_directory, _, same) = profiled_history(OLD_PROFILE, OLD_PROFILE);
-        let error = run_connected(&same, "dev", upgrade(OLD_PROFILE, None))
+        let (same_directory, _, same) = profiled_history(NEW_PROFILE);
+        let error = run_connected(&same, "dev", upgrade(NEW_PROFILE, None))
             .expect_err("a history on the workspace profile is refused");
         assert!(
             error.contains("migration_upgrade_profile_same_profile"),
@@ -3067,26 +3183,37 @@ mod migration_command_tests {
             ["0001_initial.tbmigration.json"]
         );
 
-        let (down_directory, _, down) = profiled_history(NEW_PROFILE, OLD_PROFILE);
-        let error = run_connected(&down, "dev", upgrade(OLD_PROFILE, None))
-            .expect_err("a history on a newer profile is refused");
-        assert!(
-            error.contains("migration_upgrade_profile_downgrade"),
-            "{error}"
-        );
-        assert_before_credentials(&error);
-        assert_eq!(
-            canonical_files(down_directory.path()),
-            ["0001_initial.tbmigration.json"]
-        );
-
         assert_eq!(canonical_files(directory.path()), before);
     }
 
     #[test]
-    fn unbridged_older_history_names_upgrade_profile_in_its_refusal() {
-        let (_directory, manifest, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let hint = "hint: run `migration upgrade-profile --to typedb-3.13.6/v1`";
+    fn upgrade_profile_refuses_to_bridge_a_retired_history() {
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        for name in [None, Some("line-313")] {
+            let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, name))
+                .expect_err("this release does not bridge a retired history");
+            assert!(
+                error.contains("migration_upgrade_profile_retired_history"),
+                "{error}"
+            );
+            assert!(
+                error.contains(
+                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` first"
+                ),
+                "{error}"
+            );
+            assert_before_credentials(&error);
+            assert_eq!(
+                canonical_files(directory.path()),
+                ["0001_initial.tbmigration.json"]
+            );
+        }
+    }
+
+    #[test]
+    fn unbridged_retired_history_names_the_2_3_upgrade_in_its_refusal() {
+        let (_directory, manifest, workspace) = profiled_history(OLD_PROFILE);
+        let hint = "hint: run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1`";
 
         let plan = run(&Cli {
             manifest,
@@ -3115,22 +3242,19 @@ mod migration_command_tests {
     }
 
     #[test]
-    fn upgrade_profile_publishes_the_bridge_once_before_connecting() {
-        let (directory, manifest, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
+    fn a_history_bridged_by_2_3_replays_and_continues() {
+        let (directory, manifest, workspace) = profiled_history(OLD_PROFILE);
+        bridge_retired_history(directory.path(), &workspace);
         let bridge = directory
             .path()
             .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json");
-
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None))
-            .expect_err("the fixture has no credentials");
-        assert!(error.contains("credential environment variable"), "{error}");
-        let published = fs::read(&bridge).expect("the bridge is published before connecting");
+        let published = fs::read(&bridge).expect("bridge");
         let preview = directory
             .path()
             .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql");
-        assert_eq!(fs::read(&preview).unwrap(), b"\n");
 
-        // The bridged history is ordinary again; a retry reuses the bridge.
+        // The bridged history is ordinary; upgrade-profile only re-renders
+        // the bridge preview before it records the bridge live.
         let plan = workspace
             .migration_plan_in(
                 &workspace
@@ -3141,34 +3265,6 @@ mod migration_command_tests {
             .expect("the bridged history plans under the new profile");
         assert_eq!(plan.len(), 2);
         assert!(!plan[1].reversible());
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("again")))
-            .expect_err("the fixture has no credentials");
-        assert!(error.contains("credential environment variable"), "{error}");
-        assert_eq!(
-            canonical_files(directory.path()),
-            [
-                "0001_initial.tbmigration.json",
-                "0002_profile_upgrade_typedb_3_13_6.tbmigration.json",
-            ]
-        );
-        assert_eq!(fs::read(&bridge).expect("bridge"), published);
-        fs::remove_file(&preview).unwrap();
-        let directory_authority = workspace.open_migration_directory().unwrap();
-        let mismatch = workspace
-            .migration_plan_in(&directory_authority, &BTreeSet::new())
-            .unwrap_err();
-        assert!(mismatch.to_string().contains("migration upgrade-profile"));
-        for check in [true, false] {
-            let mismatch = workspace
-                .migration_regenerate_previews_in(&directory_authority, check)
-                .unwrap_err();
-            assert!(mismatch.to_string().contains("migration upgrade-profile"));
-            assert!(!preview.exists());
-            assert_eq!(fs::read(&bridge).unwrap(), published);
-        }
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None)).unwrap_err();
-        assert!(error.contains("credential environment variable"), "{error}");
-        assert_eq!(fs::read(&preview).unwrap(), b"\n");
         fs::write(&preview, b"tampered review artifact").unwrap();
         let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None)).unwrap_err();
         assert!(error.contains("credential environment variable"), "{error}");
@@ -3197,33 +3293,6 @@ mod migration_command_tests {
                 .path()
                 .join("migrations/v2/0003_company.tbmigration.json")
                 .is_file()
-        );
-    }
-
-    #[test]
-    fn upgrade_profile_names_the_bridge_like_make() {
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("line-313")))
-            .expect_err("the fixture has no credentials");
-        assert!(error.contains("credential environment variable"), "{error}");
-        assert_eq!(
-            canonical_files(directory.path()),
-            [
-                "0001_initial.tbmigration.json",
-                "0002_line-313.tbmigration.json",
-            ]
-        );
-
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("Bad Name")))
-            .expect_err("an invalid name is refused");
-        assert!(
-            !error.contains("credential environment variable"),
-            "{error}"
-        );
-        assert_eq!(
-            canonical_files(directory.path()),
-            ["0001_initial.tbmigration.json"]
         );
     }
 }

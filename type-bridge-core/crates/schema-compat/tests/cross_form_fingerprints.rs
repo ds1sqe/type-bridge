@@ -19,7 +19,7 @@ fn yaml_to_declared(path: &str, source: &str) -> DeclaredSchema {
 }
 
 fn profile() -> SemanticProfileId {
-    SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture semantic profile is valid")
+    SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture semantic profile is valid")
 }
 
 fn assert_equal_fingerprints(context: &str, left: &DeclaredSchema, right: &DeclaredSchema) {

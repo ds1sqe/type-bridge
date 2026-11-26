@@ -55,7 +55,7 @@ fn fixture() -> RuntimeProjection {
         BindingTarget::Python,
         ProjectionConfig::python(),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"schema",
         )
         .unwrap(),
@@ -166,7 +166,7 @@ fn relation_player_fixture() -> RuntimeProjection {
         BindingTarget::Python,
         ProjectionConfig::python(),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"relation-player-schema",
         )
         .unwrap(),
@@ -227,7 +227,7 @@ fn c_fixture(
         BindingTarget::C,
         ProjectionConfig::c(CSymbolPrefix::new("acme_hr")?),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"c-schema",
         )?,
         &[ProjectionHandler::c_v1()],
@@ -326,7 +326,7 @@ fn c_field_fixture() -> RuntimeProjection {
         BindingTarget::C,
         ProjectionConfig::c(CSymbolPrefix::new("acme_hr").unwrap()),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"c-field-schema",
         )
         .unwrap(),
@@ -447,7 +447,7 @@ fn rust_fixture(
         BindingTarget::Rust,
         ProjectionConfig::rust(),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"rust-schema",
         )
         .unwrap(),
@@ -641,7 +641,7 @@ fn rust_inherited_fixture() -> RuntimeProjection {
         BindingTarget::Rust,
         ProjectionConfig::rust(),
         SemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             b"rust-inherited-schema",
         )
         .unwrap(),

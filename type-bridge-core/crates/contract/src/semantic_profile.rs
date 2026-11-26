@@ -27,6 +27,9 @@ pub struct SemanticProfile {
 
 impl SemanticProfile {
     /// Resolve a supported semantic profile, rejecting unknown default tables.
+    ///
+    /// The retired `typedb-3.12.1/v1` keeps its table so migration histories
+    /// recorded under it still replay; workspaces and packages cannot select it.
     pub fn resolve(id: &SemanticProfileId) -> Result<Self, Diagnostic> {
         match id.as_str() {
             "typedb-3.12.1/v1" | "typedb-3.13.6/v1" => {

@@ -282,11 +282,6 @@ impl SemanticProfileBinding {
         })
     }
 
-    /// Resolve the frozen TypeDB 3.12.1 semantic profile.
-    pub fn typedb_3_12_1() -> Result<Self, Diagnostic> {
-        Self::resolve(SemanticProfileId::new("typedb-3.12.1/v1")?)
-    }
-
     /// Return the exact semantic-profile identity.
     pub const fn id(&self) -> &SemanticProfileId {
         &self.id

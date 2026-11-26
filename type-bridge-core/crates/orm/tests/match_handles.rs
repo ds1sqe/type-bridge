@@ -309,7 +309,7 @@ functions:
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let (config, handlers) = match target {
         BindingTarget::Python => (
@@ -356,7 +356,7 @@ fn installed_wide_function_projection(parameter_count: usize) -> InstalledRuntim
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     InstalledRuntimeProjection::try_new(
@@ -837,7 +837,7 @@ async fn direct_schema_function_execution_uses_one_canonical_given_row() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
         }),
         "test",
     );
@@ -869,7 +869,7 @@ async fn direct_model_only_schema_function_keeps_empty_inputs_but_requires_full_
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
         }),
         "test",
     );
@@ -899,7 +899,7 @@ async fn direct_model_only_schema_function_still_rejects_missing_given_capabilit
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
         }),
         "test",
     );
@@ -932,7 +932,7 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
         }),
         "test",
     );
@@ -1002,7 +1002,7 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
         }),
         "test",
     );

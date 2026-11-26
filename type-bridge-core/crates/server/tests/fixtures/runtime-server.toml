@@ -12,7 +12,7 @@ database = "my_database"
 username = "admin"
 password = "password"
 http_port = 8000
-server_version = "3.12.1"
+server_version = "3.13.6"
 tls = true
 tls-root-ca = "certs/root.pem"
 

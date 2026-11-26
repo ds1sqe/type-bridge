@@ -534,7 +534,7 @@ fn open_fixture(source: &str, prefix: &str, scope: &str) -> Fixture {
     )])
     .expect("fixture schema parses");
     let declared = normalize_documents(&documents).expect("fixture schema normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture schema resolves");
     let capabilities: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()

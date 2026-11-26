@@ -69,10 +69,10 @@ pub use workspace_yaml::{
 pub const TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 /// Frozen server-semantic profiles accepted for workspace generation.
 ///
-/// Connected migrations use the same retained semantic profiles, with their
-/// measured server patch floors.
+/// Connected migrations use the same semantic profiles, with their measured
+/// server patch floors.
 pub const TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_IDS: &[&str] =
-    &["typedb-3.12.1/v1", TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID];
+    &[TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID];
 
 const MAX_SYMBOLIC_ID_BYTES: usize = 255;
 const MAX_EXTENSION_VERSION_BYTES: usize = 64;
@@ -1533,7 +1533,7 @@ impl TypeBridgeConfigBuilder {
         {
             return Err(WorkspaceConfigError::new(
                 WorkspaceConfigErrorCode::UnsupportedSemanticProfile,
-                "workspace requires a frozen TypeDB 3.12.1 or 3.13.6 semantic profile",
+                "workspace requires the frozen TypeDB 3.13.6 semantic profile",
             )
             .with_detail(semantic_profile.as_str()));
         }

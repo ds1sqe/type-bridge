@@ -201,7 +201,7 @@ mod tests {
             TypeMatchMode::Isa,
             BackfillPartition::new(37, AttributeId::new("person-id").unwrap()).unwrap(),
             ManagedSemanticSchemaFingerprint::compute(
-                SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+                SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
                 b"schema",
             )
             .unwrap(),

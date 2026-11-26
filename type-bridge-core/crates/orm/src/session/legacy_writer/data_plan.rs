@@ -84,7 +84,7 @@ static AUTHORITY: std::sync::LazyLock<
     )
     .map_err(|_| shape())?;
     let semantics = ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1")?,
+        SemanticProfileId::new("typedb-3.13.6/v1")?,
         source.as_bytes(),
     )?;
     Ok((schema, semantics))

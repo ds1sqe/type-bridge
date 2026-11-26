@@ -12,7 +12,11 @@ use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
 
-/// Schema-lowering profile for the TypeDB 3.12.1 semantic profile.
+/// Schema-lowering profile for the retired TypeDB 3.12.1 semantic profile.
+///
+/// TypeBridge 3.0 no longer selects or generates `typedb-3.12.1/v1`; the id
+/// stays so migration histories recorded under it (and bridged to 3.13.6 by
+/// 2.3.x `migration upgrade-profile`) still replay.
 pub const TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID: &str = "typedb-3.12.1-schema-lowering/v1";
 /// Schema-lowering profile for the TypeDB 3.13.6 semantic profile.
 pub const TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID: &str = "typedb-3.13.6-schema-lowering/v1";
@@ -71,12 +75,6 @@ impl SchemaLoweringProfileId {
             )));
         }
         Ok(Self(value))
-    }
-
-    /// Returns the fixed TypeDB 3.12.1 profile identifier.
-    pub fn typedb_3_12_1() -> Self {
-        Self::new(TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID)
-            .expect("the fixed schema-lowering profile id is valid")
     }
 
     /// Returns the fixed TypeDB 3.13.6 profile identifier.

@@ -1,4 +1,4 @@
-//! Live TypeDB 3.12.1 schema-transition evidence for Schema V2 lowering.
+//! Live TypeDB schema-transition evidence for Schema V2 lowering.
 
 use crate::common::dynamic_crud::unique_schema_suffix;
 use crate::common::rust_binding::setup_db;
@@ -65,7 +65,7 @@ async fn low1_redefine_is_singleton_and_rejection_preserves_every_prior_change()
         TxType::Schema,
     )
     .await
-    .expect("LOW1 fixture schema must be accepted by TypeDB 3.12.1");
+    .expect("LOW1 fixture schema must be accepted by TypeDB");
 
     for (case, query) in [
         ("sub", format!("redefine\n{child} sub {root_b};")),
@@ -122,7 +122,7 @@ async fn low1_redefine_is_singleton_and_rejection_preserves_every_prior_change()
             TxType::Schema,
         )
         .await
-        .expect_err("TypeDB 3.12.1 must reject a redefine query with two actual changes");
+        .expect_err("TypeDB must reject a redefine query with two actual changes");
     assert!(
         !error.to_string().is_empty(),
         "LOW1 multi-change rejection returned an empty diagnostic"
@@ -161,7 +161,7 @@ async fn low2_relates_specialization_transitions_preserve_existing_data() {
         TxType::Schema,
     )
     .await
-    .expect("LOW2 fixture schema must be accepted by TypeDB 3.12.1");
+    .expect("LOW2 fixture schema must be accepted by TypeDB");
     db.execute_raw(
         &format!(
             "insert\n\
@@ -278,7 +278,7 @@ async fn low3_annotations_add_change_and_remove_on_every_ordinary_subject() {
         TxType::Schema,
     )
     .await
-    .expect("LOW3 fixture schema must be accepted by TypeDB 3.12.1");
+    .expect("LOW3 fixture schema must be accepted by TypeDB");
 
     db.execute_raw(
         &format!(
@@ -417,7 +417,7 @@ async fn low4_sub_annotations_require_atomic_replace_and_rollback_restores_them(
         TxType::Schema,
     )
     .await
-    .expect("LOW4 fixture schema must be accepted by TypeDB 3.12.1");
+    .expect("LOW4 fixture schema must be accepted by TypeDB");
 
     for (kind, query) in [
         (
@@ -432,9 +432,7 @@ async fn low4_sub_annotations_require_atomic_replace_and_rollback_restores_them(
         let error = db
             .execute_raw(&query, TxType::Schema)
             .await
-            .expect_err(&format!(
-                "TypeDB 3.12.1 must reject direct {kind} redefine on sub"
-            ));
+            .expect_err(&format!("TypeDB must reject direct {kind} redefine on sub"));
         assert!(
             !error.to_string().is_empty(),
             "LOW4 direct {kind} rejection returned an empty diagnostic"
@@ -546,7 +544,7 @@ async fn low5_meta_redefine_and_undefine_are_isolated_by_key() {
         TxType::Schema,
     )
     .await
-    .expect("LOW5 fixture with two meta keys must be accepted by TypeDB 3.12.1");
+    .expect("LOW5 fixture with two meta keys must be accepted by TypeDB");
 
     db.execute_raw(
         &format!("redefine\n{subject} @meta(\"owner\", \"{owner_changed}\");"),
@@ -863,7 +861,7 @@ async fn low7_user_defined_struct_transitions_are_unavailable() {
             .execute_raw(&query, TxType::Schema)
             .await
             .expect_err(&format!(
-                "LOW7 TypeDB 3.12.1 must reject unavailable {case}: {query}"
+                "LOW7 TypeDB must reject unavailable {case}: {query}"
             ));
         let message = error.to_string();
         assert!(
@@ -987,7 +985,7 @@ async fn low8_populated_data_guards_reject_unsafe_schema_transitions() {
         TxType::Schema,
     )
     .await
-    .expect("LOW8 independent removal must commit on TypeDB 3.12.1");
+    .expect("LOW8 independent removal must commit on TypeDB");
     let orphan_probe = db
         .execute_raw(
             &format!("match\n$orphan isa {independent_attribute} \"orphan\";\nselect $orphan;"),
@@ -1000,7 +998,7 @@ async fn low8_populated_data_guards_reject_unsafe_schema_transitions() {
     };
     assert!(
         orphan_rows.is_empty(),
-        "LOW8 TypeDB 3.12.1 must delete the exact ownerless attribute when @independent is removed: {orphan_rows:?}"
+        "LOW8 TypeDB must delete the exact ownerless attribute when @independent is removed: {orphan_rows:?}"
     );
 
     let before = db

@@ -390,9 +390,13 @@ mod tests {
 
     fn test_safety_profile() -> SafetyDerivationProfile {
         SafetyDerivationProfile::new(
-            SemanticProfileBinding::typedb_3_12_1().expect("semantic profile"),
+            SemanticProfileBinding::resolve(
+                type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1")
+                    .expect("profile"),
+            )
+            .expect("semantic profile"),
             SchemaLoweringProfileBinding::from_canonical_profile_bytes(
-                br#"{"id":"typedb-3.12.1-schema-lowering/v1","test_fixture":"safety-condition"}"#,
+                br#"{"id":"typedb-3.13.6-schema-lowering/v1","test_fixture":"safety-condition"}"#,
             )
             .expect("test lowering profile"),
         )
@@ -441,7 +445,7 @@ mod tests {
         type_bridge_schema::ResolvedSchema,
         type_bridge_contract::schema_delta::ManagedSchemaState,
     ) {
-        let profile = type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.12.1/v1")
+        let profile = type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1")
             .expect("profile");
         let resolved = resolve(source, &profile).expect("resolved source");
         let managed = managed_schema_state(

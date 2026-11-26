@@ -193,11 +193,7 @@ async fn wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece() {
         &SchemaDocumentSet::parse([(DocumentId::new("proxy-wide.yaml").unwrap(), YAML)]).unwrap(),
     )
     .unwrap();
-    let profile_name = if version.starts_with("3.12.") {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile_name = "typedb-3.13.6/v1";
     let profile = SemanticProfileId::new(profile_name).unwrap();
     let context = type_bridge_schema::ManagedDeltaContext::new(
         ManagedScopeId::new("proxy-wide").unwrap(),
@@ -491,11 +487,7 @@ async fn partial_relation_update_by_player_keeps_all_roots_when_pieced() {
         &SchemaDocumentSet::parse([(DocumentId::new("proxy-wide.yaml").unwrap(), YAML)]).unwrap(),
     )
     .unwrap();
-    let profile_name = if version.starts_with("3.12.") {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile_name = "typedb-3.13.6/v1";
     let profile = SemanticProfileId::new(profile_name).unwrap();
     let context = type_bridge_schema::ManagedDeltaContext::new(
         ManagedScopeId::new("proxy-wide").unwrap(),

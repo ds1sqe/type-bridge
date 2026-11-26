@@ -36,7 +36,7 @@ fn builtin_capabilities() -> CapabilitySet {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("delta-test").expect("test scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("test profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("test profile"),
         builtin_capabilities(),
     )
 }

@@ -103,7 +103,7 @@ mod tests {
             username: "admin".to_owned(),
             password: "password".to_owned(),
             http_port: 8000,
-            server_version: Some("3.12.1".to_owned()),
+            server_version: Some("3.13.6".to_owned()),
         }
     }
 

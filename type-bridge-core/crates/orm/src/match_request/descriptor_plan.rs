@@ -34,7 +34,7 @@ use type_bridge_schema::{
 };
 use type_bridge_schema_compat::released_typeql_to_declared_projection;
 
-const V1_ADAPTER_SEMANTIC_PROFILE: &str = "typedb-3.12.1/v1";
+const V1_ADAPTER_SEMANTIC_PROFILE: &str = "typedb-3.13.6/v1";
 const V1_ADAPTER_MANAGED_SCOPE: &str = "typebridge-v1-descriptor-registry";
 const V1_ADAPTER_SCHEMA_DOCUMENT: &str = "typebridge-v1-descriptor-registry.tql";
 

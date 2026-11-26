@@ -14,8 +14,10 @@ use type_bridge_core_lib::version::{self as core_version, VersionError};
 use type_bridge_orm::error::OrmError;
 use type_bridge_orm::session::real_driver::{PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9};
 
+/// A retired line below both the admission floor and the 3.12 feature floor
+/// of `@doc`/`@meta` and `given`.
 fn previous_server_line() -> core_version::Version {
-    core_version::Version::new(3, core_version::MIN_SUPPORTED.minor - 1, 5)
+    core_version::Version::new(3, 11, 5)
 }
 
 // ── 1. Cargo.lock pin assertion ──────────────────────────────────────────────
@@ -94,7 +96,7 @@ fn cargo_lock_pin_b9() {
 fn orm_error_band_mismatch_message_preserved() {
     // Diagnostic mapping remains stable independently of server admission.
     let core_err = VersionError::BandMismatch {
-        driver: "3.12.1".parse().unwrap(),
+        driver: "3.13.6".parse().unwrap(),
         server: previous_server_line(),
         driver_band: 9,
         server_band: 8,
@@ -107,8 +109,8 @@ fn orm_error_band_mismatch_message_preserved() {
 
     // Both version strings must appear.
     assert!(
-        msg.contains("3.12.1"),
-        "OrmError message missing driver version 3.12.1: {msg}"
+        msg.contains("3.13.6"),
+        "OrmError message missing driver version 3.13.6: {msg}"
     );
     assert!(
         msg.contains(&previous_server_line().to_string()),
@@ -136,7 +138,7 @@ fn orm_error_band_mismatch_message_preserved() {
 
 // ── 3. Window negative — Unsupported server via OrmError ────────────────────
 
-/// Server 3.10.4 is below the support floor (3.12.0). The error must name
+/// Server 3.10.4 is below the support floor (3.13.0). The error must name
 /// 3.10.4 and describe the supported window.
 #[test]
 fn orm_error_window_negative_server_3_10_4() {
@@ -160,8 +162,8 @@ fn orm_error_window_negative_server_3_10_4() {
     // The window boundary must be mentioned so the user knows what is
     // acceptable.
     assert!(
-        msg.contains("3.12"),
-        "OrmError message missing window floor 3.12: {msg}"
+        msg.contains("3.13"),
+        "OrmError message missing window floor 3.13: {msg}"
     );
 }
 

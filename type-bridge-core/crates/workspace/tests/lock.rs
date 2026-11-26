@@ -98,7 +98,7 @@ fn programmatic_workspace(
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new(app_label).unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
         .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .require_capability(CapabilityId::new("schema.doc-meta").unwrap());
     if with_output {
@@ -123,7 +123,7 @@ fn programmatic_workspace(
 
 fn workspace_yaml(comment: &str) -> String {
     format!(
-        "# {comment}\nformat: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  semantic-profile: typedb-3.12.1/v1\n  require: [schema.doc-meta]\nmigrations:\n  directory: migrations/v2\n  app-label: example\n"
+        "# {comment}\nformat: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\n  require: [schema.doc-meta]\nmigrations:\n  directory: migrations/v2\n  app-label: example\n"
     )
 }
 
@@ -245,7 +245,7 @@ fn config_profile_scope_and_capability_claim_tampering_is_rejected() {
 
     for tampered in [
         replace_first(lock.bytes(), "example-schema", "changed-schema"),
-        replace_first(lock.bytes(), "typedb-3.12.1/v1", "typedb-3.13.6/v1"),
+        replace_first(lock.bytes(), "typedb-3.13.6/v1", "typedb-9.9.9/v1"),
         replace_first(lock.bytes(), "schema.doc-meta", "schema.annotations"),
     ] {
         assert_eq!(

@@ -407,7 +407,7 @@ plays:
     )])
     .unwrap();
     let declared = normalize_documents(&docs).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let emitter = RustEmitter::new();
     let projection = project(
@@ -455,7 +455,7 @@ fn successor_fixture() -> type_bridge_orm::InstalledRuntimeProjection {
     )])
     .unwrap();
     let declared = normalize_documents(&docs).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let emitter = RustEmitter::new();
     let projection = project(
@@ -488,7 +488,7 @@ fn successor_package() -> crate::schema::SchemaPackage<TestSchema> {
     )])
     .unwrap();
     let declared = normalize_documents(&docs).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = build_schema_authority(
         &declared,
@@ -519,7 +519,7 @@ fn successor_package() -> crate::schema::SchemaPackage<TestSchema> {
         leak(encode_schema_authority(&authority)),
         leak(encode_declared_schema(&declared).unwrap()),
         "query-origin-test",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
     )
 }
 
@@ -553,7 +553,7 @@ impl crate::remote::ProxyExchange for RemoteOriginTransport {
                 .unwrap()
                 .as_bytes(),
             "query-origin-test",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
         .unwrap();
         let request =
@@ -1000,7 +1000,7 @@ async fn successor_authenticated_remote_query_is_explicitly_unbound() {
     let (transport, exchanges) = remote_origin_transport();
     let remote = ProxyDatabase::connect(
         ProxyConnectionPolicy::with_exchange(transport)
-            .authority("query-origin-test", "typedb-3.12.1/v1")
+            .authority("query-origin-test", "typedb-3.13.6/v1")
             .answer_limits(QueryExecutionResourceLimits {
                 items: 8,
                 bytes: 1 << 20,

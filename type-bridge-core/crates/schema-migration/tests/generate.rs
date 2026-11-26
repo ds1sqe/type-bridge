@@ -30,11 +30,11 @@ use type_bridge_schema::{
 use type_bridge_schema_migration::MigrationApplyTarget;
 use type_bridge_schema_migration::{
     BackfillMigrationGenerationRequest, MigrationDirectory, MigrationGenerationOutcome,
-    MigrationGenerationRequest, MigrationHistoryGraph, MigrationSafetyPolicy,
+    MigrationGenerationRequest, MigrationHistoryGraph, MigrationProfile, MigrationSafetyPolicy,
     SchemaLoweringBinding, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
     build_verified_manifest, build_verified_migration_apply_plan, decode_verified_manifest,
     discover_verified_migration_chain, generate_backfill_migration, generate_next_migration,
-    render_migration_preview, try_acquire_migration_authoring_lock, typedb_3_12_1_profile,
+    render_migration_preview, try_acquire_migration_authoring_lock,
     write_generated_migration_under_lock,
 };
 
@@ -300,7 +300,10 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 }
 
 fn generation_capabilities() -> CapabilitySet {
-    let mut capabilities = typedb_3_12_1_profile().required_capabilities.clone();
+    let mut capabilities = MigrationProfile::Typedb3_13_6
+        .profile()
+        .required_capabilities
+        .clone();
     for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
         capabilities.insert(CapabilityId::new(*capability).expect("builtin capability"));
     }
@@ -317,7 +320,7 @@ fn generation_capabilities() -> CapabilitySet {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         generation_capabilities(),
     )
 }
@@ -327,7 +330,7 @@ fn backfill_context() -> ManagedDeltaContext {
     capabilities.insert(CapabilityId::new(COPY_ATTRIBUTE_BACKFILL_CAPABILITY).unwrap());
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         capabilities,
     )
 }
@@ -982,7 +985,7 @@ fn removed_widened_interfaces_and_maximum_tightening_are_authorable() {
     capabilities.insert(CapabilityId::new("schema.redefine").unwrap());
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         capabilities,
     );
     for target_text in [
@@ -1026,7 +1029,7 @@ fn role_specialization_can_be_authored_initially_and_incrementally() {
     capabilities.insert(CapabilityId::new("schema.redefine").unwrap());
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         capabilities,
     );
     let target =
@@ -1192,6 +1195,7 @@ fn function_metadata_dynamic_reserved_and_invalid_bodies_are_refused() {
 fn administration_fixture_previews() -> Vec<(PathBuf, String)> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../tests/contracts/sdk_conformance/administration/workspace/migrations/v2");
+    // The committed 2.x history is recorded on the retired 3.12.1 profile.
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("administration").unwrap(),
         SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),

@@ -153,7 +153,7 @@ fn projection_for(
     )])
     .expect("fixture YAML parses");
     let declared = normalize_documents(&documents).expect("fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture resolves");
     project(&resolved, target, &config, &[handler], &[]).expect("fixture projects")
 }
@@ -178,7 +178,7 @@ fn c_projection_result(
     )])
     .expect("fixture YAML parses");
     let declared = normalize_documents(&documents).expect("fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture resolves");
     project(
         &resolved,
@@ -1169,7 +1169,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let error = project(
@@ -1202,7 +1202,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -1518,7 +1518,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let error = project(
@@ -1575,7 +1575,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let attribute = TypeId::new(TypeKind::Attribute, "powertrain_ref").unwrap();
@@ -1874,7 +1874,7 @@ fn bindings_project_coincident_field_and_role_names() {
     let declared = normalize_documents(&docs).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     for (target, config, handler) in [

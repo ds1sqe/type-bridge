@@ -25,7 +25,7 @@ fn documented_runtime_config_is_executable() {
     assert_eq!(authority.managed_scope().id().as_str(), "production");
     assert_eq!(
         authority.semantic_profile().id().as_str(),
-        "typedb-3.12.1/v1"
+        "typedb-3.13.6/v1"
     );
     assert_eq!(config.staged.authority_mode, StagedAuthorityMode::Managed);
     let audit_log = config.interceptors.audit_log.unwrap();

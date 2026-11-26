@@ -6710,7 +6710,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(original.plans().len(), 1);
-        // Captured from the original 8e5122f9 sources with this same schema and IID.
+        // Captured from the original 8e5122f9 sources with this same schema and IID,
+        // then relabelled from the retired 3.12.1 profile to 3.13.6.
         assert_eq!(
             original.plans()[0].canonical_bytes().unwrap(),
             include_bytes!("../tests/fixtures/exact-read-in-budget-8e5122f9.json").as_slice(),
@@ -7025,7 +7026,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 1))
+            Some(Version::new(3, 13, 6))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -7257,7 +7258,7 @@ plays:
                 .unwrap();
         let resolved = resolve(
             &normalize_documents(&documents).unwrap(),
-            &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         )
         .unwrap();
         InstalledRuntimeProjection::try_new(
@@ -8118,7 +8119,7 @@ plays:
         let schema = installed.plan_authority().unwrap().declared().clone();
         let context = type_bridge_schema::ManagedDeltaContext::new(
             type_bridge_contract::managed_scope::ManagedScopeId::new("wide-read-budget").unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             type_bridge_schema::schema_authority_capability_vocabulary(),
         );
         let verified = type_bridge_schema::build_schema_authority(
@@ -8132,7 +8133,7 @@ plays:
             QueryAuthority::from_declared_bytes(
                 &type_bridge_contract::schema::encode_declared_schema(&schema).unwrap(),
                 "wide-read-budget",
-                "typedb-3.12.1/v1",
+                "typedb-3.13.6/v1",
             )
             .unwrap(),
         );
@@ -8275,7 +8276,7 @@ plays:
         let context = type_bridge_schema::ManagedDeltaContext::new(
             type_bridge_contract::managed_scope::ManagedScopeId::new("crud-read-target-tests")
                 .unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             type_bridge_schema::schema_authority_capability_vocabulary(),
         );
         let verified = type_bridge_schema::build_schema_authority(
@@ -8290,7 +8291,7 @@ plays:
             QueryAuthority::from_declared_bytes(
                 &type_bridge_contract::schema::encode_declared_schema(&schema).unwrap(),
                 "crud-read-target-tests",
-                "typedb-3.12.1/v1",
+                "typedb-3.13.6/v1",
             )
             .unwrap(),
         );
@@ -8472,7 +8473,7 @@ plays:
         let context = type_bridge_schema::ManagedDeltaContext::new(
             type_bridge_contract::managed_scope::ManagedScopeId::new("crud-read-target-tests")
                 .unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             type_bridge_schema::schema_authority_capability_vocabulary(),
         );
         let verified = type_bridge_schema::build_schema_authority(
@@ -8488,7 +8489,7 @@ plays:
             QueryAuthority::from_declared_bytes(
                 &type_bridge_contract::schema::encode_declared_schema(&schema).unwrap(),
                 "crud-read-target-tests",
-                "typedb-3.12.1/v1",
+                "typedb-3.13.6/v1",
             )
             .unwrap(),
         );

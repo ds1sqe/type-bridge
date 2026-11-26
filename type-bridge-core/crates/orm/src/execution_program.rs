@@ -832,6 +832,8 @@ mod tests {
     fn native_inspection_checks_the_dispatch_provider_capability() {
         use type_bridge_core_lib::version::Version;
         let plan = race::scoped_given_iid("0x10", true, false);
+        // The capability gate predates the 3.13 admission floor; a declared
+        // or mocked older version still refuses.
         for version in [
             None,
             Some(Version::new(3, 12, 3)),

@@ -3308,7 +3308,7 @@ plays:
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let emitter = TypeScriptEmitter::new();
         let projection = project(
@@ -3787,7 +3787,7 @@ plays:
         let authority = QueryAuthority::from_declared_bytes(
             &declared,
             "node-ordered-query",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
         .unwrap();
         let capabilities = query_plan_capability_vocabulary();

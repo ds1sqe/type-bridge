@@ -1,7 +1,7 @@
 //! TypeDB implementation of the provider-neutral migration execution seam.
 //!
 //! Fencing model: every provider schema transaction reads the exact managed
-//! fence-mirror row first. The pinned TypeDB 3.12.1 exclusion semantics then
+//! fence-mirror row first. The pinned TypeDB exclusion semantics then
 //! block a competing takeover until this transaction finishes, so the
 //! in-transaction fence recheck immediately before commit satisfies the
 //! same-transaction fencing contract rather than an advisory check.
@@ -149,7 +149,7 @@ fn require_lease_binding(
     }
 }
 
-/// TypeDB 3.12.1 execution provider bound to one managed/journal pair and context.
+/// TypeDB execution provider bound to one managed/journal pair and context.
 ///
 /// Every execution method rejects unbound leases and leases issued under a
 /// different [`TypeDbExecutionBinding`] before opening a TypeDB transaction.
@@ -703,7 +703,7 @@ fn group_commit_certainty(error: &ClassifiedCommitError) -> GroupCommitCertainty
     }
 }
 
-/// Compose the exact execution capability vocabulary for TypeDB 3.12.1.
+/// Compose the exact execution capability vocabulary for TypeDB migrations.
 pub fn execution_capability_vocabulary() -> Result<CapabilitySet, Diagnostic> {
     migration_runtime_capability_vocabulary()
 }
@@ -807,7 +807,6 @@ async fn finish_provider_data_guard<T>(
 ///
 /// | Semantic profile | Measured floors (newest returned) |
 /// |------------------|------------------------------------|
-/// | `typedb-3.12.1/v1` | `3.12.3` |
 /// | `typedb-3.13.6/v1` | `3.13.6`, `3.14.0` |
 #[must_use]
 pub fn migration_server_for_profile(semantic_profile: &SemanticProfileId) -> Option<Version> {
@@ -1103,7 +1102,7 @@ mod tests {
     use type_bridge_orm::DatabaseConnectionAuthority;
     use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, TransactionOps, TxType};
     use type_bridge_schema::BUILTIN_SCHEMA_CAPABILITY_IDS;
-    use type_bridge_schema_migration::typedb_3_12_1_profile;
+    use type_bridge_schema_migration::MigrationProfile;
 
     struct NoIoBackend {
         calls: Arc<AtomicUsize>,
@@ -1161,14 +1160,15 @@ mod tests {
     #[test]
     fn migration_profiles_pair_with_their_newest_server() {
         assert_eq!(
-            migration_server_for_profile(&profile("typedb-3.12.1/v1")),
-            Some(Version::new(3, 12, 3))
-        );
-        assert_eq!(
             migration_server_for_profile(&profile("typedb-3.13.6/v1")),
             Some(Version::new(3, 14, 0))
         );
-        for unsupported in ["typedb-0.0.0/v1", "typedb-3.12.3/v1", "typedb-3.14.0/v1"] {
+        for unsupported in [
+            "typedb-0.0.0/v1",
+            "typedb-3.12.1/v1",
+            "typedb-3.12.3/v1",
+            "typedb-3.14.0/v1",
+        ] {
             assert_eq!(migration_server_for_profile(&profile(unsupported)), None);
             let error = require_supported_migration_profile(&profile(unsupported))
                 .expect_err("only paired profiles run connected migrations");
@@ -1177,26 +1177,22 @@ mod tests {
                 "migration_typedb_semantic_profile_unsupported"
             );
         }
-        // Every schema-transition registry has a connected server, and no other
-        // profile does.
+        // Every active schema-transition registry has a connected server; a
+        // retired registry only replays history.
         for migration_profile in MigrationProfile::ALL {
-            assert!(
-                migration_server_for_profile(&migration_profile.semantic_profile_id()).is_some()
+            assert_eq!(
+                migration_server_for_profile(&migration_profile.semantic_profile_id()).is_some(),
+                !migration_profile.is_retired()
             );
         }
-        assert_eq!(
-            supported_migration_profiles(),
-            ["typedb-3.12.1/v1", "typedb-3.13.6/v1"]
-        );
+        assert_eq!(supported_migration_profiles(), ["typedb-3.13.6/v1"]);
     }
 
     #[test]
     fn migration_server_gate_accepts_the_profile_patch_floors() {
         let accepted = [
-            ("typedb-3.12.1/v1", (3, 12, 3)),
             ("typedb-3.13.6/v1", (3, 13, 6)),
             ("typedb-3.13.6/v1", (3, 14, 0)),
-            ("typedb-3.12.1/v1", (3, 12, 7)),
             ("typedb-3.13.6/v1", (3, 13, 9)),
             ("typedb-3.13.6/v1", (3, 14, 1)),
             ("typedb-3.13.6/v1", (3, 15, 0)),
@@ -1221,15 +1217,9 @@ mod tests {
         }
 
         let refused = [
-            ("typedb-3.12.1/v1", (3, 13, 6)),
             ("typedb-3.13.6/v1", (3, 12, 3)),
-            ("typedb-3.12.1/v1", (3, 11, 5)),
             ("typedb-3.13.6/v1", (3, 11, 5)),
-            ("typedb-3.12.1/v1", (3, 12, 2)),
             ("typedb-3.13.6/v1", (3, 13, 5)),
-            ("typedb-3.12.1/v1", (3, 14, 0)),
-            ("typedb-3.12.1/v1", (3, 15, 0)),
-            ("typedb-3.12.1/v1", (4, 0, 0)),
         ];
         for (id, (major, minor, patch)) in refused {
             let semantic_profile = profile(id);
@@ -1256,13 +1246,13 @@ mod tests {
             );
         }
 
-        let semantic_profile = profile("typedb-3.12.1/v1");
+        let semantic_profile = profile("typedb-3.13.6/v1");
         let expected = migration_release(&semantic_profile).expect("paired profile");
         let managed = require_supported_pair_server_versions(
             &semantic_profile,
             expected,
             None,
-            version(3, 12, 3),
+            version(3, 13, 6),
         )
         .expect_err("managed identity is checked first");
         assert_eq!(
@@ -1276,8 +1266,8 @@ mod tests {
         let journal = require_supported_pair_server_versions(
             &semantic_profile,
             expected,
+            version(3, 13, 6),
             version(3, 12, 3),
-            version(3, 11, 5),
         )
         .expect_err("journal identity is checked after the managed identity");
         assert_eq!(
@@ -1291,8 +1281,8 @@ mod tests {
         require_supported_pair_server_versions(
             &semantic_profile,
             expected,
-            version(3, 12, 3),
-            version(3, 12, 3),
+            version(3, 13, 6),
+            version(3, 13, 6),
         )
         .expect("both pair members carry the exact negotiated version");
     }
@@ -1313,7 +1303,8 @@ mod tests {
             unsupported.code().as_str(),
             "migration_typedb_semantic_profile_unsupported"
         );
-        for id in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+        const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+        for id in MEASURED_PROFILES.iter().copied() {
             let error = require_supported_migration_server_for_profile(&database, &profile(id))
                 .expect_err("a backend without version identity must reject");
             assert_eq!(
@@ -1363,21 +1354,22 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
         for migration_profile in MigrationProfile::ALL {
-            let supported_context = ManagedDeltaContext::new(
+            let context = ManagedDeltaContext::new(
                 ManagedScopeId::new("provider-binding-gate").expect("managed scope"),
                 migration_profile.semantic_profile_id(),
                 CapabilitySet::new(),
             );
-            let server_error = require_supported_migration_execution_binding(
-                &database,
-                &journal,
-                &supported_context,
-            )
-            .expect_err("a supported profile still requires negotiated server identity");
-            assert_eq!(
-                server_error.code().as_str(),
+            let error =
+                require_supported_migration_execution_binding(&database, &journal, &context)
+                    .expect_err("execution needs an active profile and a negotiated server");
+            // A retired profile only replays history; an active one still
+            // requires negotiated server identity.
+            let expected = if migration_profile.is_retired() {
+                "migration_typedb_semantic_profile_unsupported"
+            } else {
                 "migration_typedb_server_version_unknown"
-            );
+            };
+            assert_eq!(error.code().as_str(), expected);
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -1386,7 +1378,11 @@ mod tests {
     fn execution_capability_vocabulary_is_a_closed_superset() {
         let capabilities = execution_capability_vocabulary().expect("capability vocabulary");
         let authority_capabilities = type_bridge_schema::schema_authority_capability_vocabulary();
-        for capability in typedb_3_12_1_profile().required_capabilities.iter() {
+        for capability in MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .iter()
+        {
             assert!(capabilities.contains(capability));
         }
         for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
@@ -1404,7 +1400,8 @@ mod tests {
             let id = CapabilityId::new(extra).expect("extra capability");
             assert!(capabilities.contains(&id));
         }
-        let expected: std::collections::BTreeSet<String> = typedb_3_12_1_profile()
+        let expected: std::collections::BTreeSet<String> = MigrationProfile::Typedb3_13_6
+            .profile()
             .required_capabilities
             .iter()
             .map(ToString::to_string)

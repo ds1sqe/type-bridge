@@ -3782,7 +3782,7 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 3))
+            Some(Version::new(3, 13, 6))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -3847,7 +3847,7 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 3))
+            Some(Version::new(3, 13, 6))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -3891,7 +3891,7 @@ pub(crate) mod tests {
     fn supported_context(scope: ManagedScopeId) -> ManagedDeltaContext {
         ManagedDeltaContext::new(
             scope,
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("supported profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("supported profile"),
             CapabilitySet::new(),
         )
     }
@@ -4082,7 +4082,7 @@ pub(crate) mod tests {
                 true
             }
             fn server_version(&self) -> Option<Version> {
-                Some(Version::new(3, 12, 3))
+                Some(Version::new(3, 13, 6))
             }
             fn database_exists(&self, name: &str) -> BoxFuture<'_, Result<bool, OrmError>> {
                 let exists = self.0.lock().unwrap().names.contains(name);
@@ -4380,7 +4380,7 @@ pub(crate) mod tests {
             Some(authority_a),
         );
         let binding_a = TypeDbExecutionBinding::new(managed_a, journal_a, context.clone())
-            .expect("first exact 3.12.3 pair");
+            .expect("first exact 3.13.6 pair");
 
         let authority_b = DatabaseConnectionAuthority::isolated();
         let managed_b = no_io_database(
@@ -4394,7 +4394,7 @@ pub(crate) mod tests {
             Some(authority_b),
         );
         let binding_b = TypeDbExecutionBinding::new(managed_b, journal_b, context.clone())
-            .expect("second exact 3.12.3 pair");
+            .expect("second exact 3.13.6 pair");
 
         let catalog_a =
             VerifiedMigrationCatalog::new(std::iter::empty::<&VerifiedSchemaMigrationManifest>())
@@ -4456,7 +4456,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn catalog_from_3_13_cannot_be_relabelled_with_a_3_12_execution_context() {
+    fn catalog_from_3_12_cannot_be_relabelled_with_a_3_13_execution_context() {
         let calls = Arc::new(AtomicUsize::new(0));
         let authority = DatabaseConnectionAuthority::isolated();
         let managed = no_io_database(
@@ -4472,7 +4472,7 @@ pub(crate) mod tests {
         let scope = ManagedScopeId::new("profile-relabel-scope").expect("scope");
         let legacy_context = ManagedDeltaContext::new(
             scope.clone(),
-            SemanticProfileId::new("typedb-3.13.6/v1").expect("legacy profile"),
+            SemanticProfileId::new("typedb-3.12.1/v1").expect("retired profile"),
             CapabilitySet::new(),
         );
         let manifest = verified_manifest_for_context(&legacy_context);
@@ -4483,7 +4483,7 @@ pub(crate) mod tests {
             .expect("the exact supported pair must bind without backend I/O");
         let error = TypeDbMigrationStore::new(&binding, catalog)
             .err()
-            .expect("a 3.13 catalog cannot be relabelled as a 3.12 execution catalog");
+            .expect("a 3.12 catalog cannot be relabelled as a 3.13 execution catalog");
         assert_eq!(
             error.code().as_str(),
             "migration_typedb_manifest_semantic_profile_mismatch"

@@ -36,13 +36,13 @@ use type_bridge_schema_migration::{
     GroupJournalEventKind, JournalEntry, JournalSequence, LeaseHolderId, LegacyAppliedSetDigest,
     LegacyMigrationChecksum, LegacyMigrationReference, MigrationApplyApproval,
     MigrationApplyPlanError, MigrationApplyTarget, MigrationExecutionOutcome,
-    MigrationExecutionPosition, MigrationHistoryGraph, MigrationLease, MigrationSafetyPolicy,
-    PlanRecord, SafetyPolicyDecision, SchemaLoweringBinding, SchemaMigrationDraft, StatementUnit,
-    VerifiedMigrationApplyStep, VerifiedMigrationRollbackOperation, build_legacy_frontier_bridge,
-    build_verified_manifest, build_verified_migration_apply_plan,
-    build_verified_migration_apply_preview, build_verified_migration_rollback_plan,
-    execute_verified_migration_apply_plan, execute_verified_migration_rollback_plan,
-    schema_lowering_profile_binding, typedb_3_12_1_profile,
+    MigrationExecutionPosition, MigrationHistoryGraph, MigrationLease, MigrationProfile,
+    MigrationSafetyPolicy, PlanRecord, SafetyPolicyDecision, SchemaLoweringBinding,
+    SchemaMigrationDraft, StatementUnit, VerifiedMigrationApplyStep,
+    VerifiedMigrationRollbackOperation, build_legacy_frontier_bridge, build_verified_manifest,
+    build_verified_migration_apply_plan, build_verified_migration_apply_preview,
+    build_verified_migration_rollback_plan, execute_verified_migration_apply_plan,
+    execute_verified_migration_rollback_plan,
 };
 
 fn type_fact(label: &str) -> SchemaFact {
@@ -142,13 +142,19 @@ fn abstract_fact(label: &str) -> SchemaFact {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
-        typedb_3_12_1_profile().required_capabilities.clone(),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
+        MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .clone(),
     )
 }
 
 fn assertion_context() -> ManagedDeltaContext {
-    let mut available = typedb_3_12_1_profile().required_capabilities.clone();
+    let mut available = MigrationProfile::Typedb3_13_6
+        .profile()
+        .required_capabilities
+        .clone();
     for capability in [
         CONDITIONAL_RESOLUTION_CAPABILITY,
         "query.migration-assertion",
@@ -162,7 +168,7 @@ fn assertion_context() -> ManagedDeltaContext {
     }
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
         available,
     )
 }
@@ -202,7 +208,9 @@ fn derived_assertion_step(
     let safety_profile = SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(context.semantic_profile().clone())
             .expect("semantic profile binding"),
-        schema_lowering_profile_binding().expect("lowering profile binding"),
+        MigrationProfile::Typedb3_13_6
+            .binding()
+            .expect("lowering profile binding"),
     )
     .expect("safety profile");
     let derived =
@@ -239,7 +247,7 @@ fn backfill_apply_evidence_retains_exact_manifest_position_and_requires_approval
     capabilities.insert(CapabilityId::new(COPY_ATTRIBUTE_BACKFILL_CAPABILITY).unwrap());
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         capabilities,
     );
     let semantics = managed_schema_state(&source, &context)
@@ -1325,6 +1333,7 @@ fn historical_backfill_requires_a_persisted_open_plan_but_can_resume() {
     };
     let mut capabilities = context().available_capabilities().clone();
     capabilities.insert(CapabilityId::new(COPY_ATTRIBUTE_BACKFILL_CAPABILITY).unwrap());
+    // The committed 2.x history is recorded on the retired 3.12.1 profile.
     let context = ManagedDeltaContext::new(
         ManagedScopeId::new("administration").unwrap(),
         SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),

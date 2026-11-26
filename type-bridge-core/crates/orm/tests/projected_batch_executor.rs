@@ -379,7 +379,7 @@ fn installed_with_schema(schema: &str, handler: ProjectionHandler) -> InstalledR
     .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     InstalledRuntimeProjection::try_new(
@@ -402,7 +402,7 @@ fn installed_for_manager_reads() -> InstalledRuntimeProjection {
     let declared = normalize_documents(&documents).unwrap();
     let context = type_bridge_schema::ManagedDeltaContext::new(
         type_bridge_contract::managed_scope::ManagedScopeId::new("recorded-manager").unwrap(),
-        SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         type_bridge_schema::schema_authority_capability_vocabulary(),
     );
     let verified = type_bridge_schema::build_schema_authority(
@@ -791,7 +791,7 @@ async fn mapped_execution_preserves_input_order_before_owned_commit() {
             person_document(2, "0x22", "person-2"),
             person_document(0, "0x20", "person-0"),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -835,7 +835,7 @@ async fn first_middle_and_last_mapper_failures_roll_back_owned_execution_once() 
         let batch = three_row_batch(&installed, BatchKind::Entity);
         let (database, state) = fixture(
             successful_responses(BatchKind::Entity),
-            Version::new(3, 12, 1),
+            Version::new(3, 13, 6),
             true,
             CommitBehavior::Success,
         );
@@ -892,7 +892,7 @@ async fn owned_mapper_panic_rolls_back_once_before_resuming_the_original_panic()
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -929,7 +929,7 @@ async fn borrowed_mapper_failure_latches_the_exact_cause_and_rejects_commit() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -995,7 +995,7 @@ async fn borrowed_mapper_panic_poisons_before_resuming_the_original_panic() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1064,7 +1064,7 @@ async fn cancellation_triggered_by_the_mapper_poisons_borrowed_execution() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1120,7 +1120,7 @@ async fn deadline_crossed_by_the_mapper_poisons_borrowed_execution() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1213,7 +1213,7 @@ async fn entity_insert_is_one_call_and_correlates_shuffled_documents_by_ordinal(
                 person_document(1, "0x11", "bob"),
                 person_document(0, "0x10", "ada"),
             ])],
-            Version::new(3, 12, 1),
+            Version::new(3, 13, 6),
             true,
             CommitBehavior::Success,
         );
@@ -1274,7 +1274,7 @@ async fn put_uses_one_multirow_key_pattern_and_preserves_hit_identity() {
             person_document(0, "0x10", "hit"),
             person_document(1, "0x11", "miss"),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1420,7 +1420,7 @@ async fn relation_insert_resolves_players_and_creates_exact_type_before_links() 
                 document["role_players"][0]["role"] = json!("membership:member");
                 document
             }])],
-            Version::new(3, 12, 1),
+            Version::new(3, 13, 6),
             true,
             CommitBehavior::Success,
         );
@@ -1472,7 +1472,7 @@ async fn key_reference_uses_its_selected_key_and_scoped_roles_are_validated() {
     };
     let (database, state) = fixture(
         vec![Response::Documents(vec![scoped_document()])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1505,7 +1505,7 @@ async fn key_reference_uses_its_selected_key_and_scoped_roles_are_validated() {
             document["role_players"][0]["role"] = json!("other:member");
             document
         }])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1544,7 +1544,7 @@ async fn mixed_iid_and_key_reference_arms_bind_shared_iid_evidence() {
             scoped_document(1, "0x21", "m-key", "0x11"),
             scoped_document(0, "0x20", "m-iid", "0x10"),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1590,7 +1590,7 @@ async fn mixed_relation_put_is_one_call_and_keeps_key_hit_identity() {
             scoped_document(1, "0x31", "miss", "0x11"),
             scoped_document(0, "0x30", "hit", "0x10"),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1643,7 +1643,7 @@ async fn relation_update_is_one_call_preserves_keys_and_replaces_roles() {
     hydrated["role_players"][0]["role"] = json!("membership:member");
     let (database, state) = fixture(
         vec![Response::Documents(vec![hydrated])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1687,7 +1687,7 @@ async fn relation_delete_is_one_exact_idempotent_call() {
             json!({"ordinal": 1}),
             json!({"ordinal": 0, "iid": "0x30"}),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1725,7 +1725,7 @@ async fn delete_is_one_idempotent_call_and_accepts_absent_targets() {
             json!({"ordinal": 1}),
             json!({"ordinal": 0}),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1758,7 +1758,7 @@ async fn borrowed_postmutation_failure_is_atomic_and_latches_exact_first_cause()
             Response::Documents(vec![json!({"ordinal": 0, "iid": "0x10"})]),
             Response::Error("hydrate failed"),
         ],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1799,7 +1799,7 @@ async fn deterministic_item_limit_failure_precedes_first_mutation_dispatch() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1836,7 +1836,7 @@ async fn owned_commit_failure_is_not_followed_by_rollback() {
     .unwrap();
     let (database, state) = fixture(
         vec![Response::Documents(vec![json!({"ordinal": 0})])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Failure,
     );
@@ -1867,7 +1867,7 @@ async fn update_is_one_call_preserves_keys_and_rejects_a_changed_target_iid() {
         vec![Response::Documents(vec![person_document(
             0, "0xab", "new-key",
         )])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1894,7 +1894,7 @@ async fn update_is_one_call_preserves_keys_and_rejects_a_changed_target_iid() {
         vec![Response::Documents(vec![person_document(
             0, "0x11", "new-key",
         )])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1925,7 +1925,7 @@ async fn borrowed_success_stays_active_and_transport_refusal_does_not_poison() {
     .unwrap();
     let (database, _) = fixture(
         vec![Response::Documents(vec![person_document(0, "0x10", "ada")])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -1978,7 +1978,7 @@ async fn first_malformed_mutation_item_wins_over_a_later_answer_limit() {
             json!({"ordinal": 0, "iid": "0x10"}),
             json!({"ordinal": 0, "iid": "0x11"}),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2012,7 +2012,7 @@ async fn inline_write_answer_rejects_a_different_requested_player_identity() {
         vec![Response::Documents(vec![membership_document(
             0, "0x20", "m-1", "0x11",
         )])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2066,7 +2066,7 @@ async fn provider_temporal_preflight_keeps_the_exact_batch_field_path() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2149,7 +2149,7 @@ fn first_middle_last_validation_rejects_entity_and_relation_rows_without_io() {
 
     let (_database, state) = fixture(
         vec![],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2169,7 +2169,7 @@ async fn first_middle_last_provider_failures_roll_back_entity_and_relation_batch
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 12, 1),
+                Version::new(3, 13, 6),
                 true,
                 CommitBehavior::Success,
             );
@@ -2200,7 +2200,7 @@ async fn first_middle_last_hydration_failures_publish_nothing_and_roll_back() {
             responses.push(Response::Documents(documents));
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 12, 1),
+                Version::new(3, 13, 6),
                 true,
                 CommitBehavior::Success,
             );
@@ -2227,7 +2227,7 @@ async fn first_middle_last_inflight_cancellation_abandons_both_batch_kinds() {
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 12, 1),
+                Version::new(3, 13, 6),
                 true,
                 CommitBehavior::Success,
             );
@@ -2259,7 +2259,7 @@ async fn first_middle_last_inflight_timeout_abandons_both_batch_kinds() {
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 12, 1),
+                Version::new(3, 13, 6),
                 true,
                 CommitBehavior::Success,
             );
@@ -2289,7 +2289,7 @@ async fn allocation_preflight_rejects_both_batch_kinds_before_opening_transactio
         let batch = three_row_batch(&installed, kind);
         let (database, state) = fixture(
             vec![],
-            Version::new(3, 12, 1),
+            Version::new(3, 13, 6),
             true,
             CommitBehavior::Success,
         );
@@ -2324,7 +2324,7 @@ async fn commit_failures_are_terminal_for_complete_entity_and_relation_batches()
         let batch = three_row_batch(&installed, kind);
         let (database, state) = fixture(
             successful_responses(kind),
-            Version::new(3, 12, 1),
+            Version::new(3, 13, 6),
             true,
             CommitBehavior::Failure,
         );
@@ -2354,7 +2354,7 @@ async fn local_reply_accounting_defeats_underreported_provider_stats() {
             person_document(0, "0x10", "ada"),
             person_document(0, "0x10", "ada"),
         ])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2390,7 +2390,7 @@ async fn reply_bytes_and_projected_structure_are_bounded_before_publication() {
             "0x10",
             &"x".repeat(131_072),
         )])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );
@@ -2430,7 +2430,7 @@ async fn reply_bytes_and_projected_structure_are_bounded_before_publication() {
     output["role_players"][0]["role"] = json!("membership:member");
     let (database, state) = fixture(
         vec![Response::Documents(vec![output])],
-        Version::new(3, 12, 1),
+        Version::new(3, 13, 6),
         true,
         CommitBehavior::Success,
     );

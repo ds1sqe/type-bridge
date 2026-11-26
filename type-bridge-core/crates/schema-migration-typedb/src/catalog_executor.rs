@@ -345,7 +345,7 @@ mod tests {
     async fn catalog_executor_rejects_preview_before_binding_or_provider_io() {
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("catalog-executor-scope").unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             migration_runtime_capability_vocabulary().unwrap(),
         );
         let graph = MigrationHistoryGraph::from_verified(std::iter::empty()).unwrap();
@@ -420,7 +420,7 @@ mod tests {
                 true
             }
             fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-                Some(type_bridge_core_lib::version::Version::new(3, 12, 3))
+                Some(type_bridge_core_lib::version::Version::new(3, 13, 6))
             }
             fn open_transaction(
                 &self,
@@ -440,7 +440,7 @@ mod tests {
         }
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("catalog-cancellation").unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             migration_runtime_capability_vocabulary().unwrap(),
         );
         let schema = type_bridge_schema_compat::typeql_to_declared(

@@ -522,7 +522,7 @@ fn failure(category: DiagnosticCategory, code: &'static str, message: &'static s
 mod tests {
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
-    use type_bridge_schema_migration::typedb_3_12_1_profile;
+    use type_bridge_schema_migration::MigrationProfile;
 
     use super::*;
 
@@ -531,7 +531,10 @@ mod tests {
     }
 
     fn available_capabilities() -> CapabilitySet {
-        typedb_3_12_1_profile().required_capabilities.clone()
+        MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .clone()
     }
 
     fn candidate_state(user_typeql: &str) -> ManagedSchemaState {
@@ -543,7 +546,7 @@ mod tests {
     fn observation_context() -> ManagedDeltaContext {
         ManagedDeltaContext::new(
             ManagedScopeId::new("observer-test-scope").expect("scope"),
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             available_capabilities(),
         )
     }

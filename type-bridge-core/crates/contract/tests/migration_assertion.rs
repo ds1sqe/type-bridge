@@ -17,7 +17,7 @@ fn binding(id: u16, variable: &str) -> AssertionBinding {
 
 fn managed_semantics(seed: &[u8]) -> ManagedSemanticSchemaFingerprint {
     ManagedSemanticSchemaFingerprint::compute(
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("semantic profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("semantic profile"),
         seed,
     )
     .expect("managed semantic fingerprint")
@@ -71,9 +71,9 @@ fn canonical_bytes_and_fingerprint_are_exact_and_stable() {
         "managed_semantics": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.managed-semantic/v1",
-            "digest": "a336bb9ede38708e9b2356e682450ce8638dfecf7f1fee9118edd2b8b6e5ff61",
+            "digest": "713016082651d29972a95bed8270ae28f4de880b00061775dc28f4411adbf432",
             "domain": "typebridge.schema.managed-semantic",
-            "semantic_profile": "typedb-3.12.1/v1"
+            "semantic_profile": "typedb-3.13.6/v1"
         },
         "outputs": [0],
         "patterns": [{

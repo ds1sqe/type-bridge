@@ -84,7 +84,7 @@ async fn custom_root_http_version_probe_succeeds_over_https() {
     .unwrap();
     let router = Router::new().route(
         "/v1/version",
-        get(|| async { Json(serde_json::json!({"version": "3.12.1"})) }),
+        get(|| async { Json(serde_json::json!({"version": "3.13.6"})) }),
     );
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -108,7 +108,7 @@ async fn custom_root_http_version_probe_succeeds_over_https() {
     .await
     .unwrap()
     .expect("custom-root HTTPS version probe succeeds");
-    assert_eq!(version.to_string(), "3.12.1");
+    assert_eq!(version.to_string(), "3.13.6");
 
     handle.graceful_shutdown(Some(Duration::from_secs(1)));
     task.await.unwrap().unwrap();

@@ -30,7 +30,7 @@ entity {prefix}-player,
     let result = db.execute_raw(&query, TxType::Schema).await;
     assert!(
         result.is_ok(),
-        "TypeDB 3.12.1 rejected the supported annotation registry: {}",
+        "TypeDB rejected the supported annotation registry: {}",
         result.expect_err("checked as an error")
     );
 }
@@ -63,7 +63,7 @@ async fn typedb_3121_rejects_invalid_schema_v2_annotations() {
         let result = db.execute_raw(&query, TxType::Schema).await;
         assert!(
             result.is_err(),
-            "TypeDB 3.12.1 unexpectedly accepted invalid annotation query: {query}"
+            "TypeDB unexpectedly accepted invalid annotation query: {query}"
         );
     }
 }
