@@ -185,7 +185,8 @@ A migration history is bound to the semantic profile it was authored on. A
 bridge, since both lines share that profile.
 
 TypeBridge 3.0 no longer supports TypeDB 3.12. A `typedb-3.12.1/v1` history
-needs one profile bridge, authored by TypeBridge 2.3.x before upgrading:
+needs one profile bridge, authored by the latest TypeBridge 2.3.x (2.3.1 or
+newer admits TypeDB 3.14) before upgrading:
 
 1. Quiesce writers and move the managed database and its migration journal
    (`<database>__tb_journal`) to a TypeDB 3.13.6+ server with TypeDB's own
@@ -203,7 +204,8 @@ needs one profile bridge, authored by TypeBridge 2.3.x before upgrading:
 
 3.0 refuses an unbridged 3.12.1 history in `make`, `plan`, `apply`, and
 `verify` with `migration_history_profile_upgrade_required` and the hint
-``run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` ``.
+``run TypeBridge 2.3.x `migration upgrade-profile --environment <env> --to
+typedb-3.13.6/v1` first``.
 3.0 `migration upgrade-profile` refuses to author that bridge
 (`migration_upgrade_profile_retired_history`); it only re-renders the preview
 of a committed bridge and records it in a moved environment's ledger.

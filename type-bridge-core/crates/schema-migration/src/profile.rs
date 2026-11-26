@@ -1035,7 +1035,20 @@ impl MigrationProfile {
     /// `migration upgrade-profile`, still verify and replay. No workspace,
     /// server or new profile bridge starts from a retired registry.
     pub const fn is_retired(self) -> bool {
-        matches!(self, Self::Typedb3_12_1)
+        self.retired_upgrade_hint().is_some()
+    }
+
+    /// For a retired registry, the hint naming the command that bridges a
+    /// history off it, in the last release that supports its TypeDB line.
+    /// The command is spelled so it runs when pasted into that release.
+    pub const fn retired_upgrade_hint(self) -> Option<&'static str> {
+        match self {
+            Self::Typedb3_12_1 => Some(
+                "run TypeBridge 2.3.x `migration upgrade-profile --environment <env> \
+                 --to typedb-3.13.6/v1` first",
+            ),
+            Self::Typedb3_13_6 => None,
+        }
     }
 
     /// Select the registry for a workspace or context semantic profile.

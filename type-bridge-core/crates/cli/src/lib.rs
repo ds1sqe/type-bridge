@@ -1844,9 +1844,8 @@ struct ProfileUpgradeBridge {
 /// their bridge: the release that still supports that TypeDB line does.
 fn retired_profile_upgrade_refusal(
     from: type_bridge_schema_migration::MigrationProfile,
-    to: &type_bridge_contract::fingerprint::SemanticProfileId,
 ) -> Diagnostic {
-    Diagnostic::new(
+    let diagnostic = Diagnostic::new(
         type_bridge_contract::diagnostic::DiagnosticCategory::UnsupportedCapability,
         type_bridge_contract::diagnostic::DiagnosticCode::new(
             "migration_upgrade_profile_retired_history",
@@ -1856,14 +1855,11 @@ fn retired_profile_upgrade_refusal(
             "the migration history is on the retired profile {}; this release cannot bridge it",
             from.semantic_profile_id().as_str()
         ),
-    )
-    .with_detail(
-        "hint",
-        format!(
-            "run TypeBridge 2.3.x `migration upgrade-profile --to {}` first",
-            to.as_str()
-        ),
-    )
+    );
+    match from.retired_upgrade_hint() {
+        Some(hint) => diagnostic.with_detail("hint", hint),
+        None => diagnostic,
+    }
 }
 
 fn publish_profile_upgrade_bridge(
@@ -1928,10 +1924,7 @@ fn publish_profile_upgrade_bridge_from(
             type_bridge_schema_migration::MigrationProfileUpgrade::Pending { from, .. }
                 if retired(from) =>
             {
-                return Err(display_diagnostic(retired_profile_upgrade_refusal(
-                    from,
-                    workspace.config().semantic_profile(),
-                )));
+                return Err(display_diagnostic(retired_profile_upgrade_refusal(from)));
             }
             type_bridge_schema_migration::MigrationProfileUpgrade::Pending {
                 graph,
@@ -2938,6 +2931,15 @@ mod migration_command_tests {
                 "{error}"
             );
             assert!(error.contains(&profile), "{error}");
+            // Only the 3.12.1 profile has a 2.3.x upgrade path to name.
+            assert_eq!(
+                error.contains(
+                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> \
+                     --to typedb-3.13.6/v1` first"
+                ),
+                retired == 12,
+                "{error}"
+            );
             assert!(
                 !error.contains("credential environment variable")
                     && !error.contains("cannot connect")
@@ -3216,7 +3218,7 @@ mod migration_command_tests {
             );
             assert!(
                 error.contains(
-                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` first"
+                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> --to typedb-3.13.6/v1` first"
                 ),
                 "{error}"
             );
@@ -3231,7 +3233,7 @@ mod migration_command_tests {
     #[test]
     fn unbridged_retired_history_names_the_2_3_upgrade_in_its_refusal() {
         let (_directory, manifest, workspace) = profiled_history(OLD_PROFILE);
-        let hint = "hint: run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1`";
+        let hint = "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> --to typedb-3.13.6/v1` first";
 
         let plan = run(&Cli {
             manifest,

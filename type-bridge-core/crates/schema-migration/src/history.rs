@@ -869,23 +869,23 @@ pub(crate) fn require_workspace_profile_heads(
             (Some(history), Some(workspace)) => history < workspace,
             _ => false,
         };
-        let release = if history.is_some_and(MigrationProfile::is_retired) {
-            "TypeBridge 2.3.x "
-        } else {
-            ""
-        };
         let diagnostic = if older && !bridged {
+            let hint = history
+                .and_then(MigrationProfile::retired_upgrade_hint)
+                .map_or_else(
+                    || {
+                        format!(
+                            "run `migration upgrade-profile --environment <env> --to {}`",
+                            workspace.as_str()
+                        )
+                    },
+                    str::to_owned,
+                );
             graph_failure(
                 "migration_history_profile_upgrade_required",
                 "the migration history is on an older TypeDB profile than the workspace",
             )
-            .with_detail(
-                "hint",
-                format!(
-                    "run {release}`migration upgrade-profile --to {}`",
-                    workspace.as_str()
-                ),
-            )
+            .with_detail("hint", hint)
         } else {
             graph_failure(
                 "migration_history_profile_not_workspace",

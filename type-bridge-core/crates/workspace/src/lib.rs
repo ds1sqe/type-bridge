@@ -161,6 +161,7 @@ pub enum WorkspaceConfigErrorCode {
 pub struct WorkspaceConfigError {
     code: WorkspaceConfigErrorCode,
     detail: Option<String>,
+    hint: Option<&'static str>,
     message: &'static str,
     origin: Option<String>,
     source_span: Option<Box<SourceSpan>>,
@@ -171,6 +172,7 @@ impl WorkspaceConfigError {
         Self {
             code,
             detail: None,
+            hint: None,
             message,
             origin: None,
             source_span: None,
@@ -204,6 +206,12 @@ impl WorkspaceConfigError {
         self.detail.as_deref()
     }
 
+    /// Return the next step that resolves this error, if one is known.
+    #[must_use]
+    pub const fn hint(&self) -> Option<&'static str> {
+        self.hint
+    }
+
     /// Return the immutable diagnostic origin captured during parsing.
     #[must_use]
     pub fn origin(&self) -> Option<&str> {
@@ -222,6 +230,9 @@ impl fmt::Display for WorkspaceConfigError {
         formatter.write_str(self.message)?;
         if let Some(detail) = &self.detail {
             write!(formatter, ": {detail}")?;
+        }
+        if let Some(hint) = self.hint {
+            write!(formatter, "\n  hint: {hint}")?;
         }
         Ok(())
     }
@@ -1531,11 +1542,17 @@ impl TypeBridgeConfigBuilder {
         if !TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_IDS.contains(&semantic_profile.as_str())
             || SemanticProfile::resolve(&semantic_profile).is_err()
         {
-            return Err(WorkspaceConfigError::new(
+            let mut error = WorkspaceConfigError::new(
                 WorkspaceConfigErrorCode::UnsupportedSemanticProfile,
                 "workspace requires the frozen TypeDB 3.13.6 semantic profile",
             )
-            .with_detail(semantic_profile.as_str()));
+            .with_detail(semantic_profile.as_str());
+            // A retired profile's histories move on with an older release.
+            error.hint = type_bridge_schema_migration::MigrationProfile::for_semantic_profile(
+                &semantic_profile,
+            )
+            .and_then(type_bridge_schema_migration::MigrationProfile::retired_upgrade_hint);
+            return Err(error);
         }
 
         let canonical_root = services

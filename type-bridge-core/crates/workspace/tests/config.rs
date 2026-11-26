@@ -575,6 +575,27 @@ fn frozen_semantic_profiles_and_all_required_fields_fail_closed() {
         WorkspaceConfigErrorCode::UnsupportedSemanticProfile
     );
     assert_eq!(error.detail(), Some(retired_profile.as_str()));
+    assert_eq!(error.hint(), None);
+
+    // The 3.12.1 profile keeps its code and names the 2.3.x upgrade path.
+    let error = TypeBridgeConfig::builder(root())
+        .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
+        .app_label(MigrationAppLabel::new("example").unwrap())
+        .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
+        .build(&services(&source, &secrets, &extensions))
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        WorkspaceConfigErrorCode::UnsupportedSemanticProfile
+    );
+    assert_eq!(error.detail(), Some("typedb-3.12.1/v1"));
+    assert_eq!(
+        error.hint(),
+        type_bridge_schema_migration::MigrationProfile::Typedb3_12_1.retired_upgrade_hint()
+    );
+    assert!(error.hint().is_some());
 
     let error = TypeBridgeConfig::builder(root())
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())

@@ -57,12 +57,14 @@ compatibility:
   semantic-profile: typedb-3.13.6/v1
 ```
 
-Move in this order, still on 2.3.x:
+Move in this order, still on the latest 2.3.x (2.3.1 or newer admits TypeDB
+3.14; 2.3.0 stops at 3.13):
 
 1. Move the managed database and its migration journal to TypeDB 3.13.6+.
 2. Set the workspace profile as above.
-3. Run 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` against each
-   moved environment and commit the bridge manifest it writes.
+3. Run 2.3.x `migration upgrade-profile --environment <env> --to
+   typedb-3.13.6/v1` against each moved environment and commit the bridge
+   manifest it writes.
 4. Install 3.0 and regenerate every package.
 
 3.0 still verifies and replays migration histories recorded on
@@ -70,8 +72,9 @@ Move in this order, still on 2.3.x:
 only for this. 3.0 does not author the bridge: `migration upgrade-profile`
 refuses an unbridged 3.12.1 history with
 `migration_upgrade_profile_retired_history`, and other migration commands
-refuse it with ``hint: run TypeBridge 2.3.x `migration upgrade-profile --to
-typedb-3.13.6/v1` ``. See
+refuse it with ``hint: run TypeBridge 2.3.x `migration upgrade-profile
+--environment <env> --to typedb-3.13.6/v1` first``. A workspace that still
+names `typedb-3.12.1/v1` is refused with the same hint. See
 [Move a history to a new TypeDB line](migrations.md#move-a-history-to-a-new-typedb-line).
 
 Rust: `TYPEDB_3_12_SEMANTIC_PROFILE_ID` is removed; use
