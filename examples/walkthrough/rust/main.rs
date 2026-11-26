@@ -163,16 +163,42 @@ where
     emit(name, "models", records(&values));
     Ok(values)
 }
+/// Show the manager's explain view, or TRACE when its program branches.
 async fn manager<T: Record>(
     capture: &Statements,
     name: &str,
     call: &str,
+    program: Option<type_bridge::plan::ExecutionProgramExplanation>,
     execute: impl Future<Output = Result<Vec<T>>>,
     expected: usize,
 ) -> Result<Vec<T>> {
     emit(name, "call", call);
     let values = execute.await?;
-    trace(name, &capture.finish(expected));
+    let events = capture.finish(expected);
+    match program {
+        None => trace(name, &events),
+        Some(program) => {
+            let program = serde_json::to_value(program)?;
+            let plans = program["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|step| {
+                    assert!(matches!(step["kind"].as_str(), Some("bound" | "provider_statement")));
+                    step["plan"].clone()
+                })
+                .collect::<Vec<_>>();
+            emit(name, "plan", json!({"source":"explain", "fingerprint":program["fingerprint"]}));
+            emit(name, "explain", json!({"source":"explain", "plans":plans}));
+            let explained = plans
+                .iter()
+                .flat_map(|plan| plan["statements"].as_array().unwrap().iter())
+                .map(|statement| statement.as_str().unwrap())
+                .collect::<Vec<_>>();
+            let traced = events.iter().map(|(_, statement)| statement.as_str()).collect::<Vec<_>>();
+            assert_eq!(explained, traced, "{name}: explain differs from provider statements");
+        }
+    }
     emit(name, "raw", "raw documents: not exposed by manager result");
     emit(name, "models", records(&values));
     Ok(values)
@@ -289,6 +315,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "insert",
         "db.entities::<Item>().insert(item_create(5)).await?",
+        Some(item_manager.explain().insert(item_create(5))?),
         async { Ok(item_manager.insert(item_create(5)).await?.into_items()) },
         1,
     )
@@ -298,6 +325,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "put",
         "db.entities::<Item>().put(item_create(6)).await?",
+        Some(item_manager.explain().put(item_create(6))?),
         async { Ok(item_manager.put(item_create(6)).await?.into_items()) },
         1,
     )
@@ -306,16 +334,19 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "typed_iid",
         "db.entities::<Item>().filter()?.iid(iid)?.all().await?",
+        Some(item_manager.filter()?.iid(iid)?.explain().all()?),
         async { Ok(item_manager.filter()?.iid(iid)?.all().await?) },
         1,
     )
     .await?;
     assert_eq!(found[0].iid(), iid);
-    manager(capture, "filtered_fetch", "db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new(\"M1\")?)?.all().await?", async { Ok(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
+    manager(capture, "filtered_fetch", "db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new(\"M1\")?)?.all().await?", Some(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.explain().all()?), async { Ok(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
     manager(
         capture,
         "update",
         "db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)).await?",
+        // Its program adds a key check that runs only when nothing was written.
+        None,
         async {
             Ok(item_manager
                 .filter()?
@@ -327,17 +358,19 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         1,
     )
     .await?;
+    let lines = ["L1", "L2"]
+        .into_iter()
+        .map(|key| {
+            OrderLine::new().order_id(key).quantity(1).buyer(bought[0].buyer().unwrap().reference()).item(bought[0].item().unwrap().reference())
+        })
+        .collect::<Vec<_>>();
     manager(
         capture,
         "insert_many",
         "db.relations::<OrderLine>().insert_many(lines).await?",
+        // The C batch write has no explain twin, so every SDK traces this case.
+        None,
         async {
-            let lines = ["L1", "L2"]
-                .into_iter()
-                .map(|key| {
-                    OrderLine::new().order_id(key).quantity(1).buyer(bought[0].buyer().unwrap().reference()).item(bought[0].item().unwrap().reference())
-                })
-                .collect::<Vec<_>>();
             Ok(db
                 .relations::<OrderLine>()
                 .insert_many(lines)
@@ -351,6 +384,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "delete_returning",
         "db.entities::<Item>().delete_returning(iid).await?",
+        Some(item_manager.explain().delete_returning(iid)?),
         async { Ok(item_manager.delete_returning(iid).await?.into_items()) },
         2,
     )

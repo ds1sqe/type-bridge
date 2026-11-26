@@ -25,7 +25,7 @@ from walkthrough_models import (
 )
 
 from type_bridge import Database
-from type_bridge.plan import Plan
+from type_bridge.plan import ExecutionProgramExplanation, Plan
 
 
 class Statements(logging.Handler):
@@ -137,10 +137,30 @@ def show(
     return result
 
 
-def manager(name: str, call: str, execute: Callable[[], Any], *, statements: int = 1) -> list[Any]:
+def manager(
+    name: str,
+    call: str,
+    explain: Callable[[], ExecutionProgramExplanation] | None,
+    execute: Callable[[], Any],
+    *,
+    statements: int = 1,
+) -> list[Any]:
+    """Show the manager's explain view, or TRACE when its program branches."""
     emit(name, "call", call)
+    program = explain() if explain is not None else None
     result = execute()
-    trace(name, capture.finish(statements))
+    events = capture.finish(statements)
+    if program is None:
+        trace(name, events)
+    else:
+        plans = []
+        for step in program.steps:
+            assert step["kind"] == "bound" or step["kind"] == "provider_statement"
+            plans.append(step["plan"])
+        emit(name, "plan", {"source": "explain", "fingerprint": program.fingerprint})
+        emit(name, "explain", {"source": "explain", "plans": plans})
+        explained = [statement for plan in plans for statement in plan["statements"]]
+        assert explained == [event["statement"] for event in events]
     values = result if isinstance(result, list) else list(result.items)
     emit(name, "raw", "raw documents: not exposed by manager result")
     emit(name, "models", models(values))
@@ -226,6 +246,9 @@ def main() -> None:
         made = manager(
             "insert",
             'Item.manager(db).insert(Item(sku=Sku("M1"), price=Price(3), stock=Stock(5)))',
+            lambda: item_manager.explain.insert(
+                Item(sku=Sku("M1"), price=Price(3), stock=Stock(5))
+            ),
             lambda: item_manager.insert(Item(sku=Sku("M1"), price=Price(3), stock=Stock(5))),
         )
         iid = made[0].iid
@@ -233,22 +256,27 @@ def main() -> None:
         manager(
             "put",
             'Item.manager(db).put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6)))',
+            lambda: item_manager.explain.put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6))),
             lambda: item_manager.put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6))),
         )
         found = manager(
             "typed_iid",
             "Item.manager(db).filter(iid=iid).all()",
+            lambda: item_manager.filter(iid=iid).explain.all(),
             lambda: item_manager.filter(iid=iid).all(),
         )
         assert len(found) == 1 and found[0].iid == iid
         manager(
             "filtered_fetch",
             'Item.manager(db).filter(sku=Sku("M1")).all()',
+            lambda: item_manager.filter(sku=Sku("M1")).explain.all(),
             lambda: item_manager.filter(sku=Sku("M1")).all(),
         )
         updated = manager(
             "update",
             'Item.manager(db).filter(iid=iid).update(Item(sku=Sku("M1"), price=Price(3), stock=Stock(8)))',
+            # Its program adds a key check that runs only when nothing was written.
+            None,
             lambda: item_manager.filter(iid=iid).update(
                 Item(sku=Sku("M1"), price=Price(3), stock=Stock(8))
             ),
@@ -257,6 +285,8 @@ def main() -> None:
         manager(
             "insert_many",
             'OrderLine.manager(db).insert_many([OrderLine(order_id=OrderId(key), quantity=Quantity(1), buyer=bought[0].buyer, item=bought[0].item) for key in ("L1", "L2")])',
+            # The C batch write has no explain twin, so every SDK traces this case.
+            None,
             lambda: OrderLine.manager(db).insert_many(
                 [
                     OrderLine(
@@ -272,6 +302,7 @@ def main() -> None:
         deleted = manager(
             "delete_returning",
             "Item.manager(db).delete_returning(updated[0])",
+            lambda: item_manager.explain.delete_returning(updated[0]),
             lambda: item_manager.delete_returning(updated[0]),
             statements=2,
         )

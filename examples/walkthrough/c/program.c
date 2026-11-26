@@ -576,19 +576,71 @@ static void nominal_item(const tb_walkthrough_item *item, bool deleted) {
   OK(tb_walkthrough_price_close(&price));
   OK(tb_walkthrough_stock_close(&stock));
 }
-static void manager_seam(const char *name, size_t expected) {
-  trace(name);
+/* Owned copy of one explain call's canonical program JSON. */
+static char *program_json(type_bridge_canonical_bytes_t *bytes) {
+  type_bridge_byte_view_t text;
+  OK(type_bridge_canonical_bytes_view(bytes, &text));
+  char *program = copy(text);
+  OK(type_bridge_canonical_bytes_close(&bytes));
+  return program;
+}
+/* Emit the explained plans, asserting they are the captured statements. */
+static void explained(const char *name, char *program) {
+  begin(name, "plan");
+  fputs("{\"source\":\"explain\",\"fingerprint\":", stdout);
+  json_value(json_member(program, "fingerprint"));
+  putchar('}');
+  end();
+  begin(name, "explain");
+  fputs("{\"source\":\"explain\",\"plans\":[", stdout);
+  const char *step = json_space(json_member(program, "steps")) + 1;
+  size_t plans = 0, event = 0;
+  for (step = json_space(step); *step != ']';) {
+    const char *kind = json_member(step, "kind");
+    assert(kind && (strncmp(kind, "\"bound\"", 7) == 0 ||
+                    strncmp(kind, "\"provider_statement\"", 20) == 0));
+    const char *plan = json_member(step, "plan");
+    if (plans++)
+      putchar(',');
+    json_value(plan);
+    const char *statement = json_space(json_member(plan, "statements")) + 1;
+    for (statement = json_space(statement); *statement != ']';) {
+      assert(event < event_count);
+      const char *actual =
+          json_member(json_member(events[event++], "fields"), "statement");
+      assert(actual &&
+             json_end(statement) - statement == json_end(actual) - actual &&
+             !memcmp(statement, actual, (size_t)(json_end(actual) - actual)));
+      statement = json_space(json_end(statement));
+      if (*statement == ',')
+        statement = json_space(statement + 1);
+    }
+    step = json_space(json_end(step));
+    if (*step == ',')
+      step = json_space(step + 1);
+  }
+  assert(event == event_count);
+  fputs("]}", stdout);
+  end();
+  free(program);
+}
+/* Show the explain view, or TRACE (program NULL) when the program branches. */
+static void manager_seam(const char *name, char *program, size_t expected) {
+  if (program == NULL)
+    trace(name);
+  else
+    explained(name, program);
   clear_events(expected);
   begin(name, "raw");
   json_string("raw documents: not exposed by manager result");
   end();
 }
-static void manager_items(const char *name,
+static void manager_items(const char *name, char *program,
                           type_bridge_projected_batch_result_t *result,
                           type_bridge_projected_batch_operation_t operation,
                           size_t statements) {
   size_t count;
-  manager_seam(name, statements);
+  manager_seam(name, program, statements);
   begin(name, "models");
   putchar('[');
   OK(type_bridge_projected_batch_result_count(
@@ -612,10 +664,14 @@ static void manager_items(const char *name,
 static void manager_read(const char *name,
                          const type_bridge_manager_filter_t *filter) {
   type_bridge_manager_result_t *result = NULL;
+  type_bridge_canonical_bytes_t *bytes = NULL;
   size_t count;
+  OK(type_bridge_database_manager_explain_all(database, filter, NULL, NULL,
+                                              &bytes, &diagnostics));
+  char *program = program_json(bytes);
   OK(type_bridge_database_manager_all(database, filter, NULL, NULL, &result,
                                       &diagnostics));
-  manager_seam(name, 1);
+  manager_seam(name, program, 1);
   OK(type_bridge_manager_result_count(
       result, &tb_walkthrough_item_model, &count, &diagnostics));
   assert(count == 1);
@@ -641,15 +697,22 @@ static type_bridge_iid_t *manager_calls(void) {
   tb_walkthrough_item *item = NULL;
   type_bridge_iid_t *iid = NULL;
   type_bridge_byte_view_t text;
+  type_bridge_canonical_bytes_t *bytes = NULL;
   call("insert", "tb_walkthrough_item_database_insert(database, created, NULL, "
                  "NULL, &inserted, &diagnostics);");
+  OK(type_bridge_database_manager_explain_insert(
+      database, &tb_walkthrough_item_model,
+      (const type_bridge_projected_create_t *)created, NULL, NULL, &bytes,
+      &diagnostics));
+  char *program = program_json(bytes);
   OK(tb_walkthrough_item_database_insert(database, created, NULL, NULL,
                                          &inserted, &diagnostics));
   OK(tb_walkthrough_item_insert_batch_result_item(inserted, &item,
                                                   &diagnostics));
   OK(tb_walkthrough_item_iid(item, &text, &diagnostics));
   OK(type_bridge_iid_open(text, &iid));
-  manager_items("insert", (type_bridge_projected_batch_result_t *)inserted,
+  manager_items("insert", program,
+                (type_bridge_projected_batch_result_t *)inserted,
                 TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, 1);
   OK(tb_walkthrough_item_close(&item));
   OK(tb_walkthrough_item_create_close(&created));
@@ -657,9 +720,15 @@ static type_bridge_iid_t *manager_calls(void) {
   tb_walkthrough_item_put_batch_result *put = NULL;
   call("put", "tb_walkthrough_item_database_put(database, created, NULL, NULL, "
               "&put, &diagnostics);");
+  bytes = NULL;
+  OK(type_bridge_database_manager_explain_put(
+      database, &tb_walkthrough_item_model,
+      (const type_bridge_projected_create_t *)created, NULL, NULL, &bytes,
+      &diagnostics));
+  program = program_json(bytes);
   OK(tb_walkthrough_item_database_put(database, created, NULL, NULL, &put,
                                       &diagnostics));
-  manager_items("put", (type_bridge_projected_batch_result_t *)put,
+  manager_items("put", program, (type_bridge_projected_batch_result_t *)put,
                 TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_PUT, 1);
   OK(tb_walkthrough_item_create_close(&created));
   type_bridge_manager_filter_t *root = NULL, *selected = NULL, *filtered = NULL;
@@ -693,8 +762,9 @@ static type_bridge_iid_t *manager_calls(void) {
   OK(type_bridge_database_manager_update(
       database, selected, (const type_bridge_projected_create_t *)created, NULL,
       NULL, &updated, &diagnostics));
-  manager_items("update", updated, TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_UPDATE,
-                1);
+  /* Its program adds a key check that runs only when nothing was written. */
+  manager_items("update", NULL, updated,
+                TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_UPDATE, 1);
   OK(tb_walkthrough_item_create_close(&created));
   OK(type_bridge_manager_filter_close(&root));
   OK(type_bridge_manager_filter_close(&selected));
@@ -703,13 +773,18 @@ static type_bridge_iid_t *manager_calls(void) {
 }
 static void manager_delete(type_bridge_iid_t **iid) {
   type_bridge_projected_batch_result_t *deleted = NULL;
+  type_bridge_canonical_bytes_t *bytes = NULL;
+  OK(type_bridge_database_manager_explain_delete_returning(
+      database, &tb_walkthrough_item_model, *iid, NULL, NULL, &bytes,
+      &diagnostics));
+  char *program = program_json(bytes);
   call("delete_returning", "type_bridge_database_manager_delete_returning("
                            "database, &tb_walkthrough_item_model, "
                            "*iid, NULL, NULL, &deleted, &diagnostics);");
   OK(type_bridge_database_manager_delete_returning(
       database, &tb_walkthrough_item_model, *iid, NULL, NULL,
       &deleted, &diagnostics));
-  manager_items("delete_returning", deleted,
+  manager_items("delete_returning", program, deleted,
                 TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_DELETE, 2);
   OK(type_bridge_iid_close(iid));
 }
@@ -863,7 +938,8 @@ static void insert_many(void) {
        "    database, batch, NULL, NULL, &result, &diagnostics));");
   OK(type_bridge_database_projected_batch_execute_v1(
       database, batch, NULL, NULL, &result, &diagnostics));
-  manager_seam("insert_many", 1);
+  /* The C batch write has no explain twin, so every SDK traces this case. */
+  manager_seam("insert_many", NULL, 1);
   size_t count;
   OK(type_bridge_projected_batch_result_count(
       result, &tb_walkthrough_order_line_model,

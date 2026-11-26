@@ -1,6 +1,6 @@
 /** Typed shop walkthrough; the runner owns schema setup and database cleanup. */
 import { Database, Plan, setDebugListener } from "@type-bridge/node";
-import type { DebugEvent } from "@type-bridge/node";
+import type { DebugEvent, ExecutionProgramExplanation } from "@type-bridge/node";
 import { Account, Document, Item, Memo, OrderLine, OrderId, Price, Quantity, Report, Sku, Stock } from "./index.js";
 import type { CompleteFacet } from "./index.js";
 
@@ -93,10 +93,24 @@ async function show<R extends CompleteFacet<string>>(db: Database, name: string,
   } finally { tx.close(); }
 }
 
-async function manager<R extends CompleteFacet<string>>(name: string, call: string, execute: () => readonly R[] | { readonly items: readonly R[] }, statements = 1): Promise<readonly R[]> {
+/** Show the manager's explain view, or TRACE when its program branches. */
+async function manager<R extends CompleteFacet<string>>(name: string, call: string, explain: (() => ExecutionProgramExplanation) | null, execute: () => readonly R[] | { readonly items: readonly R[] }, statements = 1): Promise<readonly R[]> {
   emit(name, "call", call);
+  const program = explain === null ? null : explain();
   const result = execute();
-  trace(name, await finish(statements));
+  const events = await finish(statements);
+  if (program === null) trace(name, events);
+  else {
+    const plans = program.steps.map(step => {
+      if (step.kind !== "bound" && step.kind !== "provider_statement") throw new Error(`${name}: branching program`);
+      return step.plan;
+    });
+    emit(name, "plan", { source: "explain", fingerprint: program.fingerprint });
+    emit(name, "explain", { source: "explain", plans });
+    if (JSON.stringify(plans.flatMap(plan => plan.statements)) !== JSON.stringify(events.map(event => event["statement"]))) {
+      throw new Error(`${name}: explain differs from provider statements`);
+    }
+  }
   const values = "items" in result ? result.items : result;
   emit(name, "raw", "raw documents: not exposed by manager result");
   emit(name, "models", values.map(modelRecord));
@@ -154,18 +168,22 @@ async function main(): Promise<void> {
     if (items.length !== 10_000 || items.some((item, n) => item.sku.value !== `B${n}`)) throw new Error("bulk order mismatch");
 
     const itemManager = Item.manager(db);
-    const made = await manager("insert", 'Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) }))', () => itemManager.insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) })));
+    const made = await manager("insert", 'Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) }))', () => itemManager.explain.insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) })), () => itemManager.insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) })));
     const iid = made[0]!.iid;
     if (iid === null) throw new Error("insert missing IID");
-    await manager("put", 'Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) }))', () => itemManager.put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) })));
-    const found = await manager("typed_iid", 'Item.manager(db).filter({ iid }).all()', () => itemManager.filter({ iid }).all());
+    await manager("put", 'Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) }))', () => itemManager.explain.put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) })), () => itemManager.put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) })));
+    const found = await manager("typed_iid", 'Item.manager(db).filter({ iid }).all()', () => itemManager.filter({ iid }).explain.all(), () => itemManager.filter({ iid }).all());
     if (found.length !== 1 || found[0]!.iid?.toString() !== iid.toString()) throw new Error("IID filter mismatch");
-    await manager("filtered_fetch", 'Item.manager(db).filter({ sku: Sku.create("M1") }).all()', () => itemManager.filter({ sku: Sku.create("M1") }).all());
-    const updated = await manager("update", 'Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) }))', () => itemManager.filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) })));
+    await manager("filtered_fetch", 'Item.manager(db).filter({ sku: Sku.create("M1") }).all()', () => itemManager.filter({ sku: Sku.create("M1") }).explain.all(), () => itemManager.filter({ sku: Sku.create("M1") }).all());
+    const updated = await manager("update", 'Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) }))',
+      // Its program adds a key check that runs only when nothing was written.
+      null, () => itemManager.filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) })));
     if (updated[0]!.stock?.value !== 8n) throw new Error("update result mismatch");
     await manager("insert_many", 'OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0].buyer, item: bought[0].item })))',
+      // The C batch write has no explain twin, so every SDK traces this case.
+      null,
       () => OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0]!.buyer, item: bought[0]!.item }))));
-    const deleted = await manager("delete_returning", 'Item.manager(db).deleteReturning(iid)', () => itemManager.deleteReturning(iid), 2);
+    const deleted = await manager("delete_returning", 'Item.manager(db).deleteReturning(iid)', () => itemManager.explain.deleteReturning(iid), () => itemManager.deleteReturning(iid), 2);
     if (!deleted[0]!.deleted) throw new Error("delete result mismatch");
 
     const newAccount = Plan.build(() => Account.insert({ accountId: "A2", balance: 20n }));

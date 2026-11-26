@@ -48,11 +48,15 @@ events captured at dispatch, including counted input redaction. In split
 model reads, `{hydration_iids}` marks the match stage built from the preceding
 selection. Several dispatches can use the same template.
 
-Eager managers and automatically split batches expose executed plan
-fingerprints and statements through TRACE instead of a held plan explanation.
-Their blocks identify this source explicitly. Manager results do not expose
-retained raw documents; that step says `raw documents: not exposed by manager
-result`. No extra query is issued to reconstruct those documents.
+Manager calls show their explain view: the program fingerprint and each
+step's plan explanation, checked against the TRACE statements of the call.
+Automatically split batches, the filtered update (whose program adds a key
+check that runs only when nothing was written) and the relation batch insert
+(C's batch write has no explain twin) show executed plan fingerprints and
+statements through TRACE instead. Each block names its source. Manager
+results do not expose retained raw documents; that step says `raw documents:
+not exposed by manager result`. No extra query is issued to reconstruct those
+documents.
 
 The comparator checks plans and TypeQL across all four SDKs, and compares
 raw documents and typed fields after replacing IIDs with ordinals. Role
@@ -1050,10 +1054,13 @@ tb_walkthrough_item_database_insert(database, created, NULL, NULL, &inserted, &d
 <!-- walkthrough:insert:plan -->
 ```json
 {
-  "fingerprints": [
-    "3de56439d5e6a72c7e15e893e70078643384435aeb14c2ad9ad552e3fb51eaab"
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "1bb49d9a3b9744383b7f9fa871d2dffd42d71ed422190ad1c2476f6f655108c5",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1062,6 +1069,37 @@ tb_walkthrough_item_database_insert(database, created, NULL, NULL, &inserted, &d
 <!-- walkthrough:insert:typeql -->
 ```typeql
 given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has price == $in0, has sku == $in1, has stock == $in2; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
+```
+
+### Input counts and columns
+
+<!-- walkthrough:insert:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 47,
+      "row_count": 1
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "in0",
+        "value_type": "integer"
+      },
+      {
+        "optional": false,
+        "public_name": "in1",
+        "value_type": "string"
+      },
+      {
+        "optional": false,
+        "public_name": "in2",
+        "value_type": "integer"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer
@@ -1124,10 +1162,13 @@ tb_walkthrough_item_database_put(database, created, NULL, NULL, &put, &diagnosti
 <!-- walkthrough:put:plan -->
 ```json
 {
-  "fingerprints": [
-    "b0cdda615ae81bf6a2944cdd62cfbff644baecf2f404ead1c3a773dc73f34c1b"
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "aa59cc5ec13dd42ad86a5cb633b03bed47b628e6122e8e694a0f9a6a9db3705e",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1136,6 +1177,37 @@ tb_walkthrough_item_database_put(database, created, NULL, NULL, &put, &diagnosti
 <!-- walkthrough:put:typeql -->
 ```typeql
 given $in0: string, $in1: integer, $in2: integer; put $thing0 isa! item, has sku == $in0; update $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
+```
+
+### Input counts and columns
+
+<!-- walkthrough:put:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 47,
+      "row_count": 1
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "in0",
+        "value_type": "string"
+      },
+      {
+        "optional": false,
+        "public_name": "in1",
+        "value_type": "integer"
+      },
+      {
+        "optional": false,
+        "public_name": "in2",
+        "value_type": "integer"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer
@@ -1199,10 +1271,13 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
 <!-- walkthrough:typed_iid:plan -->
 ```json
 {
-  "fingerprints": [
-    "f8c11a615a8b14e672afd9fb07868c0cbabd3e6491238ecc84399c2ac2a472f5"
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "79ebbdbd25cbd44f242cc0c650daa8cde7fbcba213feddfe377a5ef414fa2023",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1211,6 +1286,27 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
 <!-- walkthrough:typed_iid:typeql -->
 ```typeql
 given $input0: string; match $b0 isa! item; $b1 == $input0; let $b1 = iid($b0); select $b0, $b1; distinct; sort $b1 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
+```
+
+### Input counts and columns
+
+<!-- walkthrough:typed_iid:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 41,
+      "row_count": 1
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "input0",
+        "value_type": "string"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer
@@ -1274,10 +1370,13 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
 <!-- walkthrough:filtered_fetch:plan -->
 ```json
 {
-  "fingerprints": [
-    "59c795ac35783e6a01dd22543bceec4646f562f2bcf33ba14e7bfe756a171fd6"
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "2040c605d2a63f10e035eb3d2652f436a1cfef709ed59f0adbd24c4258f5eca4",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1286,6 +1385,27 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
 <!-- walkthrough:filtered_fetch:typeql -->
 ```typeql
 given $input0: string; match $b0 isa! item; $b0 has sku $b1; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
+```
+
+### Input counts and columns
+
+<!-- walkthrough:filtered_fetch:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 19,
+      "row_count": 1
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "input0",
+        "value_type": "string"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer
@@ -1570,11 +1690,13 @@ type_bridge_database_manager_delete_returning(database, &tb_walkthrough_item_mod
 <!-- walkthrough:delete_returning:plan -->
 ```json
 {
-  "fingerprints": [
-    "505ed9e41d06ca9b3350296199b5beb44fc46f0817bb735d7d7816beac54a1c3",
-    "505ed9e41d06ca9b3350296199b5beb44fc46f0817bb735d7d7816beac54a1c3"
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "cd07f3e6f4966a3f574808ff46f232444433eef8cbbc19aeed1507121d63e36f",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1585,6 +1707,40 @@ type_bridge_database_manager_delete_returning(database, &tb_walkthrough_item_mod
 match $root0 isa! item; $root0 iid {root_iids}; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
 
 match $root0 isa! item; $root0 iid {root_iids}; delete $root0;
+```
+
+### Input counts and columns
+
+<!-- walkthrough:delete_returning:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 0,
+      "row_count": 0
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "in0",
+        "value_type": "string"
+      }
+    ]
+  },
+  {
+    "given": {
+      "canonical_bytes": 0,
+      "row_count": 0
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "in0",
+        "value_type": "string"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer
