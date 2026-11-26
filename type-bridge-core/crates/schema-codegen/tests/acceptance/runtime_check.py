@@ -1425,6 +1425,8 @@ for program in explained_programs:
     assert program.read_statements["min"] > 0, program
     assert program.write_statements == {"min": 0, "max": 0}, program
 assert explain_exchanges == []
+# The view exposes only the terminals, never its explaining query.
+assert not hasattr(explain_view, "query")
 # The sort comes from the query: rows explained on the sorted and the unsorted
 # query differ, and an equal request explains to an equal program.
 assert explain_view.rows(limit=10) == explain_query.explain.rows(limit=10)

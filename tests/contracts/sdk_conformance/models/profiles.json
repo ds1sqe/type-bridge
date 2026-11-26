@@ -22,7 +22,7 @@
           "python": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "d9950ed0c8a28aba365132bb7e4f3a5149039463cc9dd50c167f4af64de36f2c",
+            "digest": "1d5a3ba3b9224e7d0c497886348357657f7753c4571319fc6178f88d23789ee5",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.12.1/v1"
           },
@@ -64,7 +64,7 @@
           "python": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "720b708c108982ef3e6984dc5cb16f1a4448bc926d049820206ebf39e1817ba5",
+            "digest": "6fabc0a833ae7afc11082a9e7833c157ce22a772de9f8605ffbee8ffef6188cf",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           },

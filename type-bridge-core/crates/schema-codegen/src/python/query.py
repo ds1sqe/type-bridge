@@ -1712,7 +1712,7 @@ class GroupedQuery(_Frozen):
     @property
     def explain(self) -> GroupedQueryExplain:
         """This grouped query's `reduce`, returning the program it would send."""
-        return GroupedQueryExplain(GroupedQuery(self.__query.explain.query, self.__group))
+        return GroupedQueryExplain(GroupedQuery(_explaining_query(self.__query.explain), self.__group))
 
     def native_handle(self) -> MatchQueryHandle:
         return self.reduction_query().native_handle()
@@ -1731,11 +1731,6 @@ class QueryExplain(_Frozen):
 
     def __init__(self, query: Query) -> None:
         object.__setattr__(self, "_QueryExplain__query", query)
-
-    @property
-    def query(self) -> Query:
-        """The explaining query whose terminals return explanations."""
-        return self.__query
 
     def one(self) -> ExecutionProgramExplanation:
         return _explained(self.__query.one())
@@ -1785,6 +1780,14 @@ class GroupedQueryExplain(_Frozen):
 
     def reduce(self, *terms: Aggregate) -> ExecutionProgramExplanation:
         return _explained(self.__grouped.reduce(*terms))
+
+
+def _explaining_query(view: QueryExplain) -> Query:
+    """The explaining query a view keeps private, for the grouped view."""
+    query = object.__getattribute__(view, "_QueryExplain__query")
+    if not isinstance(query, Query):
+        raise RuntimeError("an explain view lost its query")
+    return query
 
 
 def _explained(terminal: Coroutine[object, object, object]) -> ExecutionProgramExplanation:
