@@ -1708,6 +1708,31 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   dependencies, and can add role specialization to a relation with no
   instances.
 
+- Typed queries, grouped queries, managers and filters have an `explain`
+  view whose methods mirror their terminals: same names, same arguments,
+  same refusals. A view method returns the ordered program that terminal
+  would send (`ExecutionProgramExplanation`,
+  `typebridge.execution-program-explanation/v1`) and does no provider
+  I/O; it runs no lifecycle hook and never stages. Python and TypeScript
+  spell it `query.explain.rows(...)` and `people.explain.insert(ada)`;
+  Rust spells it `query.explain().rows(100)?`. The explanation equals the
+  `type_bridge.plan.program` TRACE event of the executed call, and the
+  four SDKs return the same bytes for the same call.
+- `Plan.explain_program()` (`explainProgram()` in TypeScript,
+  `Plan::explain_program` in Rust, `type_bridge_plan_explain_program` in
+  C) explains every plan, including the split bulks and model-row plans
+  that `Plan.explain()` refuses with `plan_batch_split`.
+- C: each execute call has an explain twin with the same arguments that
+  writes the canonical JSON explanation into
+  `type_bridge_canonical_bytes_t`: `type_bridge_{scope}_query_explain`,
+  `type_bridge_{scope}_manager_explain_{op}`,
+  `type_bridge_{scope}_projected_batch_explain_v1` and
+  `..._projected_batch_explain_delete_returning`, the proxy pairs, and in
+  generated packages `{prefix}_{scope}_query_explain_{kind}` and
+  `{manager}_{scope}_explain_{op}`. The 44 exports are additive; the ABI
+  version stays 2.0.0. The new generated names are reserved, so a schema
+  whose names collide with them is refused at generation.
+
 ### Changed
 
 - Typed reads over 100k rows run faster than 2.3.3 at every join width on
@@ -1978,8 +2003,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   same preparation code that executes the call and refuses exactly the calls
   execution refuses. Values passed as Given rows are redacted. The
   `type_bridge.plan.program` TRACE event carries the same description once
-  per call. SDK methods for it come later in 3.0; `Plan.explain()` is
-  unchanged.
+  per call. The SDK `explain` views (see Added) return it; `Plan.explain()`
+  is unchanged.
 
 - CI fails when a new `Any` appears in the public Python surface (library,
   native stub or generated packages) or a new `any` in the TypeScript
