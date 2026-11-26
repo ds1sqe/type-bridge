@@ -1871,6 +1871,24 @@ fn publish_profile_upgrade_bridge(
     migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
     name: Option<&str>,
 ) -> Result<ProfileUpgradeBridge, String> {
+    publish_profile_upgrade_bridge_from(
+        workspace,
+        migration_directory,
+        name,
+        type_bridge_schema_migration::MigrationProfile::is_retired,
+    )
+}
+
+/// [`publish_profile_upgrade_bridge`] with the profiles it refuses to bridge
+/// from. With one active profile no history reaches the authoring branch, so
+/// unit tests pass `|_| false` to let the retired 3.12.1 history stand in
+/// for an active older profile.
+fn publish_profile_upgrade_bridge_from(
+    workspace: &TypeBridgeWorkspace,
+    migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    name: Option<&str>,
+    retired: fn(type_bridge_schema_migration::MigrationProfile) -> bool,
+) -> Result<ProfileUpgradeBridge, String> {
     let directory = migration_directory.directory();
     let _lock = directory.try_acquire_authoring_lock().map_err(|error| {
         if error.kind() == std::io::ErrorKind::WouldBlock {
@@ -1908,7 +1926,7 @@ fn publish_profile_upgrade_bridge(
                 return Ok(ProfileUpgradeBridge { id: bridge });
             }
             type_bridge_schema_migration::MigrationProfileUpgrade::Pending { from, .. }
-                if from.is_retired() =>
+                if retired(from) =>
             {
                 return Err(display_diagnostic(retired_profile_upgrade_refusal(
                     from,
@@ -3294,5 +3312,101 @@ mod migration_command_tests {
                 .join("migrations/v2/0003_company.tbmigration.json")
                 .is_file()
         );
+    }
+
+    /// Publish a bridge as `migration upgrade-profile` does from an active
+    /// older profile. The retired 3.12.1 history stands in for one: with a
+    /// single active profile no history reaches this branch otherwise.
+    fn publish_bridge_from_an_active_profile(
+        workspace: &TypeBridgeWorkspace,
+        name: Option<&str>,
+    ) -> Result<ProfileUpgradeBridge, String> {
+        publish_profile_upgrade_bridge_from(
+            workspace,
+            &workspace
+                .open_migration_directory()
+                .expect("migration directory"),
+            name,
+            |_| false,
+        )
+    }
+
+    #[test]
+    fn upgrade_profile_names_the_bridge_like_make() {
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        publish_bridge_from_an_active_profile(&workspace, Some("line-313"))
+            .expect("the named bridge publishes");
+        assert_eq!(
+            canonical_files(directory.path()),
+            [
+                "0001_initial.tbmigration.json",
+                "0002_line-313.tbmigration.json",
+            ]
+        );
+        assert!(
+            directory
+                .path()
+                .join("migrations/v2/0002_line-313.typeql")
+                .is_file()
+        );
+
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        publish_bridge_from_an_active_profile(&workspace, Some("Bad Name"))
+            .err()
+            .expect("an invalid name is refused");
+        assert_eq!(
+            canonical_files(directory.path()),
+            ["0001_initial.tbmigration.json"]
+        );
+        assert!(
+            !directory
+                .path()
+                .join("migrations/v2/0002_Bad Name.typeql")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn upgrade_profile_publishes_the_bridge_once_before_connecting() {
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        let bridge = directory
+            .path()
+            .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json");
+        publish_bridge_from_an_active_profile(&workspace, None).expect("the bridge publishes");
+        let published = fs::read(&bridge).expect("the bridge is published");
+        let preview = directory
+            .path()
+            .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql");
+        assert_eq!(fs::read(&preview).unwrap(), b"\n");
+
+        // The bridged history is ordinary again; a retry reuses the bridge.
+        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("again")))
+            .expect_err("the fixture has no credentials");
+        assert!(error.contains("credential environment variable"), "{error}");
+        assert_eq!(
+            canonical_files(directory.path()),
+            [
+                "0001_initial.tbmigration.json",
+                "0002_profile_upgrade_typedb_3_13_6.tbmigration.json",
+            ]
+        );
+        assert_eq!(fs::read(&bridge).expect("bridge"), published);
+        fs::remove_file(&preview).unwrap();
+        let directory_authority = workspace.open_migration_directory().unwrap();
+        let mismatch = workspace
+            .migration_plan_in(&directory_authority, &BTreeSet::new())
+            .unwrap_err();
+        assert!(mismatch.to_string().contains("migration upgrade-profile"));
+        for check in [true, false] {
+            let mismatch = workspace
+                .migration_regenerate_previews_in(&directory_authority, check)
+                .unwrap_err();
+            assert!(mismatch.to_string().contains("migration upgrade-profile"));
+            assert!(!preview.exists());
+            assert_eq!(fs::read(&bridge).unwrap(), published);
+        }
+        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None)).unwrap_err();
+        assert!(error.contains("credential environment variable"), "{error}");
+        assert_eq!(fs::read(&preview).unwrap(), b"\n");
     }
 }
