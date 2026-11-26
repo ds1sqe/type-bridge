@@ -82,6 +82,16 @@ diagnostics:
 | `type_bridge_read_transaction_t` | `type_bridge_read_transaction_query_execute` |
 | `type_bridge_proxy_connection_t` | `type_bridge_proxy_query_execute` |
 
+Each execute call has an explain twin with the same arguments
+(`type_bridge_database_query_explain`, `type_bridge_read_transaction_query_explain`,
+`type_bridge_proxy_query_explain`) that returns the canonical JSON program
+explanation in `type_bridge_canonical_bytes_t` instead of a result, without
+provider I/O. Generated packages add `{prefix}_{scope}_query_explain_{kind}`
+beside each `_query_execute_{kind}` and `{manager}_{scope}_explain_{op}` beside
+each manager operation; the runtime's `type_bridge_{scope}_manager_explain_{op}`
+and `type_bridge_plan_explain_program` complete the set. See
+[Debugging plans](debugging.md#typed-queries-and-managers).
+
 So one program runs unchanged against TypeDB directly or through a
 TypeBridge server; only the connection it opens differs. The proxy
 connection is synchronous and blocks the calling thread:
