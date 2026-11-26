@@ -59,7 +59,7 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
     properties = schema["properties"]
     assert properties["format"] == {"const": "typebridge.sdk-queries-proof-fragment/v1"}
     assert properties["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert properties["semantic_profile"] == {"const": "typedb-3.12.1/v1"}
+    assert properties["semantic_profile"] == {"const": "typedb-3.13.6/v1"}
     assert properties["run_nonce"]["pattern"] == "^[0-9a-f]{64}$"
     assert properties["results"]["minItems"] == 1
     assert properties["results"]["maxItems"] == 16
@@ -84,7 +84,7 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
 
     allowlist = _load("proof-fragment-allowlist.json")
     assert allowlist["format"] == "typebridge.sdk-queries-proof-fragment-allowlist/v1"
-    assert allowlist["semantic_profile"] == "typedb-3.12.1/v1"
+    assert allowlist["semantic_profile"] == "typedb-3.13.6/v1"
     assert set(allowlist["bindings"]) == {"python", "node", "rust", "c"}
     expected_lanes = {
         ("cancellation_direct", "direct_runtime"),
@@ -209,7 +209,7 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     assert journey["format"] == "typebridge.sdk-queries-journey/v1"
     assert journey["fixture_id"] == "queries"
     assert journey["version"] == 2
-    assert journey["semantic_profile"] == "typedb-3.12.1/v1"
+    assert journey["semantic_profile"] == "typedb-3.13.6/v1"
     assert set(journey["records"]) == {
         "people",
         "employee",

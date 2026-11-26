@@ -31,15 +31,6 @@ comparator = _load_comparator()
 _committed_pins = comparator._explanation_pins
 
 
-@pytest.fixture(autouse=True)
-def _catalog_profile_pins(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Reports here declare the catalog profile; pin its explanations from the
-    # recorded live profile so the fixture is complete.
-    pins = _committed_pins()
-    pins.setdefault(comparator.SEMANTIC_PROFILE, copy.deepcopy(pins["typedb-3.13.6/v1"]))
-    monkeypatch.setattr(comparator, "_explanation_pins", lambda: copy.deepcopy(pins))
-
-
 def _write_reports(tmp_path: Path) -> list[Path]:
     contract = comparator.load_contract()
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -57,7 +48,7 @@ def test_contract_is_exactly_sdk_models_bound_without_promoting_catalog() -> Non
     contract = comparator.load_contract()
 
     assert comparator.REPORT_BINDINGS == ("python", "node", "rust", "c")
-    assert comparator.SEMANTIC_PROFILE == "typedb-3.12.1/v1"
+    assert comparator.SEMANTIC_PROFILE == "typedb-3.13.6/v1"
     assert comparator.REPORT_FORMAT == "typebridge.manager-filter-live-report/v1"
     assert comparator.SUMMARY_FORMAT == "typebridge.manager-filter-live-summary/v1"
     assert set(contract.authority) == {"schema", "journey", "provider"}
@@ -155,7 +146,7 @@ def test_four_exact_reports_compare_canonically(tmp_path: Path) -> None:
         "observation_sha256": hashlib.sha256(
             comparator.canonical_json_bytes(contract.observation)
         ).hexdigest(),
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     encoded = comparator.canonical_json_bytes(summary)
     assert (
@@ -276,10 +267,7 @@ def test_report_never_accepts_provider_local_identity_or_endpoint(tmp_path: Path
     assert rejected.value.code == "forbidden_report_claim"
 
 
-def test_explanations_are_pinned_per_profile_and_equal_across_bindings(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_explanations_are_pinned_per_profile_and_equal_across_bindings(tmp_path: Path) -> None:
     pins = _committed_pins()
     assert set(pins["typedb-3.13.6/v1"]) == comparator.EXPLAINED_TERMINALS
     paths = _write_reports(tmp_path / "drift")
@@ -289,9 +277,3 @@ def test_explanations_are_pinned_per_profile_and_equal_across_bindings(
     with pytest.raises(comparator.ContractError) as rejected:
         comparator.compare_reports(paths)
     assert rejected.value.code == "manager_live_observation_mismatch"
-
-    paths = _write_reports(tmp_path / "unpinned")
-    monkeypatch.setattr(comparator, "_explanation_pins", _committed_pins)
-    with pytest.raises(comparator.ContractError) as rejected:
-        comparator.compare_reports(paths)
-    assert rejected.value.code == "explanation_profile_unpinned"

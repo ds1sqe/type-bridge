@@ -193,13 +193,7 @@ async fn main() -> Result<()> {
             },
         });
     }
-    let profile = SemanticProfileId::new(
-        if env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")?.starts_with("3.12.") {
-            "typedb-3.12.1/v1"
-        } else {
-            "typedb-3.13.6/v1"
-        },
-    )?;
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1")?;
     let plan = QueryPlan::new(
         PlanSpec {
             bindings: fixture.bindings,

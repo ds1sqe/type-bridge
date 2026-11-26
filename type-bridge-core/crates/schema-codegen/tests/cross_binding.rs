@@ -129,7 +129,7 @@ fn shared_schema_preserves_canonical_ids_and_target_specific_evidence() {
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = support::authority(include_str!("acceptance/schema.yaml"));
 
@@ -330,7 +330,7 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     let documents =
         SchemaDocumentSet::parse([(DocumentId::new("fixture.yaml").unwrap(), source)]).unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = support::authority(source);
 

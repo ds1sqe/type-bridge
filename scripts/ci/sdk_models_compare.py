@@ -47,7 +47,7 @@ CATALOG_RELATIVE = "tests/contracts/sdk_conformance/models/catalog.json"
 JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/models/journey.json"
 REPORT_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/report-schema.json"
 SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/schema.yaml"
-PROVIDER_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/provider-3.12.1.tql"
+PROVIDER_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/provider.tql"
 
 REPORT_FORMAT = "typebridge.sdk-models-report/v1"
 SUMMARY_FORMAT = "typebridge.sdk-models-comparison/v1"

@@ -33,7 +33,7 @@ def test_sdk_serialization_canonical_codec(tmp_path: Path) -> None:
     # Offline and byte-checked against the frozen serialization vectors, so it stays on
     # the catalog's own profile on every lane.
     fixture_environment = os.environ.copy()
-    fixture_environment["TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE"] = "typedb-3.12.1/v1"
+    fixture_environment["TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE"] = "typedb-3.13.6/v1"
     subprocess.run(
         [
             str(ROOT / "scripts/ci/prepare_generated_live_fixture.sh"),

@@ -34,7 +34,7 @@ def generate_package(stage: Path, schema: Path, *, app_label: str, scope: str) -
         "format: typebridge.schema-set/v1\nsources: [fragments/*.yaml]\n"
     )
     # Offline and byte-checked against the frozen serialization vectors, so the profile
-    # stays the catalog's own (typedb-3.12.1/v1) on every lane.
+    # stays the catalog's own (typedb-3.13.6/v1) on every lane.
     (workspace / "typebridge.yaml").write_text(
         f"""format: typebridge.workspace/v1
 schema:
@@ -42,7 +42,7 @@ schema:
   ownership: exclusive
   managed-scope: {scope}
 compatibility:
-  semantic-profile: typedb-3.12.1/v1
+  semantic-profile: typedb-3.13.6/v1
 migrations:
   directory: migrations/v2
   app-label: {app_label}

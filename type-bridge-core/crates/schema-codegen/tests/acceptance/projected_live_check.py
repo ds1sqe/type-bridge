@@ -24,12 +24,12 @@ REPORT_FORMAT = "typebridge.projected-live-report/v1"
 # `scripts/ci/sdk_profile_matrix.py`. These constants are the models catalog's
 # own entry: the journey's frozen identity and the helpers' default identity.
 PROFILE_MATRIX_RELATIVE = "scripts/ci/sdk_profile_matrix.py"
-SEMANTIC_PROFILE = "typedb-3.12.1/v1"
-LIVE_SERVER_VERSION = "3.12.3"
+SEMANTIC_PROFILE = "typedb-3.13.6/v1"
+LIVE_SERVER_VERSION = "3.13.6"
 SEMANTIC_SCHEMA_FINGERPRINT = {
     "algorithm": "sha256",
     "canonicalization": "typebridge.schema-canonical-json/v1",
-    "digest": "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8",
+    "digest": "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3",
     "domain": "typebridge.schema.semantic",
     "semantic_profile": SEMANTIC_PROFILE,
 }
@@ -45,11 +45,11 @@ MAX_AUTHORITY_BYTES = 1024 * 1024
 SOURCE_PATHS = {
     "schema": "tests/contracts/sdk_conformance/models/schema.yaml",
     "journey": "tests/contracts/sdk_conformance/models/journey.json",
-    "provider": ("tests/contracts/sdk_conformance/models/provider-3.12.1.tql"),
+    "provider": ("tests/contracts/sdk_conformance/models/provider.tql"),
 }
 SOURCE_SHA256 = {
     "schema": "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-    "journey": "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+    "journey": "8c0b0d683f4859ff7126f4d4836f359ab132708294d310a6df6d6ec9a6f3ab14",
     "provider": "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 }
 OBSERVATION_REFS = (

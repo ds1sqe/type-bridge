@@ -101,7 +101,7 @@ def test_command_plan_runs_four_live_producers_then_exactly_one_comparator(
         "generated_rust_projected_live_producer_runs_when_explicitly_configured"
         in plan[10].arguments
     )
-    assert "generated_c17_projected_live_subset_round_trips_exact_3_12_1" in plan[13].arguments
+    assert "generated_c17_projected_live_subset_round_trips" in plan[13].arguments
     assert plan[-1].arguments[1] == str(runner.PROJECTED.COMPARATOR)
     assert plan[-1].arguments[2:] == reports
 
@@ -496,6 +496,6 @@ def test_check_local_integration_and_ci_persist_the_same_exact_live_gate() -> No
         "  # I6 single-band V2 legs", maxsplit=1
     )[0]
     assert "runs-on: ubuntu-24.04" in live_job
-    assert "image: typedb/typedb:3.12.3" in live_job
+    assert "image: typedb/typedb:3.13.6" in live_job
     assert "./scripts/check.sh projected-live" in live_job
     assert "docker logs ${{ job.services.typedb.id }}" in live_job

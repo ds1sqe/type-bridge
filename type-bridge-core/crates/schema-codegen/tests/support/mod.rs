@@ -30,7 +30,7 @@ use type_bridge_schema::{
 
 use type_bridge_schema_codegen::{GeneratedPackage, RustEmitter};
 
-pub const TEST_PROFILE: &str = "typedb-3.12.1/v1";
+pub const TEST_PROFILE: &str = "typedb-3.13.6/v1";
 pub const TEST_SCOPE: &str = "schema-codegen-acceptance";
 pub const SDK_QUERIES_PROOF_SCHEMA: &str =
     "tests/contracts/sdk_conformance/queries/proof-fragment-schema.json";

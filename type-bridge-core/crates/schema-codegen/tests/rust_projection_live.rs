@@ -24,7 +24,7 @@ use support::sdk_profile_matrix::{self, SdkProfile};
 use support::{Stage, base64, free_port};
 
 const SCHEMA: &str = include_str!("acceptance/schema.yaml");
-const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider-3.12.1.tql");
+const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
 const INTERNAL_FIXTURE: &str = include_str!("rust_projection_live/internal_fixture.rs");
 const CONSUMER: &str = include_str!("rust_projection_live/consumer.rs");
 const CONSUMER_LOCK: &[u8] = include_bytes!("rust_projection_live/consumer-Cargo.lock");
@@ -36,7 +36,7 @@ const SDK_QUERIES_JOURNEY: &[u8] =
 const SDK_MODELS_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const SDK_MODELS_PROVIDER_SCHEMA: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const SDK_MODELS_CATALOG: &[u8] =
     include_bytes!("../../../../tests/contracts/sdk_conformance/models/catalog.json");
 const SDK_MODELS_JOURNEY: &[u8] =
@@ -291,7 +291,7 @@ fn generated_rust_projection_round_trips_exact_live_models() {
     let profile_name = env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
         .unwrap_or_else(|_| DEFAULT_ACCEPTANCE_PROFILE.to_owned());
     let (schema, provider_schema) = match profile_name.as_str() {
-        "typedb-3.12.1/v1" | "typedb-3.13.6/v1" => (SCHEMA, PROVIDER_SCHEMA),
+        "typedb-3.13.6/v1" => (SCHEMA, PROVIDER_SCHEMA),
         other => panic!("unsupported generated live semantic profile: {other}"),
     };
     let sdk_queries_report = requested_sdk_queries_report(&profile_name);
@@ -399,7 +399,7 @@ fn generated_rust_projection_round_trips_exact_live_models() {
         let catalog = directory.join("catalog.json");
         let journey = directory.join("journey.json");
         let schema = directory.join("schema.yaml");
-        let provider_schema = directory.join("provider-3.12.1.tql");
+        let provider_schema = directory.join("provider.tql");
         let catalog_source = repository_root.join(SDK_QUERIES_CATALOG_RELATIVE);
         let catalog_bytes = fs::read(&catalog_source).unwrap_or_else(|error| {
             panic!(

@@ -650,7 +650,7 @@ def command_plan(
                 f"c_{profile.name}_live",
                 "c_manager_live_runs_when_explicitly_configured"
                 if profile == MANAGER
-                else "generated_c17_projected_live_subset_round_trips_exact_3_12_1",
+                else "generated_c17_projected_live_subset_round_trips",
                 "--",
                 *(() if profile == MANAGER else ("--ignored",)),
                 "--exact",

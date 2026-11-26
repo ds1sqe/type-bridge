@@ -40,7 +40,6 @@ SEMANTIC_PROFILE_ENV = "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE"
 EXPECTED_SERVER_ENV = "TYPE_BRIDGE_EXPECTED_SERVER_VERSION"
 # Measured pairs only; selection never changes the exact detected-version check.
 SERVER_PROFILES = {
-    "3.12.3": "typedb-3.12.1/v1",
     "3.13.6": "typedb-3.13.6/v1",
     "3.14.0": "typedb-3.13.6/v1",
 }

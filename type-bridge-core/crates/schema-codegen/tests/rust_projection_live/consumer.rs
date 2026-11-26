@@ -442,7 +442,7 @@ async fn database() -> Database<AppSchema> {
 const SDK_MANIFEST_PATH: &str = "tests/contracts/sdk_conformance/manifest.json";
 const SDK_SCHEMA_PATH: &str = "type-bridge-core/crates/schema-codegen/tests/acceptance/schema.yaml";
 const SDK_PROVIDER_SCHEMA_PATH: &str =
-    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql";
+    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql";
 const SDK_QUERIES_CATALOG_PATH: &str = "tests/contracts/sdk_conformance/queries/catalog.json";
 const SDK_QUERIES_JOURNEY_PATH: &str = "tests/contracts/sdk_conformance/queries/journey.json";
 /// Matrix entries the harness selected for this run's semantic profile, keyed

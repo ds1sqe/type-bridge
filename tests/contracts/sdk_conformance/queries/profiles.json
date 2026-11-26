@@ -2,48 +2,6 @@
   "catalog_path": "tests/contracts/sdk_conformance/queries/catalog.json",
   "format": "typebridge.sdk-profile-matrix/v1",
   "profiles": {
-    "typedb-3.12.1/v1": {
-      "expected_fingerprints": {
-        "projections": {
-          "c": {
-            "algorithm": "sha256",
-            "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "933b30fc19694e23fe4c00748f17230f0fcf12a26c7f04b04003e29389d4c597",
-            "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1"
-          },
-          "node": {
-            "algorithm": "sha256",
-            "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "38fb447c7b2333cf5d7abcc7007be168ec203f75284d6a7ffbf8f62b26a787a3",
-            "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1"
-          },
-          "python": {
-            "algorithm": "sha256",
-            "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "435f2f5cdbde87f8032215da3ae48a9b8ffda5f095f255d10a01bf83c95ebfd3",
-            "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1"
-          },
-          "rust": {
-            "algorithm": "sha256",
-            "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "06a3309356670a9125414e7c901b67f6f4540b1361d3404e85be5a348fe42646",
-            "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1"
-          }
-        },
-        "semantic": {
-          "algorithm": "sha256",
-          "canonicalization": "typebridge.schema-canonical-json/v1",
-          "digest": "fe5159d4a8abc99e361810d62e9ade8ebe9b4196355d1fe0622395da036baea4",
-          "domain": "typebridge.schema.semantic",
-          "semantic_profile": "typedb-3.12.1/v1"
-        }
-      },
-      "live_server_version": "3.12.3"
-    },
     "typedb-3.13.6/v1": {
       "expected_fingerprints": {
         "projections": {

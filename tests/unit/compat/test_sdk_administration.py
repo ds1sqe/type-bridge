@@ -107,7 +107,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
         "manifest": _identity(root, comparator.MANIFEST_RELATIVE),
         "catalog": _identity(root, comparator.CATALOG_RELATIVE),
         "journey": _identity(root, comparator.JOURNEY_RELATIVE),
-        "server_version": "3.12.3",
+        "server_version": "3.13.6",
         "results": results,
         "cleanup": {
             "managed_database_absent": True,
@@ -227,7 +227,7 @@ def test_rejects_manifest_case_rebinding(tmp_path: Path) -> None:
     assert raised.value.code == "manifest_case_drift"
 
 
-@pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-3.13.6/v1"])
+@pytest.mark.parametrize("profile", ["typedb-3.13.6/v1", "typedb-3.13.6/v1"])
 def test_report_history_fingerprint_is_bound_to_its_server(tmp_path: Path, profile: str) -> None:
     root = _stage_contracts(tmp_path)
     contracts = comparator.load_contracts(root)

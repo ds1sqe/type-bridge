@@ -65,7 +65,7 @@ fn resolved(source: &str) -> (ResolvedSchema, VerifiedSchemaAuthority) {
         SchemaDocumentSet::parse([(DocumentId::new("ordered-codegen.yaml").unwrap(), source)])
             .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     (
         resolve(&declared, &profile).unwrap(),
         support::authority(source),

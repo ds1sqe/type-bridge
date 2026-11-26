@@ -5,12 +5,15 @@ use type_bridge_contract::schema::DocumentId;
 use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 use type_bridge_schema_codegen::{PythonEmitter, RustEmitter, TypeScriptEmitter};
 
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+
 /// Emit evidence through the native projection pipeline, never from pinned digests.
 #[test]
 #[ignore = "invoked by the projection fingerprint refresh tool"]
 fn produce_projection_fingerprints() {
     let mut evidence = serde_json::Map::new();
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let mut suites = serde_json::Map::new();
         for (suite, schema) in [
             ("queries", include_str!("acceptance/schema.yaml")),

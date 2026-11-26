@@ -1048,7 +1048,7 @@ fn main() {
     let policy = DirectConnectionPolicy::new(
         "localhost:1729", "app", "admin", "password",
     );
-    let _ = policy.server_version("3.12.1");
+    let _ = policy.server_version("3.13.6");
 }"#,
             &["no method named `server_version`", "DirectConnectionPolicy"],
         ),
@@ -2774,7 +2774,7 @@ fn rust_emitter_name_collision_detected_for_colliding_derived_names() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();
@@ -3461,7 +3461,7 @@ fn rust_acceptance_review_06b_dispatch_helper_collision_is_diagnostic() {
         SchemaDocumentSet::parse([(DocumentId::new("helper.yaml").unwrap(), source)]).unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();

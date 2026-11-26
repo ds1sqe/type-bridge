@@ -27,7 +27,7 @@ from sdk_conformance_common import validate_producer_source as check_producer_so
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/schema.yaml"
 JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/models/journey.json"
-PROVIDER_RELATIVE = "tests/contracts/sdk_conformance/models/provider-3.12.1.tql"
+PROVIDER_RELATIVE = "tests/contracts/sdk_conformance/models/provider.tql"
 
 REPORT_FORMAT = "typebridge.projected-live-report/v1"
 SUMMARY_FORMAT = "typebridge.projected-live-summary/v1"
@@ -46,7 +46,7 @@ OBSERVATION_REFS = (
 
 SOURCE_SHA256 = {
     "schema": "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-    "journey": "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+    "journey": "8c0b0d683f4859ff7126f4d4836f359ab132708294d310a6df6d6ec9a6f3ab14",
     "provider": "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 }
 SOURCE_PATHS = {
@@ -176,7 +176,7 @@ def _source_identity(label: str) -> tuple[dict[str, str], bytes]:
     if digest != SOURCE_SHA256[label]:
         raise ContractError(
             "authority_hash_mismatch",
-            f"Projected {label} is not the frozen exact-3.12.1 authority",
+            f"Projected {label} is not the frozen exact authority",
         )
     return {"path": relative, "sha256": digest}, raw
 

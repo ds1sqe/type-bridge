@@ -105,7 +105,7 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
     # These reports declare the catalog profile; pin its explanations from
     # the recorded live profile so the fixture is complete.
     journey["profile_observations"].setdefault(
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         copy.deepcopy(journey["profile_observations"]["typedb-3.13.6/v1"]),
     )
     report_schema = json.loads(
@@ -155,7 +155,7 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
         "canonicalization": "typebridge.schema-canonical-json/v1",
         "digest": "a" * 64,
         "domain": "typebridge.schema.semantic",
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     projection_fingerprints = {}
     for index, binding in enumerate(comparator.REPORT_BINDINGS, start=11):
@@ -164,14 +164,14 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
             "canonicalization": "typebridge.binding-projection/v1",
             "digest": f"{index:x}" * 64,
             "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
         }
     catalog = {
         "format": comparator.CATALOG_FORMAT,
         "fixture": {
             "id": "queries",
             "version": 2,
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "schema_path": comparator.SCHEMA_RELATIVE,
             "provider_schema_path": comparator.PROVIDER_SCHEMA_RELATIVE,
         },
@@ -227,7 +227,7 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
                 "sha256": contracts.schema.sha256,
             },
             "semantic_fingerprint": copy.deepcopy(contracts.semantic_fingerprint),
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "version": 2,
         },
         "format": comparator.REPORT_FORMAT,
@@ -331,7 +331,7 @@ def test_explanation_rows_require_a_pin_for_the_report_profile(
     paths = _write_reports(tmp_path, contracts)
     journey_path = tmp_path / comparator.JOURNEY_RELATIVE
     journey = json.loads(journey_path.read_text(encoding="utf-8"))
-    del journey["profile_observations"]["typedb-3.12.1/v1"]
+    del journey["profile_observations"]["typedb-3.13.6/v1"]
     _write_json(journey_path, journey)
     reports = {}
     for path in paths:

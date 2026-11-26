@@ -33,7 +33,7 @@ QUERY_PACKAGE = (
 )
 SETUP_SOURCE = ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/setup.rs"
 SETUP_LOCK = ROOT / "tests/support/provider/Cargo.lock"
-PROVIDER_SCHEMA = ROOT / profile_matrix.suite_directory("models") / "provider-3.12.1.tql"
+PROVIDER_SCHEMA = ROOT / profile_matrix.suite_directory("models") / "provider.tql"
 JOURNEY_CONTRACT = ROOT / "tests/contracts/c-artifact-journey-v1.json"
 PREDECESSOR_CATALOGS = tuple(
     ROOT / profile_matrix.catalog_relative(version) for version in tuple(profile_matrix.SUITES)[:-1]
@@ -543,7 +543,7 @@ def free_port() -> int:
 
 def setup_workspace(root: Path) -> Path:
     source = SETUP_SOURCE.read_text(encoding="utf-8")
-    old_provider = 'include_str!("../acceptance/provider-3.12.1.tql")'
+    old_provider = 'include_str!("../acceptance/provider.tql")'
     if source.count(old_provider) != 1:
         raise JourneyError("connected setup provider seam drifted")
     source = source.replace(old_provider, f'include_str!("{PROVIDER_SCHEMA}")', 1)

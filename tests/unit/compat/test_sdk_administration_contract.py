@@ -83,8 +83,8 @@ def test_administration_selected_proofs_and_journey_are_closed_and_ordered() -> 
     assert [proof["case_id"] for proof in proofs] == TRANSITION_CASES + EVIDENCE_ONLY_CASES
     assert [proof["observation_ref"] for proof in proofs] == EXPECTED_OBSERVATIONS
     assert journey["expected_observation_refs"] == EXPECTED_OBSERVATIONS
-    assert journey["semantic_profile"] == "typedb-3.12.1/v1"
-    assert journey["live_server_version"] == "3.12.3"
+    assert journey["semantic_profile"] == "typedb-3.13.6/v1"
+    assert journey["live_server_version"] == "3.13.6"
     assert journey["shared_fixture_oracles"] == {
         "binding_neutral_backfill": {
             "conflict_certainty": "definitely_aborted",
@@ -121,7 +121,7 @@ def test_administration_producer_and_report_envelopes_are_exact() -> None:
     assert list(catalog["report_producers"]) == ["python", "node", "rust", "c"]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-administration-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["server_version"] == {"const": "3.12.3"}
+    assert schema["properties"]["server_version"] == {"const": "3.13.6"}
     assert schema["properties"]["results"]["minItems"] == 8
     assert schema["properties"]["results"]["maxItems"] == 8
     assert schema["$defs"]["result"]["properties"]["observation"] == {

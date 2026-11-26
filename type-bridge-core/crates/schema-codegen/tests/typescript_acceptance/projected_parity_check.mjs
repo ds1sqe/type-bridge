@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPORT_FORMAT = "typebridge.projected-parity-report/v1";
 // The models catalog's own profile; a run reports the matrix profile it selects.
-export const SEMANTIC_PROFILE = "typedb-3.12.1/v1";
+export const SEMANTIC_PROFILE = "typedb-3.13.6/v1";
 export const SEMANTIC_PROFILE_ENV = "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE";
 export const PROFILE_MATRIX_RELATIVE =
   "tests/contracts/sdk_conformance/models/profiles.json";

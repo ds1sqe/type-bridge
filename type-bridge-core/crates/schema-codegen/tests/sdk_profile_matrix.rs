@@ -204,14 +204,14 @@ fn every_profile_matrix_entry_reproduces_from_its_fixture_source() {
 #[allow(dead_code)]
 mod producer_selection;
 
+/// Measured profile/server pairs; the matrix keeps its shape for a later line.
+const MEASURED_PROFILE_SERVERS: &[(&str, &str)] = &[("typedb-3.13.6/v1", "3.13.6")];
+
 #[test]
 fn producers_select_each_profiles_exact_live_server() {
     let root = producer_selection::repository_root();
     for set in SETS.iter().map(|set| set.suite) {
-        for (profile, server) in [
-            ("typedb-3.12.1/v1", "3.12.3"),
-            ("typedb-3.13.6/v1", "3.13.6"),
-        ] {
+        for &(profile, server) in MEASURED_PROFILE_SERVERS {
             let entry = producer_selection::select_from(&root, set, profile);
             assert_eq!(entry.semantic_profile, profile, "{set}");
             assert_eq!(entry.live_server_version, server, "{set} {profile}");
@@ -225,8 +225,8 @@ fn producers_default_to_the_catalog_profile() {
     let root = producer_selection::repository_root();
     for requested in [None, Some("")] {
         let entry = producer_selection::requested_from(&root, "queries", requested);
-        assert_eq!(entry.semantic_profile, "typedb-3.12.1/v1");
-        assert_eq!(entry.live_server_version, "3.12.3");
+        assert_eq!(entry.semantic_profile, "typedb-3.13.6/v1");
+        assert_eq!(entry.live_server_version, "3.13.6");
     }
 }
 
@@ -242,7 +242,7 @@ fn producers_reject_an_unknown_profile() {
 fn producers_reject_another_live_server() {
     let root = producer_selection::repository_root();
     producer_selection::select_from(&root, "administration", "typedb-3.13.6/v1")
-        .require_server_version(Some("3.12.3"));
+        .require_server_version(Some("3.14.0"));
 }
 
 #[test]

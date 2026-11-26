@@ -32,18 +32,18 @@ export {
 } from "./live_support.mjs";
 
 export const REPORT_FORMAT = "typebridge.projected-live-report/v1";
-export const SEMANTIC_PROFILE = "typedb-3.12.1/v1";
+export const SEMANTIC_PROFILE = "typedb-3.13.6/v1";
 export const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.schema-canonical-json/v1",
-  digest: "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8",
+  digest: "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3",
   domain: "typebridge.schema.semantic",
   semantic_profile: SEMANTIC_PROFILE,
 });
 export const PROJECTION_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.binding-projection/v1",
-  digest: "9fc85c49240b8d7125839131490d5e44bac51e351355b49e032e55e4ea9166c5",
+  digest: "1e2307586699f3d2deee95543d25f9e1be0f7e99db3fafd8ebb7e59e8a8db4d5",
   domain: "typebridge.binding.projection",
   semantic_profile: SEMANTIC_PROFILE,
 });
@@ -109,11 +109,11 @@ export const SOURCE_PATHS = Object.freeze({
   schema: "tests/contracts/sdk_conformance/models/schema.yaml",
   journey: "tests/contracts/sdk_conformance/models/journey.json",
   provider:
-    "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+    "tests/contracts/sdk_conformance/models/provider.tql",
 });
 export const SOURCE_SHA256 = Object.freeze({
   schema: "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-  journey: "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+  journey: "8c0b0d683f4859ff7126f4d4836f359ab132708294d310a6df6d6ec9a6f3ab14",
   provider: "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 });
 export const OBSERVATION_REFS = Object.freeze([
@@ -234,7 +234,7 @@ export function sourceAuthority(root) {
     if (digest !== SOURCE_SHA256[label]) {
       throw new ProducerError(
         "authority_hash_mismatch",
-        `Projected ${label} is not the frozen exact-3.12.1 authority`,
+        `Projected ${label} is not the frozen exact authority`,
       );
     }
     authority[label] = { path: relative, sha256: digest };

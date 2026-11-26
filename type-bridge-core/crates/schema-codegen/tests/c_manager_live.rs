@@ -29,7 +29,7 @@ use type_bridge_schema_codegen::{CEmitter, GeneratedPackage};
 
 const SOURCE: &str = include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const PROVIDER: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const CONSUMER: &str = include_str!("c_manager_live/consumer.c");
 const WRONG_OWNER_COMPILE_FAIL: &str = include_str!("c_manager_live/wrong_owner_compile_fail.c");
 const WRONG_SCALAR_COMPILE_FAIL: &str = include_str!("c_manager_live/wrong_scalar_compile_fail.c");
@@ -48,11 +48,11 @@ const AUTHORITIES: [(&str, &str, &str); 3] = [
     (
         "journey",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+        "8c0b0d683f4859ff7126f4d4836f359ab132708294d310a6df6d6ec9a6f3ab14",
     ),
     (
         "provider",
-        "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+        "tests/contracts/sdk_conformance/models/provider.tql",
         "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
     ),
     (

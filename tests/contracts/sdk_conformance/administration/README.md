@@ -6,7 +6,7 @@ observations and does not make C supported or publishable.
 
 The catalog is `finalized` by the acceptance checks. Four real
 source-bound producers independently passed the artifact fan-in against one
-isolated exact TypeDB 3.12.3 service before G04/G09/G10/G11 were promoted; the
+isolated exact TypeDB service before G04/G09/G10/G11 were promoted; the
 same final comparator requires an empty pending-promotion list. Expected journey
 data may be compared only after observation and may never seed a report.
 The journey's `shared_fixture_oracles` are independently reproduced by the
@@ -20,11 +20,14 @@ The eight selected rows have two disjoint dispositions:
 - G05, G06, G08, and G13 are administration/migration evidence within this
   suite; their complete cross-slice acceptance requires the artifacts suite.
 
-The committed migration authority retains semantic profile `typedb-3.12.1/v1`
-and its exact TypeDB 3.12.3 server. On `typedb-3.13.6/v1`, each per-run copy
-regenerates the same four reversible migrations with the existing engine and
-runs on TypeDB 3.13.6. `profiles.json` pins each native history fingerprint;
-base history files stay unchanged, and profile-bridge replay has its own test.
+The committed migration authority is a 2.x history on the retired semantic
+profile `typedb-3.12.1/v1`; its `typebridge.yaml` names that profile, so this
+release refuses the committed workspace as is. Each per-run copy moves to
+`typedb-3.13.6/v1`: it either regenerates the same four reversible migrations
+with the existing engine (native) or adds the bridge 2.3.x
+`migration upgrade-profile` authors. `profiles.json` pins the native history
+fingerprint; base history files stay unchanged, and profile-bridge replay has
+its own test.
 
 `workspace/` is the canonical administration source workspace and immutable migration
 fixture. Its four manifests were produced in order through the source-tree CLI:
@@ -39,12 +42,11 @@ The final Split-YAML source is the contracted head. The backfill intent remains
 beside the manifests for review and deterministic regeneration; canonical
 manifest JSON is the executable history authority.
 
-`schema generate` projects the fixture into Python, TypeScript/Node, Rust, and
-internal C packages. Every package embeds byte-identical canonical history at
-`typebridge/migration-history.json`; the frozen resource is 48,958 bytes with
-SHA-256 `a087c2de09f1fd186321f97c05f43911fa99f1af3fc29383cc8f6536116f9b7f`.
-The replay-verified catalog fingerprint observed through generated public
-facades is `a34672f796977f0b3e01e16540c1b33957c405ad76034f9e05849d4d35be3a59`.
+`schema generate` projects a native per-run copy into Python,
+TypeScript/Node, Rust, and internal C packages. Every package embeds
+byte-identical canonical history at `typebridge/migration-history.json`; its
+fingerprint, also the catalog fingerprint observed through generated public
+facades, is the `typedb-3.13.6/v1` pin in `new-authoring-format2-history.json`.
 
 The original format-1 backfill manifest and YAML intent remain historical
 fixtures. New authoring examples live beside them as
@@ -53,10 +55,10 @@ fixtures. New authoring examples live beside them as
 records only those new files. They require explicit `isa`/`isa!` mode and do
 not replace or alter the historical four-manifest catalog.
 
-`new-authoring-format2-history.json` pins regenerated format-2 histories for
-live SDK reports on both semantic profiles. The standalone report comparator
+`new-authoring-format2-history.json` pins the regenerated format-2 history for
+live SDK reports on each semantic profile. The standalone report comparator
 needs these pins without a generated workspace or Rust runtime. The CLI history
-test regenerates both histories and checks the pins; `profiles.json` and the
+test regenerates the history and checks the pin; `profiles.json` and the
 original manifests retain their historical format-1 fingerprints.
 
 Canonical migration review previews are derived from the verified manifests.

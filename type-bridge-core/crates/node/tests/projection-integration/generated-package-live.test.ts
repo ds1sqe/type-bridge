@@ -38,7 +38,7 @@ const DEFAULT_ACCEPTANCE_PROFILE = "typedb-3.13.6/v1";
 const TYPEDB_VERSION = process.env.TYPEDB_VERSION ?? "3.13.6";
 const PROVIDER_SCHEMA = resolve(
   ACCEPTANCE,
-  "provider-3.12.1.tql",
+  "provider.tql",
 );
 const REMOTE_PROFILE = process.env.TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE ?? DEFAULT_ACCEPTANCE_PROFILE;
 const SDK_MANIFEST_RELATIVE = "tests/contracts/sdk_conformance/manifest.json";
@@ -52,7 +52,7 @@ const SDK_MODELS_JOURNEY = resolve(
 );
 const SDK_MODELS_PROVIDER_SCHEMA = resolve(
   ROOT,
-  "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+  "tests/contracts/sdk_conformance/models/provider.tql",
 );
 const SDK_MANIFEST = resolve(ROOT, SDK_MANIFEST_RELATIVE);
 const SDK_QUERIES_CATALOG = resolve(ROOT, SDK_QUERIES_CATALOG_RELATIVE);
@@ -2128,22 +2128,22 @@ test("sdk report identity follows the profile matrix", () => {
 test("generated profile server gate follows the package profile", () => {
   assert.doesNotThrow(() => requireProfileServerVersion("typedb-3.13.6/v1", "3.13.6", {}));
   assert.doesNotThrow(() => requireProfileServerVersion("typedb-3.13.6/v1", "3.14.0", { TYPE_BRIDGE_EXPECTED_SERVER_VERSION: "3.14.0" }));
-  assert.doesNotThrow(() => requireProfileServerVersion("typedb-3.12.1/v1", "3.12.3", {}));
-  assert.throws(() => requireProfileServerVersion("typedb-3.12.1/v1", "3.14.0", {}));
   for (const detected of [null, "3.12.3", "3.13.5", "3.14.0"] as const) {
     assert.throws(
       () => requireProfileServerVersion("typedb-3.13.6/v1", detected, {}),
       /actual detected TypeDB server version 3\.13\.6/,
     );
   }
-  assert.throws(
-    () => requireProfileServerVersion(`typedb-3.${12 - 1}.5/v1`, `3.${12 - 1}.5`, {}),
-    /has no profile-matrix entry/,
-  );
+  for (const [retired, server] of [[`typedb-3.${12 - 1}.5/v1`, `3.${12 - 1}.5`], ["typedb-3.12.1/v1", "3.12.3"]]) {
+    assert.throws(
+      () => requireProfileServerVersion(retired, server, {}),
+      /has no profile-matrix entry/,
+    );
+  }
   assert.throws(() => requireProfileServerVersion("typedb-3.13.6/v1", "3.13.6",
     { TYPE_BRIDGE_EXPECTED_SERVER_VERSION: "3.14.0" }), /actual detected TypeDB server version 3\.14\.0/);
-  assert.throws(() => requireProfileServerVersion("typedb-3.12.1/v1", "3.14.0",
-    { TYPE_BRIDGE_EXPECTED_SERVER_VERSION: "3.14.0" }), /server_profile_mismatch/);
+  assert.throws(() => requireProfileServerVersion("typedb-3.13.6/v1", "3.14.1",
+    { TYPE_BRIDGE_EXPECTED_SERVER_VERSION: "3.14.1" }), /server_profile_mismatch/);
 });
 
 test("generated managers share direct and HTTP proxy terminals", { timeout: 360_000 }, async () => {

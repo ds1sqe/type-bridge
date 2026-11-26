@@ -1,12 +1,19 @@
 //! The committed SDK administration history remains replayable through the shipped CLI.
+//!
+//! The committed workspace is a 2.x authority on the retired
+//! `typedb-3.12.1/v1` profile. This release refuses to select that profile,
+//! so every generated or planned copy moves to `typedb-3.13.6/v1`: either
+//! with the bridge 2.3.x `migration upgrade-profile` authors, or natively
+//! regenerated.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sha2::{Digest as _, Sha256};
-
 mod support;
+
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -21,47 +28,47 @@ fn run(arguments: &[&str]) -> std::process::Output {
         .expect("the shipped CLI runs against SDK administration")
 }
 
-fn copy_tree(source: &Path, destination: &Path) {
-    fs::create_dir_all(destination).expect("fixture destination creates");
-    for entry in fs::read_dir(source).expect("fixture directory reads") {
-        let entry = entry.expect("fixture entry reads");
-        let target = destination.join(entry.file_name());
-        if entry.file_type().expect("fixture type reads").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).expect("fixture file copies");
+#[test]
+fn committed_retired_workspace_is_refused_but_its_history_replays_once_bridged() {
+    let check = run(&["schema", "check"]);
+    assert!(!check.status.success(), "the retired profile must refuse");
+    assert!(
+        String::from_utf8_lossy(&check.stderr)
+            .contains("workspace requires the frozen TypeDB 3.13.6 semantic profile"),
+        "{}",
+        String::from_utf8_lossy(&check.stderr),
+    );
+
+    let temporary = tempfile::tempdir().expect("isolated workspace creates");
+    support::prepare_administration_workspace_for(temporary.path(), "typedb-3.13.6/v1");
+    for arguments in [["schema", "check"], ["migration", "plan"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
+            .current_dir(temporary.path())
+            .args(arguments)
+            .output()
+            .expect("the shipped CLI runs");
+        assert!(
+            output.status.success(),
+            "{arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        if arguments[1] == "plan" {
+            assert_eq!(
+                String::from_utf8(output.stdout).expect("plan output is UTF-8"),
+                "administration/0001_initial  safety=Conditional  reversible=true\n\
+                 administration/0002_expand-display-name  safety=Additive  reversible=true\n\
+                 administration/0003_backfill-display-name  safety=BackfillRequired  reversible=true\n\
+                 administration/0004_contract-legacy-name  safety=Destructive  reversible=true\n\
+                 administration/0005_profile_upgrade_typedb_3_13_6  safety=FormalOnly  reversible=false\n",
+            );
         }
     }
 }
 
 #[test]
-fn committed_expand_backfill_contract_history_replays_offline() {
-    let check = run(&["schema", "check"]);
-    assert!(
-        check.status.success(),
-        "schema check failed: {}",
-        String::from_utf8_lossy(&check.stderr),
-    );
-
-    let plan = run(&["migration", "plan"]);
-    assert!(
-        plan.status.success(),
-        "migration plan failed: {}",
-        String::from_utf8_lossy(&plan.stderr),
-    );
-    assert_eq!(
-        String::from_utf8(plan.stdout).expect("plan output is UTF-8"),
-        "administration/0001_initial  safety=Conditional  reversible=true\n\
-         administration/0002_expand-display-name  safety=Additive  reversible=true\n\
-         administration/0003_backfill-display-name  safety=BackfillRequired  reversible=true\n\
-         administration/0004_contract-legacy-name  safety=Destructive  reversible=true\n",
-    );
-}
-
-#[test]
 fn all_four_generated_packages_embed_identical_canonical_history() {
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
-    copy_tree(&fixture(), temporary.path());
+    support::prepare_administration_native_workspace_for(temporary.path(), "typedb-3.13.6/v1");
     let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
         .current_dir(temporary.path())
         .args(["schema", "generate"])
@@ -90,21 +97,18 @@ fn all_four_generated_packages_embed_identical_canonical_history() {
         }
     }
     let canonical = canonical.expect("one canonical history resource");
-    assert_eq!(canonical.len(), 48_958);
-    let digest = Sha256::digest(&canonical)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let history: serde_json::Value =
+        serde_json::from_slice(&canonical).expect("history resource is JSON");
     assert_eq!(
-        digest,
-        "a087c2de09f1fd186321f97c05f43911fa99f1af3fc29383cc8f6536116f9b7f",
+        history["fingerprint"]["digest"],
+        support::format2_history_fingerprint("typedb-3.13.6/v1")
     );
 }
 
 #[test]
 fn generated_rust_public_facade_observes_the_administration_catalog() {
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
-    copy_tree(&fixture(), temporary.path());
+    support::prepare_administration_native_workspace_for(temporary.path(), "typedb-3.13.6/v1");
     let generation = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
         .current_dir(temporary.path())
         .args(["schema", "generate"])
@@ -193,7 +197,7 @@ fn main() {
     assert_eq!(fields[0], "4");
     assert_eq!(
         fields[1],
-        "a34672f796977f0b3e01e16540c1b33957c405ad76034f9e05849d4d35be3a59",
+        support::format2_history_fingerprint("typedb-3.13.6/v1")
     );
     assert_eq!(
         fields[2],
@@ -239,7 +243,7 @@ fn per_run_copy_on_a_newer_profile_bridges_the_committed_history() {
 #[test]
 fn native_profile_copies_keep_four_reversible_migrations() {
     let committed = fs::read(fixture().join("typebridge.yaml")).expect("committed manifest");
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let temporary = tempfile::tempdir().expect("native workspace");
         support::prepare_administration_native_workspace_for(temporary.path(), profile);
         let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
@@ -294,5 +298,5 @@ fn write_format2_administration_workspace() {
         !destination.exists(),
         "the format-2 workspace destination must not exist yet"
     );
-    support::prepare_administration_native_workspace_for(&destination, "typedb-3.12.1/v1");
+    support::prepare_administration_native_workspace_for(&destination, "typedb-3.13.6/v1");
 }

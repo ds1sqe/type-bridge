@@ -1,4 +1,4 @@
-"""Fail-closed tests for Node's exact-3.12.3 Projected live producer."""
+"""Fail-closed tests for Node's exact Projected live producer."""
 
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ try {
     for relative_text in (
         "tests/contracts/sdk_conformance/models/schema.yaml",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+        "tests/contracts/sdk_conformance/models/provider.tql",
     ):
         relative = Path(relative_text)
         destination = real_root / relative
@@ -273,7 +273,7 @@ const result = await producer.runOwnedDatabase({
   createOrder: [], cleanupOrder: [],
   versionDetector: async (address, port) => {
     events.push(`version:${address}:${port}`);
-    return "3.12.3";
+    return "3.13.6";
   },
   journeyRunner: () => { events.push("journey"); return { observed: true }; },
 });
@@ -320,7 +320,7 @@ try {
     records: new Map(), createOrder: [], cleanupOrder: [],
     versionDetector: async () => {
       events.push("version");
-      return mode === "version" ? "3.12.0" : "3.12.3";
+      return mode === "version" ? "3.12.0" : "3.13.6";
     },
     journeyRunner: () => ({}),
   });
@@ -363,7 +363,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => { events.push("version"); return "3.12.3"; },
+    versionDetector: async () => { events.push("version"); return "3.13.6"; },
     journeyRunner: () => {
       events.push("journey");
       if (mode === "journey") throw new Error("journey failed");
@@ -401,7 +401,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.12.3",
+    versionDetector: async () => "3.13.6",
     journeyRunner: () => ({}),
   });
 } catch (error) {
@@ -434,7 +434,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.12.3",
+    versionDetector: async () => "3.13.6",
     journeyRunner: () => { throw new Error("journey failed"); },
   });
 } catch (error) {
@@ -473,7 +473,7 @@ def test_report_envelope_source_independence_and_public_crud_boundary() -> None:
     assert "NetworkLink" not in source
     assert "@type-bridge/node" in source
     assert "Database.connect" in source
-    assert "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8" in source
+    assert "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3" in source
     assert source.index("await runOwnedDatabase({") < source.index(
         "publishReport(output, buildReport(authority, observations, identity))"
     )
@@ -489,5 +489,5 @@ process.stdout.write(JSON.stringify(producer.buildReport({ frozen: true }, obser
         "binding": "node",
         "format": "typebridge.projected-live-report/v1",
         "observations": {name: {} for name in comparator.OBSERVATION_REFS},
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }

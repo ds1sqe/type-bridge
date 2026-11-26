@@ -48,7 +48,9 @@ FORMAT2_HISTORY_FINGERPRINTS = json.loads(
         ROOT / "tests/contracts/sdk_conformance/administration/new-authoring-format2-history.json"
     ).read_text()
 )
-EXPECTED_CATALOG_FINGERPRINT = FORMAT2_HISTORY_FINGERPRINTS["typedb-3.12.1/v1"]
+EXPECTED_CATALOG_FINGERPRINT = FORMAT2_HISTORY_FINGERPRINTS[
+    profile_matrix.catalog_profile("administration")
+]
 
 
 class ContractError(ValueError):

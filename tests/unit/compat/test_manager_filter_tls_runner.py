@@ -47,7 +47,7 @@ def test_tls_report_requires_cross_binding_semantic_identity(tmp_path: Path) -> 
         "authority": {"schema": {"sha256": "a"}},
         "format": "typebridge.manager-filter-live-report/v1",
         "observation": {"terminals": {"count": 2}},
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     python_path = tmp_path / "python.json"
     node_path = tmp_path / "node.json"
@@ -58,7 +58,7 @@ def test_tls_report_requires_cross_binding_semantic_identity(tmp_path: Path) -> 
     assert summary == {
         "bindings": ["node", "python"],
         "format": "typebridge.manager-filter-tls-summary/v1",
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "status": "passed",
         "transport": "custom_root_tls",
         "wrong_trust": "rejected",

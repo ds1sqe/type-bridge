@@ -271,7 +271,7 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
     monkeypatch.setattr(
         RUNNER.plan_parity, "agreed_plan_stacks", lambda *_args, **_kwargs: {"terminals.one": []}
     )
-    candidate_name = "plan-candidates/typedb-3.12.1_v1/terminals.one.json"
+    candidate_name = "plan-candidates/typedb-3.13.6_v1/terminals.one.json"
     if record_candidates:
         published_names.append(candidate_name)
 
@@ -335,7 +335,7 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
                     {
                         "bindings": list(RUNNER.BINDINGS),
                         "calls": 1,
-                        "semantic_profile": "typedb-3.12.1/v1",
+                        "semantic_profile": "typedb-3.13.6/v1",
                         "committed_twins_checked": False,
                     }
                     if record_candidates
@@ -392,7 +392,7 @@ def test_administration_owns_provider_and_always_cleans_up(
     def run(command: list[str], **kwargs: Any) -> str:
         commands.append(command)
         if "up" in command:
-            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.12.3"
+            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.13.6"
             assert kwargs["env"]["TYPEDB_PORT"] == "0"
             assert kwargs["env"]["TYPEDB_HTTP_PORT"] == "0"
         if command[0] == "cargo":
@@ -647,7 +647,7 @@ def test_writes_run_runs_every_binding_and_reports_each_failure(
 
 def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
     environment = {RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.12.1/v1"}
-    with pytest.raises(RUNNER.RunnerError, match="typedb-3.13.6/v1"):
+    with pytest.raises(RUNNER.RunnerError, match="typedb-3.12.1/v1"):
         RUNNER.writes(tmp_path, environment, live=False)
 
 

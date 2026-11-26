@@ -44,11 +44,11 @@ MAX_AUTHORITY_BYTES = 1024 * 1024
 SOURCE_PATHS = {
     "schema": "tests/contracts/sdk_conformance/models/schema.yaml",
     "journey": "tests/contracts/sdk_conformance/models/journey.json",
-    "provider": "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+    "provider": "tests/contracts/sdk_conformance/models/provider.tql",
 }
 SOURCE_SHA256 = {
     "schema": "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-    "journey": "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+    "journey": "8c0b0d683f4859ff7126f4d4836f359ab132708294d310a6df6d6ec9a6f3ab14",
     "provider": "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 }
 

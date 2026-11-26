@@ -872,11 +872,7 @@ async fn registry_exact_updates_clear_optional_entity_and_relation_fields() {
     )
     .await
     .unwrap();
-    let profile = if version.starts_with("3.12.") {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(
         &PARTY_SCHEMA_YAML.replace(
             "  person:\n    sub: party",
@@ -3158,7 +3154,7 @@ async fn native_batches_preserve_integer_keys_and_model_ownership_constraints() 
     .unwrap();
     let installed = installed.with_schema_authority(&authority);
     db.execute_raw(
-        include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql"),
+        include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql"),
         TxType::Schema,
     )
     .await
@@ -4240,12 +4236,7 @@ entities:
       identifier: { key: true }
       seen-tz: {}
 "#;
-    let version = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION").unwrap();
-    let profile = if version.starts_with("3.12.") {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(yaml, profile);
     let registry = Arc::new(installed.match_registry().unwrap());
     let manager = DynamicEntityManager::from_registry(
@@ -4346,14 +4337,7 @@ async fn count_attribute_runs_through_projected_manager_authority() {
     )
     .await
     .unwrap();
-    let profile = if std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-        .unwrap()
-        .starts_with("3.12.")
-    {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(
         "format: typebridge.schema/v2\nattributes:\n  count: {value: integer}\nentities:\n  record:\n    owns: [count]\n",
         profile,
@@ -4394,14 +4378,7 @@ async fn keyless_relation_windows_and_pages_follow_iid_order() {
         "insert $p isa person, has identifier \"A\"; $a isa membership, links (member: $p); $b isa membership, links (member: $p); $c isa membership, links (member: $p);",
         TxType::Write,
     ).await.unwrap();
-    let profile = if std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-        .unwrap()
-        .starts_with("3.12")
-    {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(PARTY_SCHEMA_YAML, profile);
     let registry = Arc::new(installed.match_registry().unwrap());
     let session = SessionHandle::new(Arc::clone(&registry));
@@ -4497,14 +4474,7 @@ async fn optional_sort_accepts_presence_filters_and_refuses_missing_roots() {
     db.execute_raw(
         "insert $p isa person, has identifier \"A\"; $a isa membership, links (member: $p), has note \"B\"; $b isa membership, links (member: $p), has note \"A\"; $c isa membership, links (member: $p);", TxType::Write,
     ).await.unwrap();
-    let profile = if std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-        .unwrap()
-        .starts_with("3.12")
-    {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(PARTY_SCHEMA_YAML, profile);
     let registry = Arc::new(installed.match_registry().unwrap());
     let session = SessionHandle::new(Arc::clone(&registry));
@@ -4588,14 +4558,7 @@ async fn abstract_managers_and_exact_bindings_return_concrete_subtypes() {
             "plays:\n",
             "  concrete-membership:\n    sub: membership\nplays:\n",
         );
-    let profile = if std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-        .unwrap()
-        .starts_with("3.12")
-    {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(&yaml, profile);
     let registry = Arc::new(installed.match_registry().unwrap());
     let session = SessionHandle::new(Arc::clone(&registry));
@@ -4747,14 +4710,7 @@ async fn multivalue_predicates_use_independent_members_in_every_terminal() {
             "  person:\n    sub: party",
             "  person:\n    sub: party\n    owns:\n      tag: { card: { min: 0, max: 3 } }",
         );
-    let profile = if std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-        .unwrap()
-        .starts_with("3.12")
-    {
-        "typedb-3.12.1/v1"
-    } else {
-        "typedb-3.13.6/v1"
-    };
+    let profile = "typedb-3.13.6/v1";
     let installed = party_projection_for_profile(&yaml, profile);
     let registry = Arc::new(installed.match_registry().unwrap());
     let session = SessionHandle::new(Arc::clone(&registry));

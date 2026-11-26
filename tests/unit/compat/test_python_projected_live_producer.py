@@ -1,4 +1,4 @@
-"""Fail-closed tests for Python's exact-3.12.3 Projected live producer."""
+"""Fail-closed tests for Python's exact Projected live producer."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class _FakeDatabase:
         http_port: int,
         events: list[str],
         preexisting: bool = False,
-        version: str | None = "3.12.3",
+        version: str | None = "3.13.6",
         schema_failure: bool = False,
         delete_failure: bool = False,
     ) -> None:
@@ -88,7 +88,7 @@ def _factory(
     events: list[str],
     *,
     preexisting: bool = False,
-    version: str | None = "3.12.3",
+    version: str | None = "3.13.6",
     schema_failure: bool = False,
     delete_failure: bool = False,
 ) -> Any:
@@ -143,7 +143,7 @@ def test_report_envelope_and_observation_ledger_are_exact() -> None:
         "binding": "python",
         "format": "typebridge.projected-live-report/v1",
         "observations": observations,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     assert set(observations) == {
         "canonical_scalar_values",

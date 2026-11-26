@@ -2,7 +2,7 @@
   "format": "typebridge.sdk-models-journey/v1",
   "fixture_id": "models",
   "version": 3,
-  "semantic_profile": "typedb-3.12.1/v1",
+  "semantic_profile": "typedb-3.13.6/v1",
   "records": {
     "people": [
       {
@@ -437,7 +437,7 @@
       ],
       "common_authority_identity": {
         "schema_source_equal": true,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "semantic_fingerprint_equal": true,
         "resource_ledger_equal": true
       },
@@ -539,7 +539,7 @@
       "http_probe": {
         "authoritative": true,
         "probe_port_source": "connection_policy",
-        "provider_version": "3.12.1",
+        "provider_version": "3.13.6",
         "caller_version_surface_present": false
       },
       "trust": {
@@ -554,9 +554,9 @@
         "snapshot_before_credentials": true
       },
       "compatibility": {
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "policy_source": "generated_package",
-        "detected_provider_required": "3.12.1"
+        "detected_provider_required": "3.13.6"
       },
       "deadline_clock": "monotonic_absolute",
       "resources_tighten_only": true,

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use type_bridge_orm::{ConnectOptions, Database, TxType};
 
-const PROVIDER_SCHEMA: &str = include_str!("../acceptance/provider-3.12.1.tql");
+const PROVIDER_SCHEMA: &str = include_str!("../acceptance/provider.tql");
 
 fn required(name: &str) -> String {
     env::var(name)

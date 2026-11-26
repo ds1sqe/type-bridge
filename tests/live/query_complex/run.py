@@ -243,9 +243,7 @@ def main() -> None:
         stage.mkdir()
         for name in ("typebridge.yaml", "schema.yaml", "schema-set.yaml"):
             shutil.copy2(HERE / name, stage / name)
-        profile = "typedb-3.12.1/v1" if version.startswith("3.12.") else "typedb-3.13.6/v1"
         manifest = stage / "typebridge.yaml"
-        manifest.write_text(manifest.read_text().replace("typedb-3.13.6/v1", profile))
         run([cli, "schema", "generate"], stage, env, stage / "generate.log")
         run([cli, "migration", "make", "--name", "initial"], stage, env, stage / "migration.log")
         env.update(

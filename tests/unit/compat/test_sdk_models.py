@@ -68,7 +68,7 @@ def _finalize_catalog(tmp_path: Path) -> None:
             "domain": "typebridge.schema.semantic",
             "algorithm": "sha256",
             "canonicalization": "typebridge.schema-canonical-json/v1",
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "digest": "a" * 64,
         },
         "projections": {
@@ -76,7 +76,7 @@ def _finalize_catalog(tmp_path: Path) -> None:
                 "domain": "typebridge.binding.projection",
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.binding-projection/v1",
-                "semantic_profile": "typedb-3.12.1/v1",
+                "semantic_profile": "typedb-3.13.6/v1",
                 "digest": digest * 64,
             }
             for binding, digest in zip(
@@ -148,7 +148,7 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
         "fixture": {
             "id": "models",
             "version": 3,
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "schema": _source_identity(comparator.ROOT, comparator.SCHEMA_RELATIVE),
             "provider_schema": _source_identity(
                 comparator.ROOT, comparator.PROVIDER_SCHEMA_RELATIVE

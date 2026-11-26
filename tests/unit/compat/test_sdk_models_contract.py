@@ -290,31 +290,31 @@ def test_sdk_models_catalog_freezes_final_fingerprint_authority() -> None:
             "domain": "typebridge.schema.semantic",
             "algorithm": "sha256",
             "canonicalization": "typebridge.schema-canonical-json/v1",
-            "semantic_profile": "typedb-3.12.1/v1",
-            "digest": "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8",
+            "semantic_profile": "typedb-3.13.6/v1",
+            "digest": "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3",
         },
         "projections": {
             binding: {
                 "domain": "typebridge.binding.projection",
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.binding-projection/v1",
-                "semantic_profile": "typedb-3.12.1/v1",
+                "semantic_profile": "typedb-3.13.6/v1",
                 "digest": digest,
             }
             for binding, digest in {
-                "python": "f856298ab24471778b529d91bb171df6e92993055cf4917a15824e860947fd61",
-                "node": "9fc85c49240b8d7125839131490d5e44bac51e351355b49e032e55e4ea9166c5",
-                "rust": "a80679a39011834b9a9fe2684d74d5573da5f91107f1f2c9c3a043353310b4e7",
-                "c": "f7137759828e145c620133e23820296c6f78b2d26096e325eb253970da3b50cd",
+                "python": "cd38a1fa61762af360a9dfdbe5c4fe8de7d94d56d6ff1b866ea3296b65ce22c2",
+                "node": "1e2307586699f3d2deee95543d25f9e1be0f7e99db3fafd8ebb7e59e8a8db4d5",
+                "rust": "351dc22cb3d713428d4fda6941824fe6c688c199ea243965a6d498d524d7f90c",
+                "c": "e9113fa892dc33237378525555c5baa89c1e17241c2cb96e5bf617f0b16b70ff",
             }.items()
         },
     }
     assert catalog["fixture"] == {
         "id": "models",
         "version": 3,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "schema_path": "tests/contracts/sdk_conformance/models/schema.yaml",
-        "provider_schema_path": ("tests/contracts/sdk_conformance/models/provider-3.12.1.tql"),
+        "provider_schema_path": ("tests/contracts/sdk_conformance/models/provider.tql"),
     }
     assert catalog["report_bindings"] == ["python", "node", "rust", "c"]
     assert catalog["report_producers"] == EXPECTED_REPORT_PRODUCERS
@@ -367,9 +367,9 @@ def test_sdk_models_fixture_is_ordered_without_mutating_the_preserved_v1_v2_fixt
     )
     assert fixture == preserved
 
-    provider = (CONTRACT_ROOT / "provider-3.12.1.tql").read_text(encoding="utf-8")
+    provider = (CONTRACT_ROOT / "provider.tql").read_text(encoding="utf-8")
     preserved_provider = (
-        ROOT / "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql"
+        ROOT / "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql"
     ).read_text(encoding="utf-8")
     expected_provider = (
         preserved_provider.replace(
@@ -596,7 +596,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     generation = observations["atomic_multibinding_generation"]
     assert generation["common_authority_identity"] == {
         "schema_source_equal": True,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "semantic_fingerprint_equal": True,
         "resource_ledger_equal": True,
     }
@@ -794,7 +794,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     assert connection["credentials"]["username_max_bytes"] == 4096
     assert connection["credentials"]["password_max_bytes"] == 65536
     assert connection["trust"]["custom_root_max_bytes"] == 1048576
-    assert connection["compatibility"]["detected_provider_required"] == "3.12.1"
+    assert connection["compatibility"]["detected_provider_required"] == "3.13.6"
     assert connection["configuration_rejections"]["before_network_io"] is True
     assert connection["version_rejection"]["database_provider_calls"] == 0
 

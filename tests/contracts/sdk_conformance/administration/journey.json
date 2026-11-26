@@ -2,8 +2,8 @@
   "format": "typebridge.sdk-administration-journey/v1",
   "fixture_id": "administration",
   "version": 4,
-  "semantic_profile": "typedb-3.12.1/v1",
-  "live_server_version": "3.12.3",
+  "semantic_profile": "typedb-3.13.6/v1",
+  "live_server_version": "3.13.6",
   "expected_observation_refs": [
     "bound_database_administration",
     "rollback_reapply_recovery",

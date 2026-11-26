@@ -1,4 +1,4 @@
-"""Fail-closed tests for the exact-TypeDB-3.12.1 Projected live comparator."""
+"""Fail-closed tests for the exact-TypeDB Projected live comparator."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def test_live_contract_is_exactly_source_bound_and_binding_neutral() -> None:
 
     assert comparator.REPORT_FORMAT == "typebridge.projected-live-report/v1"
     assert comparator.SUMMARY_FORMAT == "typebridge.projected-live-summary/v1"
-    assert comparator.SEMANTIC_PROFILE == "typedb-3.12.1/v1"
+    assert comparator.SEMANTIC_PROFILE == "typedb-3.13.6/v1"
     assert comparator.REPORT_BINDINGS == ("python", "node", "rust", "c")
     assert comparator.REPORT_OUTPUT_ENV == "TYPE_BRIDGE_PROJECTED_LIVE_REPORT"
     assert comparator.REPORT_WRITE_SEMANTICS == "create_new"
@@ -220,7 +220,7 @@ def test_reports_and_summary_have_exact_canonical_bytes(tmp_path: Path) -> None:
         "observation_sha256": hashlib.sha256(
             comparator.canonical_json_bytes(contract.observations)
         ).hexdigest(),
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
 
 

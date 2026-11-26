@@ -37,7 +37,7 @@
         "domain": {"type": "string", "minLength": 1},
         "algorithm": {"const": "sha256"},
         "canonicalization": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*/v[0-9]+$"},
-        "semantic_profile": {"const": "typedb-3.12.1/v1"},
+        "semantic_profile": {"const": "typedb-3.13.6/v1"},
         "digest": {"$ref": "#/$defs/sha256"}
       }
     },
@@ -58,7 +58,7 @@
       "properties": {
         "id": {"const": "models"},
         "version": {"const": 3},
-        "semantic_profile": {"const": "typedb-3.12.1/v1"},
+        "semantic_profile": {"const": "typedb-3.13.6/v1"},
         "schema": {"$ref": "#/$defs/sourceIdentity"},
         "provider_schema": {"$ref": "#/$defs/sourceIdentity"},
         "journey": {"$ref": "#/$defs/sourceIdentity"},

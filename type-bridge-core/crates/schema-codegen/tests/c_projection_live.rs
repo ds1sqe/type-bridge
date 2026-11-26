@@ -30,15 +30,18 @@ use support::{
     runtime_include, write_package,
 };
 
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+
 const SCHEMA: &str = include_str!("acceptance/schema.yaml");
-const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider-3.12.1.tql");
+const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
 const SETUP: &str = include_str!("c_projection_live/setup.rs");
 const SETUP_LOCK: &[u8] = include_bytes!("../../../../tests/support/provider/Cargo.lock");
 const CONSUMER: &str = include_str!("c_projection_live/consumer.c");
 const QUERY_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const QUERY_PROVIDER_SCHEMA: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const QUERY_PACKAGE: &str = include_str!("c_projection_live/query_package.c");
 const QUERY_CONSUMER: &str = include_str!("c_projection_live/query_consumer.c");
 const DATABASE_CREATED_MARKER: &str = "generated C isolated database created";
@@ -47,7 +50,7 @@ const SDK_MANIFEST_PATH: &str = "tests/contracts/sdk_conformance/manifest.json";
 const SDK_QUERIES_CATALOG_PATH: &str = "tests/contracts/sdk_conformance/queries/catalog.json";
 const SDK_SCHEMA_PATH: &str = "type-bridge-core/crates/schema-codegen/tests/acceptance/schema.yaml";
 const SDK_PROVIDER_SCHEMA_PATH: &str =
-    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql";
+    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql";
 const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 36] = [
     (
         "sdk.crud.entity-single",
@@ -461,7 +464,7 @@ fn produce_c_projection_fingerprints() {
     let destination = env::var_os("TYPE_BRIDGE_C_PROJECTION_FINGERPRINT_OUTPUT")
         .expect("the refresh tool supplies an output path");
     let mut profiles = serde_json::Map::new();
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let (_, _, query_semantic, queries) = emitted_package_authority_and_fingerprints(profile);
         let (model_semantic, models) = sdk_models_fingerprints(profile);
         profiles.insert(
@@ -479,7 +482,7 @@ fn produce_c_projection_fingerprints() {
 fn c_projection_fingerprints_match_each_committed_profile() {
     let mut actual = serde_json::Map::new();
     let mut expected = serde_json::Map::new();
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let (_, _, _, queries) = emitted_package_authority_and_fingerprints(profile);
         let (_, models) = sdk_models_fingerprints(profile);
         actual.insert(
@@ -1664,7 +1667,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     fs::write(setup_root.join("c_projection_live/setup.rs"), SETUP)
         .expect("Rust-only database setup source is staged");
     fs::write(
-        setup_root.join("acceptance/provider-3.12.1.tql"),
+        setup_root.join("acceptance/provider.tql"),
         if sdk_serialization_evidence.is_some() {
             QUERY_PROVIDER_SCHEMA
         } else {
@@ -2028,7 +2031,7 @@ fn sdk_models_data_model_runtime_live() {
     fs::write(setup_root.join("c_projection_live/setup.rs"), SETUP)
         .expect("Query database setup source is staged");
     fs::write(
-        setup_root.join("acceptance/provider-3.12.1.tql"),
+        setup_root.join("acceptance/provider.tql"),
         QUERY_PROVIDER_SCHEMA,
     )
     .expect("exact Models provider fixture is staged byte-for-byte");

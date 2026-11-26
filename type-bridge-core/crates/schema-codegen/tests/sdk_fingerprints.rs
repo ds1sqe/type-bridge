@@ -17,6 +17,9 @@ use type_bridge_schema_codegen::{CEmitter, PythonEmitter, RustEmitter, TypeScrip
 
 mod support;
 
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+
 const SOURCE: &str = include_str!("acceptance/schema.yaml");
 const OUTPUT_ENV: &str = "TYPE_BRIDGE_SDK_FINGERPRINTS_OUTPUT";
 
@@ -148,7 +151,7 @@ fn sdk_plan_parity_profiles_use_current_emitter_resources() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut measured = serde_json::Map::new();
     let mut expected = serde_json::Map::new();
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let mut suites = serde_json::Map::new();
         let mut pinned = serde_json::Map::new();
         for (suite, source) in [

@@ -4,8 +4,8 @@
   "fixture": {
     "id": "administration",
     "version": 4,
-    "semantic_profile": "typedb-3.12.1/v1",
-    "live_server_version": "3.12.3",
+    "semantic_profile": "typedb-3.13.6/v1",
+    "live_server_version": "3.13.6",
     "journey_path": "tests/contracts/sdk_conformance/administration/journey.json"
   },
   "report_schema_path": "tests/contracts/sdk_conformance/administration/report-schema.json",

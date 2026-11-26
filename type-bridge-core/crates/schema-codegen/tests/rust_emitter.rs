@@ -19,7 +19,7 @@ fn projected(
         SchemaDocumentSet::parse([(DocumentId::new("rust-emitter.yaml").unwrap(), source)])
             .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let projection = project(
         &resolved,
@@ -306,7 +306,7 @@ fn model_token_collision_is_reported_and_emits_the_reported_constant() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();

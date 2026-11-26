@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CORE = ROOT / "type-bridge-core"
 ACCEPTANCE_DIRECTORY = CORE / "crates/schema-codegen/tests/acceptance"
 ACCEPTANCE_SCHEMA = ACCEPTANCE_DIRECTORY / "schema.yaml"
-PROVIDER_SCHEMA = ACCEPTANCE_DIRECTORY / "provider-3.12.1.tql"
+PROVIDER_SCHEMA = ACCEPTANCE_DIRECTORY / "provider.tql"
 SDK_MANIFEST_RELATIVE = "tests/contracts/sdk_conformance/manifest.json"
 SDK_QUERIES_CATALOG_RELATIVE = "tests/contracts/sdk_conformance/queries/catalog.json"
 SDK_QUERIES_JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/queries/journey.json"
@@ -55,7 +55,7 @@ SDK_MANIFEST = ROOT / SDK_MANIFEST_RELATIVE
 SDK_QUERIES_CATALOG = ROOT / SDK_QUERIES_CATALOG_RELATIVE
 SDK_QUERIES_JOURNEY = ROOT / SDK_QUERIES_JOURNEY_RELATIVE
 SDK_MODELS_JOURNEY = ROOT / SDK_MODELS_JOURNEY_RELATIVE
-SDK_MODELS_PROVIDER_SCHEMA = ROOT / "tests/contracts/sdk_conformance/models/provider-3.12.1.tql"
+SDK_MODELS_PROVIDER_SCHEMA = ROOT / "tests/contracts/sdk_conformance/models/provider.tql"
 SDK_QUERIES_PROOF_LOADER = ROOT / "scripts/ci/proof_fragments.py"
 SDK_PROFILE_MATRIX_LOADER = ROOT / "scripts/ci/sdk_profile_matrix.py"
 
@@ -2153,15 +2153,19 @@ def _wait_for_port(port: int, process: subprocess.Popen[bytes], timeout: float) 
 def test_generated_profile_server_gate_reads_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", raising=False)
     monkeypatch.delenv("TYPEDB_VERSION", raising=False)
-    for profile, server in (("typedb-3.12.1/v1", "3.12.3"), ("typedb-3.13.6/v1", "3.13.6")):
+    for profile, server in (("typedb-3.13.6/v1", "3.13.6"),):
         assert _require_profile_server_version(profile, server).semantic_profile == profile
-        for detected in (None, f"3.{12 - 1}.5", "3.12.2", "3.13.5", "3.14.0"):
+        for detected in (None, "3.12.3", "3.13.5", "3.14.0"):
             with pytest.raises(
                 AssertionError, match=f"actual detected TypeDB server version {server}"
             ):
                 _require_profile_server_version(profile, detected)
-    with pytest.raises(AssertionError, match="semantic_profile_mismatch"):
-        _require_profile_server_version(f"typedb-3.{12 - 1}.5/v1", f"3.{12 - 1}.5")
+    for retired, server in (
+        (f"typedb-3.{12 - 1}.5/v1", f"3.{12 - 1}.5"),
+        ("typedb-3.12.1/v1", "3.12.3"),
+    ):
+        with pytest.raises(AssertionError, match="semantic_profile_mismatch"):
+            _require_profile_server_version(retired, server)
 
     monkeypatch.setenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", "3.14.0")
     assert (
@@ -2170,8 +2174,6 @@ def test_generated_profile_server_gate_reads_the_matrix(monkeypatch: pytest.Monk
     )
     with pytest.raises(AssertionError, match="actual detected TypeDB server version 3.14.0"):
         _require_profile_server_version("typedb-3.13.6/v1", "3.13.6")
-    with pytest.raises(AssertionError, match="server_profile_mismatch"):
-        _require_profile_server_version("typedb-3.12.1/v1", "3.14.0")
 
 
 @pytest.mark.parametrize("suite", ["queries", "models", "serialization"])
@@ -2195,8 +2197,6 @@ def test_sdk_reports_declare_the_requested_matrix_profile(suite: str) -> None:
         _requested_sdk_profile(suite, "typedb-3.13.6/v1", "3.12.3", requested)
     with pytest.raises(AssertionError, match="the generated package uses"):
         _requested_sdk_profile(suite, "typedb-3.12.1/v1", "3.13.6", requested)
-    with pytest.raises(AssertionError, match="the generated package uses"):
-        _requested_sdk_profile(suite, "typedb-3.13.6/v1", "3.13.6", environment={})
     with pytest.raises(AssertionError, match="semantic_profile_mismatch"):
         _requested_sdk_profile(
             suite,
@@ -2239,9 +2239,11 @@ def test_sdk_reports_emit_the_matrix_fingerprints_of_their_profile(
     assert (
         fixture["projection_fingerprint"] == identity.expected_fingerprints["projections"]["python"]
     )
-    catalog_entry = entries[_profile_matrix().catalog_profile(suite)]
-    assert fixture["semantic_fingerprint"] != catalog_entry.expected_fingerprints["semantic"]
-    stale = _fingerprinted_package(catalog_entry)
+    # Another binding's projection is not this binding's pinned projection.
+    stale = _fingerprinted_package(identity)
+    stale.PROJECTION_FINGERPRINT_JSON = json.dumps(
+        identity.expected_fingerprints["projections"]["node"]
+    )
     with pytest.raises(AssertionError, match="is not the queries projection for typedb-3.13.6/v1"):
         builder(stale, identity, catalog_raw, catalog, journey_raw, [])
 

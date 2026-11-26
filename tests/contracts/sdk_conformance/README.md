@@ -42,18 +42,19 @@ queries, models, administration and serialization for the same binding.
 
 ## TypeDB profiles
 
-Each suite's `profiles.json` lists `typedb-3.12.1/v1` on TypeDB 3.12.3 and
-`typedb-3.13.6/v1` on TypeDB 3.13.6. The catalog retains its frozen default
-identity. Producers select `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the
-runner's `--semantic-profile`), otherwise that default. A comparison requires
-one shared profile or exact server version and validates its matrix entry.
+Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.13.6; the
+catalogs use it as their default identity. The matrix keeps its shape so a
+later TypeDB line can add a profile. Producers select
+`TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the runner's
+`--semantic-profile`), otherwise that default. A comparison requires one
+shared profile or exact server version and validates its matrix entry.
 
 Queries and models pin semantic and per-binding projection fingerprints.
 `schema-codegen/tests/sdk_profile_matrix.rs` reproduces every pinned entry
 from the fixture source. Administration pins a native history digest per
-profile: non-default per-run copies regenerate the same four migrations with
-the existing engine. The committed base history remains unchanged, and bridge
-replay has separate tests.
+profile: per-run copies regenerate the same four migrations with the existing
+engine. The committed base history, recorded on the retired
+`typedb-3.12.1/v1`, remains unchanged, and bridge replay has separate tests.
 
 ## Proofs and support boundaries
 

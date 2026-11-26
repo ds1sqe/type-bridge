@@ -165,4 +165,4 @@ process.stdout.write(`${producer.REPORT_FORMAT}\n${producer.SEMANTIC_PROFILE}`);
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout == ("typebridge.projected-parity-report/v1\ntypedb-3.12.1/v1")
+    assert completed.stdout == ("typebridge.projected-parity-report/v1\ntypedb-3.13.6/v1")
