@@ -1712,7 +1712,9 @@ class GroupedQuery(_Frozen):
     @property
     def explain(self) -> GroupedQueryExplain:
         """This grouped query's `reduce`, returning the program it would send."""
-        return GroupedQueryExplain(GroupedQuery(_explaining_query(self.__query.explain), self.__group))
+        return GroupedQueryExplain(
+            GroupedQuery(_explaining_query(self.__query.explain), self.__group)
+        )
 
     def native_handle(self) -> MatchQueryHandle:
         return self.reduction_query().native_handle()

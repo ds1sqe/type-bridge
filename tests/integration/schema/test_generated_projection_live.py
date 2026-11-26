@@ -3704,7 +3704,6 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
     session.close()
 
 
-
 def test_explain_refuses_what_its_terminal_refuses_live(
     clean_db: Database,
     generated_package: ModuleType,
@@ -3734,9 +3733,7 @@ def test_explain_refuses_what_its_terminal_refuses_live(
         session.close()
 
     # A page with its total has two fixed reads: one statement refuses both.
-    session = generated.QuerySession(
-        clean_db, resources=QueryExecutionResourceLimits(statements=1)
-    )
+    session = generated.QuerySession(clean_db, resources=QueryExecutionResourceLimits(statements=1))
     person = session.exact(generated.Person)
     query = session.select(person)
     same_refusal(
