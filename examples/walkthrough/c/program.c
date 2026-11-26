@@ -936,10 +936,13 @@ static void insert_many(void) {
        "\n"
        "OK(type_bridge_database_projected_batch_execute_v1(\n"
        "    database, batch, NULL, NULL, &result, &diagnostics));");
+  type_bridge_canonical_bytes_t *bytes = NULL;
+  OK(type_bridge_database_projected_batch_explain_v1(
+      database, batch, NULL, NULL, &bytes, &diagnostics));
+  char *program = program_json(bytes);
   OK(type_bridge_database_projected_batch_execute_v1(
       database, batch, NULL, NULL, &result, &diagnostics));
-  /* The C batch write has no explain twin, so every SDK traces this case. */
-  manager_seam("insert_many", NULL, 1);
+  manager_seam("insert_many", program, 1);
   size_t count;
   OK(type_bridge_projected_batch_result_count(
       result, &tb_walkthrough_order_line_model,

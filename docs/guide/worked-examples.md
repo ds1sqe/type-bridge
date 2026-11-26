@@ -50,10 +50,9 @@ selection. Several dispatches can use the same template.
 
 Manager calls show their explain view: the program fingerprint and each
 step's plan explanation, checked against the TRACE statements of the call.
-Automatically split batches, the filtered update (whose program adds a key
-check that runs only when nothing was written) and the relation batch insert
-(C's batch write has no explain twin) show executed plan fingerprints and
-statements through TRACE instead. Each block names its source. Manager
+Automatically split batches and the filtered update (whose program adds a key
+check that runs only when nothing was written) show executed plan fingerprints
+and statements through TRACE instead. Each block names its source. Manager
 results do not expose retained raw documents; that step says `raw documents:
 not exposed by manager result`. No extra query is issued to reconstruct those
 documents.
@@ -1592,10 +1591,13 @@ OK(type_bridge_database_projected_batch_execute_v1(
 <!-- walkthrough:insert_many:plan -->
 ```json
 {
-  "fingerprints": [
-    ""
-  ],
-  "source": "TRACE"
+  "fingerprint": {
+    "algorithm": "sha256",
+    "canonicalization": "typebridge.canonical-json/v1",
+    "digest": "81e6e4142a84ff3ed07a84ed3a357393ecf37ae3101c802c353610f399eab2ef",
+    "domain": "typebridge.execution-program-shape"
+  },
+  "source": "explain"
 }
 ```
 
@@ -1606,6 +1608,47 @@ OK(type_bridge_database_projected_batch_execute_v1(
 given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; { $player_0_0 == "{player_0_0_iid_0}"; $player2 iid {player_0_0_iid_0}; }; }; { $player3 isa! item; { $player_1_0 == "{player_1_0_iid_0}"; $player3 iid {player_1_0_iid_0}; }; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert try { $root0 has order-id == $field_0_0; 
 }; try { $root0 has quantity == $field_1_0; 
 }; $root0 links (buyer: $player2); $root0 links (item: $player3); select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1, "_role_0_players": [ match $root0 links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $root0 links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
+```
+
+### Input counts and columns
+
+<!-- walkthrough:insert_many:inputs -->
+```json
+[
+  {
+    "given": {
+      "canonical_bytes": 245,
+      "row_count": 2
+    },
+    "inputs": [
+      {
+        "optional": false,
+        "public_name": "ordinal_input",
+        "value_type": "integer"
+      },
+      {
+        "optional": true,
+        "public_name": "field_0_0",
+        "value_type": "string"
+      },
+      {
+        "optional": true,
+        "public_name": "field_1_0",
+        "value_type": "integer"
+      },
+      {
+        "optional": false,
+        "public_name": "player_0_0",
+        "value_type": "string"
+      },
+      {
+        "optional": false,
+        "public_name": "player_1_0",
+        "value_type": "string"
+      }
+    ]
+  }
+]
 ```
 
 ### Raw answer

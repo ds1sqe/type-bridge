@@ -282,22 +282,20 @@ def main() -> None:
             ),
         )
         assert updated[0].stock.value == 8
+        lines = [
+            OrderLine(
+                order_id=OrderId(key),
+                quantity=Quantity(1),
+                buyer=bought[0].buyer,
+                item=bought[0].item,
+            )
+            for key in ("L1", "L2")
+        ]
         manager(
             "insert_many",
             'OrderLine.manager(db).insert_many([OrderLine(order_id=OrderId(key), quantity=Quantity(1), buyer=bought[0].buyer, item=bought[0].item) for key in ("L1", "L2")])',
-            # The C batch write has no explain twin, so every SDK traces this case.
-            None,
-            lambda: OrderLine.manager(db).insert_many(
-                [
-                    OrderLine(
-                        order_id=OrderId(key),
-                        quantity=Quantity(1),
-                        buyer=bought[0].buyer,
-                        item=bought[0].item,
-                    )
-                    for key in ("L1", "L2")
-                ]
-            ),
+            lambda: OrderLine.manager(db).explain.insert_many(lines),
+            lambda: OrderLine.manager(db).insert_many(lines),
         )
         deleted = manager(
             "delete_returning",

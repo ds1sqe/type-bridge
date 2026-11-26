@@ -180,8 +180,7 @@ async function main(): Promise<void> {
       null, () => itemManager.filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) })));
     if (updated[0]!.stock?.value !== 8n) throw new Error("update result mismatch");
     await manager("insert_many", 'OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0].buyer, item: bought[0].item })))',
-      // The C batch write has no explain twin, so every SDK traces this case.
-      null,
+      () => OrderLine.manager(db).explain.insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0]!.buyer, item: bought[0]!.item }))),
       () => OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0]!.buyer, item: bought[0]!.item }))));
     const deleted = await manager("delete_returning", 'Item.manager(db).deleteReturning(iid)', () => itemManager.explain.deleteReturning(iid), () => itemManager.deleteReturning(iid), 2);
     if (!deleted[0]!.deleted) throw new Error("delete result mismatch");

@@ -368,8 +368,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "insert_many",
         "db.relations::<OrderLine>().insert_many(lines).await?",
-        // The C batch write has no explain twin, so every SDK traces this case.
-        None,
+        Some(db.relations::<OrderLine>().explain().insert_many(lines.clone())?),
         async {
             Ok(db
                 .relations::<OrderLine>()
