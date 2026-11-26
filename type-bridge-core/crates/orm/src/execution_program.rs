@@ -769,6 +769,20 @@ pub fn explain_match(
     explain_match_for(registry, request, PlanInspector::GIVEN, true)
 }
 
+/// Inspect a typed terminal staged for a later commit, whose provider is not
+/// known yet: GIVEN inspector, with execution's request checks and refusals.
+pub fn explain_staged_match(
+    registry: &crate::_registry::DescriptorRegistry,
+    request: &crate::match_request::ValidatedMatchRequest,
+) -> Result<ExecutionProgramExplanation, crate::QueryTargetError> {
+    crate::match_request::selected_result_executor::preflight_inspection(registry, request)?;
+    explain_match(registry, request).map_err(|error| {
+        crate::QueryTargetError::Direct(
+            crate::match_request::selected_result_executor::adapter_match_error(error).into(),
+        )
+    })
+}
+
 pub(crate) fn explain_match_for(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,

@@ -1277,12 +1277,14 @@ impl QueryTarget<'_> {
     ///
     /// # Errors
     ///
-    /// Returns the adapter or lowering diagnostic execution would return.
+    /// Returns the request, adapter or lowering refusal execution would return.
+    /// Provider capability checks need the open transaction and are not run.
     pub fn explain_match(
         &self,
         registry: &DescriptorRegistry,
         validated: &ValidatedMatchRequest,
-    ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        crate::match_request::selected_result_executor::preflight_inspection(registry, validated)?;
         let limits = self.captured_manager_query_limits();
         crate::execution_program::explain_match_for(
             registry,
@@ -1291,6 +1293,11 @@ impl QueryTarget<'_> {
             limits.supports_hydration,
         )
         .map(|program| limits.annotate(program))
+        .map_err(|error| {
+            QueryTargetError::Direct(
+                crate::match_request::selected_result_executor::adapter_match_error(error).into(),
+            )
+        })
     }
 
     /// Run one validated request under `resources` and `deadline`, both of

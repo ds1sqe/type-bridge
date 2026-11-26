@@ -585,18 +585,7 @@ impl<'a> SelectedResultExecutor<'a> {
     /// descriptors loses schema functions and ordered collections, so such
     /// a package is refused instead of run on a guess.
     fn require_schema_authority(&self) -> Result<(), OrmError> {
-        if self.registry.is_installed_projection()
-            && self.registry.installed_schema_authority().is_none()
-        {
-            return Err(MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "schema_authority_required",
-                "this generated package carries no schema authority; regenerate it with the current generator",
-            )
-            .at(MatchErrorPathSegment::Plan)
-            .into());
-        }
-        Ok(())
+        require_schema_authority(self.registry)
     }
 
     async fn execute_adapted_owned(
@@ -777,6 +766,29 @@ fn canonical_provider_error(code: &'static str, message: &'static str) -> OrmErr
     MatchError::new(MatchErrorCategory::Provider, code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
+}
+
+/// The target-independent request checks execution runs before adapting.
+/// Inspection runs them so it refuses with execution's codes.
+pub(crate) fn preflight_inspection(
+    registry: &DescriptorRegistry,
+    validated: &ValidatedMatchRequest,
+) -> Result<(), OrmError> {
+    check_provider_orders(registry, validated)?;
+    require_schema_authority(registry)
+}
+
+fn require_schema_authority(registry: &DescriptorRegistry) -> Result<(), OrmError> {
+    if registry.is_installed_projection() && registry.installed_schema_authority().is_none() {
+        return Err(MatchError::new(
+            MatchErrorCategory::InvalidPlan,
+            "schema_authority_required",
+            "this generated package carries no schema authority; regenerate it with the current generator",
+        )
+        .at(MatchErrorPathSegment::Plan)
+        .into());
+    }
+    Ok(())
 }
 
 fn adapter_diagnostic(diagnostic: Diagnostic) -> OrmError {

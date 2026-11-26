@@ -9,21 +9,24 @@ impl<S: Schema, Target: QueryTarget> QuerySession<'_, S, Target> {
         &self,
         validated: &ValidatedMatchRequest,
     ) -> Result<ExecutionProgramExplanation> {
-        let explained = match &self.execution {
-            QueryExecution::Local(database) => OrmQueryTarget::Database(database.inner_orm())
-                .explain_match(&self.registry, validated),
-            QueryExecution::Borrowed(transaction) => {
-                OrmQueryTarget::Transaction(transaction).explain_match(&self.registry, validated)
-            }
+        let target = match &self.execution {
+            QueryExecution::Local(database) => OrmQueryTarget::Database(database.inner_orm()),
+            QueryExecution::Borrowed(transaction) => OrmQueryTarget::Transaction(transaction),
             QueryExecution::Remote(remote) => {
                 return remote.explain_match(&self.registry, validated);
             }
             // The commit's provider is unknown while staging.
             QueryExecution::Staged { .. } | QueryExecution::Decode(_) => {
-                type_bridge_orm::execution_program::explain_match(&self.registry, validated)
+                return type_bridge_orm::execution_program::explain_staged_match(
+                    &self.registry,
+                    validated,
+                )
+                .map_err(crate::remote::target_error);
             }
         };
-        explained.map_err(Error::from_contract_diagnostic)
+        target
+            .explain_match(&self.registry, validated)
+            .map_err(crate::remote::target_error)
     }
 }
 

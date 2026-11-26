@@ -783,7 +783,7 @@ impl<S: Schema> ProxyDatabase<S> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
         QueryTarget::Proxy(&runtime.connection)
             .explain_match(registry, validated)
-            .map_err(Error::from_contract_diagnostic)
+            .map_err(target_error)
     }
 }
 
