@@ -4,9 +4,7 @@ use crate::plan::recording::WriteInputFor;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use type_bridge_orm::{
-    ProjectedBatchOperation, ProjectedBatchRow, ProjectedCrudExecutor, ProjectedManagerComparison,
-};
+use type_bridge_orm::{ProjectedBatchOperation, ProjectedBatchRow, ProjectedManagerComparison};
 
 use crate::__codegen::{
     CompleteModel, EncodedCreate, EntityModel, FieldToken, HydrationCapability, IntoEncodedCreate,
@@ -554,22 +552,8 @@ where
             ModelValidationPhase::Input,
             true,
         )?;
-        let executor = ProjectedCrudExecutor::new(installed);
-        if let QueryTarget::Database(database) = target {
-            return executor
-                .count_entities_with_compatibility(database, &id)
-                .await
-                .map_err(|error| Error::from_projected_crud(error, ModelKind::Entity, None));
-        }
-        executor
-            .count_on_target(
-                target,
-                &id,
-                type_bridge_orm::projected_crud::ProjectedCrudInvocationControl::capture(
-                    target.answer_limits().unwrap_or_default(),
-                    type_bridge_orm::AnswerCancellation::default(),
-                ),
-            )
+        ProjectedManagerFilterExecutor::new(installed)
+            .compatibility_count_on_target(target, &id, &[], manager_read_control(target))
             .await
             .map_err(crate::remote::target_error)
     }
@@ -598,3 +582,15 @@ where
             .collect()
     }
 }
+
+crate::manager_target::exact_manager_explain!(
+    EntityManager,
+    EntityModel,
+    resolve_entity_authority,
+    ModelKind::Entity
+);
+crate::manager_target::subtype_manager_explain!(
+    EntitySubtypeManager,
+    EntityModel,
+    resolve_entity_authority
+);
