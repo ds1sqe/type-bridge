@@ -1016,8 +1016,11 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
     # and C runtime; the retired-server live probe was removed with its lane.
     assert rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 8
     assert "unsupported_server_apply_creates_neither_database_live" not in rust_integration
-    assert "runner_rolls_back_the_applied_head_and_reapplies" in rust_integration
-    assert "control_schema_and_fenced_lease_round_trip" in rust_integration
+    for test in (
+        "runner_rolls_back_the_applied_head_and_reapplies",
+        "control_schema_and_fenced_lease_round_trip",
+    ):
+        assert f"          {test}\n          --manifest-path" in rust_integration
 
     loop = re.search(
         r"for cli_live_test in \\\n(?P<tests>.*?); do\n(?P<body>.*?)\n    done",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,11 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE = REPO_ROOT / "scripts/ci/run_exact_ignored_rust_test.sh"
+
+
+def _name_count(text: str, test_name: str) -> int:
+    """Count whole-name occurrences, so a stale longer selector does not match."""
+    return len(re.findall(rf"(?<![\w:]){re.escape(test_name)}(?![\w:])", text))
 
 
 def _run_gate(tmp_path: Path, selection: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -129,8 +135,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     # The retired-server migration probe left with its local server branch.
     assert local.count(gate_call) == 17
     for selector in lane_3_13_6_tests:
-        assert workflow.count(selector) == 1, selector
-        assert local.count(selector) == 1, selector
+        assert _name_count(workflow, selector) == 1, selector
+        assert _name_count(local, selector) == 1, selector
     assert local.count("fetch_write_commit_failure_reaches_driver_and_v1_query") == 0
     assert (
         local.count("typedb::client::tests::integration_classified_commit_isolation_conflict") == 0
@@ -148,13 +154,13 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         assert test_name not in workflow
     assert "-- --ignored --exact --nocapture" not in local
     for test_name in positive_tests | migration_recovery_tests:
-        assert workflow.count(test_name) == 1
+        assert _name_count(workflow, test_name) == 1, test_name
     for test_name in positive_tests | migration_recovery_tests:
         # Documented examples also name their profile gate in the local loop.
         expected = (
             2 if test_name == "documented_examples_initial_constraints_apply_and_verify_live" else 1
         )
-        assert local.count(test_name) == expected
+        assert _name_count(local, test_name) == expected, test_name
 
 
 def test_raw_parity_uses_exact_selection_on_both_profile_servers() -> None:
