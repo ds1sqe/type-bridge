@@ -1144,6 +1144,8 @@
       "Prepare C queries evidence outputs": "success",
       "Prepare Rust queries evidence outputs": "success",
       "Prove verify does not create databases": "success",
+      "Record a 2.3.x profile bridge in a moved environment": "success",
+      "Replay a 2.3.x-bridged TypeDB 3.12 history from empty": "success",
       "Restore cargo build cache": "success",
       "Run CLI completed legacy history then evolve lifecycle": "success",
       "Run CLI empty-workspace replay lifecycle": "success",
@@ -1473,7 +1475,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "d83799d9fd5c5967f19579c444256b1259354c7568bcb8fee49e02b66d038d76",
+  "ci_workflow_sha256": "d5ca23283adb8ed01f5380e799fd9d4958efafa776500c77e1f5ffffa4529eb0",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

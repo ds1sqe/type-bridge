@@ -1,14 +1,17 @@
-//! Live replay of a history 2.3.x bridged from TypeDB 3.12 to 3.13.
+//! Live histories 2.3.x bridged from TypeDB 3.12 to 3.13.
 //!
 //! TypeBridge 3.0 refuses TypeDB 3.12, so it can neither apply a
 //! `typedb-3.12.1/v1` history nor author its bridge. A history recorded by
 //! 2.x on that retired profile and bridged by 2.3.x `migration upgrade-profile`
 //! must still replay: the 3.12.1 ancestors under their own profile, the
-//! bridge as a profile flip, then the 3.13.6 steps.
+//! bridge as a profile flip, then the 3.13.6 steps. An environment moved to
+//! TypeDB 3.13 whose ledger still stands at the bridge parent must record
+//! the published bridge.
 //!
-//! The test runs on the server `TYPEDB_ADDRESS` names (HTTP port
+//! The tests run on the server `TYPEDB_ADDRESS` names (HTTP port
 //! `TYPEDB_HTTP_PORT`), which must be paired with `typedb-3.13.6/v1`.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,6 +190,68 @@ fn runner(
     )
 }
 
+fn unique_database_name(label: &str) -> String {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock follows Unix epoch")
+        .as_nanos();
+    let prefix =
+        env::var("TYPE_BRIDGE_TEST_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".into());
+    format!("{prefix}{label}_{}_{unique:x}", std::process::id())
+}
+
+/// Write the two-step history 2.x recorded on the retired 3.12.1 profile.
+fn write_retired_history(
+    directory: &Path,
+) -> (
+    VerifiedSchemaMigrationManifest,
+    VerifiedSchemaMigrationManifest,
+) {
+    let old_context = context(OLD);
+    let root = step_manifest("0001_person", None, &["person"], &old_context);
+    let more = step_manifest(
+        "0002_company",
+        Some(&root),
+        &["company", "person"],
+        &old_context,
+    );
+    write_manifest(directory, &root);
+    write_manifest(directory, &more);
+    (root, more)
+}
+
+/// Publish the bridge 2.3.x `migration upgrade-profile` authors.
+fn publish_bridge(
+    directory: &MigrationDirectory,
+    path: &Path,
+    expected_parent: &VerifiedSchemaMigrationManifest,
+) -> VerifiedSchemaMigrationManifest {
+    let new_context = context(NEW);
+    let MigrationProfileUpgrade::Pending {
+        graph,
+        from: from_profile,
+        parent,
+    } = discover_history_for_profile_upgrade_in(directory, &declared(&[]), &new_context)
+        .expect("upgrade discovery")
+    else {
+        panic!("the history has no bridge yet");
+    };
+    assert_eq!(from_profile, OLD);
+    assert!(from_profile.is_retired());
+    assert_eq!(&parent, expected_parent.id());
+    let draft = SchemaMigrationDraft::profile_bridge(
+        migration_id("0003_profile_upgrade"),
+        parent.clone(),
+        from_profile,
+    )
+    .expect("bridge draft");
+    let parent_schema = graph.manifest(&parent).expect("parent").target_schema();
+    let bridge =
+        build_verified_manifest(draft, (parent_schema, &new_context)).expect("bridge manifest");
+    write_manifest(path, &bridge);
+    bridge
+}
+
 fn applied(outcome: &MigrationDirectoryApplyOutcome) -> bool {
     matches!(
         outcome,
@@ -197,27 +262,12 @@ fn applied(outcome: &MigrationDirectoryApplyOutcome) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with typedb-3.13.6/v1"]
 async fn a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server() {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock follows Unix epoch")
-        .as_nanos();
-    let prefix =
-        env::var("TYPE_BRIDGE_TEST_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".into());
-    let managed_name = format!("{prefix}upgrade_{}_{unique:x}", std::process::id());
+    let managed_name = unique_database_name("upgrade");
     let history = TempDirectory::new("history");
     let holder = LeaseHolderId::new("live-upgrade").expect("holder");
 
     // 1. The history 2.x recorded on the retired 3.12.1 profile.
-    let old_context = context(OLD);
-    let root = step_manifest("0001_person", None, &["person"], &old_context);
-    let more = step_manifest(
-        "0002_company",
-        Some(&root),
-        &["company", "person"],
-        &old_context,
-    );
-    write_manifest(history.path(), &root);
-    write_manifest(history.path(), &more);
+    let (_, more) = write_retired_history(history.path());
     let managed = connect(&managed_name).await;
     let journal = connect(&derived_journal_database_name(&managed_name)).await;
     let new_runner = runner(&managed, &journal, NEW);
@@ -239,35 +289,13 @@ async fn a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server() {
 
     // 2. The bridge 2.3.x `migration upgrade-profile` authors, then one
     // 3.13.6 step after it.
-    let new_context = context(NEW);
     let directory = MigrationDirectory::open_ambient(history.path()).expect("history directory");
-    let MigrationProfileUpgrade::Pending {
-        graph,
-        from: from_profile,
-        parent,
-    } = discover_history_for_profile_upgrade_in(&directory, &declared(&[]), &new_context)
-        .expect("upgrade discovery")
-    else {
-        panic!("the history has no bridge yet");
-    };
-    assert_eq!(from_profile, OLD);
-    assert!(from_profile.is_retired());
-    assert_eq!(&parent, more.id());
-    let draft = SchemaMigrationDraft::profile_bridge(
-        migration_id("0003_profile_upgrade"),
-        parent.clone(),
-        from_profile,
-    )
-    .expect("bridge draft");
-    let parent_schema = graph.manifest(&parent).expect("parent").target_schema();
-    let bridge =
-        build_verified_manifest(draft, (parent_schema, &new_context)).expect("bridge manifest");
-    write_manifest(history.path(), &bridge);
+    let bridge = publish_bridge(&directory, history.path(), &more);
     let after = step_manifest(
         "0004_project",
         Some(&bridge),
         &["company", "person", "project"],
-        &new_context,
+        &context(NEW),
     );
     write_manifest(history.path(), &after);
 
@@ -295,6 +323,104 @@ async fn a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server() {
         .await
         .expect("repeat the upgrade");
     assert!(matches!(outcome, MigrationDirectoryApplyOutcome::UpToDate));
+
+    for database in [journal, managed] {
+        database
+            .delete_database()
+            .await
+            .expect("delete isolated database");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with typedb-3.13.6/v1"]
+async fn a_moved_environment_at_the_bridge_parent_records_the_bridge_once() {
+    let managed_name = unique_database_name("moved");
+    let history = TempDirectory::new("moved-history");
+    let holder = LeaseHolderId::new("live-upgrade").expect("holder");
+
+    // 1. A 3.12.1 history 2.3.x has bridged for another environment.
+    let (_, more) = write_retired_history(history.path());
+    let directory = MigrationDirectory::open_ambient(history.path()).expect("history directory");
+    let bridge = publish_bridge(&directory, history.path(), &more);
+
+    // 2. An environment moved to this server with its ledger at the bridge
+    // parent. 3.0 cannot run 3.12, so applying the ancestors on 3.13 stands
+    // in for the 2.x apply and the database move.
+    let managed = connect(&managed_name).await;
+    let journal = connect(&derived_journal_database_name(&managed_name)).await;
+    let new_runner = runner(&managed, &journal, NEW);
+    let outcome = new_runner
+        .apply(
+            history.path(),
+            &MigrationApplyTarget::Explicit(BTreeSet::from([more.id().clone()])),
+            &holder,
+            &[],
+        )
+        .await
+        .expect("apply the 3.12.1 ancestors");
+    assert!(applied(&outcome), "{outcome:?}");
+
+    // 3. Live drift refuses the upgrade before the ledger changes.
+    let mut drift = managed.schema_transaction().await.expect("drift tx");
+    drift
+        .query("define entity intruder;")
+        .await
+        .expect("add out-of-band type");
+    drift.commit().await.expect("commit out-of-band type");
+    let error = new_runner
+        .upgrade_profile_in(&directory, &holder)
+        .await
+        .expect_err("live drift refuses the upgrade");
+    assert!(
+        error
+            .to_string()
+            .contains("migration_upgrade_profile_live_drift"),
+        "{error}"
+    );
+    let mut repair = managed.schema_transaction().await.expect("repair tx");
+    repair
+        .query("undefine intruder;")
+        .await
+        .expect("remove out-of-band type");
+    repair.commit().await.expect("commit repair");
+
+    // 4. Record the bridge, then again as a no-op.
+    let outcome = new_runner
+        .upgrade_profile_in(&directory, &holder)
+        .await
+        .expect("record the bridge");
+    assert!(applied(&outcome), "{outcome:?}");
+    let outcome = new_runner
+        .upgrade_profile_in(&directory, &holder)
+        .await
+        .expect("repeat the upgrade");
+    assert!(matches!(outcome, MigrationDirectoryApplyOutcome::UpToDate));
+
+    // 5. The history continues on 3.13.6 and verifies clean.
+    let after = step_manifest(
+        "0004_project",
+        Some(&bridge),
+        &["company", "person", "project"],
+        &context(NEW),
+    );
+    write_manifest(history.path(), &after);
+    let outcome = new_runner
+        .apply(
+            history.path(),
+            &MigrationApplyTarget::DefaultHead,
+            &holder,
+            &[],
+        )
+        .await
+        .expect("apply past the bridge");
+    assert!(applied(&outcome), "{outcome:?}");
+    let report = new_runner
+        .verify(history.path(), Some(after.target_schema()))
+        .await
+        .expect("verify the upgraded history");
+    assert!(report.is_clean(), "findings: {:?}", report.findings());
+    assert_eq!(report.applied_frontier(), &[after.id().clone()]);
 
     for database in [journal, managed] {
         database

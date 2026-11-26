@@ -797,6 +797,28 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_store
 
+      - name: Replay a 2.3.x-bridged TypeDB 3.12 history from empty
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+
+      - name: Record a 2.3.x profile bridge in a moved environment
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          a_moved_environment_at_the_bridge_parent_records_the_bridge_once
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+
   walkthrough:
     name: Four-SDK walkthrough (TypeDB ${{ matrix.typedb }})
     runs-on: ubuntu-24.04

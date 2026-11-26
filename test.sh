@@ -667,6 +667,16 @@ run_live_migration_steps() {
             control_schema_and_fenced_lease_round_trip \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_store
+    for upgrade_live_test in \
+        a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server \
+        a_moved_environment_at_the_bridge_parent_records_the_bridge_once; do
+        run_step "2.3.x-bridged history: $upgrade_live_test" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh "$upgrade_live_test" \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+    done
     run_step "racing lease acquirers serialize on the control row" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \

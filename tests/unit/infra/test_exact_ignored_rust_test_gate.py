@@ -107,6 +107,11 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "runner_rolls_back_the_applied_head_and_reapplies",
         "control_schema_and_fenced_lease_round_trip",
     }
+    # A 2.3.x-bridged 3.12 history replays and records its bridge on one server.
+    profile_upgrade_tests = {
+        "a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server",
+        "a_moved_environment_at_the_bridge_parent_records_the_bridge_once",
+    }
 
     # The typedb-3.13.6/v1 lanes' own selectors: CI runs each once, in live-3-13-6.
     lane_3_13_6_tests = {
@@ -125,7 +130,9 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     # The standalone CLI artifact and C live journey jobs each write the
     # format-2 administration workspace their connected smoke applies.
     format2_writer = "write_format2_administration_workspace"
-    assert workflow.count(gate_call) == len(positive_tests) + 9 + len(lane_3_13_6_tests) + 2
+    assert workflow.count(gate_call) == (
+        len(positive_tests) + 9 + len(profile_upgrade_tests) + len(lane_3_13_6_tests) + 2
+    )
     assert workflow.count(f"          {format2_writer}\n") == 2
     for selector in (
         "production_binary_serves_staged_and_removed_routes",
@@ -133,7 +140,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     ):
         assert workflow.count(selector) == 1
     # The retired-server migration probe left with its local server branch.
-    assert local.count(gate_call) == 17
+    assert local.count(gate_call) == 18
+    assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
     for selector in lane_3_13_6_tests:
         assert _name_count(workflow, selector) == 1, selector
         assert _name_count(local, selector) == 1, selector
@@ -153,9 +161,9 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         assert test_name not in local
         assert test_name not in workflow
     assert "-- --ignored --exact --nocapture" not in local
-    for test_name in positive_tests | migration_recovery_tests:
+    for test_name in positive_tests | migration_recovery_tests | profile_upgrade_tests:
         assert _name_count(workflow, test_name) == 1, test_name
-    for test_name in positive_tests | migration_recovery_tests:
+    for test_name in positive_tests | migration_recovery_tests | profile_upgrade_tests:
         # Documented examples also name their profile gate in the local loop.
         expected = (
             2 if test_name == "documented_examples_initial_constraints_apply_and_verify_live" else 1
