@@ -773,6 +773,20 @@ impl<S: Schema> ProxyDatabase<S> {
     }
 }
 
+impl<S: Schema> ProxyDatabase<S> {
+    /// Inspect the program [`Self::execute_match`] would send, from cached policy.
+    pub(crate) fn explain_match(
+        &self,
+        registry: &DescriptorRegistry,
+        validated: &ValidatedMatchRequest,
+    ) -> Result<crate::plan::ExecutionProgramExplanation> {
+        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
+        QueryTarget::Proxy(&runtime.connection)
+            .explain_match(registry, validated)
+            .map_err(Error::from_contract_diagnostic)
+    }
+}
+
 async fn await_proxy(
     exchange: impl Future<Output = Result<Vec<u8>>>,
     cancellation: &AnswerCancellation,

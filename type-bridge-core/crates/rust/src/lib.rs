@@ -69,10 +69,10 @@ pub use projected_filter::{
 };
 pub use query::{
     Binding, BoundField, BoundRole, Collected, Exact, FunctionArgument, FunctionCall,
-    FunctionInput, FunctionScalarArgument, GroupKey, GroupedQuery, NamedSelection, Order,
-    OrderedOperand, Page, PageOptions, Predicate, Query, QueryOperand, QuerySession, RowsOptions,
-    Selectable, SelectedRowSpec, SelectedShape, SelectedSlot, SelectionMode, SingularSelectedShape,
-    Slot, SortScope, Subtypes,
+    FunctionInput, FunctionScalarArgument, GroupKey, GroupedQuery, GroupedQueryExplain,
+    NamedSelection, Order, OrderedOperand, Page, PageOptions, Predicate, Query, QueryExplain,
+    QueryOperand, QuerySession, RowsOptions, Selectable, SelectedRowSpec, SelectedShape,
+    SelectedSlot, SelectionMode, SingularSelectedShape, Slot, SortScope, Subtypes,
 };
 pub use raw::{RawQueryError, RawTransaction};
 pub use relation_manager::{RelationManager, RelationSubtypeManager};

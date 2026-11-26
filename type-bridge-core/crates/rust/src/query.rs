@@ -52,9 +52,11 @@ use crate::relation_codec::hydrate_relation;
 use crate::schema::Schema;
 use crate::{Database, Result};
 
+mod explain;
 mod target;
 #[cfg(test)]
 mod tests;
+pub use explain::{GroupedQueryExplain, QueryExplain};
 pub use target::{Direct, Pending, QueryTarget, Staged};
 
 static QUERY_SESSION_NONCE: AtomicU64 = AtomicU64::new(1);
@@ -3549,6 +3551,60 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         Ok(query)
     }
 
+    fn rows_request(&self, options: RowsOptions) -> Result<ValidatedMatchRequest> {
+        if options.limit == 0 {
+            return Err(Error::model_validation(
+                ModelValidationPhase::Input,
+                "zero_limit",
+                vec![],
+                "row fetches require a nonzero limit",
+                None,
+            ));
+        }
+        self.validated_rows(
+            &self.order,
+            Window {
+                offset: options.offset,
+                limit: options.limit,
+            },
+        )
+    }
+
+    fn first_request(&self) -> Result<ValidatedMatchRequest> {
+        self.validated_rows(
+            &self.order,
+            Window {
+                offset: 0,
+                limit: 1,
+            },
+        )
+    }
+
+    fn page_request<R: Selectable<S>>(
+        &self,
+        root: R,
+        options: PageOptions,
+    ) -> Result<ValidatedMatchRequest> {
+        if options.limit == 0 {
+            return Err(Error::model_validation(
+                ModelValidationPhase::Input,
+                "zero_limit",
+                vec![],
+                "page fetches require a nonzero limit",
+                None,
+            ));
+        }
+        self.validated_page(
+            root,
+            &self.order,
+            Window {
+                offset: options.offset,
+                limit: options.limit,
+            },
+            options.include_total,
+        )
+    }
+
     pub(crate) fn validated_rows(
         &self,
         order: &[OrderTerm<S>],
@@ -3803,24 +3859,8 @@ where
         &self,
         options: impl Into<RowsOptions>,
     ) -> Result<Target::Out<Vec<Shape::Output>>> {
-        let options = options.into();
         let deadline = self.session.begin_invocation()?;
-        if options.limit == 0 {
-            return Err(Error::model_validation(
-                ModelValidationPhase::Input,
-                "zero_limit",
-                vec![],
-                "row fetches require a nonzero limit",
-                None,
-            ));
-        }
-        let validated = self.validated_rows(
-            &self.order,
-            Window {
-                offset: options.offset,
-                limit: options.limit,
-            },
-        )?;
+        let validated = self.rows_request(options.into())?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
             query.outputs_from_rows(validated, result, deadline)
         })
@@ -3831,13 +3871,7 @@ where
     /// [`sort`](Self::sort) order, or `None` when nothing matches.
     pub async fn first(&self) -> Result<Target::Out<Option<Shape::Output>>> {
         let deadline = self.session.begin_invocation()?;
-        let validated = self.validated_rows(
-            &self.order,
-            Window {
-                offset: 0,
-                limit: 1,
-            },
-        )?;
+        let validated = self.first_request()?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
             Ok(query.outputs_from_rows(validated, result, deadline)?.pop())
         })
@@ -3854,26 +3888,8 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         root: R,
         options: impl Into<PageOptions>,
     ) -> Result<Target::Out<Page<Shape::Output>>> {
-        let options = options.into();
         let deadline = self.session.begin_invocation()?;
-        if options.limit == 0 {
-            return Err(Error::model_validation(
-                ModelValidationPhase::Input,
-                "zero_limit",
-                vec![],
-                "page fetches require a nonzero limit",
-                None,
-            ));
-        }
-        let validated = self.validated_page(
-            root,
-            &self.order,
-            Window {
-                offset: options.offset,
-                limit: options.limit,
-            },
-            options.include_total,
-        )?;
+        let validated = self.page_request(root, options.into())?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
             query.output_page(validated, result, deadline)
         })

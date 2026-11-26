@@ -2450,3 +2450,65 @@ fn direct_query_futures_remain_send() {
     assert_send(query.count());
     assert_send(query.reduce((crate::aggregate::count(root),)));
 }
+
+#[test]
+fn explain_view_mirrors_each_terminal_without_io() {
+    use crate::aggregate;
+    use crate::plan::ExecutionProgramExplanation;
+
+    let (database, state) = successor_test_db("explain-view", SuccessorAnswer::RecordGrouped);
+    let mut session = database.query();
+    let root = session.exact::<OriginRecord>();
+    let other = session.exact::<OriginRecord>();
+    let query = session.select(root);
+    let statements = |program: &ExecutionProgramExplanation| {
+        assert_eq!(
+            program.format,
+            "typebridge.execution-program-explanation/v1"
+        );
+        program.read_statements.min
+    };
+    let explain = query.explain();
+    for program in [
+        explain.one().unwrap(),
+        explain.first().unwrap(),
+        explain.rows(10).unwrap(),
+        explain.page_by(root, 5).unwrap(),
+        explain.count().unwrap(),
+        explain.exists().unwrap(),
+        explain.count_by(root).unwrap(),
+        explain.exists_by(root).unwrap(),
+        explain.reduce((aggregate::count(root),)).unwrap(),
+    ] {
+        assert!(statements(&program) > 0);
+    }
+    let grouped = query
+        .matching(other)
+        .allow_cross_join(root, other)
+        .group_by(other);
+    assert!(statements(&grouped.explain().reduce((aggregate::count(root),)).unwrap()) > 0);
+    // The terminal's own refusals, in its order.
+    assert_eq!(explain.rows(0).unwrap_err().code(), Some("zero_limit"));
+    assert_eq!(
+        explain
+            .reduce((aggregate::count(other),))
+            .unwrap_err()
+            .code(),
+        Some("reduce_count_binding_mismatch")
+    );
+    // The program is the one the direct target executes, from the same lowerer.
+    let request = query.rows_request(10.into()).unwrap();
+    let target = type_bridge_orm::QueryTarget::Database(database.inner_orm());
+    assert_eq!(
+        explain.rows(10).unwrap(),
+        target
+            .explain_match(&query.session.registry, &request)
+            .unwrap()
+    );
+    query.close();
+    assert_eq!(
+        explain.rows(10).unwrap_err().code(),
+        Some("query_resource_closed")
+    );
+    assert_eq!(state.opened.load(Ordering::SeqCst), 0);
+}

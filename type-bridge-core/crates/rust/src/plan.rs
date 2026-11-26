@@ -794,6 +794,12 @@ impl<R, S: Schema> std::fmt::Debug for Plan<R, S> {
     }
 }
 
+/// Ordered program explanation returned by every explain view and
+/// [`Plan::explain_program`].
+pub use type_bridge_orm::execution_program::{
+    ExecutionProgramExplanation, ExplainedStep, ProviderStatementKind, ProvisionalProgram,
+    StatementCountRange, TemplateGiven,
+};
 /// Common explanation shape returned by all SDKs.
 pub use type_bridge_orm::plan_explain::PlanExplanation;
 
@@ -813,6 +819,19 @@ impl<R, S: Schema> Plan<R, S> {
     /// Returns the same lowering and resource-limit diagnostics as execution.
     pub fn explain(&self) -> Result<PlanExplanation> {
         type_bridge_orm::plan_explain::explain(self.single_wire_plan()?)
+            .map_err(Error::from_contract_diagnostic)
+    }
+
+    /// Inspect every plan this plan stages, in order, including model-row
+    /// stacks and split bulks that [`Self::explain`] refuses with
+    /// `plan_batch_split`. Performs no provider I/O.
+    ///
+    /// # Errors
+    /// Returns the same lowering diagnostics as execution.
+    pub fn explain_program(&self) -> Result<ExecutionProgramExplanation> {
+        let plans = <PlanInner as AsRef<[QueryPlan]>>::as_ref(self.shared_inner()?.as_ref());
+        type_bridge_orm::execution_program::ExecutionProgram::Bound(plans)
+            .explain()
             .map_err(Error::from_contract_diagnostic)
     }
 }

@@ -877,6 +877,14 @@ fn bulk_introspection_uses_one_real_chunk_and_refuses_ambiguous_programs() {
             );
             assert_eq!(plan.explain().unwrap_err().code(), Some("plan_batch_split"));
         }
+        // The program explains every staged plan, split or not.
+        let program = plan.explain_program().unwrap();
+        let plans = <PlanInner as AsRef<[type_bridge_contract::query_plan::QueryPlan]>>::as_ref(
+            plan.shared_inner().unwrap(),
+        )
+        .len();
+        assert_eq!(program.steps.len(), plans);
+        assert_eq!(program.write_statements.min, plans);
         assert!(plan.writes());
     }
 }
