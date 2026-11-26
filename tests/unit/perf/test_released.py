@@ -78,7 +78,8 @@ def write(tmp_path: Path, document: dict[str, object]) -> Path:
 
 def test_every_version_line_has_a_shim() -> None:
     assert workload.shim("2.0.2") == workload.Shim(models="handwritten", schema="schema-manager")
-    # 2.1.0's ``migration apply`` needs a 3.12.1 server; the run uses 3.12.3.
+    # 2.1.0's ``migration apply`` needed a 3.12.1 server; the shim is kept
+    # although the comparison now starts at 2.3.
     assert workload.shim("2.1.0") == workload.Shim(models="generated", schema="migration-typeql")
     # Every later line, including ones not yet released, takes the current shim.
     for version in ("2.2.6", "2.3.0", "2.4.1", "3.0.0", "head"):
@@ -175,7 +176,7 @@ def test_install_command_takes_releases_from_pypi_and_head_from_the_tree() -> No
 
 def test_manifest_targets_the_shared_profile_and_package() -> None:
     text = released.manifest("release_python_2_1_0", "localhost:1729", 8000)
-    assert "semantic-profile: typedb-3.12.1/v1" in text
+    assert "semantic-profile: typedb-3.13.6/v1" in text
     assert f"output: generated/{workload.MODELS_PACKAGE}" in text
     assert "database: release_python_2_1_0" in text
     assert released.database_name("2.1.0") == "release_python_2_1_0"
@@ -212,16 +213,16 @@ def test_read_report_rejects_malformed_reports(
 
 def test_assemble_records_the_measured_version_and_release_matrix() -> None:
     run = micro.collect_run(GITHUB, started_at="2026-10-17T00:00:00+00:00")
-    assembled = released.assemble(run, "2.1.0", report("2.1.0"), "3.12.3")
+    assembled = released.assemble(run, "2.1.0", report("2.1.0"), "3.13.6")
     assert (assembled.version, assembled.trigger, assembled.typedb) == (
-        "2.1.0", "release-matrix", "3.12.3",
+        "2.1.0", "release-matrix", "3.13.6",
     )  # fmt: skip
     assert (assembled.toolchains.rust, assembled.toolchains.python) == (None, "3.13.11")
     assert assembled.source == "registry"
-    head = released.assemble(run, "head", report(run.version), "3.12.3")
+    head = released.assemble(run, "head", report(run.version), "3.13.6")
     assert (head.version, head.source) == (run.version, "tree")
     with pytest.raises(ValueError, match="installed type-bridge 2.2.6, expected 2.1.0"):
-        released.assemble(run, "2.1.0", report("2.2.6"), "3.12.3")
+        released.assemble(run, "2.1.0", report("2.2.6"), "3.13.6")
 
 
 def test_main_writes_a_valid_result(
@@ -234,7 +235,7 @@ def test_main_writes_a_valid_result(
     out = tmp_path / "release.json"
     work = tmp_path / "work"
     code = released.main(
-        ["--version", "2.0.2", "--typedb", "3.12.3", "--out", str(out), "--work-dir", str(work)],
+        ["--version", "2.0.2", "--typedb", "3.13.6", "--out", str(out), "--work-dir", str(work)],
         env=GITHUB,
     )
     assert code == 0
@@ -251,7 +252,7 @@ def test_main_writes_a_valid_result(
                 "--version",
                 "2.0.2",
                 "--typedb",
-                "3.12.3",
+                "3.13.6",
                 "--out",
                 str(out),
                 "--work-dir",
@@ -269,7 +270,7 @@ def test_main_fails_without_a_result_on_a_version_mismatch(
     )
     out = tmp_path / "release.json"
     code = released.main(
-        ["--version", "2.0.2", "--typedb", "3.12.3", "--out", str(out)], env=GITHUB
+        ["--version", "2.0.2", "--typedb", "3.13.6", "--out", str(out)], env=GITHUB
     )
     assert code == 1
     assert not out.exists()
@@ -303,7 +304,7 @@ def test_the_released_job_runs_every_sdk_and_version_into_the_store() -> None:
     gate = workflow["jobs"]["metadata"]["if"]
     assert "github.event.workflow_run.event == 'push'" in gate
     service = job["services"]["typedb"]
-    assert service["image"] == "typedb/typedb:3.12.3"
+    assert service["image"] == "typedb/typedb:3.13.6"
     assert service["options"] == "--tmpfs /var/lib/typedb/data:rw"
     commands = "\n".join(step.get("run", "") for step in job["steps"])
     assert "maturin build --release" in commands

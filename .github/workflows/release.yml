@@ -193,9 +193,9 @@ jobs:
             --node-package-lock type-bridge-core/crates/node/package-lock.json \
             --release-workflow .github/workflows/release.yml
 
-      # Keep the owner-frozen official 3.12.3 graph check read-only. It is an
+      # Keep the owner-frozen official driver graph check read-only. It is an
       # artifact/provenance input, not a crates.io publication precondition.
-      - name: Validate the owner-frozen official TypeDB 3.12.3 driver graph
+      - name: Validate the owner-frozen official TypeDB driver graph
         run: |
           python scripts/ci/validate_latest_typedb_driver_pin.py \
             --committed-cutoff
@@ -512,9 +512,9 @@ jobs:
         run: bash scripts/ci/check_pypi_publisher_metadata.sh dist
 
       - name: Prepare generated Python live fixture
-        # The acceptance service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
+        # The acceptance service is TypeDB 3.13.6, whose semantic profile is 3.13.6.
         env:
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: >-
           scripts/ci/prepare_generated_live_fixture.sh python
           tmp/release-generated-python
@@ -762,7 +762,7 @@ jobs:
             '  ownership: exclusive' \
             '  managed-scope: wheel-smoke' \
             'compatibility:' \
-            '  semantic-profile: typedb-3.12.1/v1' \
+            '  semantic-profile: typedb-3.13.6/v1' \
             'migrations:' \
             '  directory: migrations/v2' \
             '  app-label: wheelsmoke' \
@@ -915,9 +915,9 @@ jobs:
         run: npm run typecheck:projection-integration
 
       - name: Prepare generated Node live fixture
-        # The acceptance service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
+        # The acceptance service is TypeDB 3.13.6, whose semantic profile is 3.13.6.
         env:
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: >-
           "$GITHUB_WORKSPACE/scripts/ci/prepare_generated_live_fixture.sh" node
           "$GITHUB_WORKSPACE/tmp/release-generated-node"
@@ -1169,8 +1169,8 @@ jobs:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:afac1444a1699e627611d39d7864e6b80be5aa7f4039ca03c9cbe968c11ad4b9.
-        image: typedb/typedb:3.12.3@sha256:1b2baa93e282d6fc4aeb8e8784a8d275214621033ad1bd9d2e492f7fb1a34b40
+        # sha256:88eb3b9e0fda0cbd07f6a45d28d60763be57196b90b37f5a6471f685bfa614af.
+        image: typedb/typedb:3.13.6@sha256:b8fc01d4fd97db5a963f7d19774880019e6813c27bcf5d556d751b57390a6677
         ports:
           - 1729:1729
           - 8000:8000
@@ -1314,8 +1314,8 @@ jobs:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
           TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE: release_rust_projection_live
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          # The service is TypeDB 3.13.6, whose semantic profile is 3.13.6.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
           ACCEPTANCE_TARGET_DIR: ${{ runner.temp }}/release-rust-projection-target
         run: >-
           timeout --foreground 15m
@@ -1402,8 +1402,8 @@ jobs:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:afac1444a1699e627611d39d7864e6b80be5aa7f4039ca03c9cbe968c11ad4b9.
-        image: typedb/typedb:3.12.3@sha256:1b2baa93e282d6fc4aeb8e8784a8d275214621033ad1bd9d2e492f7fb1a34b40
+        # sha256:88eb3b9e0fda0cbd07f6a45d28d60763be57196b90b37f5a6471f685bfa614af.
+        image: typedb/typedb:3.13.6@sha256:b8fc01d4fd97db5a963f7d19774880019e6813c27bcf5d556d751b57390a6677
         ports:
           - 1729:1729
           - 8000:8000
@@ -1564,8 +1564,8 @@ jobs:
       - name: Run exact-wheel generated Python application
         env:
           TYPE_BRIDGE_GENERATED_PARITY_REPORT: ${{ runner.temp }}/release-generated-parity.xml
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          # The service is TypeDB 3.13.6, whose semantic profile is 3.13.6.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: |
           cd "$RUNNER_TEMP"
           PATH="$RUNNER_TEMP/release-generated-parity/bin:$PATH" \
@@ -1646,9 +1646,9 @@ jobs:
       - name: Run exact-package generated Node application
         working-directory: type-bridge-core/crates/node
         env:
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
-          TYPEDB_VERSION: 3.12.3
+          # The service is TypeDB 3.13.6, whose semantic profile is 3.13.6.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
+          TYPEDB_VERSION: 3.13.6
         run: >-
           node --test --test-concurrency=1
           "$TYPE_BRIDGE_GENERATED_NODE_STAGE/harness/tests/projection-integration/generated-package-live.test.js"

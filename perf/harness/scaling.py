@@ -3,7 +3,7 @@
 Run with an interpreter holding typedb-driver (for safe cleanup), for example::
 
     python -m perf.harness.scaling --cache-dir ~/.cache/perf-scaling \
-      --core-wheel HEAD.whl --server 3.12.3,127.0.0.1:1729,8000 --out results
+      --core-wheel HEAD.whl --server 3.13.6,127.0.0.1:1729,8000 --out results
 
 Every point runs in a fresh process and database. Raw queries are replayed in
 an uncommitted transaction before the SDK call, with identical text and given
@@ -893,11 +893,7 @@ def main():
                                     loaded.append(json.loads(existing.read_text()))
                                     continue
                                 width = size if axis in ("width", "polymorphism", "nesting") else 3
-                                profile = (
-                                    "typedb-3.13.6/v1"
-                                    if args.mode == "proxy" and not typedb.startswith("3.12.")
-                                    else released.PROFILE
-                                )
+                                profile = released.PROFILE
                                 python, models, sql = prepare(
                                     args.cache_dir, version, args.core_wheel, width, axis, profile
                                 )

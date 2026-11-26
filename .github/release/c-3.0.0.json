@@ -681,7 +681,7 @@
       "type_bridge_write_transaction_rollback_keep"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "11f19c6d773b6b6326536c1edf6529dcd3bbeae5b4244cdbb87a5f2f2a656fac"
+    "header_sha256": "6070a612d07b00f7eea16846e582f20f15d7dff0215367e2f416c0661579af39"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",
@@ -818,7 +818,7 @@
       "Set up Python": "success",
       "Upload immutable non-publishing C artifact evidence": "success"
     },
-    "Exact-TypeDB-3.12.3 Projected live parity": {
+    "Exact-TypeDB-3.13.6 Projected live parity": {
       "Checkout code": "success",
       "Compare all four exact-live Projected reports": "success",
       "Install Python and Node dependencies": "success",
@@ -891,7 +891,7 @@
       "Unit tests": "success",
       "Verify native module built": "success"
     },
-    "Node integration (typedb/typedb:3.12.3)": {
+    "Node integration (typedb/typedb:3.13.6)": {
       "Build package": "success",
       "Checkout code": "success",
       "Emit Node direct-cancellation queries proof fragment": "success",
@@ -960,7 +960,7 @@
       "Run isolated generated-package compatibility": "success",
       "Set up Python": "success"
     },
-    "Python Integration (queries, typedb/typedb:3.12.3)": {
+    "Python Integration (queries, typedb/typedb:3.13.6)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "skipped",
       "Emit Python generated-remote queries proof fragment": "skipped",
@@ -977,7 +977,7 @@
       "Upload Python queries report": "skipped",
       "Wait for TypeDB server to be ready": "success"
     },
-    "Python Integration (schema, typedb/typedb:3.12.3)": {
+    "Python Integration (schema, typedb/typedb:3.13.6)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "success",
       "Emit Python generated-remote queries proof fragment": "success",
@@ -994,7 +994,7 @@
       "Upload Python queries report": "success",
       "Wait for TypeDB server to be ready": "success"
     },
-    "Python Integration (session, typedb/typedb:3.12.3)": {
+    "Python Integration (session, typedb/typedb:3.13.6)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "skipped",
       "Emit Python generated-remote queries proof fragment": "skipped",
@@ -1133,7 +1133,7 @@
       "Set up Python": "success",
       "Validate first-party public Cargo docs": "success"
     },
-    "Rust integration (typedb/typedb:3.12.3)": {
+    "Rust integration (typedb/typedb:3.13.6)": {
       "Checkout code": "success",
       "Emit C queries deterministic proof fragment": "success",
       "Emit Rust queries deterministic proof fragment": "success",
@@ -1473,7 +1473,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "0200b8a6dbe7ae63cc82e7c124f62b9ee5e5bf4a0f2017a4fad342b1affc0079",
+  "ci_workflow_sha256": "78fd53a32b65e9844a66b1a03194cee7d5351261090a492c4d062248d2850b28",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
@@ -1488,10 +1488,10 @@
   "repository": "ds1sqe/type-bridge",
   "repository_id": 1085407082,
   "runner": "ubuntu-24.04",
-  "semantic_profile": "typedb-3.12.1/v1",
+  "semantic_profile": "typedb-3.13.6/v1",
   "tag": "v3.0.0",
   "target": "x86_64-unknown-linux-gnu",
-  "typedb": "3.12.3",
+  "typedb": "3.13.6",
   "verification_artifact": "c-verified-release-3.0.0",
   "verification_receipt": "type-bridge-c-verification-3.0.0.json",
   "verification_steps": {

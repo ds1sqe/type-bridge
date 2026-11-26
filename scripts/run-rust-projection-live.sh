@@ -27,7 +27,6 @@ compose=("$container_tool" compose -p "$PROJECT" -f "$COMPOSE_FILE")
 # The generated fixture profile selects the exact TypeDB server it admits.
 export TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-typedb-3.13.6/v1}"
 case "$TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE" in
-    typedb-3.12.1/v1) typedb_version="3.12.3" ;;
     typedb-3.13.6/v1) typedb_version="3.13.6" ;;
     *)
         echo "Unsupported generated live semantic profile: $TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE" >&2

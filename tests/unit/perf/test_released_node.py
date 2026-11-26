@@ -207,7 +207,7 @@ def test_manifest_generates_typescript_at_the_shared_profile() -> None:
     text = released_node.manifest("release_node_head", "localhost:1729", 8000)
     assert "typescript:\n    output: generated/typescript" in text
     assert "python:" not in text
-    assert "semantic-profile: typedb-3.12.1/v1" in text
+    assert "semantic-profile: typedb-3.13.6/v1" in text
     assert released_node.database_name("2.0.2") == "release_node_2_0_2"
 
 
@@ -231,7 +231,7 @@ def test_main_writes_a_valid_result_without_gap_metrics(
 
     monkeypatch.setattr(released_node, "measure", measure)
     out = tmp_path / "release.json"
-    arguments = ["--version", "2.0.2", "--typedb", "3.12.3", "--out", str(out)]
+    arguments = ["--version", "2.0.2", "--typedb", "3.13.6", "--out", str(out)]
     assert released_node.main([*arguments, "--work-dir", str(tmp_path / "w")], env=GITHUB) == 0
     assert check_file(out).errors == []
     document = json.loads(out.read_text(encoding="utf-8"))
@@ -252,7 +252,7 @@ def test_main_fails_without_a_result_on_a_version_mismatch(
     )
     out = tmp_path / "release.json"
     code = released_node.main(
-        ["--version", "2.1.0", "--typedb", "3.12.3", "--out", str(out)], env=GITHUB
+        ["--version", "2.1.0", "--typedb", "3.13.6", "--out", str(out)], env=GITHUB
     )
     assert code == 1
     assert not out.exists()

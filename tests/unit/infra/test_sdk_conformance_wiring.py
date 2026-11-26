@@ -93,7 +93,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         "python": {
             "job": "test-integration",
             "condition": (
-                "matrix.test-group == 'schema' && matrix.typedb-server == 'typedb/typedb:3.12.3'"
+                "matrix.test-group == 'schema' && matrix.typedb-server == 'typedb/typedb:3.13.6'"
             ),
             "prepare": "Prepare Python queries evidence outputs",
             "prepare_id": "prepare-python-queries",
@@ -113,7 +113,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "rust": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
             "prepare": "Prepare Rust queries evidence outputs",
             "prepare_id": "prepare-rust-queries",
             "emitters": {
@@ -127,7 +127,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "c": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
             "prepare": "Prepare C queries evidence outputs",
             "prepare_id": "prepare-c-queries",
             "emitters": {
@@ -141,7 +141,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "node": {
             "job": "node-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
             "prepare": "Prepare Node queries evidence outputs",
             "prepare_id": "prepare-node-queries",
             "emitters": {
@@ -230,7 +230,7 @@ def test_node_validator_is_absolute_and_visible_only_to_the_live_producer() -> N
     producer = steps["Run generated projection live smoke"]
 
     assert setup["uses"] == SETUP_PYTHON
-    assert setup["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
+    assert setup["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
     assert "os.path.realpath(sys.executable)" in prepare["run"]
     assert '[[ "$validator_python" == /* ]]' in prepare["run"]
     assert 'test -x "$validator_python"' in prepare["run"]

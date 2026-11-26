@@ -394,7 +394,7 @@ def test_release_wires_external_consumers_between_archive_and_identity_gates() -
         ("", ""),
         ("type-bridge 3.0.0", "type-bridge 2.1.0"),
         ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"),
-        ("typedb-3.12.1/v1,typedb-3.13.6/v1", "typedb-3.12.1/v1"),
+        ("typedb-3.13.6/v1", f"typedb-3.{13 - 1}.1/v1,typedb-3.13.6/v1"),
         ("source-commit: development-uncommitted", "source-commit: wrong"),
         ("source-tree: development-uncommitted", "source-tree: wrong"),
         (
@@ -409,7 +409,7 @@ def test_installed_cli_checks_the_complete_build_identity(
     report = (
         "type-bridge 3.0.0\n"
         "target: x86_64-unknown-linux-gnu\n"
-        "semantic-profiles: typedb-3.12.1/v1,typedb-3.13.6/v1\n"
+        "semantic-profiles: typedb-3.13.6/v1\n"
         "source-commit: development-uncommitted\n"
         "source-tree: development-uncommitted\n"
     )

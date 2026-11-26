@@ -1,7 +1,7 @@
 """Capture TypeDB query requests without retaining credentials or answer payloads.
 
 The local TCP tap is for isolated, plaintext perf servers only. It decodes the
-HTTP/2 DATA and TypeDB 3.12–3.14 protobuf envelopes using the standard library.
+HTTP/2 DATA and TypeDB 3.13–3.14 protobuf envelopes using the standard library.
 Unknown given-value kinds fail closed rather than silently changing a replay.
 """
 

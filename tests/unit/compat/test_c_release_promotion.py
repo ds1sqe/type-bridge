@@ -65,7 +65,7 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     assert frozen == selected
     # V1/V2 server probes are replaced by the staged binary and raw gates.
     assert (
-        selected["ci_jobs"]["Rust integration (typedb/typedb:3.12.3)"][
+        selected["ci_jobs"]["Rust integration (typedb/typedb:3.13.6)"][
             "Run production staged server live smoke"
         ]
         == "success"
@@ -121,12 +121,14 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         == "skipped"
     )
     assert (
-        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.12.3)"][
+        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.13.6)"][
             "Upload Python queries report"
         ]
         == "success"
     )
     assert not any("3.11.5" in job for job in selected["ci_jobs"])
+    assert not any("3.12." in job for job in selected["ci_jobs"])
+    assert selected["typedb"] == "3.13.6"
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])

@@ -120,11 +120,7 @@ def main():
     reports = []
     for server in args.server:
         typedb, address, http_port = server.split(",")
-        profile = (
-            "typedb-3.13.6/v1"
-            if args.mode == "proxy" and not typedb.startswith("3.12.")
-            else released.PROFILE
-        )
+        profile = released.PROFILE
         selected_versions = ("head",) if args.mode == "proxy" else ("2.3.3", "head")
         prepared = {
             version: prepare(args.cache_dir, version, args.core_wheel, profile)

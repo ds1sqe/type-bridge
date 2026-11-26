@@ -55,7 +55,7 @@ def _run(*arguments: str, **pins: str) -> subprocess.CompletedProcess[str]:
 def test_unknown_line_is_refused_with_usage() -> None:
     result = _run("--typedb", "3.10.0")
     assert result.returncode == 1
-    assert "--typedb must be one of 3.12.3 3.13.6 3.14.0 or all, got 3.10.0" in result.stderr
+    assert "--typedb must be one of 3.13.6 3.14.0 or all, got 3.10.0" in result.stderr
     assert "--typedb LINE" in result.stdout
 
 
@@ -68,10 +68,10 @@ def test_lane_option_needs_a_managed_server() -> None:
 @pytest.mark.parametrize(
     ("request_", "pins", "refused"),
     [
-        ("3.12.3", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
+        ("3.13.6", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
         (
-            "3.13.6",
-            {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.12.1/v1"},
+            "3.14.0",
+            {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"},
             "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE",
         ),
         ("all", {"TYPEDB_PORT": "1729"}, "TYPEDB_PORT"),
@@ -92,7 +92,8 @@ def test_offline_tiers_run_once_and_live_steps_run_per_lane() -> None:
     assert source.index("run_live_lane() {") > offline
     assert source.index('run_step "cargo test --all-targets"') < dispatch
     assert source.count('run_step "pytest tests/unit/"') == 1
-    assert 'if [[ "$typedb_request" == all ]]; then\n        run_upgrade_lane' in source
+    # TypeDB 3.12 is refused at admission, so no two-server upgrade lane runs.
+    assert "run_upgrade_lane" not in source
     # Each managed server is its own compose project and is torn down.
     assert 'lane_compose_project "typedb-$requested_server"' in source
     assert "trap stop_all_typedb EXIT" in source
@@ -116,26 +117,8 @@ def test_live_step_gates_follow_the_lane_not_a_pinned_server() -> None:
     assert 'if [[ "$lane_in_sdk_matrix" != 1 ]]; then' in tls
 
 
-def test_upgrade_lane_always_runs_two_servers() -> None:
-    source = TEST_SH.read_text(encoding="utf-8")
-    upgrade = source[source.index("run_upgrade_lane() {") :]
-    upgrade = upgrade[: upgrade.index("\n}\n")]
-    assert 'start_typedb 3.12.3 "$from_project" 0' in upgrade
-    assert 'start_typedb 3.13.6 "$to_project" 0' in upgrade
-    assert "CONSOLE" not in upgrade
-    assert "return 0" not in upgrade
-    for variable in (
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT=",
-    ):
-        assert variable in upgrade
-    assert 'stop_typedb "$from_project"' in upgrade
-    assert 'stop_typedb "$to_project"' in upgrade
-
-
-@pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-3.13.6/v1"])
+# An empty profile is an unmeasured server the lane cannot pair.
+@pytest.mark.parametrize("profile", ["", "typedb-3.13.6/v1"])
 def test_migration_steps_forward_profile_and_gate_documented_examples(profile: str) -> None:
     source = TEST_SH.read_text(encoding="utf-8")
     function = source[source.index("run_live_migration_steps() {") :]

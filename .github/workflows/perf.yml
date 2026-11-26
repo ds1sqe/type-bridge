@@ -663,8 +663,9 @@ jobs:
         version: ${{ fromJSON(needs.versions.outputs.versions) }}
     services:
       typedb:
-        # Every compared version accepts semantic profile typedb-3.12.1/v1.
-        image: typedb/typedb:3.12.3
+        # Every compared version (2.3 on) accepts semantic profile
+        # typedb-3.13.6/v1 on TypeDB 3.13.6.
+        image: typedb/typedb:3.13.6
         ports:
           - 1729:1729
           - 8000:8000

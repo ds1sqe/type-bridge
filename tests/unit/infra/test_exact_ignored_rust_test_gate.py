@@ -98,8 +98,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     }
 
     migration_recovery_tests = {
-        "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3",
-        "control_schema_and_fenced_lease_round_trip_on_3_12_3",
+        "runner_rolls_back_the_applied_head_and_reapplies",
+        "control_schema_and_fenced_lease_round_trip",
     }
 
     # The typedb-3.13.6/v1 lanes' own selectors: CI runs each once, in live-3-13-6.
@@ -127,7 +127,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     ):
         assert workflow.count(selector) == 1
     # The retired-server migration probe left with its local server branch.
-    assert local.count(gate_call) == 19
+    assert local.count(gate_call) == 17
     for selector in lane_3_13_6_tests:
         assert workflow.count(selector) == 1, selector
         assert local.count(selector) == 1, selector
@@ -140,10 +140,12 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "upgrade_profile_moves_a_3_12_history_to_3_13_live",
     }
 
-    # The local harness retains the two-server profile-upgrade lane.
+    # TypeDB 3.12 is refused at admission: no harness runs the two-server
+    # 3.12 -> 3.13 upgrade lane.
     assert "unsupported_server_apply_creates_neither_database_live" not in local
     for test_name in upgrade_tests:
-        assert local.count(test_name) == 1
+        assert test_name not in local
+        assert test_name not in workflow
     assert "-- --ignored --exact --nocapture" not in local
     for test_name in positive_tests | migration_recovery_tests:
         assert workflow.count(test_name) == 1
@@ -209,14 +211,14 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
     for name, test_name in {
         "Run CLI empty-workspace replay lifecycle": "empty_workspace_to_replayed_history_live",
         "Run connected migration rollback and reapply lifecycle": (
-            "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3"
+            "runner_rolls_back_the_applied_head_and_reapplies"
         ),
         "Run interrupted-plan fenced recovery lifecycle": (
-            "control_schema_and_fenced_lease_round_trip_on_3_12_3"
+            "control_schema_and_fenced_lease_round_trip"
         ),
     }.items():
         step = steps[name]
-        assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
+        assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
         assert test_name in step["run"]
 
     rollback = steps["Run connected migration rollback and reapply lifecycle"]
@@ -338,11 +340,11 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     (
         (
             "type-bridge-core/crates/schema-migration-typedb/tests/live_runner.rs",
-            "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3",
+            "runner_rolls_back_the_applied_head_and_reapplies",
         ),
         (
             "type-bridge-core/crates/schema-migration-typedb/tests/live_store.rs",
-            "control_schema_and_fenced_lease_round_trip_on_3_12_3",
+            "control_schema_and_fenced_lease_round_trip",
         ),
     ),
 )
@@ -394,7 +396,7 @@ def test_specialized_manager_roles_run_through_the_exact_live_gate() -> None:
         "plan_builders::manager::tests::"
         "specialized_role_manager_callers_preserve_exact_and_inclusive_mutations"
     )
-    assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
+    assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
     assert step["env"]["TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS"] == "localhost:1729"
     assert step["env"]["TYPEDB_HTTP_PORT"] == "8000"
     assert "scripts/ci/run_exact_ignored_rust_test.sh" in step["run"]

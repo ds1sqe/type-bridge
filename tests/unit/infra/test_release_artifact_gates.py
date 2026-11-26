@@ -758,7 +758,7 @@ def test_read_only_notices_and_driver_provenance_precede_publication() -> None:
     assert notice in identity
     assert historical in identity
     assert "--committed-cutoff" in identity
-    assert "owner-frozen official TypeDB 3.12.3" in identity
+    assert "owner-frozen official TypeDB driver graph" in identity
     assert (
         identity.index(notice)
         < identity.index(historical)
@@ -1016,8 +1016,8 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
     # and C runtime; the retired-server live probe was removed with its lane.
     assert rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 8
     assert "unsupported_server_apply_creates_neither_database_live" not in rust_integration
-    assert "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3" in rust_integration
-    assert "control_schema_and_fenced_lease_round_trip_on_3_12_3" in rust_integration
+    assert "runner_rolls_back_the_applied_head_and_reapplies" in rust_integration
+    assert "control_schema_and_fenced_lease_round_trip" in rust_integration
 
     loop = re.search(
         r"for cli_live_test in \\\n(?P<tests>.*?); do\n(?P<body>.*?)\n    done",
@@ -1071,7 +1071,7 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert needs_line(acceptance) == (
         "    needs: [build-core-wheels, build-python, pack-node-package, build-staged-smoke-server]"
     )
-    assert "image: typedb/typedb:3.12.3" in acceptance
+    assert "image: typedb/typedb:3.13.6@sha256:" in acceptance
     assert 'python-version: "3.13.5"' in acceptance
     assert "- 1729:1729" in acceptance
     assert "- 8000:8000" in acceptance

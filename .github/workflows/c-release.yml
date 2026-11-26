@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 360
     services:
       typedb:
-        image: typedb/typedb:3.12.3
+        image: typedb/typedb:3.13.6
         ports: [1729:1729, 8000:8000]
     steps:
       - name: Checkout exact release source
@@ -97,7 +97,7 @@ jobs:
         run: |
           for attempt in {1..45}; do
             version="$(curl --fail --silent --max-time 3 http://localhost:8000/v1/version || true)"
-            if python -c 'import json,sys; raise SystemExit(json.loads(sys.argv[1]).get("version") != "3.12.3")' "$version"; then
+            if python -c 'import json,sys; raise SystemExit(json.loads(sys.argv[1]).get("version") != "3.13.6")' "$version"; then
               exit 0
             fi
             sleep 2

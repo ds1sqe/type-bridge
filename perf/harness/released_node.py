@@ -17,7 +17,7 @@ Node has no hand-written models, so the workload
 The package is generated from ``perf/released/workspace`` by the matching
 PyPI ``type-bridge`` CLI in a venv, as ``perf.harness.released`` installs it
 (``head`` from the source tree and ``--core-wheel``), at semantic profile
-``typedb-3.12.1/v1``. ``MISSING`` names the ops a version line's generated
+``typedb-3.13.6/v1``. ``MISSING`` names the ops a version line's generated
 manager does not have; those ops are skipped and have no metric, so the
 page shows a gap, never a value.
 

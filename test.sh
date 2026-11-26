@@ -12,8 +12,7 @@
 #   ./test.sh --proxy          additionally run the -m proxy suite (proxy stack)
 #   ./test.sh --tls            additionally run the isolated TLS transport lane
 #   ./test.sh --no-isolated    use an already-running TypeDB instead of managing one
-#   ./test.sh --typedb all     run the live tier on every supported TypeDB line, then the
-#                              two-server profile-upgrade lane
+#   ./test.sh --typedb all     run the live tier on every supported TypeDB line
 #
 # Flags compose, e.g. `./test.sh --tls --no-isolated`. Args after `--` are forwarded to the
 # pytest invocations (e.g. `./test.sh -- -k some_test`).
@@ -69,7 +68,7 @@ pytest_args=()
 usage() {
     cat <<'EOF'
 Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
-                 [--typedb <3.12.3|3.13.6|3.14.0|all>] [-- <pytest args>]
+                 [--typedb <3.13.6|3.14.0|all>] [-- <pytest args>]
 
   --no-integration  Run only the offline tiers (Rust, Python unit, Node unit/dts,
                     and the C SDK and runtime).
@@ -79,8 +78,7 @@ Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
   --no-isolated     Use an already-running TypeDB (USE_DOCKER=false) instead of
                     managing a container. Default is isolated: test.sh owns a TypeDB.
   --typedb LINE     Run the live tier on one supported TypeDB line (default 3.14.0),
-                    or on each line with `all`; `all` then runs the two-server
-                    3.12.3 -> 3.13.6 profile-upgrade lane. The offline tiers run once.
+                    or on each line with `all`. The offline tiers run once.
                     Each line runs on its own isolated server and semantic profile.
 
 Override assigned ports with TYPEDB_PORT / TYPEDB_HTTP_PORT.  By default, isolated
@@ -171,9 +169,8 @@ CALLER_ACCEPTANCE_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-}"
 # ── TypeDB lanes ─────────────────────────────────────────────────────────────
 # Each supported TypeDB line and the semantic profile its live tier runs under.
 # 3.14.0 is the default line; 3.14 shares the 3.13 profile.
-TYPEDB_LANES=(3.12.3 3.13.6 3.14.0)
+TYPEDB_LANES=(3.13.6 3.14.0)
 declare -A LANE_PROFILES=(
-    [3.12.3]=typedb-3.12.1/v1
     [3.13.6]=typedb-3.13.6/v1
     [3.14.0]=typedb-3.13.6/v1
 )
@@ -658,7 +655,7 @@ run_live_migration_steps() {
             TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_rollback_${$}" \
             "${migration_profile_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
-            runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3 \
+            runner_rolls_back_the_applied_head_and_reapplies \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_runner
     run_step "interrupted-plan fenced recovery lifecycle" \
@@ -667,7 +664,7 @@ run_live_migration_steps() {
             TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_recovery_${$}" \
             "${migration_profile_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
-            control_schema_and_fenced_lease_round_trip_on_3_12_3 \
+            control_schema_and_fenced_lease_round_trip \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_store
     run_step "racing lease acquirers serialize on the control row" \
@@ -1341,52 +1338,6 @@ run_lane_tls() {
     fi
 }
 
-# ── Two-server profile-upgrade lane (--typedb all) ───────────────────────────
-# A history applied on 3.12.3 moves to 3.13.6 through a profile bridge. Both
-# servers run at once as separate compose projects; the tests move databases
-# with the TypeDB driver's export and import.
-run_upgrade_lane() {
-    local from_project to_project from_port from_http_port to_port to_http_port
-    printf "${BOLD}━━━ Profile upgrade 3.12.3 -> 3.13.6 (two servers) ━━━${RESET}\n\n"
-    local lane_pass_start="$pass"
-    lane_fail_start="$fail"
-    lane_label="upgrade"
-    from_project="$(lane_compose_project upgrade-3.12.3)"
-    to_project="$(lane_compose_project upgrade-3.13.6)"
-    start_typedb 3.12.3 "$from_project" 0
-    from_port="$started_port"
-    from_http_port="$started_http_port"
-    start_typedb 3.13.6 "$to_project" 0
-    to_port="$started_port"
-    to_http_port="$started_http_port"
-
-    local upgrade_env=(
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM=localhost:$from_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT=$from_http_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO=localhost:$to_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT=$to_http_port"
-    )
-    run_step "connected history crosses a profile bridge and replays on 3.13.6" \
-        run_with_timeout 10m \
-        env "${upgrade_env[@]}" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_it \
-            --manifest-path type-bridge-core/Cargo.toml --locked \
-            -p type-bridge-schema-migration-typedb --test live_profile_upgrade
-    run_step "CLI upgrade-profile moves a 3.12 history to 3.13" \
-        run_with_timeout 10m \
-        env "${upgrade_env[@]}" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            upgrade_profile_moves_a_3_12_history_to_3_13_live \
-            --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-cli --test e2e_workspace_live
-
-    lane_summaries+=("Profile upgrade 3.12.3 -> 3.13.6: $((pass - lane_pass_start)) passed, $((fail - lane_fail_start)) failed")
-    stop_typedb "$from_project"
-    stop_typedb "$to_project"
-    lane_label=""
-}
-
 if [[ "$integration" == 1 ]]; then
     if [[ "$isolated" == 1 ]]; then
         detect_compose
@@ -1395,9 +1346,6 @@ if [[ "$integration" == 1 ]]; then
         run_live_lane "$typedb_lane"
     done
     unset typedb_lane
-    if [[ "$typedb_request" == all ]]; then
-        run_upgrade_lane
-    fi
 elif [[ "$tls" == 1 ]]; then
     printf "${CYAN}Skipping TLS transport: --no-integration disables live tiers.${RESET}\n\n"
 fi

@@ -17,8 +17,8 @@ interpreter; its ``shim`` says where each version's ``Item`` model and
 schema come from. For a generated-model version this harness first makes
 the migration and generates ``release_models`` from
 ``perf/released/workspace`` with the version's own ``type-bridge`` CLI, at
-semantic profile ``typedb-3.12.1/v1``, which every compared version
-accepts.
+semantic profile ``typedb-3.13.6/v1``, which every compared version (2.3
+on) accepts on TypeDB 3.13.6.
 
 Each op becomes ``release.python.<op>`` in ns: ``value`` and ``p50`` are the
 median call, with ``p90``, ``p99``, ``n`` and the raw ``samples``. The run
@@ -55,7 +55,7 @@ from perf.released.python import workload
 SDK = "python"
 TRIGGER = "release-matrix"
 HEAD = versions.HEAD
-PROFILE = "typedb-3.12.1/v1"
+PROFILE = "typedb-3.13.6/v1"
 WORKLOAD = Path(workload.__file__).resolve()
 SCHEMA = REPO_ROOT / "perf" / "released" / "workspace" / "schema"
 MIGRATION = Path("migrations", "v2", "0001_initial.typeql")

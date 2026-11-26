@@ -322,7 +322,7 @@ def test_render_keeps_sdk_and_transport_curves_separate():
                 reports.append(
                     {
                         "config": {
-                            "typedb": "3.12.3",
+                            "typedb": "3.13.6",
                             "sdk": sdk,
                             "mode": mode,
                             "axis": "batch",

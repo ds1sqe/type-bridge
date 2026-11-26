@@ -65,7 +65,7 @@ declared = declared_path.read_bytes().removesuffix(b"\n")
 authority = PlanAuthority(
     declared,
     "model-remote-parity",
-    "typedb-3.12.1/v1",
+    "typedb-3.13.6/v1",
 )
 class Person:
     __type_id__ = '{"kind":"entity","label":"parity-person"}'

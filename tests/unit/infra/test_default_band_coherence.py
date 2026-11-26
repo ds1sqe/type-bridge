@@ -17,7 +17,7 @@ WORKSPACE_MANIFEST = REPO_ROOT / "type-bridge-core/Cargo.toml"
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/ci.yml"
 
 EXPECTED_DRIVERS = {9: "3.14.0"}
-EXPECTED_SERVERS = {"typedb/typedb:3.12.3"}
+EXPECTED_SERVERS = {"typedb/typedb:3.13.6"}
 
 
 def _ci_jobs() -> dict[str, Any]:
@@ -30,13 +30,15 @@ def test_native_runtime_exposes_exactly_the_retained_driver_pins() -> None:
     assert type_bridge_core.embedded_driver_version() == EXPECTED_DRIVERS[9]
 
 
-@pytest.mark.parametrize("server", ["3.8.3", "3.10.4", f"3.{12 - 1}.0", f"3.{12 - 1}.99"])
+@pytest.mark.parametrize(
+    "server", ["3.8.3", "3.10.4", f"3.{12 - 1}.0", f"3.{12 - 1}.99", "3.12.0", "3.12.3", "3.12.99"]
+)
 def test_retired_server_lines_fail_the_native_gate(server: str) -> None:
     with pytest.raises(type_bridge_core.VersionError):
         type_bridge_core.check_server_supported(server)
 
 
-@pytest.mark.parametrize("server", ["3.12.0", "3.12.3", "3.13.6", "3.14.0"])
+@pytest.mark.parametrize("server", ["3.13.0", "3.13.6", "3.14.0"])
 def test_retained_server_lines_pass_the_native_gate(server: str) -> None:
     type_bridge_core.check_server_supported(server)
 
@@ -88,9 +90,9 @@ def test_python_live_matrix_pairs_each_server_with_its_driver() -> None:
     include = job["strategy"]["matrix"]["include"]
     assert include == [
         {
-            "typedb-server": "typedb/typedb:3.12.3",
-            "python-driver": "3.12.3",
-            "semantic-profile": "typedb-3.12.1/v1",
+            "typedb-server": "typedb/typedb:3.13.6",
+            "python-driver": "3.13.6",
+            "semantic-profile": "typedb-3.13.6/v1",
         },
     ]
     workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
@@ -103,9 +105,9 @@ def test_tls_matrix_covers_exactly_the_retained_topologies() -> None:
     assert include == [
         {
             "lane": "band9-upstream",
-            "typedb-server": "typedb/typedb:3.12.3",
-            "server-version": "3.12.3",
-            "semantic-profile": "typedb-3.12.1/v1",
+            "typedb-server": "typedb/typedb:3.13.6",
+            "server-version": "3.13.6",
+            "semantic-profile": "typedb-3.13.6/v1",
             "driver-band": "9",
             "driver-version": "3.14.0",
         },
@@ -151,9 +153,8 @@ def test_compose_and_local_harness_default_to_the_band9_server() -> None:
     # requested semantic profile picks another line; the TLS lane shares it.
     assert harness.count('default_lane="3.14.0"') == 1
     assert harness.count("${CALLER_TYPEDB_IMAGE:-typedb/typedb:${lane_server}}") == 1
-    assert "TYPEDB_LANES=(3.12.3 3.13.6 3.14.0)" in harness
+    assert "TYPEDB_LANES=(3.13.6 3.14.0)" in harness
     for server, profile in (
-        ("3.12.3", "typedb-3.12.1/v1"),
         ("3.13.6", "typedb-3.13.6/v1"),
         ("3.14.0", "typedb-3.13.6/v1"),
     ):
@@ -168,7 +169,7 @@ def test_optional_python_driver_groups_exclude_retired_lines() -> None:
     ]
     expected = {
         "dev": {"typedb-driver==3.14.0"},
-        "typedb-driver": {"typedb-driver>=3.12.3,<3.15"},
+        "typedb-driver": {"typedb-driver>=3.13.6,<3.15"},
     }
     for group, requirements in expected.items():
         actual = {item for item in groups[group] if item.startswith("typedb-driver")}

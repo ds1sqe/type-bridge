@@ -1,6 +1,9 @@
 """The released versions the comparison runs: the newest patch of each line.
 
-A line is one ``major.minor`` from 2.0 on. A version is compared once both
+A line is one ``major.minor`` from 2.3 on (``COMPARED_FROM``): 2.3 is the
+first line on the ``typedb-3.13.6/v1`` profile, and ``head`` refuses the
+TypeDB 3.12 server older lines need, so they share no server with it. The
+harnesses still accept any line from 2.0 (``FIRST_LINE``). A version is compared once both
 registries have it, ``type-bridge`` on PyPI and ``@type-bridge/node`` on
 npm, so a release joins the stack on its own after it is published; no list
 is edited. Pre-releases are never compared. ``head`` (the source tree) is
@@ -26,6 +29,7 @@ from pathlib import Path
 
 HEAD = "head"
 FIRST_LINE = (2, 0)
+COMPARED_FROM = (2, 3)
 PYPI_URL = "https://pypi.org/pypi/type-bridge/json"
 NPM_URL = "https://registry.npmjs.org/@type-bridge%2Fnode"
 STABLE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -48,12 +52,12 @@ def line(version: str) -> str:
 
 
 def compared(pypi: Iterable[str], npm: Iterable[str]) -> list[str]:
-    """The newest patch of each line from 2.0 that both registries publish."""
+    """The newest patch of each line from 2.3 that both registries publish."""
     shared = {parsed for v in set(pypi) & set(npm) if (parsed := parse(v)) is not None}
     newest: dict[tuple[int, int], Version] = {}
     for version in shared:
         key = version[:2]
-        if key >= FIRST_LINE and version > newest.get(key, (0, 0, -1)):
+        if key >= COMPARED_FROM and version > newest.get(key, (0, 0, -1)):
             newest[key] = version
     return [".".join(map(str, newest[key])) for key in sorted(newest)] + [HEAD]
 

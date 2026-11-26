@@ -36,11 +36,11 @@ SDK = ROOT / "tests/contracts/sdk_conformance/administration/workspace"
 FORMAT2_HISTORY_PINS = (
     ROOT / "tests/contracts/sdk_conformance/administration/new-authoring-format2-history.json"
 )
-CONNECTED_PROFILE = "typedb-3.12.1/v1"
+CONNECTED_PROFILE = "typedb-3.13.6/v1"
 FORMAT = "typebridge.standalone-cli-artifact/v1"
 TARGET = "x86_64-unknown-linux-gnu"
 PUBLICATION_DISPOSITION = "signed-github-release"
-SEMANTIC_PROFILES = ["typedb-3.12.1/v1", "typedb-3.13.6/v1"]
+SEMANTIC_PROFILES = ["typedb-3.13.6/v1"]
 SDK_MIGRATIONS = (
     "administration/0001_initial",
     "administration/0002_expand-display-name",
