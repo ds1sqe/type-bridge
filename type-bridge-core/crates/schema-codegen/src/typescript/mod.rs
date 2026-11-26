@@ -157,14 +157,14 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 175_468);
+        assert_eq!(RUNTIME_SOURCE.len(), 187_682);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "b5d98fef4d8aa3b5cd5b6af5008b2caf2b6faa995b5b1dbdc232ab860ff052d1"
+            "e434efde6c4bef7c4fd4af13ee599c3278c0b0c223c38aad9791f1cb582c0046"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "debc4a9f3de8beee24c5d9acf072981990de52e0e4af680691ee48bd160e36fc"
+            "bf7faa0ed911141420af23f66386bbdb264de1a6845061a0cc79bf306c056d9d"
         );
     }
 
@@ -456,15 +456,32 @@ mod tests {
 
         assert_eq!(source.matches("materializeProjectedBatch").count(), 2);
         assert_eq!(source.matches("projectedBatchMaterializer").count(), 2);
+        // Terminals and their explain twins share one lazy rowAt builder.
         for call in [
-            "native.insertManyProjected<Complete>(instances.length, (index) => {",
-            "native.putManyProjected<Complete>(instances.length, (index) => {",
-            "native.updateManyProjected<Complete>(updates.length, (index) => {",
-            "native.deleteManyProjected(iids.length, (index) => {",
+            "native.insertManyProjected<Complete>(instances.length, rowAt)",
+            "native.putManyProjected<Complete>(instances.length, rowAt)",
+            "native.updateManyProjected<Complete>(updates.length, rowAt)",
+            "native.deleteManyProjected(iids.length, rowAt)",
+            "native.explainWriteManyProjected(\"insert\", instances.length, rowAt)",
+            "native.explainWriteManyProjected(\"put\", instances.length, rowAt)",
+            "native.explainWriteManyProjected(\"update\", updates.length, rowAt)",
+            "native.explainDeleteManyProjected(iids.length, rowAt)",
         ] {
             assert!(
                 source.contains(call),
                 "missing rowCount + rowAt call {call}"
+            );
+        }
+        for builder in [
+            "function createRows<Complete>(",
+            "function updateRows<Complete>(",
+            "function iidRows(",
+        ] {
+            let body = &source[source.find(builder).expect("row builder exists")..];
+            let body = &body[..body.find("\n}\n").expect("row builder ends")];
+            assert!(
+                body.contains("return (index: number) => {") || body.contains("return (index) =>"),
+                "{builder} must return a lazy rowAt callback"
             );
         }
     }
