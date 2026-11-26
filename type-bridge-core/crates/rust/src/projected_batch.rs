@@ -138,6 +138,43 @@ pub(crate) async fn execute_target_single<M: CompleteModel>(
     })
 }
 
+/// Explain [`execute_target_single`] (and the owned-transaction route) on `target`.
+pub(crate) fn explain_target_single(
+    target: QueryTarget<'_>,
+    installed: &InstalledRuntimeProjection,
+    create: type_bridge_orm::ProjectedCreate,
+    operation: crate::hooks::CrudOperation,
+    iid: Option<&str>,
+) -> Result<crate::plan::ExecutionProgramExplanation> {
+    let control = control(target.answer_limits().unwrap_or_default());
+    let batch = prepare_single(installed, create, operation, iid, &control)?;
+    type_bridge_orm::ProjectedCrudExecutor::new(installed)
+        .explain_single_write_on_target(target, &batch, control)
+        .map_err(map_target_execution_error)
+}
+
+/// Explain [`execute_owned_things`] or, when `deleted`, [`execute_owned_deleted_things`].
+pub(crate) fn explain_owned_batch(
+    target: QueryTarget<'_>,
+    installed: &InstalledRuntimeProjection,
+    batch: &ProjectedBatch,
+    deleted: bool,
+) -> Result<crate::plan::ExecutionProgramExplanation> {
+    let executor = ProjectedBatchExecutor::new(installed);
+    let executor = if deleted {
+        executor.returning_deleted()
+    } else {
+        executor
+    };
+    executor
+        .explain_on_target(
+            target,
+            batch,
+            control(target.answer_limits().unwrap_or_default()),
+        )
+        .map_err(map_execution_error)
+}
+
 pub(crate) fn create_operation(put: bool) -> ProjectedBatchOperation {
     if put {
         ProjectedBatchOperation::Put

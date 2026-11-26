@@ -1785,3 +1785,89 @@ async fn iid_lookup_preserves_provider_errors_and_classifies_bad_documents_as_hy
         }
     }
 }
+
+#[tokio::test]
+async fn explain_view_covers_every_terminal_and_equals_the_executed_count() {
+    use crate::plan::ExplainedStep;
+
+    let (db, state) = test_db(vec![Response::Result(QueryResult::Rows(vec![
+        serde_json::json!({"$count": 2}),
+    ]))]);
+    let manager = db.entities::<Record>();
+    let explain = manager.explain();
+    let iid = crate::Iid::new("0x1").unwrap();
+    let create = || RecordCreate {
+        name: "n1".into(),
+        value: "v1".into(),
+    };
+    let filter = manager.filter().unwrap().iid(&iid).unwrap();
+    for program in [
+        explain.insert(create()).unwrap(),
+        explain.put(create()).unwrap(),
+        explain
+            .insert_many(vec![
+                create(),
+                RecordCreate {
+                    name: "n2".into(),
+                    value: "v2".into(),
+                },
+            ])
+            .unwrap(),
+        explain.put_many(vec![create()]).unwrap(),
+        explain.update(&iid, create()).unwrap(),
+        explain.update_many(vec![(iid.clone(), create())]).unwrap(),
+        explain.delete(&iid).unwrap(),
+        explain.delete_many(std::slice::from_ref(&iid)).unwrap(),
+        explain.delete_returning(&iid).unwrap(),
+        explain
+            .delete_many_returning(std::slice::from_ref(&iid))
+            .unwrap(),
+        explain.all().unwrap(),
+        explain.count().unwrap(),
+        explain.get_by_iid(&iid).unwrap(),
+        filter.explain().first().unwrap(),
+        filter.explain().update(create()).unwrap(),
+        filter.explain().delete().unwrap(),
+        db.entities::<Base>().subtypes().explain().all().unwrap(),
+        db.entities::<Base>().subtypes().explain().count().unwrap(),
+        db.entities::<Base>()
+            .subtypes()
+            .explain()
+            .get_by_iid(&iid)
+            .unwrap(),
+    ] {
+        assert!(!program.steps.is_empty());
+    }
+    // This fixture has no schema authority: filter reads other than the
+    // single-IID `first` route refuse before adapting, and explain refuses
+    // with execution's code.
+    let unfiltered = manager.filter().unwrap();
+    for refusal in [
+        filter.explain().all().unwrap_err(),
+        filter.explain().count().unwrap_err(),
+        filter.explain().exists().unwrap_err(),
+        unfiltered.explain().all().unwrap_err(),
+    ] {
+        assert_eq!(refusal.code(), Some("schema_authority_required"));
+    }
+    assert!(
+        state.lock().unwrap().events.is_empty(),
+        "explain performs no I/O"
+    );
+    assert_eq!(
+        unfiltered.all().await.unwrap_err().code(),
+        Some("schema_authority_required")
+    );
+
+    let program = explain.count().unwrap();
+    db.entities::<Record>().count().await.unwrap();
+    let guard = state.lock().unwrap();
+    let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
+    else {
+        panic!("unexpected events")
+    };
+    let [ExplainedStep::Bound { plan, .. }] = program.steps.as_slice() else {
+        panic!("one bound count statement")
+    };
+    assert_eq!(plan.statements, vec![query.clone()]);
+}

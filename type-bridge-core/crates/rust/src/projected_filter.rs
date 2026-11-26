@@ -7,8 +7,8 @@ use type_bridge_orm::session::context::TransactionContext;
 use type_bridge_orm::{
     AnswerCancellation, InstalledRuntimeProjection, ProjectedManagerComparison,
     ProjectedManagerFilter, ProjectedManagerFilterExecutor,
-    ProjectedManagerFilterInvocationControl, QueryExecutionResourceLimits, QueryTarget,
-    QueryTargetError,
+    ProjectedManagerFilterInvocationControl, ProjectedManagerReadTerminal,
+    QueryExecutionResourceLimits, QueryTarget, QueryTargetError,
 };
 
 use crate::__codegen::{CompleteModel, EntityModel, FieldToken, Model, QueryValued, RelationModel};
@@ -16,7 +16,9 @@ use crate::__codegen::{EncodedCreate, IntoEncodedCreate};
 use crate::entity_codec::resolve_entity_authority;
 use crate::error::{Error, ModelValidationPhase};
 use crate::hooks::{CrudOperation, HookRunner, HookState, ModelKind};
+use crate::manager_target::FilterExplain;
 use crate::manager_target::ManagerTarget;
+use crate::plan::ExecutionProgramExplanation as Explanation;
 use crate::projected_codec::{
     manager_filter_error, materialize_projected, project_manager_predicate,
 };
@@ -270,6 +272,113 @@ impl<'target> ProjectedFilterCore<'target> {
             .await
             .map_err(filter_target_error)
     }
+
+    fn explain_read(&self, terminal: ProjectedManagerReadTerminal) -> Result<Explanation> {
+        ProjectedManagerFilterExecutor::new(self.installed)
+            .explain_on_target(self.target, &self.filter, terminal, self.control())
+            .map_err(filter_target_error)
+    }
+
+    fn explain_delete(&self) -> Result<Explanation> {
+        ProjectedManagerFilterExecutor::new(self.installed)
+            .explain_delete_on_target(self.target, &self.filter, self.control())
+            .map_err(crate::projected_batch::map_target_execution_error)
+    }
+
+    fn explain_update<M: CompleteModel>(&self, input: M::Create) -> Result<Explanation> {
+        let replacement =
+            crate::projected_codec::project_create(input, self.filter.model(), self.installed)?;
+        ProjectedManagerFilterExecutor::new(self.installed)
+            .explain_update_on_target(self.target, &self.filter, replacement, self.control())
+            .map_err(crate::projected_batch::map_target_execution_error)
+    }
+}
+
+macro_rules! filter_read_explain {
+    () => {
+        /// Explain `all`.
+        pub fn all(&self) -> Result<Explanation> {
+            self.0.core.explain_read(ProjectedManagerReadTerminal::All)
+        }
+
+        /// Explain `first`.
+        pub fn first(&self) -> Result<Explanation> {
+            self.0
+                .core
+                .explain_read(ProjectedManagerReadTerminal::First)
+        }
+
+        /// Explain `count`.
+        pub fn count(&self) -> Result<Explanation> {
+            self.0
+                .core
+                .explain_read(ProjectedManagerReadTerminal::Count)
+        }
+
+        /// Explain `exists`.
+        pub fn exists(&self) -> Result<Explanation> {
+            self.0
+                .core
+                .explain_read(ProjectedManagerReadTerminal::Exists)
+        }
+    };
+}
+
+macro_rules! exact_filter_explain {
+    ($filter:ident, $model:ident) => {
+        impl<'target, S, M> $filter<'target, S, M>
+        where
+            S: Schema,
+            M: $model<Schema = S> + CompleteModel,
+        {
+            /// Explain this filter's terminals: `filter.explain().delete()?`.
+            #[must_use]
+            pub fn explain(&self) -> FilterExplain<'_, Self> {
+                FilterExplain(self)
+            }
+        }
+
+        impl<S, M> FilterExplain<'_, $filter<'_, S, M>>
+        where
+            S: Schema,
+            M: $model<Schema = S> + CompleteModel,
+        {
+            filter_read_explain!();
+
+            /// Explain `delete`.
+            pub fn delete(&self) -> Result<Explanation> {
+                self.0.core.explain_delete()
+            }
+
+            /// Explain `update`.
+            pub fn update(&self, input: impl WriteInputFor<M::Create>) -> Result<Explanation> {
+                self.0.core.explain_update::<M>(input.into_write_input())
+            }
+        }
+    };
+}
+
+exact_filter_explain!(ProjectedEntityFilter, EntityModel);
+exact_filter_explain!(ProjectedRelationFilter, RelationModel);
+
+impl<S, M> ProjectedSubtypeFilter<'_, S, M>
+where
+    S: Schema,
+    M: crate::__codegen::SubtypeRootModel<Schema = S>,
+{
+    /// Explain this filter's read terminals: `filter.explain().all()?`.
+    #[must_use]
+    pub fn explain(&self) -> FilterExplain<'_, Self> {
+        FilterExplain(self)
+    }
+}
+
+impl<S, M> FilterExplain<'_, ProjectedSubtypeFilter<'_, S, M>>
+where
+    S: Schema,
+    M: crate::__codegen::SubtypeRootModel<Schema = S>,
+{
+    filter_read_explain!();
 }
 
 /// Immutable canonical filter for one exact generated entity model.

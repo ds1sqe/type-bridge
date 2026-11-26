@@ -57,6 +57,7 @@ pub use error::{
 pub use hooks::{
     CrudOperation, HookContext, HookError, HookFuture, LifecycleHook, ModelKind, PreHookResult,
 };
+pub use manager_target::{FilterExplain, ManagerExplain};
 #[cfg(feature = "typedb")]
 pub use migration::MigrationTransaction;
 pub use migration::{
