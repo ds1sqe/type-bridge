@@ -30,7 +30,7 @@ generate their own schema packages. See the [C SDK guide](docs/guide/c.md).
 - Node 18+ for the Node package; the primary development matrix uses Node 20
 - CMake 3.20+ plus C17 and C++17 compilers when changing the C
   schema package or native runtime; Unix checks also require `pkg-config`
-- TypeDB 3.12–3.14 for supported integration tests (profile floors below)
+- TypeDB 3.13–3.14 for supported integration tests (profile floors below)
 - Podman or Docker for the default isolated live suite
 
 ## Set up the source tree
@@ -71,8 +71,8 @@ duplicated directory snapshot here.
   values, transactions, CRUD, queries, migration, canonical serialization,
   diagnostics, resource limits, and cancellation. Generated nominal models
   enforce package and role boundaries. Ordered schema packages expose typed
-  manager filters. TypeDB list DML is not implemented on 3.12.3, 3.13.6 or
-  3.14.0 (measured); TypeBridge refuses non-empty ordered writes; populated
+  manager filters. TypeDB list DML is not implemented on 3.13.6 or 3.14.0
+  (measured); TypeBridge refuses non-empty ordered writes; populated
   ordered roles written by other clients are refused at hydration. Public C
   support is limited to the verified Ubuntu 24.04 x86_64 shared-runtime matrix;
   extending that matrix requires complete artifact and public-consumer checks.
@@ -88,15 +88,15 @@ duplicated directory snapshot here.
 - Split-YAML is the only active schema/model authoring authority. Python,
   TypeScript/Node, Rust, and C applications consume generated projections.
 - Rust releases resolve a complete, version-locked crates.io graph.
-- General TypeDB version admission requires at least 3.12.0 and has no upper
-  ceiling. Measured, supported lines remain 3.12–3.14. Newer lines reuse the
+- General TypeDB version admission requires at least 3.13.0 and has no upper
+  ceiling. Measured, supported lines remain 3.13–3.14. Newer lines reuse the
   newest measured profile and protocol assumptions, with one warning per
   connection: "not tested or supported by this TypeBridge release".
   Admission does not guarantee compatibility.
 - Generated packages, the C runtime, and connected migrations enforce profile
-  floors: `3.12.3+` on the 3.12 line for `typedb-3.12.1/v1`; `3.13.6+`,
-  `3.14.0+`, and newer lines for `typedb-3.13.6/v1`. Older-profile mismatches
-  remain refused. Test lanes and migration targets retain measured pins.
+  floors: `3.13.6+`, `3.14.0+`, and newer lines for `typedb-3.13.6/v1`, the
+  only selectable profile. The retired `typedb-3.12.1/v1` only replays recorded
+  migration history. Test lanes and migration targets retain measured pins.
 - Release-specific compatibility, trust, resource-limit, and security
   boundaries are contracts, not illustrative prose.
 

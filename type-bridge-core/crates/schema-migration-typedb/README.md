@@ -62,9 +62,8 @@ the active managed fence for the full mutation; never write the control schema
 or journal ad hoc.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Connected migrations run on exactly two
-profile/server pairs: `typedb-3.12.1/v1` with TypeDB 3.12.3 and
-`typedb-3.13.6/v1` with TypeDB 3.13.6 or 3.14.0.
+3.0.0 and requires Rust 1.88+. Connected migrations run
+`typedb-3.13.6/v1` on TypeDB 3.13.6 or 3.14.0.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0) ·

@@ -11,10 +11,10 @@ pkg-config package names together.
 
 ## Runtime and server migration
 
-- General TypeDB admission starts at 3.12.0. Supported lines are 3.12–3.14;
-  generated packages and migrations additionally require 3.12.3 on the
-  `typedb-3.12.1/v1` profile or 3.13.6/3.14.0 on `typedb-3.13.6/v1`.
-  TypeDB 3.11, band 8 and its semantic profile are removed.
+- General TypeDB admission starts at 3.13.0. Supported lines are 3.13–3.14;
+  generated packages and migrations additionally require 3.13.6/3.14.0 on
+  `typedb-3.13.6/v1`. TypeDB 3.11 and 3.12, band 8 and their semantic
+  profiles are removed; see [Drop TypeDB 3.12](#drop-typedb-312).
 - Rebuild 2.3.x C packages, including ABI 1.7 projections, with the current
   generator and ABI 2.0 runtime. Old headers, binary consumers and 1.x package
   descriptors are not a supported ABI 2.0 combination. Use the current exact
@@ -34,6 +34,54 @@ pkg-config package names together.
 For raw TypeQL behavior, see [the escape hatch](queries.md#raw-typeql-execution).
 The following sections give common source migrations. The complete checklist
 at the end includes every 3.0 Breaking entry and its replacement.
+
+## Drop TypeDB 3.12
+
+3.0 refuses TypeDB 3.12.x at admission with the ordinary version diagnostic
+(`3.13.0 or newer`). `typedb-3.13.6/v1` is the only selectable and generated
+semantic profile; a workspace naming `typedb-3.12.1/v1` is refused with
+"workspace requires the frozen TypeDB 3.13.6 semantic profile". The Python
+`typedb-driver` extra requires `>=3.13.6,<3.15`.
+
+Before (2.3.x, TypeDB 3.12.3):
+
+```yaml
+compatibility:
+  semantic-profile: typedb-3.12.1/v1
+```
+
+After (3.0, TypeDB 3.13.6+; 3.14.0 recommended):
+
+```yaml
+compatibility:
+  semantic-profile: typedb-3.13.6/v1
+```
+
+Move in this order, still on 2.3.x:
+
+1. Move the managed database and its migration journal to TypeDB 3.13.6+.
+2. Set the workspace profile as above.
+3. Run 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` against each
+   moved environment and commit the bridge manifest it writes.
+4. Install 3.0 and regenerate every package.
+
+3.0 still verifies and replays migration histories recorded on
+`typedb-3.12.1/v1` once they carry that bridge; the retired profile is kept
+only for this. 3.0 does not author the bridge: `migration upgrade-profile`
+refuses an unbridged 3.12.1 history with
+`migration_upgrade_profile_retired_history`, and other migration commands
+refuse it with ``hint: run TypeBridge 2.3.x `migration upgrade-profile --to
+typedb-3.13.6/v1` ``. See
+[Move a history to a new TypeDB line](migrations.md#move-a-history-to-a-new-typedb-line).
+
+Rust: `TYPEDB_3_12_SEMANTIC_PROFILE_ID` is removed; use
+`TYPEDB_3_13_SEMANTIC_PROFILE_ID`. The 3.12.1-bound helpers
+`typedb_3_12_1_profile`, `canonical_profile_bytes`, `profile_fingerprint` and
+`schema_lowering_profile_binding` are removed; use
+`MigrationProfile::Typedb3_13_6.profile()`, `.canonical_bytes()`,
+`.fingerprint()` and `.binding()`. `SemanticProfileBinding::typedb_3_12_1` and
+`SchemaLoweringProfileId::typedb_3_12_1` are removed; use
+`SemanticProfileBinding::resolve` and `SchemaLoweringProfileId::typedb_3_13_6`.
 
 ## Raw attribute inputs on generated writes
 
@@ -631,7 +679,7 @@ A caught direct query error allows continuation while the provider transaction
 remains open. When the provider has closed it, later queries and commit raise
 `raw_transaction_failed` with a definite abort outcome; earlier writes cannot
 commit. Failed matches remain usable, while failed inserts and defines close
-their transactions on TypeDB 3.12.3, 3.13.6 and 3.14.0.
+their transactions on TypeDB 3.13.6 and 3.14.0.
 Proxy raw contexts accept one query and cannot roll back a committed write.
 
 Node raw TypeQL uses `await db.executeQuery(text, kind)` or

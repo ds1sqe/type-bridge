@@ -27,11 +27,11 @@ generic-server authority artifact.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `typedb` | yes | Enables local TypeDB connections through the shared ORM |
-| `band9` | yes | Enables TypeDB 3.12–3.14 provider support |
+| `band9` | yes | Enables TypeDB 3.13–3.14 provider support |
 | `test-harness` | no | Enables generated-package acceptance fixtures |
 
 The SDK is released in lockstep with the TypeBridge 3.0.0 crate graph, requires
-Rust 1.88+, and supports TypeDB 3.12.x–3.14.x.
+Rust 1.88+, and supports TypeDB 3.13.x–3.14.x.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge/3.0.0) ·

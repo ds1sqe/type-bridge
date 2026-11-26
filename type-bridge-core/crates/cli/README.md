@@ -58,11 +58,10 @@ restoring their exact manifests and retrying is the normal recovery path.
 
 The crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Offline schema checking, generation, migration
-authoring, and planning accept the frozen TypeDB 3.12.1 and 3.13.6
-semantic profiles. Connected migration commands run on exactly two profile/server
-pairs: `typedb-3.12.1/v1` with TypeDB 3.12.3 and `typedb-3.13.6/v1` with
-TypeDB 3.13.6 or 3.14.0. `migration upgrade-profile` moves a history from the
-first to the second.
+authoring, and planning accept the frozen TypeDB 3.13.6 semantic profile.
+Connected migration commands run `typedb-3.13.6/v1` on TypeDB 3.13.6 or 3.14.0.
+Histories recorded on the retired `typedb-3.12.1/v1` replay once 2.3.x
+`migration upgrade-profile` has bridged them; 3.0 does not author that bridge.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-cli/3.0.0) ·

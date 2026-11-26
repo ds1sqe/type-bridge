@@ -40,15 +40,14 @@ environments:
 `migration make` and `migration plan` are offline. Connected commands resolve
 one named environment and enforce its `migrate` policy. TypeDB-backed
 `migration apply`, `migration verify`, `migration rollback --execute`,
-and `migration upgrade-profile` run only on these
-profile/server pairs: workspace semantic profile `typedb-3.12.1/v1` with a
-negotiated TypeDB 3.12.3+ server, or `typedb-3.13.6/v1` with TypeDB 3.13.6+ or
-3.14.0+ and newer lines. Here, `+` admits later patches on the same minor
+and `migration upgrade-profile` run only on workspace semantic profile
+`typedb-3.13.6/v1` with a negotiated TypeDB 3.13.6+ or 3.14.0+ server, or a
+newer line. Here, `+` admits later patches on the same minor
 line. Newer lines reuse the newest measured profile and protocol assumptions
 and warn once per connection that they are
 "not tested or supported by this TypeBridge release". No compatibility is
-guaranteed. Older profiles still reject other server lines. General version
-admission requires >=3.12.0; supported lines remain the measured 3.12–3.14.
+guaranteed. General version
+admission requires >=3.13.0; supported lines remain the measured 3.13–3.14.
 Offline authoring remains available for supported semantic profiles.
 
 ## Author and apply a change
@@ -183,58 +182,48 @@ their permanent cutover binding remains checked against the database.
 
 A migration history is bound to the semantic profile it was authored on. A
 `typedb-3.13.6/v1` history moves between TypeDB 3.13.6 and 3.14.0 without a
-bridge, since both lines share that profile. To continue a `typedb-3.12.1/v1`
-history on TypeDB 3.13.6 or 3.14.0, record one profile
-bridge per history:
+bridge, since both lines share that profile.
+
+TypeBridge 3.0 no longer supports TypeDB 3.12. A `typedb-3.12.1/v1` history
+needs one profile bridge, authored by TypeBridge 2.3.x before upgrading:
 
 1. Quiesce writers and move the managed database and its migration journal
-   (`<database>__tb_journal`) to the 3.13.6 server with TypeDB's own
+   (`<database>__tb_journal`) to a TypeDB 3.13.6+ server with TypeDB's own
    `database export` and `database import`.
-2. Set the workspace profile in `typebridge.yaml`:
-
-   ```yaml
-   compatibility:
-     semantic-profile: typedb-3.13.6/v1
-   ```
-
-3. Point the environment at the new server and run, once per environment:
+2. Set `compatibility.semantic-profile: typedb-3.13.6/v1` in `typebridge.yaml`.
+3. With TypeBridge 2.3.x, run once per environment and commit the bridge
+   manifest it writes:
 
    ```bash
    type-bridge --manifest typebridge.yaml migration upgrade-profile \
      --environment production --to typedb-3.13.6/v1
    ```
 
-4. Commit the new bridge manifest and continue with `migration make` and
-   `migration apply` as usual.
+4. Install 3.0 and continue with `migration make` and `migration apply`.
 
-Until the bridge exists, `make`, `plan`, `apply`, and `verify` refuse the
-older history with `migration_history_profile_upgrade_required` and print the
-command above. `--to` must equal the workspace profile, be a supported
-migration profile, and be newer than the history's profile; anything else is
-refused before credentials are read or files are written.
+3.0 refuses an unbridged 3.12.1 history in `make`, `plan`, `apply`, and
+`verify` with `migration_history_profile_upgrade_required` and the hint
+``run TypeBridge 2.3.x `migration upgrade-profile --to typedb-3.13.6/v1` ``.
+3.0 `migration upgrade-profile` refuses to author that bridge
+(`migration_upgrade_profile_retired_history`); it only re-renders the preview
+of a committed bridge and records it in a moved environment's ledger.
+Recording requires the ledger to stand at the history head and the live schema
+to equal that head's schema; out-of-band changes are refused with
+`migration_upgrade_profile_live_drift`. A second run reports the bridge as
+already recorded. Other moved environments can also catch up with an ordinary
+`migration apply`.
 
-The command writes a zero-operation bridge manifest named like `migration make`
-names migrations (`0004_profile_upgrade_typedb_3_13_6.tbmigration.json`;
-`--name` replaces the descriptive part). Then it connects and records the
-bridge in the ledger. Recording requires the ledger to stand at the history
-head and the live schema to equal that head's schema; out-of-band changes are
-refused with `migration_upgrade_profile_live_drift`. A second run reports the
-bridge as already recorded. Once the committed bridge exists, other moved
-environments can also catch up with an ordinary `migration apply`.
-
-New environments on the newer server need no export. `migration apply` into
-an empty database on 3.13.6 replays the whole bridged history: the 3.12.1
-migrations before the bridge are lowered and verified under their own
-profile, the bridge switches the recorded state to `typedb-3.13.6/v1`, and the
-later migrations apply as usual. Every step is checked as in any other apply,
-and the ledger records each migration. Older-profile migrations replay only as
-ancestors of a bridge to the server's profile; without such a bridge they are
-refused.
+New environments need no export. `migration apply` into an empty database on
+3.13.6 or 3.14.0 replays the whole bridged history: the 3.12.1 migrations
+before the bridge are lowered and verified under their own retired profile, the
+bridge switches the recorded state to `typedb-3.13.6/v1`, and the later
+migrations apply as usual. Older-profile migrations replay only as ancestors
+of a bridge; without one they are refused.
 
 The bridge is one-way. A history crosses at most one bridge, and rollback
 refuses the bridge and every migration before it
 (`migration_rollback_profile_bridge`); returning to 3.12 needs a database
-restored on the old server.
+restored on the old server and TypeBridge 2.3.x.
 
 ## Historical TOML
 

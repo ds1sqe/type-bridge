@@ -118,7 +118,7 @@ String `contains` ignores case. `starts_with` and `ends_with` are case-sensitive
 ## Raw TypeQL execution
 
 Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.12.3, 3.13.6 and 3.14.0, including other
+raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
 comparison operators. Generic Plan builds refuse that shape before execution;
 raw text cannot be guarded. Use two independent attribute witnesses or remove
 the redundant comparison.
@@ -174,7 +174,7 @@ clean exit's commit raise `raw_transaction_failed` with a definite abort outcome
 Open a new transaction in that case. Call `rollback()` or set
 `commit_on_exit=False` to discard pending writes.
 
-Measured on TypeDB 3.12.3, 3.13.6 and 3.14.0: a failed `match` leaves both read
+Measured on TypeDB 3.13.6 and 3.14.0: a failed `match` leaves both read
 and write transactions open; a later valid query or write succeeds. A failed
 `insert` closes its write transaction, and a failed `define` closes its schema
 transaction. This behavior comes from provider state, rather than transaction

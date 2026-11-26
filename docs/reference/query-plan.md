@@ -824,7 +824,7 @@ Typed model reads fetch only selected bindings. Concrete types with identical
 owned-attribute and role shapes share one Fetch under an exact concrete
 allow-set; subtypes that add roles or attributes get separate partitions.
 Non-baseline partitions group by the target IID with a discarded Count after
-that exact server window, before Fetch. On TypeDB 3.12.3, 3.13.6 and 3.14.0,
+that exact server window, before Fetch. On TypeDB 3.13.6 and 3.14.0,
 a second Select/Distinct after a bounded given-row window can still repeat
 fetched documents; grouping avoids that extra wire and item cost without
 another query. The provider-quirk regression pins when this workaround can

@@ -20,9 +20,10 @@ verified plan under the matching managed scope and lowering profile; use
 for the TypeDB-backed provider.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. The shipped lowering profiles are pinned to TypeDB
-3.12.1 and 3.13.6, which share one rule set; the wider runtime supports TypeDB
-3.12.x–3.14.x where capabilities allow.
+3.0.0 and requires Rust 1.88+. The active lowering profile is pinned to TypeDB
+3.13.6; the retired 3.12.1 profile shares its rule set and only replays recorded
+history. The wider runtime supports TypeDB
+3.13.x–3.14.x where capabilities allow.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema-migration/3.0.0) ·

@@ -7,7 +7,7 @@ publication and platform claims follow the [C release procedure](../development/
 
 The SDK shares Rust-owned schema, CRUD, query, migration, serialization,
 cancellation, diagnostics and resource policies with the other SDKs. Supported
-TypeDB lines are 3.12–3.14, subject to each generated package's profile floor.
+TypeDB lines are 3.13–3.14, subject to each generated package's profile floor.
 The selected distribution does not cover static linking or other platforms.
 
 ## Install the runtime
@@ -640,13 +640,13 @@ Direct raw transactions retain provider state after query errors. A caught error
 allows continuation and normal commit while the provider still reports the
 transaction open. If it has closed, further queries and commit report
 `raw_transaction_failed` with a definite abort outcome and earlier writes cannot
-commit. On TypeDB 3.12.3, 3.13.6 and 3.14.0, failed matches leave read and write
+commit. On TypeDB 3.13.6 and 3.14.0, failed matches leave read and write
 transactions open; failed inserts and defines close their transactions.
 
 ## Raw TypeQL
 
 Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.12.3, 3.13.6 and 3.14.0, including other
+raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
 comparison operators. Generic Plan builds refuse that shape before execution;
 raw text cannot be guarded. Use two independent attribute witnesses or remove
 the redundant comparison.

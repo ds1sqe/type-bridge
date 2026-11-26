@@ -80,9 +80,9 @@ release notes; `3.0`, `3`, and `latest` alias that accepted manifest.
 
 Candidate workflow downloads are not public-registry evidence. The
 `accept-live-artifact-parity` job in `release.yml` supplies the Python/Node
-consumer tests, but runs candidate bytes on 3.12.3 only. The commands below
-reuse those tests with public PyPI/npm bytes across all three measured servers.
-They require the tagged checkout, its documented developer tools, three
+consumer tests, but runs candidate bytes on 3.13.6 only. The commands below
+reuse those tests with public PyPI/npm bytes across both measured servers.
+They require the tagged checkout, its documented developer tools, two
 already-running servers, and assigned database names and proxy ports.
 
 Use a new disk-backed evidence directory outside the checkout. Set
@@ -132,7 +132,6 @@ export TYPEDB_DATABASE=release_300_python
 export TYPE_BRIDGE_NODE_INTG_DATABASE=release_300_node
 export TB_STAGED_PROXY_PORT_RANGE=41550-41599
 for entry in \
-  '3.12.3 42796 42797 typedb-3.12.1/v1' \
   '3.13.6 43127 43129 typedb-3.13.6/v1' \
   '3.14.0 43130 43131 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
@@ -159,7 +158,7 @@ steps = [s for s in workflow['jobs']['accept-live-artifact-parity']['steps']
          if s.get('name') in selected]
 assert len(steps) == len(selected)
 for step in steps:
-    # Keep the matrix environment above; the workflow step defaults are 3.12.3.
+    # Keep the matrix environment above; the workflow step defaults are 3.13.6.
     subprocess.run(['bash', '-euo', 'pipefail', '-c', step['run']],
                    cwd=root / step.get('working-directory', '.'), check=True)
 PY
@@ -193,8 +192,8 @@ python scripts/ci/validate_cargo_external_consumers.py \
 ```
 
 This compile/consumer check does not substitute for the four-binding live
-conformance record. Retain the same-source queries/models reports on 3.12.3,
-3.13.6 and 3.14.0 alongside these independent public-distribution checks.
+conformance record. Retain the same-source queries/models reports on 3.13.6
+and 3.14.0 alongside these independent public-distribution checks.
 For C, run `c_artifact_journey.py provider-free` with the downloaded CLI,
 runtime and generated archives, and `connected` on each measured server:
 
@@ -219,7 +218,6 @@ test "${#runtimes[@]}" -eq 1 && test "${#generated[@]}" -eq 1 && test "${#cli[@]
 python scripts/ci/c_artifact_journey.py provider-free \
   "${cli[0]}" "${runtimes[0]}" "${generated[0]}" > "$PUBLIC_CHECK_ROOT/c-provider-free.json"
 for entry in \
-  '3.12.3 42796 42797 typedb-3.12.1/v1' \
   '3.13.6 43127 43129 typedb-3.13.6/v1' \
   '3.14.0 43130 43131 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
@@ -234,7 +232,7 @@ done
 
 Complete the TLS, migration, relocation, C17/C++17 and full application
 journeys required by [C release procedure](c-release.md) using the same public
-archives. Connected migrations retain their exact 3.12.3 requirement.
+archives. Connected migrations retain their exact 3.13.6 requirement.
 Do not claim FULL C support from the shorter connected probe alone.
 
 After publication, inspect the release-triggered Perf workflow and compare

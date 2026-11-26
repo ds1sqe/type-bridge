@@ -567,7 +567,7 @@ retain operation indexes and schema identities supplied by plan metadata.
 ## Raw TypeQL
 
 Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.12.3, 3.13.6 and 3.14.0, including other
+raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
 comparison operators. Generic Plan builds refuse that shape before execution;
 raw text cannot be guarded. Use two independent attribute witnesses or remove
 the redundant comparison.
@@ -605,7 +605,7 @@ Direct raw contexts share one real transaction across calls. After a query
 error, a provider transaction that remains open can continue and commit normally.
 When the provider closes it, further queries and commit return
 `raw_transaction_failed` with a definite abort outcome; earlier writes cannot
-commit. On TypeDB 3.12.3, 3.13.6 and 3.14.0, failed matches leave read and write
+commit. On TypeDB 3.13.6 and 3.14.0, failed matches leave read and write
 transactions open, while failed inserts and defines close their transactions.
 
 On a proxy

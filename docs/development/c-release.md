@@ -20,8 +20,8 @@ separate archives. Application owners generate and distribute their own
 schema packages. Static libraries, macOS, Windows and other architectures
 are outside this release's selected C distribution matrix.
 
-Connected migration acceptance requires exactly TypeDB **3.12.3**. The
-canonical schema and query semantic profile remains `typedb-3.12.1/v1`;
+Connected migration acceptance requires exactly TypeDB **3.13.6**. The
+canonical schema and query semantic profile is `typedb-3.13.6/v1`;
 that profile identifier is not the connected server version requirement.
 
 ## Source and artifact acceptance

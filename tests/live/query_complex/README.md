@@ -38,7 +38,6 @@ TMPDIR="$HOME/.cache/type-bridge-complex/tmp" \
 CARGO_TARGET_DIR="$PWD/target" \
 CARGO_BUILD_JOBS=24 RUSTUP_TOOLCHAIN=1.94.1 \
 uv run --no-sync python tests/live/query_complex/run.py \
-  --server '3.12.3,127.0.0.1:1729,8000' \
   --server '3.13.6,127.0.0.1:1730,8001' \
   --server '3.14.0,127.0.0.1:1731,8002' \
   --database-prefix type_bridge_complex_ \
@@ -140,7 +139,7 @@ in every SDK.
 
 Typed queries and managers require the same scalar value type, including numeric
 types. Plan and raw comparisons are passed to TypeDB without client predicate
-evidence comparison. TypeDB 3.12.3, 3.13.6 and 3.14.0 compare integer
+evidence comparison. TypeDB 3.13.6 and 3.14.0 compare integer
 `9007199254740993` equal to double `9007199254740992.0` and report decimal
 `-0.10000000000000001dec` greater than double `-0.1` (a probable upstream ordering
 bug). Cross-type results can also depend on query shape; Plan follows its exact
