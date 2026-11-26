@@ -3892,8 +3892,7 @@ plays:
             .transaction_context(type_bridge_orm::session::backend::TxType::Write)
             .await
             .unwrap();
-        let (explained, executed) =
-            explained_and_executed_codes(&query, &registry, &context).await;
+        let (explained, executed) = explained_and_executed_codes(&query, &registry, &context).await;
         assert_eq!(explained, "borrowed_target_not_read_only");
         assert_eq!(executed, explained);
     }
@@ -3907,8 +3906,7 @@ plays:
             .await
             .unwrap();
         context.close().await.unwrap();
-        let (explained, executed) =
-            explained_and_executed_codes(&query, &registry, &context).await;
+        let (explained, executed) = explained_and_executed_codes(&query, &registry, &context).await;
         assert_eq!(explained, "provider_statement_failed");
         assert_eq!(executed, explained);
         assert_eq!(events.queries.load(Ordering::SeqCst), 0);

@@ -3280,7 +3280,13 @@ mod tests {
             .explain_match(&registry, &request, resources)
             .unwrap_err();
         let Err(crate::QueryTargetError::Direct(executed)) = target
-            .execute(&registry, count_request(&registry), resources, &cancellation, deadline)
+            .execute(
+                &registry,
+                count_request(&registry),
+                resources,
+                &cancellation,
+                deadline,
+            )
             .await
         else {
             panic!("execution refuses a write transaction")

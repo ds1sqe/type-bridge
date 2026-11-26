@@ -242,11 +242,8 @@ impl MatchExecutionTarget for ExplainTarget<'_, '_> {
             }
             QueryTarget::Transaction(&transaction).explain_match(&registry, &validated, resources)
         } else if let Ok(connection) = target.cast::<PyProxyConnection>() {
-            QueryTarget::Proxy(connection.get().connection()).explain_match(
-                &registry,
-                &validated,
-                resources,
-            )
+            QueryTarget::Proxy(connection.get().connection())
+                .explain_match(&registry, &validated, resources)
         } else if let Ok(context) = target.cast::<PyRemoteModelQueryContext>() {
             // An exchanged terminal runs under its context's resources.
             QueryTarget::Proxy(context.get().connection()).explain_match(
