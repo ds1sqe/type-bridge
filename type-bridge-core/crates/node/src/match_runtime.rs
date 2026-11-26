@@ -1082,6 +1082,11 @@ impl NodeMatchQueryHandle {
         &self.inner
     }
 
+    /// The resources this query's terminals run under, before a target's ceiling.
+    pub(crate) const fn resources(&self) -> QueryExecutionResourceLimits {
+        self.resources
+    }
+
     pub(crate) fn begin_invocation(&self) -> Result<(QueryExecutionDeadline, AnswerCancellation)> {
         self.ensure_open()?;
         let deadline = QueryExecutionDeadline::for_limits(self.resources);
@@ -3843,6 +3848,54 @@ plays:
             query.terminal_budget(&QueryTarget::Database(&database), session_deadline);
         assert_eq!(resources, query.resources);
         assert_eq!(deadline.instant(), session_deadline.instant());
+    }
+
+    /// The explain twin of a borrowed terminal refuses what its terminal
+    /// refuses on that transaction, with the same code.
+    async fn explained_and_executed_codes(
+        query: &NodeMatchQueryHandle,
+        registry: &Arc<DescriptorRegistry>,
+        context: &type_bridge_orm::TransactionContext,
+    ) -> (String, String) {
+        let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
+        let target = crate::plan_model_remote_runtime::match_explain_borrowed(
+            &crate::NodeRustTransactionContext::from_borrowed(context.clone(), runtime),
+        );
+        let code = |error: napi::Error| {
+            serde_json::from_str::<Value>(&error.reason).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let explained = target
+            .explain(query, || Ok(projected_rows_request(query)))
+            .unwrap_err();
+        let executed = QueryTarget::Transaction(context)
+            .execute(
+                registry,
+                projected_rows_request(query),
+                query.resources,
+                &AnswerCancellation::default(),
+                QueryExecutionDeadline::for_limits(query.resources),
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        (code(explained), code(napi_target_error(executed)))
+    }
+
+    #[tokio::test]
+    async fn borrowed_explain_refuses_a_write_transaction_like_its_terminal() {
+        let (query, registry) = projected_query();
+        let (database, _events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Write)
+            .await
+            .unwrap();
+        let (explained, executed) =
+            explained_and_executed_codes(&query, &registry, &context).await;
+        assert_eq!(explained, "borrowed_target_not_read_only");
+        assert_eq!(executed, explained);
     }
 
     #[test]

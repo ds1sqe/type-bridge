@@ -224,25 +224,41 @@ impl MatchExecutionTarget for ExplainTarget<'_, '_> {
     fn execute(
         self,
         _py: Python<'_>,
-        _installed: Option<&Arc<InstalledRuntimeProjection>>,
+        installed: Option<&Arc<InstalledRuntimeProjection>>,
         validated: ValidatedMatchRequest,
         registry: Arc<DescriptorRegistry>,
-        _budget: PyQueryInvocationBudget,
+        budget: PyQueryInvocationBudget,
     ) -> PyResult<Self::Output> {
         let target = self.0;
+        let resources = budget.resources;
         let program = if let Ok(database) = target.cast::<PyDatabase>() {
             let (database, _) = database.borrow().handles();
-            QueryTarget::Database(database.as_ref()).explain_match(&registry, &validated)
+            QueryTarget::Database(database.as_ref()).explain_match(&registry, &validated, resources)
         } else if let Ok(transaction) = target.cast::<PyTransactionContext>() {
             let (transaction, _) = transaction.borrow().handles();
-            QueryTarget::Transaction(&transaction).explain_match(&registry, &validated)
+            // The terminal binds its origin, refusing a write transaction, first.
+            if installed.is_some() {
+                ProjectedQueryOrigin::for_transaction(&transaction).map_err(py_sdk_diagnostic)?;
+            }
+            QueryTarget::Transaction(&transaction).explain_match(&registry, &validated, resources)
         } else if let Ok(connection) = target.cast::<PyProxyConnection>() {
-            QueryTarget::Proxy(connection.get().connection()).explain_match(&registry, &validated)
+            QueryTarget::Proxy(connection.get().connection()).explain_match(
+                &registry,
+                &validated,
+                resources,
+            )
         } else if let Ok(context) = target.cast::<PyRemoteModelQueryContext>() {
-            QueryTarget::Proxy(context.get().connection()).explain_match(&registry, &validated)
+            // An exchanged terminal runs under its context's resources.
+            QueryTarget::Proxy(context.get().connection()).explain_match(
+                &registry,
+                &validated,
+                context.get().resources(),
+            )
         } else if target.is_instance_of::<PyStagedTransaction>() {
             // The commit's provider is unknown while staging.
-            type_bridge_orm::execution_program::explain_staged_match(&registry, &validated)
+            type_bridge_orm::execution_program::explain_staged_match(
+                &registry, &validated, resources,
+            )
         } else {
             return Err(PyTypeError::new_err(
                 "explain requires the query's database, transaction, proxy or staged transaction",

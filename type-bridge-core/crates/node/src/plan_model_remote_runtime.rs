@@ -331,6 +331,8 @@ enum ExplainTarget {
     Database(Arc<type_bridge_orm::Database>),
     Transaction(type_bridge_orm::TransactionContext),
     Proxy(Arc<ProxyQueryConnection>),
+    // An exchanged terminal runs under its context's resources.
+    Remote(Arc<ProxyQueryConnection>, QueryExecutionResourceLimits),
     // The commit's provider is unknown while staging.
     Staged,
 }
@@ -367,7 +369,7 @@ pub fn match_explain_proxy(
 #[napi(js_name = "matchExplainRemote")]
 pub fn match_explain_remote(context: &NodeRemoteModelQueryContext) -> NodeMatchExplainTarget {
     NodeMatchExplainTarget {
-        target: ExplainTarget::Proxy(Arc::clone(&context.connection)),
+        target: ExplainTarget::Remote(Arc::clone(&context.connection), context.resources),
     }
 }
 
@@ -381,7 +383,7 @@ pub fn match_explain_staged() -> NodeMatchExplainTarget {
 
 impl NodeMatchExplainTarget {
     /// Canonical explanation JSON of `request` on this target; no provider I/O.
-    fn explain(
+    pub(crate) fn explain(
         &self,
         query: &NodeMatchQueryHandle,
         request: impl FnOnce() -> napi::Result<ValidatedMatchRequest>,
@@ -389,20 +391,23 @@ impl NodeMatchExplainTarget {
         query.ensure_open()?;
         let request = request()?;
         let registry = query.inner().registry_arc();
+        let resources = query.resources();
         let explanation = match &self.target {
-            ExplainTarget::Database(database) => {
-                type_bridge_orm::QueryTarget::Database(database).explain_match(&registry, &request)
-            }
+            ExplainTarget::Database(database) => type_bridge_orm::QueryTarget::Database(database)
+                .explain_match(&registry, &request, resources),
             ExplainTarget::Transaction(transaction) => {
                 type_bridge_orm::QueryTarget::Transaction(transaction)
-                    .explain_match(&registry, &request)
+                    .explain_match(&registry, &request, resources)
             }
-            ExplainTarget::Proxy(connection) => {
-                type_bridge_orm::QueryTarget::Proxy(connection).explain_match(&registry, &request)
+            ExplainTarget::Proxy(connection) => type_bridge_orm::QueryTarget::Proxy(connection)
+                .explain_match(&registry, &request, resources),
+            ExplainTarget::Remote(connection, resources) => {
+                type_bridge_orm::QueryTarget::Proxy(connection)
+                    .explain_match(&registry, &request, *resources)
             }
-            ExplainTarget::Staged => {
-                type_bridge_orm::execution_program::explain_staged_match(&registry, &request)
-            }
+            ExplainTarget::Staged => type_bridge_orm::execution_program::explain_staged_match(
+                &registry, &request, resources,
+            ),
         }
         .map_err(napi_target_error)?;
         explanation

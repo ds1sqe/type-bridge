@@ -991,7 +991,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             }
             Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
         };
-        target.explain_match(&registry, &request)
+        target.explain_manager_match(&registry, &request, control.limits)
     }
 
     /// Inspect keyword-based manager terminals, retaining their existing read builder.

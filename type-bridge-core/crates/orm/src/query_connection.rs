@@ -1277,27 +1277,56 @@ impl QueryTarget<'_> {
     ///
     /// # Errors
     ///
-    /// Returns the request, adapter or lowering refusal execution would return.
+    /// Returns the request, target, statement-ceiling, adapter or lowering
+    /// refusal a typed-query terminal would return under `resources`, which
+    /// this call constrains by the connection's ceiling as execution does.
     /// Provider capability checks need the open transaction and are not run.
     pub fn explain_match(
         &self,
         registry: &DescriptorRegistry,
         validated: &ValidatedMatchRequest,
+        resources: QueryExecutionResourceLimits,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
-        crate::match_request::selected_result_executor::preflight_inspection(registry, validated)?;
+        self.explain_selected(registry, validated, resources, false)
+    }
+
+    /// [`Self::explain_match`] for a manager read, which may also read the
+    /// caller's borrowed write transaction.
+    pub(crate) fn explain_manager_match(
+        &self,
+        registry: &DescriptorRegistry,
+        validated: &ValidatedMatchRequest,
+        resources: QueryExecutionResourceLimits,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        self.explain_selected(registry, validated, resources, true)
+    }
+
+    fn explain_selected(
+        &self,
+        registry: &DescriptorRegistry,
+        validated: &ValidatedMatchRequest,
+        resources: QueryExecutionResourceLimits,
+        allow_write: bool,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
+        use crate::match_request::selected_result_executor as executor;
+        let policy = self.constrain(resources);
+        let borrowed = match self {
+            Self::Transaction(transaction) => Some((*transaction, allow_write)),
+            _ => None,
+        };
+        executor::preflight_inspection(registry, validated, policy, borrowed)?;
         let limits = self.captured_manager_query_limits();
-        crate::execution_program::explain_match_for(
+        let program = crate::execution_program::explain_match_for(
             registry,
             validated,
             self.captured_read_plan_inspector(),
             limits.supports_hydration,
         )
-        .map(|program| limits.annotate(program))
-        .map_err(|error| {
-            QueryTargetError::Direct(
-                crate::match_request::selected_result_executor::adapter_match_error(error).into(),
-            )
-        })
+        .map_err(|error| QueryTargetError::Direct(executor::adapter_match_error(error).into()))?;
+        Ok(executor::explain_statement_budget(
+            limits.annotate(program),
+            policy,
+        )?)
     }
 
     /// Run one validated request under `resources` and `deadline`, both of

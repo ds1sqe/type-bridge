@@ -271,7 +271,7 @@ impl StatementCountRange {
             max: Some(count),
         }
     }
-    fn add(self, other: Self) -> Self {
+    pub(crate) fn add(self, other: Self) -> Self {
         Self {
             min: self.min.saturating_add(other.min),
             max: self.max.zip(other.max).and_then(|(a, b)| a.checked_add(b)),
@@ -770,17 +770,19 @@ pub fn explain_match(
 }
 
 /// Inspect a typed terminal staged for a later commit, whose provider is not
-/// known yet: GIVEN inspector, with execution's request checks and refusals.
+/// known yet: GIVEN inspector, with execution's request checks and refusals
+/// under the staged `resources`.
 pub fn explain_staged_match(
     registry: &crate::_registry::DescriptorRegistry,
     request: &crate::match_request::ValidatedMatchRequest,
+    resources: crate::QueryExecutionResourceLimits,
 ) -> Result<ExecutionProgramExplanation, crate::QueryTargetError> {
-    crate::match_request::selected_result_executor::preflight_inspection(registry, request)?;
-    explain_match(registry, request).map_err(|error| {
-        crate::QueryTargetError::Direct(
-            crate::match_request::selected_result_executor::adapter_match_error(error).into(),
-        )
-    })
+    use crate::match_request::selected_result_executor as executor;
+    executor::preflight_inspection(registry, request, resources, None)?;
+    let program = explain_match(registry, request).map_err(|error| {
+        crate::QueryTargetError::Direct(executor::adapter_match_error(error).into())
+    })?;
+    Ok(executor::explain_statement_budget(program, resources)?)
 }
 
 pub(crate) fn explain_match_for(

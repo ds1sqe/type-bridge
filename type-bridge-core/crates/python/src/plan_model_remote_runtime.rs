@@ -42,6 +42,11 @@ impl PyRemoteModelQueryContext {
     pub(crate) fn connection(&self) -> &ProxyQueryConnection {
         &self.connection
     }
+
+    /// The resources this context's terminals run under.
+    pub(crate) const fn resources(&self) -> QueryExecutionResourceLimits {
+        self.resources
+    }
 }
 
 /// One prepared model request with an atomic one-shot reply decoder.

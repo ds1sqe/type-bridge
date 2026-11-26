@@ -3704,6 +3704,50 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
     session.close()
 
 
+
+def test_explain_refuses_what_its_terminal_refuses_live(
+    clean_db: Database,
+    generated_package: ModuleType,
+) -> None:
+    generated = generated_package
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
+    generated.Person.manager(clean_db).insert(_make_generated_person(generated, "explain-limit", 1))
+
+    def same_refusal(query: Any, explained: Callable[[], object], code: str) -> None:
+        with pytest.raises(MatchRequestError) as executed:
+            asyncio.run(query)
+        with pytest.raises(MatchRequestError) as refused:
+            explained()
+        assert executed.value.code == code
+        assert refused.value.code == code
+
+    # A typed query does not read the caller's write transaction.
+    with clean_db.transaction("write") as transaction:
+        session = generated.QuerySession(transaction)
+        query = session.select(session.exact(generated.Person))
+        same_refusal(
+            query.rows(limit=1),
+            lambda: query.explain.rows(limit=1),
+            "borrowed_target_not_read_only",
+        )
+        session.close()
+
+    # A page with its total has two fixed reads: one statement refuses both.
+    session = generated.QuerySession(
+        clean_db, resources=QueryExecutionResourceLimits(statements=1)
+    )
+    person = session.exact(generated.Person)
+    query = session.select(person)
+    same_refusal(
+        query.page_by(person, limit=2, include_total=True),
+        lambda: query.explain.page_by(person, limit=2, include_total=True),
+        "statement_count_limit",
+    )
+    assert query.explain.rows(limit=1).read_statements["min"] == 1
+    session.close()
+
+
 def test_generated_iid_keyword_selection_live(
     clean_db: Database,
     generated_package: ModuleType,

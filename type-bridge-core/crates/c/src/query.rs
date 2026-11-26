@@ -5133,7 +5133,7 @@ fn explain_terminal(
         _ => {
             let request = validate_terminal(&terminal.query, &terminal.spec).map_err(lower)?;
             target
-                .explain_match(&terminal.state.registry, &request)
+                .explain_match(&terminal.state.registry, &request, parsed.resources)
                 .map_err(lower_target)
         }
     }
@@ -15935,7 +15935,7 @@ mod tests {
         let terminal = unsafe { &*built.terminal };
         let request = validate_terminal(&terminal.query, &terminal.spec).unwrap();
         let expected = type_bridge_orm::QueryTarget::Database(database.value.orm_database())
-            .explain_match(&terminal.state.registry, &request)
+            .explain_match(&terminal.state.registry, &request, Default::default())
             .unwrap()
             .canonical_bytes()
             .unwrap();

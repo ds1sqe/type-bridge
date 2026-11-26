@@ -13,19 +13,20 @@ impl<S: Schema, Target: QueryTarget> QuerySession<'_, S, Target> {
             QueryExecution::Local(database) => OrmQueryTarget::Database(database.inner_orm()),
             QueryExecution::Borrowed(transaction) => OrmQueryTarget::Transaction(transaction),
             QueryExecution::Remote(remote) => {
-                return remote.explain_match(&self.registry, validated);
+                return remote.explain_match(&self.registry, validated, self.resources);
             }
             // The commit's provider is unknown while staging.
             QueryExecution::Staged { .. } | QueryExecution::Decode(_) => {
                 return type_bridge_orm::execution_program::explain_staged_match(
                     &self.registry,
                     validated,
+                    self.resources,
                 )
                 .map_err(crate::remote::target_error);
             }
         };
         target
-            .explain_match(&self.registry, validated)
+            .explain_match(&self.registry, validated, self.resources)
             .map_err(crate::remote::target_error)
     }
 }

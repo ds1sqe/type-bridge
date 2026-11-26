@@ -440,25 +440,10 @@ impl<'a> SelectedResultExecutor<'a> {
         self.require_schema_authority()?;
         self.check_lifecycle_budget()?;
         let stack = adapt_match_request(self.registry, validated).map_err(adapter_diagnostic)?;
-        let fixed_reads = stack.plans.len() - stack.hydration_partitions();
-        if self
-            .limits
-            .policy
-            .statements
-            .is_some_and(|limit| fixed_reads > limit as usize)
-        {
-            return Err(MatchError::new(
-                MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-                "plan stack exceeds the provider-statement ceiling",
-            )
-            .measurement(
-                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                fixed_reads as u64,
-                u64::from(self.limits.policy.statement_limit()),
-            )
-            .into());
-        }
+        fixed_statement_budget(
+            stack.plans.len() - stack.hydration_partitions(),
+            self.limits.policy,
+        )?;
         Ok(stack)
     }
 
@@ -509,17 +494,7 @@ impl<'a> SelectedResultExecutor<'a> {
         }
         self.preflight_compatibility(validated)?;
         self.check_lifecycle_budget()?;
-        if context.tx_type() != TxType::Read
-            && !((allow_write || context.is_scoped_borrow()) && context.tx_type() == TxType::Write)
-        {
-            return Err(MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "borrowed_target_not_read_only",
-                "selected-row execution requires a borrowed read transaction",
-            )
-            .at(MatchErrorPathSegment::Operation)
-            .into());
-        }
+        require_borrowed_read(context, allow_write)?;
         self.require_schema_authority()?;
         self.check_lifecycle_budget()?;
         let adapted = adapt_match_request(self.registry, validated).map_err(adapter_diagnostic)?;
@@ -550,21 +525,7 @@ impl<'a> SelectedResultExecutor<'a> {
                 "provider transaction deadline expired",
             ));
         }
-        if self.limits.policy.statement_limit() == 0 {
-            return Err(MatchError::new(
-                MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-                "Statement count limit exceeded",
-            )
-            .at(MatchErrorPathSegment::ProviderEvidence)
-            .measurement(
-                type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                1,
-                0,
-            )
-            .into());
-        }
-        Ok(())
+        zero_statement_budget(self.limits.policy)
     }
 
     fn with_registry<'snapshot>(
@@ -770,12 +731,95 @@ fn canonical_provider_error(code: &'static str, message: &'static str) -> OrmErr
 
 /// The target-independent request checks execution runs before adapting.
 /// Inspection runs them so it refuses with execution's codes.
+/// Execution's checks before adapting, in its order: a zero statement
+/// ceiling, provider orders, a borrowed transaction's kind (with whether
+/// the caller may read a write transaction), and schema authority.
 pub(crate) fn preflight_inspection(
     registry: &DescriptorRegistry,
     validated: &ValidatedMatchRequest,
+    policy: QueryExecutionResourceLimits,
+    borrowed: Option<(&TransactionContext, bool)>,
 ) -> Result<(), OrmError> {
+    zero_statement_budget(policy.effective())?;
     check_provider_orders(registry, validated)?;
+    if let Some((context, allow_write)) = borrowed {
+        require_borrowed_read(context, allow_write)?;
+    }
     require_schema_authority(registry)
+}
+
+/// Apply execution's statement ceiling to an explained program: fixed
+/// statements above an explicit ceiling refuse as execution does before
+/// I/O; a ceiling only a deferred step could exceed is reported.
+pub(crate) fn explain_statement_budget(
+    program: crate::execution_program::ExecutionProgramExplanation,
+    policy: QueryExecutionResourceLimits,
+) -> Result<crate::execution_program::ExecutionProgramExplanation, OrmError> {
+    let fixed = program.read_statements.add(program.write_statements).min;
+    fixed_statement_budget(fixed, policy.effective()).map_err(|error| {
+        MatchExecutionLimits::from_policy(policy, AnswerCancellation::default())
+            .annotate_refusal(error)
+    })?;
+    Ok(program.with_statement_limit(policy.effective().statements))
+}
+
+fn zero_statement_budget(policy: QueryExecutionResourceLimits) -> Result<(), OrmError> {
+    if policy.statement_limit() == 0 {
+        return Err(MatchError::new(
+            MatchErrorCategory::ResourceLimit,
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            "Statement count limit exceeded",
+        )
+        .at(MatchErrorPathSegment::ProviderEvidence)
+        .measurement(
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+            1,
+            0,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn fixed_statement_budget(
+    fixed_reads: usize,
+    policy: QueryExecutionResourceLimits,
+) -> Result<(), OrmError> {
+    if policy
+        .statements
+        .is_some_and(|limit| fixed_reads > limit as usize)
+    {
+        return Err(MatchError::new(
+            MatchErrorCategory::ResourceLimit,
+            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            "plan stack exceeds the provider-statement ceiling",
+        )
+        .measurement(
+            type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
+            fixed_reads as u64,
+            u64::from(policy.statement_limit()),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Typed queries read a borrowed read transaction, or a write transaction
+/// the engine scoped to a migration step; manager reads (`allow_write`)
+/// also read the caller's write transaction.
+fn require_borrowed_read(context: &TransactionContext, allow_write: bool) -> Result<(), OrmError> {
+    if context.tx_type() != TxType::Read
+        && !((allow_write || context.is_scoped_borrow()) && context.tx_type() == TxType::Write)
+    {
+        return Err(MatchError::new(
+            MatchErrorCategory::InvalidPlan,
+            "borrowed_target_not_read_only",
+            "selected-row execution requires a borrowed read transaction",
+        )
+        .at(MatchErrorPathSegment::Operation)
+        .into());
+    }
+    Ok(())
 }
 
 fn require_schema_authority(registry: &DescriptorRegistry) -> Result<(), OrmError> {
@@ -3212,5 +3256,119 @@ mod tests {
         let stack =
             crate::match_request::plan_adapter::adapt_match_request(&registry, &page).unwrap();
         assert_eq!(stack.plans.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn explain_refuses_what_execution_refuses_before_io() {
+        let registry = person_registry();
+        let resources = QueryExecutionResourceLimits::default();
+        let deadline = QueryExecutionDeadline::for_limits(resources);
+        let cancellation = AnswerCancellation::default();
+
+        // A typed query may not read the caller's write transaction; a manager
+        // read and an engine-scoped write context may.
+        let request = count_request(&registry);
+        let (database, events) = native_database(CapabilitySet::all(), vec![count_answer(7)]);
+        let context = database.transaction_context(TxType::Write).await.unwrap();
+        let target = crate::QueryTarget::Transaction(&context);
+        let explained = target
+            .explain_match(&registry, &request, resources)
+            .unwrap_err();
+        let Err(crate::QueryTargetError::Direct(executed)) = target
+            .execute(&registry, count_request(&registry), resources, &cancellation, deadline)
+            .await
+        else {
+            panic!("execution refuses a write transaction")
+        };
+        let crate::QueryTargetError::Direct(explained) = explained else {
+            panic!("a direct refusal")
+        };
+        assert_eq!(match_code(&explained), "borrowed_target_not_read_only");
+        assert_eq!(match_code(&executed), match_code(&explained));
+        target
+            .explain_manager_match(&registry, &request, resources)
+            .unwrap();
+        let borrowed = context.clone().borrowed();
+        crate::QueryTarget::Transaction(&borrowed)
+            .explain_match(&registry, &request, resources)
+            .unwrap();
+        assert!(events.lock().unwrap().queries.is_empty());
+
+        // An include_total page with a collected binding has fixed reads and
+        // deferred hydration chunks: execution refuses a ceiling below the
+        // fixed reads before I/O, and one only the chunks could exceed is
+        // reported (execution refuses it after I/O).
+        let page = || {
+            let mut raw = person_with_hidden_witness_request(&registry);
+            raw.operation = MatchOperation::PageBy {
+                root: BindingId::new(0),
+                output: FetchShape::Positional {
+                    slots: vec![
+                        FetchSlot::One {
+                            binding: BindingId::new(0),
+                        },
+                        FetchSlot::Collect {
+                            binding: BindingId::new(1),
+                            distinct: true,
+                            order: vec![],
+                        },
+                    ],
+                },
+                order: vec![],
+                window: Window {
+                    offset: 0,
+                    limit: 1,
+                },
+                include_total: true,
+            };
+            validate_match_request(&registry, raw).unwrap()
+        };
+        let mut answers = vec![QueryResult::Rows(vec![serde_json::json!({
+            "b2":{"category":"value","value_type":"integer","value":1}
+        })])];
+        answers.extend(hidden_answers());
+        answers.push(person_documents(&[("0x02", "Grace")]));
+        let unlimited = crate::QueryTarget::Database(&database)
+            .explain_match(&registry, &page(), QueryExecutionResourceLimits::default())
+            .unwrap();
+        assert_eq!(unlimited.possible_statement_limit_refusal, None);
+        assert_eq!(unlimited.read_statements.max, None);
+        let fixed = u32::try_from(unlimited.read_statements.min).unwrap();
+        assert!(fixed >= 2);
+        for statements in 0..=fixed + 1 {
+            let resources = QueryExecutionResourceLimits {
+                statements: Some(statements),
+                ..QueryExecutionResourceLimits::default()
+            };
+            let (database, events) = native_database(CapabilitySet::all(), answers.clone());
+            let target = crate::QueryTarget::Database(&database);
+            let explained = target.explain_match(&registry, &page(), resources);
+            let executed = target
+                .execute(&registry, page(), resources, &cancellation, deadline)
+                .await;
+            let refused_before_io = events.lock().unwrap().opens == 0;
+            match explained {
+                Err(crate::QueryTargetError::Direct(explained)) => {
+                    assert!(statements < fixed && refused_before_io);
+                    let Err(crate::QueryTargetError::Direct(executed)) = executed else {
+                        panic!("execution refuses the same ceiling")
+                    };
+                    assert_eq!(
+                        match_code(&explained),
+                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    );
+                    assert_eq!(match_code(&executed), match_code(&explained));
+                    assert_eq!(
+                        match_error(&explained).details(),
+                        match_error(&executed).details()
+                    );
+                }
+                Ok(program) => {
+                    assert!(statements >= fixed && !refused_before_io);
+                    assert_eq!(program.possible_statement_limit_refusal, Some(statements));
+                }
+                Err(_) => panic!("only the statement ceiling refuses"),
+            }
+        }
     }
 }

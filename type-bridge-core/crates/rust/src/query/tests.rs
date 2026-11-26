@@ -2451,6 +2451,30 @@ fn direct_query_futures_remain_send() {
     assert_send(query.reduce((crate::aggregate::count(root),)));
 }
 
+#[tokio::test]
+async fn explain_refuses_the_statement_ceiling_its_terminal_refuses() {
+    let (database, state) = successor_test_db("explain-ceiling", SuccessorAnswer::Record);
+    let mut session = database.query_with_resources(
+        type_bridge_orm::QueryExecutionResourceLimits {
+            statements: Some(1),
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let root = session.exact::<OriginRecord>();
+    let query = session.select(root);
+    let options = || crate::PageOptions::new(5).include_total(true);
+    let explained = query.explain().page_by(root, options()).unwrap_err();
+    let executed = query.page_by(root, options()).await.unwrap_err();
+    assert_eq!(explained.code(), Some("statement_count_limit"));
+    assert_eq!(executed.code(), explained.code());
+    assert_eq!(state.opened.load(Ordering::SeqCst), 0);
+    // One fixed read fits; the program is the same one an unlimited session sees.
+    let rows = query.explain().rows(10).unwrap();
+    assert_eq!(rows.possible_statement_limit_refusal, None);
+    assert_eq!(rows.read_statements.min, 1);
+}
+
 #[test]
 fn explain_view_mirrors_each_terminal_without_io() {
     use crate::aggregate;
@@ -2502,7 +2526,7 @@ fn explain_view_mirrors_each_terminal_without_io() {
     assert_eq!(
         explain.rows(10).unwrap(),
         target
-            .explain_match(&query.session.registry, &request)
+            .explain_match(&query.session.registry, &request, query.session.resources)
             .unwrap()
     );
     query.close();

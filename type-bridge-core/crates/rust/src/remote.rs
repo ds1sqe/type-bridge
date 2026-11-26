@@ -779,10 +779,11 @@ impl<S: Schema> ProxyDatabase<S> {
         &self,
         registry: &DescriptorRegistry,
         validated: &ValidatedMatchRequest,
+        resources: QueryExecutionResourceLimits,
     ) -> Result<crate::plan::ExecutionProgramExplanation> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
         QueryTarget::Proxy(&runtime.connection)
-            .explain_match(registry, validated)
+            .explain_match(registry, validated, resources)
             .map_err(target_error)
     }
 }
