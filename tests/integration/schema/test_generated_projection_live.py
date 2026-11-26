@@ -2206,12 +2206,12 @@ def test_sdk_reports_declare_the_requested_matrix_profile(suite: str) -> None:
         )
 
 
-def _fingerprinted_package(identity: Any) -> ModuleType:
+def _fingerprinted_package(identity: Any, projection: str = "python") -> ModuleType:
     package = ModuleType("_fingerprinted_package")
     fingerprints = identity.expected_fingerprints
     vars(package).update(
         SEMANTIC_SCHEMA_FINGERPRINT_JSON=json.dumps(fingerprints["semantic"]),
-        PROJECTION_FINGERPRINT_JSON=json.dumps(fingerprints["projections"]["python"]),
+        PROJECTION_FINGERPRINT_JSON=json.dumps(fingerprints["projections"][projection]),
     )
     return package
 
@@ -2240,10 +2240,7 @@ def test_sdk_reports_emit_the_matrix_fingerprints_of_their_profile(
         fixture["projection_fingerprint"] == identity.expected_fingerprints["projections"]["python"]
     )
     # Another binding's projection is not this binding's pinned projection.
-    stale = _fingerprinted_package(identity)
-    stale.PROJECTION_FINGERPRINT_JSON = json.dumps(
-        identity.expected_fingerprints["projections"]["node"]
-    )
+    stale = _fingerprinted_package(identity, "node")
     with pytest.raises(AssertionError, match="is not the queries projection for typedb-3.13.6/v1"):
         builder(stale, identity, catalog_raw, catalog, journey_raw, [])
 
