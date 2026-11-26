@@ -23,6 +23,7 @@ import {
   type RuntimeProjectionMatchSelection,
   type RuntimeProjectionMatchSession,
   type RuntimeProjectionMatchThing,
+  type RuntimeProjectionExplainer,
   type RuntimeProjectionRemote,
   type RuntimeProjectionRemoteExchange,
   type ProxyConnectionOptions,
@@ -42,7 +43,7 @@ export {
   type ProxyConnectionOptions,
   type ProxyTlsMode,
 } from "@type-bridge/node/runtime-projection";
-import type { PlanAuthority } from "@type-bridge/node";
+import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
 import type { Database } from "@type-bridge/node";
 import { Iid, Pending, StagedTransaction } from "@type-bridge/node";
 import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node";
@@ -162,6 +163,31 @@ export interface ProjectedModelManager<Complete> {
   first(): Complete | null;
   count(): bigint;
   exists(): boolean;
+  /** The terminals of this manager, explained instead of executed. */
+  readonly explain: ProjectedModelManagerExplain<Complete>;
+}
+
+/**
+ * The terminals of a {@link ProjectedModelManager}, each returning the
+ * program it would send instead of executing it. Synchronous, without
+ * provider I/O, and no lifecycle hook runs.
+ */
+export interface ProjectedModelManagerExplain<Complete> {
+  insert(instance: Complete): ExecutionProgramExplanation;
+  insertMany(instances: readonly Complete[]): ExecutionProgramExplanation;
+  put(instance: Complete): ExecutionProgramExplanation;
+  putMany(instances: readonly Complete[]): ExecutionProgramExplanation;
+  update(replacement: Complete): ExecutionProgramExplanation;
+  update(iid: Iid, replacement: Complete): ExecutionProgramExplanation;
+  delete(): ExecutionProgramExplanation;
+  delete(instanceOrIid: Complete | Iid): ExecutionProgramExplanation;
+  deleteReturning(iid: Iid): ExecutionProgramExplanation;
+  deleteManyReturning(iids: readonly Iid[]): ExecutionProgramExplanation;
+  getByIid(iid: Iid): ExecutionProgramExplanation;
+  all(): ExecutionProgramExplanation;
+  first(): ExecutionProgramExplanation;
+  count(): ExecutionProgramExplanation;
+  exists(): ExecutionProgramExplanation;
 }
 
 export interface ReferenceFacet<Id extends string> {
@@ -2918,6 +2944,91 @@ function requireQueryRoot(
   return state.root;
 }
 
+/** Terminal entry points of an executor or of its explainer. */
+type QueryTerminals<R> = {
+  readonly [Name in keyof RuntimeProjectionExplainer]: (
+    ...args: Parameters<RuntimeProjectionExplainer[Name]>
+  ) => R;
+};
+
+// Each terminal's argument checks, shared by execution and `explain`.
+function oneCall<R>(terminals: QueryTerminals<R>, state: QueryState): R {
+  return terminals.rows(state.handle, [], 0n, 1n, "exactly_one");
+}
+
+function firstCall<R>(terminals: QueryTerminals<R>, state: QueryState): R {
+  return terminals.rows(state.handle, [...state.orders], 0n, 1n, "bounded_many");
+}
+
+function rowsCall<R>(terminals: QueryTerminals<R>, state: QueryState, options: RowsOptions): R {
+  return terminals.rows(
+    state.handle,
+    [...state.orders],
+    windowInteger(options.offset ?? 0n, "offset"),
+    windowInteger(options.limit, "limit"),
+    "bounded_many",
+  );
+}
+
+function pageCall<R, Root extends object>(
+  terminals: QueryTerminals<R>,
+  state: QueryState,
+  root: BoundVar<Root>,
+  options: PageOptions,
+): R {
+  const rootState = boundVarState(root);
+  requireSameProjection(state.projection, rootState.projection, "generated page root");
+  return terminals.page(
+    state.handle,
+    rootState.binding,
+    [...state.orders],
+    windowInteger(options.offset ?? 0n, "offset"),
+    windowInteger(options.limit, "limit"),
+    options.includeTotal ?? false,
+  );
+}
+
+function countByCall<R, Root extends object>(terminals: QueryTerminals<R>, state: QueryState, root: BoundVar<Root>): R {
+  const item = boundVarState(root);
+  requireSameProjection(state.projection, item.projection, "generated count root");
+  return terminals.count(state.handle, item.binding);
+}
+
+function existsByCall<R, Root extends object>(terminals: QueryTerminals<R>, state: QueryState, root: BoundVar<Root>): R {
+  const item = boundVarState(root);
+  requireSameProjection(state.projection, item.projection, "generated exists root");
+  return terminals.exists(state.handle, item.binding);
+}
+
+function reduceCall<R>(
+  terminals: QueryTerminals<R>,
+  state: QueryState,
+  root: RuntimeProjectionMatchBinding,
+  prepared: ReturnType<typeof prepareAggregateTerms>,
+): R {
+  return terminals.reduce(state.handle, root, null, prepared.reducers, prepared.inputs);
+}
+
+function groupedReduceCall<R>(
+  terminals: QueryTerminals<R>,
+  state: QueryState,
+  grouped: GroupedQueryState,
+  prepared: ReturnType<typeof prepareAggregateTerms>,
+): R {
+  const group = grouped.group;
+  return group.kind === "binding"
+    ? terminals.reduce(state.handle, grouped.root, group.handle, prepared.reducers, prepared.inputs)
+    : group.kind === "field"
+      ? terminals.reduceByField(state.handle, grouped.root, group.handle, prepared.reducers, prepared.inputs)
+      : terminals.reduceByFields(
+          state.handle,
+          grouped.root,
+          [...group.handles],
+          prepared.reducers,
+          prepared.inputs,
+        );
+}
+
 /**
  * Immutable generated query. Composition is synchronous; every terminal
  * returns a promise on every connection kind.
@@ -3035,39 +3146,26 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     });
   }
 
+  /** The terminals of this query, explained instead of executed. */
+  get explain(): QueryExplain<Output, Connection> {
+    return new QueryExplain<Output, Connection>(this);
+  }
+
   async one(): Promise<QueryResult<Connection, Output>> {
     const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      [],
-      0n,
-      1n,
-      "exactly_one",
-    );
+    const result = await oneCall(state.executor, state);
     return decodeQueryResult<Connection, Output>(state, result, decodeOne);
   }
 
   async first(): Promise<QueryResult<Connection, Output | null>> {
     const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      [...state.orders],
-      0n,
-      1n,
-      "bounded_many",
-    );
+    const result = await firstCall(state.executor, state);
     return decodeQueryResult<Connection, Output | null>(state, result, decodeFirst);
   }
 
   async rows(options: RowsOptions): Promise<QueryResult<Connection, readonly Output[]>> {
     const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      [...state.orders],
-      windowInteger(options.offset ?? 0n, "offset"),
-      windowInteger(options.limit, "limit"),
-      "bounded_many",
-    );
+    const result = await rowsCall(state.executor, state, options);
     return decodeQueryResult<Connection, readonly Output[]>(state, result, decodeRows);
   }
 
@@ -3076,20 +3174,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     options: PageOptions,
   ): Promise<QueryResult<Connection, Page<Output>>> {
     const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated page root",
-    );
-    const result = await state.executor.page(
-      state.handle,
-      rootState.binding,
-      [...state.orders],
-      windowInteger(options.offset ?? 0n, "offset"),
-      windowInteger(options.limit, "limit"),
-      options.includeTotal ?? false,
-    );
+    const result = await pageCall(state.executor, state, root, options);
     return decodeQueryResult<Connection, Page<Output>>(state, result, decodePage);
   }
 
@@ -3115,25 +3200,13 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
 
   async countBy<Root extends object>(root: BoundVar<Root>): Promise<QueryResult<Connection, bigint>> {
     const state = queryState(this);
-    const item = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      item.projection,
-      "generated count root",
-    );
-    const result = await state.executor.count(state.handle, item.binding);
+    const result = await countByCall(state.executor, state, root);
     return decodeQueryResult<Connection, bigint>(state, result, decodeCount);
   }
 
   async existsBy<Root extends object>(root: BoundVar<Root>): Promise<QueryResult<Connection, boolean>> {
     const state = queryState(this);
-    const item = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      item.projection,
-      "generated exists root",
-    );
-    const result = await state.executor.exists(state.handle, item.binding);
+    const result = await existsByCall(state.executor, state, root);
     return decodeQueryResult<Connection, boolean>(state, result, decodeExists);
   }
 
@@ -3150,13 +3223,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     const state = queryState(this);
     const root = requireQueryRoot(state, "reduce");
     const prepared = prepareAggregateTerms(terms, state, root);
-    const result = await state.executor.reduce(
-      state.handle,
-      root,
-      null,
-      prepared.reducers,
-      prepared.inputs,
-    );
+    const result = await reduceCall(state.executor, state, root, prepared);
     return decodeQueryResult<Connection, AggregateOutputs<Terms>>(state, result, (state, result) => materializeUngroupedReduction(state, result, prepared.outputs) as AggregateOutputs<Terms>);
   }
 
@@ -3195,6 +3262,104 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
       root,
       group,
     );
+  }
+}
+
+/**
+ * The terminals of one {@link Query}, explained instead of executed. Each
+ * method takes its terminal's arguments and returns the program that
+ * terminal would send on the query's connection, synchronously and
+ * without provider I/O; a staged query is explained immediately.
+ */
+export class QueryExplain<out Output, Connection extends QueryConnection = DirectQueryConnection> {
+  declare private readonly outputType: Output;
+  declare private readonly connectionType: Connection;
+  readonly #query: Query<Output, Connection>;
+
+  /** @internal Use `query.explain`. */
+  constructor(query: Query<Output, Connection>) {
+    this.#query = query;
+    Object.freeze(this);
+  }
+
+  #state(): QueryState {
+    return queryState(this.#query);
+  }
+
+  #terminals(state: QueryState): RuntimeProjectionExplainer {
+    return state.executor.explainer();
+  }
+
+  one(): ExecutionProgramExplanation {
+    const state = this.#state();
+    return oneCall(this.#terminals(state), state);
+  }
+
+  first(): ExecutionProgramExplanation {
+    const state = this.#state();
+    return firstCall(this.#terminals(state), state);
+  }
+
+  rows(options: RowsOptions): ExecutionProgramExplanation {
+    const state = this.#state();
+    return rowsCall(this.#terminals(state), state, options);
+  }
+
+  pageBy<Root extends object>(root: BoundVar<Root>, options: PageOptions): ExecutionProgramExplanation {
+    const state = this.#state();
+    return pageCall(this.#terminals(state), state, root, options);
+  }
+
+  count(this: QueryExplain<CompleteFacet<string>, Connection>): ExecutionProgramExplanation {
+    const state = this.#state();
+    return this.#terminals(state).count(state.handle, requireQueryRoot(state, "count"));
+  }
+
+  exists(this: QueryExplain<CompleteFacet<string>, Connection>): ExecutionProgramExplanation {
+    const state = this.#state();
+    return this.#terminals(state).exists(state.handle, requireQueryRoot(state, "exists"));
+  }
+
+  countBy<Root extends object>(root: BoundVar<Root>): ExecutionProgramExplanation {
+    const state = this.#state();
+    return countByCall(this.#terminals(state), state, root);
+  }
+
+  existsBy<Root extends object>(root: BoundVar<Root>): ExecutionProgramExplanation {
+    const state = this.#state();
+    return existsByCall(this.#terminals(state), state, root);
+  }
+
+  reduce<const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]]>(
+    this: QueryExplain<CompleteFacet<string>, Connection>,
+    ...terms: Terms & AtMostSixteen<Terms>
+  ): ExecutionProgramExplanation {
+    const state = this.#state();
+    const root = requireQueryRoot(state, "reduce");
+    const prepared = prepareAggregateTerms(terms, state, root);
+    return reduceCall(this.#terminals(state), state, root, prepared);
+  }
+}
+
+/** The terminal of one {@link GroupedQuery}, explained instead of executed. */
+export class GroupedQueryExplain<out Group extends object, Connection extends QueryConnection = DirectQueryConnection> {
+  declare private readonly groupType: Group;
+  declare private readonly connectionType: Connection;
+  readonly #grouped: GroupedQuery<Group, Connection>;
+
+  /** @internal Use `grouped.explain`. */
+  constructor(grouped: GroupedQuery<Group, Connection>) {
+    this.#grouped = grouped;
+    Object.freeze(this);
+  }
+
+  reduce<const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]]>(
+    ...terms: Terms & AtMostSixteen<Terms>
+  ): ExecutionProgramExplanation {
+    const grouped = groupedQueryState(this.#grouped);
+    const state = queryState(this.#grouped.__reductionQuery());
+    const prepared = prepareAggregateTerms(terms, state, grouped.root);
+    return groupedReduceCall(state.executor.explainer(), state, grouped, prepared);
   }
 }
 
@@ -3364,6 +3529,11 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     );
   }
 
+  /** The terminal of this grouped query, explained instead of executed. */
+  get explain(): GroupedQueryExplain<Group, Connection> {
+    return new GroupedQueryExplain<Group, Connection>(this);
+  }
+
   /** Reduce each group to one typed tuple; a `count` must count the root. */
   async reduce<
     const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
@@ -3373,30 +3543,7 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     const grouped = groupedQueryState(this);
     const state = queryState(this.__reductionQuery());
     const prepared = prepareAggregateTerms(terms, state, grouped.root);
-    const result =
-      grouped.group.kind === "binding"
-        ? await state.executor.reduce(
-            state.handle,
-            grouped.root,
-            grouped.group.handle,
-            prepared.reducers,
-            prepared.inputs,
-          )
-        : grouped.group.kind === "field"
-          ? await state.executor.reduceByField(
-              state.handle,
-              grouped.root,
-              grouped.group.handle,
-              prepared.reducers,
-              prepared.inputs,
-            )
-          : await state.executor.reduceByFields(
-              state.handle,
-              grouped.root,
-              [...grouped.group.handles],
-              prepared.reducers,
-              prepared.inputs,
-            );
+    const result = await groupedReduceCall(state.executor, state, grouped, prepared);
     return decodeQueryResult<Connection, readonly (readonly [Group, AggregateOutputs<Terms>])[]>(state, result, (state, result) => materializeGroupedReduction(state, result, grouped.group, prepared.outputs) as readonly (readonly [Group, AggregateOutputs<Terms>])[]);
   }
 }
@@ -4554,6 +4701,25 @@ export interface ProjectedModelFilter<Complete, Owner extends string = string> {
   delete(): void;
   /** Replace every match through the shared native mutation path. */
   update(replacement: Complete): WriteResult<Complete>;
+  /** The terminals of this filter, explained instead of executed. */
+  readonly explain: ProjectedModelFilterExplain<Complete>;
+}
+
+/** The terminals of a {@link ProjectedModelFilter}, explained instead of executed. */
+export interface ProjectedModelFilterExplain<Complete> {
+  all(): ExecutionProgramExplanation;
+  first(): ExecutionProgramExplanation;
+  count(): ExecutionProgramExplanation;
+  exists(): ExecutionProgramExplanation;
+  delete(): ExecutionProgramExplanation;
+  update(replacement: Complete): ExecutionProgramExplanation;
+}
+
+/** The terminals of an {@link OrderedProjectedModelManager}, explained instead of executed. */
+export interface OrderedProjectedModelManagerExplain<Complete>
+  extends ProjectedModelManagerExplain<Complete> {
+  updateMany(updates: readonly ProjectedBatchUpdate<Complete>[]): ExecutionProgramExplanation;
+  deleteMany(iids: readonly Iid[]): ExecutionProgramExplanation;
 }
 
 /** Native batch-complete manager surface for every generated package. */
@@ -4567,6 +4733,7 @@ export interface OrderedProjectedModelManager<
   ): BatchWriteResult<Complete>;
   /** Permanent redirect to `filter({ iid__in: iids }).delete()`. */
   deleteMany(iids: readonly Iid[]): void;
+  readonly explain: OrderedProjectedModelManagerExplain<Complete>;
   filter(
     filters: ProjectedManagerKeywords,
   ): OrderedProjectedModelManager<Complete, Owner>;
@@ -4844,51 +5011,164 @@ function exactOrderedModelWire(typeKey: string, instance: unknown, operation: st
   return wire;
 }
 
+// Argument lowering shared by each manager terminal and its explain twin.
+function singleWriteArgs(
+  typeKey: string,
+  instance: unknown,
+  operation: string,
+): [string, (ProjectedFacadeProof | null)[]] {
+  const wire = exactOrderedModelWire(typeKey, instance, operation);
+  return [JSON.stringify(wire), orderedRoleProofs(typeKey, instance)];
+}
+
+function createRows<Complete>(typeKey: string, instances: readonly Complete[], operation: string) {
+  if (!Array.isArray(instances)) {
+    throw new TypeError(`projected manager ${operation} requires an array`);
+  }
+  return (index: number) => {
+    const instance = instances[index] as Complete;
+    const wire = exactOrderedModelWire(typeKey, instance, operation);
+    return {
+      instanceJson: JSON.stringify(wire),
+      proofs: orderedRoleProofs(typeKey, instance),
+    };
+  };
+}
+
+function updateRows<Complete>(typeKey: string, updates: readonly ProjectedBatchUpdate<Complete>[]) {
+  if (!Array.isArray(updates)) {
+    throw new TypeError("projected manager updateMany requires an array");
+  }
+  return (index: number) => {
+    const update = updates[index] as ProjectedBatchUpdate<Complete>;
+    if (!Array.isArray(update) || update.length !== 2) {
+      throw new TypeError(
+        "projected manager updateMany requires [iid, replacement] rows",
+      );
+    }
+    const [iid, replacement] = update;
+    const identity = iidText(iid);
+    const wire = exactOrderedModelWire(typeKey, replacement, "updateMany");
+    return {
+      iid: identity,
+      instanceJson: JSON.stringify(wire),
+      proofs: orderedRoleProofs(typeKey, replacement),
+    };
+  };
+}
+
+function iidRows(iids: readonly Iid[]): (index: number) => string {
+  if (!Array.isArray(iids)) {
+    throw new TypeError("projected manager deleteMany requires an array");
+  }
+  return (index) => iidText(iids[index] as Iid);
+}
+
+function deleteIid(typeKey: string, instanceOrIid: unknown): string {
+  if (instanceOrIid === undefined) throw new TypeError("delete requires an attached model or Iid");
+  requireLiveSnapshot(instanceOrIid);
+  const iid = instanceOrIid instanceof Iid
+    ? iidText(instanceOrIid)
+    : exactOrderedModelWire(typeKey, instanceOrIid, "delete").iid;
+  if (iid === null) {
+    throw new TypeError("projected manager delete requires an attached TypeDB IID");
+  }
+  return iid;
+}
+
+function explained(json: () => string): ExecutionProgramExplanation {
+  return projectedManagerNativeCall(() => JSON.parse(json()) as ExecutionProgramExplanation);
+}
+
+function orderedProjectedManagerExplain<Complete>(
+  typeKey: string,
+  native: NativeProjectedManager,
+  filtered: boolean,
+): OrderedProjectedModelManagerExplain<Complete> {
+  return Object.freeze({
+    insert(instance: Complete): ExecutionProgramExplanation {
+      const [json, proofs] = singleWriteArgs(typeKey, instance, "insert");
+      return explained(() => native.explainSingleWriteProjected("insert", json, proofs));
+    },
+    insertMany(instances: readonly Complete[]): ExecutionProgramExplanation {
+      const rowAt = createRows(typeKey, instances, "insertMany");
+      return explained(() => native.explainWriteManyProjected("insert", instances.length, rowAt));
+    },
+    put(instance: Complete): ExecutionProgramExplanation {
+      const [json, proofs] = singleWriteArgs(typeKey, instance, "put");
+      return explained(() => native.explainSingleWriteProjected("put", json, proofs));
+    },
+    putMany(instances: readonly Complete[]): ExecutionProgramExplanation {
+      const rowAt = createRows(typeKey, instances, "putMany");
+      return explained(() => native.explainWriteManyProjected("put", instances.length, rowAt));
+    },
+    update(iidOrReplacement: Iid | Complete, replacement?: Complete): ExecutionProgramExplanation {
+      if (arguments.length === 1) {
+        if (!filtered) throw new TypeError("update(replacement) requires an explicit manager filter");
+        return orderedProjectedFilterForNative<Complete, string>(typeKey,
+          projectedManagerNativeCall(() => native.managerFilter())).explain.update(iidOrReplacement as Complete);
+      }
+      const identity = iidText(iidOrReplacement as Iid);
+      if (replacement === undefined) throw new TypeError("update requires a complete replacement");
+      const [json, proofs] = singleWriteArgs(typeKey, replacement, "update");
+      return explained(() => native.explainUpdateProjected(identity, json, proofs));
+    },
+    updateMany(updates: readonly ProjectedBatchUpdate<Complete>[]): ExecutionProgramExplanation {
+      const rowAt = updateRows(typeKey, updates);
+      return explained(() => native.explainWriteManyProjected("update", updates.length, rowAt));
+    },
+    delete(instanceOrIid?: Complete | Iid): ExecutionProgramExplanation {
+      if (arguments.length === 0) {
+        if (!filtered) throw new TypeError("delete() requires an explicit manager filter");
+        return explained(() => native.managerFilter().explainDelete());
+      }
+      const iid = deleteIid(typeKey, instanceOrIid);
+      return explained(() => native.explainDeleteByIid(iid));
+    },
+    deleteReturning(iid: Iid): ExecutionProgramExplanation {
+      return explained(() => native.explainDeleteReturning([iidText(iid)]));
+    },
+    deleteManyReturning(iids: readonly Iid[]): ExecutionProgramExplanation {
+      return explained(() => native.explainDeleteReturning(iids.map(iidText)));
+    },
+    deleteMany(iids: readonly Iid[]): ExecutionProgramExplanation {
+      const rowAt = iidRows(iids);
+      return explained(() => native.explainDeleteManyProjected(iids.length, rowAt));
+    },
+    getByIid(iid: Iid): ExecutionProgramExplanation {
+      return explained(() => native.explainGetByIid(iidText(iid)));
+    },
+    all: () => explained(() => native.explainRead("all")),
+    first: () => explained(() => native.explainRead("first")),
+    count: () => explained(() => native.explainRead("count")),
+    exists: () => explained(() => native.explainRead("exists")),
+  });
+}
+
 function orderedProjectedManagerForNative<Complete, Owner extends string>(
   typeKey: Owner,
   native: NativeProjectedManager,
   filtered = false,
 ): OrderedProjectedModelManager<Complete, Owner> {
   return Object.freeze({
+    get explain(): OrderedProjectedModelManagerExplain<Complete> {
+      return orderedProjectedManagerExplain<Complete>(typeKey, native, filtered);
+    },
     insert(instance: Complete): WriteResult<Complete> {
-      const wire = exactOrderedModelWire(typeKey, instance, "insert");
-      return projectedManagerNativeCall(() => native.insertProjected<Complete>(
-          JSON.stringify(wire),
-          orderedRoleProofs(typeKey, instance),
-        ));
+      const [json, proofs] = singleWriteArgs(typeKey, instance, "insert");
+      return projectedManagerNativeCall(() => native.insertProjected<Complete>(json, proofs));
     },
     insertMany(instances: readonly Complete[]): BatchWriteResult<Complete> {
-      if (!Array.isArray(instances)) {
-        throw new TypeError("projected manager insertMany requires an array");
-      }
-      return projectedManagerNativeCall(() => native.insertManyProjected<Complete>(instances.length, (index) => {
-        const instance = instances[index] as Complete;
-        const wire = exactOrderedModelWire(typeKey, instance, "insertMany");
-        return {
-          instanceJson: JSON.stringify(wire),
-          proofs: orderedRoleProofs(typeKey, instance),
-        };
-      }));
+      const rowAt = createRows(typeKey, instances, "insertMany");
+      return projectedManagerNativeCall(() => native.insertManyProjected<Complete>(instances.length, rowAt));
     },
     put(instance: Complete): WriteResult<Complete> {
-      const wire = exactOrderedModelWire(typeKey, instance, "put");
-      return projectedManagerNativeCall(() => native.putProjected<Complete>(
-          JSON.stringify(wire),
-          orderedRoleProofs(typeKey, instance),
-        ));
+      const [json, proofs] = singleWriteArgs(typeKey, instance, "put");
+      return projectedManagerNativeCall(() => native.putProjected<Complete>(json, proofs));
     },
     putMany(instances: readonly Complete[]): BatchWriteResult<Complete> {
-      if (!Array.isArray(instances)) {
-        throw new TypeError("projected manager putMany requires an array");
-      }
-      return projectedManagerNativeCall(() => native.putManyProjected<Complete>(instances.length, (index) => {
-        const instance = instances[index] as Complete;
-        const wire = exactOrderedModelWire(typeKey, instance, "putMany");
-        return {
-          instanceJson: JSON.stringify(wire),
-          proofs: orderedRoleProofs(typeKey, instance),
-        };
-      }));
+      const rowAt = createRows(typeKey, instances, "putMany");
+      return projectedManagerNativeCall(() => native.putManyProjected<Complete>(instances.length, rowAt));
     },
     update(iidOrReplacement: Iid | Complete, replacement?: Complete): WriteResult<Complete> {
       if (arguments.length === 1) {
@@ -4898,49 +5178,21 @@ function orderedProjectedManagerForNative<Complete, Owner extends string>(
       }
       const identity = iidText(iidOrReplacement as Iid);
       if (replacement === undefined) throw new TypeError("update requires a complete replacement");
-      const wire = exactOrderedModelWire(typeKey, replacement, "update");
-      return projectedManagerNativeCall(() => native.updateProjected<Complete>(
-          identity,
-          JSON.stringify(wire),
-          orderedRoleProofs(typeKey, replacement),
-        ));
+      const [json, proofs] = singleWriteArgs(typeKey, replacement, "update");
+      return projectedManagerNativeCall(() => native.updateProjected<Complete>(identity, json, proofs));
     },
     updateMany(
       updates: readonly ProjectedBatchUpdate<Complete>[],
     ): BatchWriteResult<Complete> {
-      if (!Array.isArray(updates)) {
-        throw new TypeError("projected manager updateMany requires an array");
-      }
-      return projectedManagerNativeCall(() => native.updateManyProjected<Complete>(updates.length, (index) => {
-        const update = updates[index] as ProjectedBatchUpdate<Complete>;
-        if (!Array.isArray(update) || update.length !== 2) {
-          throw new TypeError(
-            "projected manager updateMany requires [iid, replacement] rows",
-          );
-        }
-        const [iid, replacement] = update;
-        const identity = iidText(iid);
-        const wire = exactOrderedModelWire(typeKey, replacement, "updateMany");
-        return {
-          iid: identity,
-          instanceJson: JSON.stringify(wire),
-          proofs: orderedRoleProofs(typeKey, replacement),
-        };
-      }));
+      const rowAt = updateRows(typeKey, updates);
+      return projectedManagerNativeCall(() => native.updateManyProjected<Complete>(updates.length, rowAt));
     },
     delete(instanceOrIid?: Complete | Iid): void {
       if (arguments.length === 0) {
         if (!filtered) throw new TypeError("delete() requires an explicit manager filter");
         return projectedManagerNativeCall(() => native.managerFilter().delete());
       }
-      if (instanceOrIid === undefined) throw new TypeError("delete requires an attached model or Iid");
-      requireLiveSnapshot(instanceOrIid);
-      const iid = instanceOrIid instanceof Iid
-        ? iidText(instanceOrIid)
-        : exactOrderedModelWire(typeKey, instanceOrIid, "delete").iid;
-      if (iid === null) {
-        throw new TypeError("projected manager delete requires an attached TypeDB IID");
-      }
+      const iid = deleteIid(typeKey, instanceOrIid);
       projectedManagerNativeCall(() => native.deleteByIid(iid));
     },
     deleteReturning(iid: Iid): WriteResult<Complete> {
@@ -4950,13 +5202,8 @@ function orderedProjectedManagerForNative<Complete, Owner extends string>(
       return projectedManagerNativeCall(() => native.deleteManyReturning<Complete>(iids.map(iidText)));
     },
     deleteMany(iids: readonly Iid[]): void {
-      if (!Array.isArray(iids)) {
-        throw new TypeError("projected manager deleteMany requires an array");
-      }
-      projectedManagerNativeCall(() => native.deleteManyProjected(iids.length, (index) => {
-        const iid = iids[index];
-        return iidText(iid as Iid);
-      }));
+      const rowAt = iidRows(iids);
+      projectedManagerNativeCall(() => native.deleteManyProjected(iids.length, rowAt));
     },
     filter(
       filters: ProjectedManagerKeywords,
@@ -5080,10 +5327,22 @@ function orderedProjectedFilterForNative<
         ),
       );
     },
+    get explain(): ProjectedModelFilterExplain<Complete> {
+      return Object.freeze({
+        all: () => explained(() => native.explainRead("all")),
+        first: () => explained(() => native.explainRead("first")),
+        count: () => explained(() => native.explainRead("count")),
+        exists: () => explained(() => native.explainRead("exists")),
+        delete: () => explained(() => native.explainDelete()),
+        update(replacement: Complete): ExecutionProgramExplanation {
+          const [json, proofs] = singleWriteArgs(typeKey, replacement, "update");
+          return explained(() => native.explainUpdateProjected(json, proofs));
+        },
+      });
+    },
     update(replacement: Complete): WriteResult<Complete> {
-      const wire = exactOrderedModelWire(typeKey, replacement, "update");
-      return projectedManagerNativeCall(() => native.updateProjected<Complete>(
-        JSON.stringify(wire), orderedRoleProofs(typeKey, replacement)));
+      const [json, proofs] = singleWriteArgs(typeKey, replacement, "update");
+      return projectedManagerNativeCall(() => native.updateProjected<Complete>(json, proofs));
     },
     delete(): void {
       projectedManagerNativeCall(() => native.delete());

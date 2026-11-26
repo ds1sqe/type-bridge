@@ -1514,6 +1514,52 @@ for(const nesting of [nativePredicateDepth,nativePredicateDepth+1]) {
 raisedSession.close();
 wideRemoteSession.close();
 
+// The explain view mirrors each terminal synchronously, with no exchange.
+{
+  const exchangesBefore = generatedRemoteExchanges;
+  const explained = generatedRemoteSession.select(generatedRemotePerson);
+  const score = generatedRemotePerson.field(Person.score);
+  const flag = generatedRemotePerson.field(Person.valBool);
+  const view = explained.sort(score.desc()).explain;
+  const programs = [
+    view.one(),
+    view.first(),
+    view.rows({ limit: 2n, offset: 1 }),
+    view.pageBy(generatedRemotePerson, { limit: 2n, includeTotal: true }),
+    view.count(),
+    view.exists(),
+    view.countBy(generatedRemotePerson),
+    view.existsBy(generatedRemotePerson),
+    view.reduce(count(generatedRemotePerson)),
+    explained.groupBy(flag).explain.reduce(count(generatedRemotePerson)),
+    explained.groupBy(flag, score).explain.reduce(count(generatedRemotePerson)),
+  ];
+  for (const program of programs) {
+    assert(!(program instanceof Promise));
+    assert.equal(program.format, "typebridge.execution-program-explanation/v1");
+    assert(program.steps.length > 0);
+    assert(program.read_statements.min > 0);
+  }
+  // Sort reaches rows like the terminal; one never sends an order.
+  assert.notDeepEqual(view.rows({ limit: 1n }).fingerprint, explained.explain.rows({ limit: 1n }).fingerprint);
+  assert.deepEqual(view.one().fingerprint, explained.explain.one().fingerprint);
+  // The terminal's own refusals, before any exchange.
+  assert.throws(
+    () => explained.groupBy(generatedRemotePerson).explain.reduce(count(generatedRemotePerson)),
+    /reduce_group_is_root/,
+  );
+  assert.throws(() => view.rows({ limit: 1.5 }), /limit must be a bigint or a safe integer/);
+  assert.throws(() => view.reduce(count(generatedRemoteSession.exact(Person))), /reduce_count_binding_mismatch|count/);
+  const closed = generatedRemoteSession.select(generatedRemotePerson);
+  closed.close();
+  assert.throws(() => closed.explain.one(), (error) => {
+    assert(error instanceof PlanError);
+    assert.equal(error.code, "query_resource_closed");
+    return true;
+  });
+  assert.equal(generatedRemoteExchanges, exchangesBefore);
+}
+
 const remoteLifecycle = generatedRemoteSession.select(generatedRemotePerson);
 const remoteLifecycleClone = remoteLifecycle.clone();
 const remoteLifecycleDerived = remoteLifecycle.where(

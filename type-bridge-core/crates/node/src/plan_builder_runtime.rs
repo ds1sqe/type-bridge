@@ -1074,6 +1074,17 @@ impl NodePlan {
             .map_err(|diagnostic| napi_error(&diagnostic))
     }
 
+    /// Canonical program explanation JSON of every plan this plan stages,
+    /// in order, including split bulks and model-row stacks.
+    #[napi(js_name = "explainProgramJson")]
+    pub fn explain_program_json(&self) -> napi::Result<String> {
+        type_bridge_orm::execution_program::ExecutionProgram::Bound(self.plans.plans())
+            .explain()
+            .and_then(|explanation| explanation.canonical_bytes())
+            .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+            .map_err(|diagnostic| napi_error(&diagnostic))
+    }
+
     /// The plan fingerprint digest in hex.
     #[napi]
     pub fn fingerprint(&self) -> napi::Result<String> {

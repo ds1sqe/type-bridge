@@ -12,7 +12,9 @@ import {
   type MigrationTransaction,
 } from "./index.js";
 import { loadNative } from "./native.js";
+import type { ExecutionProgramExplanation } from "./plan.js";
 import type {
+  NativeMatchExplainTarget,
   NativePlan,
   NativePendingPlanAnswer,
   NativeStagedTransaction,
@@ -308,7 +310,94 @@ export interface RuntimeProjectionRemote<Result = RuntimeProjectionMatchResult> 
     reducers: RuntimeProjectionReduction[],
     inputs: (RuntimeProjectionMatchField | null)[],
   ): Promise<Result>;
+  /** @internal The same terminals, explained on this executor's target. */
+  explainer(): RuntimeProjectionExplainer;
 }
+
+/**
+ * @internal The terminals of {@link RuntimeProjectionRemote}, explained on
+ * the target that executor runs them on. Synchronous; no provider I/O.
+ */
+class RuntimeProjectionExplainer {
+  readonly #native: NativeModule;
+  readonly #target: NativeMatchExplainTarget;
+
+  constructor(native: NativeModule, target: NativeMatchExplainTarget) {
+    this.#native = native;
+    this.#target = target;
+    Object.freeze(this);
+  }
+
+  rows(
+    query: RuntimeProjectionMatchQuery,
+    orders: RuntimeProjectionMatchOrder[],
+    offset: bigint,
+    limit: bigint,
+    cardinality: "exactly_one" | "bounded_many",
+  ): ExecutionProgramExplanation {
+    return this.#explain(() =>
+      this.#native.planExplainModelRows(query, this.#target, orders, offset, limit, cardinality),
+    );
+  }
+  page(
+    query: RuntimeProjectionMatchQuery,
+    root: RuntimeProjectionMatchBinding,
+    orders: RuntimeProjectionMatchOrder[],
+    offset: bigint,
+    limit: bigint,
+    includeTotal: boolean,
+  ): ExecutionProgramExplanation {
+    return this.#explain(() =>
+      this.#native.planExplainModelPage(query, this.#target, root, orders, offset, limit, includeTotal),
+    );
+  }
+  count(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding): ExecutionProgramExplanation {
+    return this.#explain(() => this.#native.planExplainModelCount(query, this.#target, root));
+  }
+  exists(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding): ExecutionProgramExplanation {
+    return this.#explain(() => this.#native.planExplainModelExists(query, this.#target, root));
+  }
+  reduce(
+    query: RuntimeProjectionMatchQuery,
+    root: RuntimeProjectionMatchBinding,
+    group: RuntimeProjectionMatchBinding | null,
+    reducers: RuntimeProjectionReduction[],
+    inputs: (RuntimeProjectionMatchField | null)[],
+  ): ExecutionProgramExplanation {
+    return this.#explain(() =>
+      this.#native.planExplainModelReduce(query, this.#target, root, group, reducers, inputs),
+    );
+  }
+  reduceByField(
+    query: RuntimeProjectionMatchQuery,
+    root: RuntimeProjectionMatchBinding,
+    group: RuntimeProjectionMatchField,
+    reducers: RuntimeProjectionReduction[],
+    inputs: (RuntimeProjectionMatchField | null)[],
+  ): ExecutionProgramExplanation {
+    return this.#explain(() =>
+      this.#native.planExplainModelReduceByField(query, this.#target, root, group, reducers, inputs),
+    );
+  }
+  reduceByFields(
+    query: RuntimeProjectionMatchQuery,
+    root: RuntimeProjectionMatchBinding,
+    groups: RuntimeProjectionMatchField[],
+    reducers: RuntimeProjectionReduction[],
+    inputs: (RuntimeProjectionMatchField | null)[],
+  ): ExecutionProgramExplanation {
+    return this.#explain(() =>
+      this.#native.planExplainModelReduceByFields(query, this.#target, root, groups, reducers, inputs),
+    );
+  }
+
+  #explain(call: () => string): ExecutionProgramExplanation {
+    return planNativeCall(() => JSON.parse(call()) as ExecutionProgramExplanation);
+  }
+}
+
+// Type-only: generated runtimes obtain explainers from their executor.
+export type { RuntimeProjectionExplainer };
 
 declare const nativeProjectedFacadeProof: unique symbol;
 
@@ -448,6 +537,31 @@ export interface NativeProjectedManager {
   firstJson(): string;
   count(): bigint;
   exists(): boolean;
+  explainSingleWriteProjected(
+    operation: "insert" | "put",
+    instanceJson: string,
+    proofs: (NativeProjectedInputProof | null)[],
+  ): string;
+  explainUpdateProjected(
+    iid: string,
+    instanceJson: string,
+    proofs: (NativeProjectedInputProof | null)[],
+  ): string;
+  explainWriteManyProjected(
+    operation: "insert" | "put",
+    rowCount: number,
+    rowAt: (ordinal: number) => NativeProjectedCreateBatchRow,
+  ): string;
+  explainWriteManyProjected(
+    operation: "update",
+    rowCount: number,
+    rowAt: (ordinal: number) => NativeProjectedUpdateBatchRow,
+  ): string;
+  explainDeleteManyProjected(rowCount: number, rowAt: (ordinal: number) => string): string;
+  explainDeleteReturning(iids: string[]): string;
+  explainDeleteByIid(iid: string): string;
+  explainGetByIid(iid: string): string;
+  explainRead(terminal: "all" | "first" | "count" | "exists"): string;
 }
 
 /** @internal Immutable common field-token filter for ordered generated managers. */
@@ -468,6 +582,12 @@ export interface NativeProjectedManagerFilter {
     instanceJson: string,
     proofs: (NativeProjectedInputProof | null)[],
   ): WriteResult<Complete>;
+  explainRead(terminal: "all" | "first" | "count" | "exists"): string;
+  explainDelete(): string;
+  explainUpdateProjected(
+    instanceJson: string,
+    proofs: (NativeProjectedInputProof | null)[],
+  ): string;
 }
 
 /** @internal Preserve structured SDK diagnostics from generated-manager N-API calls. */
@@ -937,6 +1057,11 @@ class InstalledRuntimeProjectionStaged implements RuntimeProjectionRemote<Native
   readonly #transaction: NativeStagedTransaction;
   constructor(transaction: NativeStagedTransaction) { this.#transaction = transaction; Object.freeze(this); }
 
+  explainer(): RuntimeProjectionExplainer {
+    const native = loadNative();
+    return new RuntimeProjectionExplainer(native, native.matchExplainStaged());
+  }
+
   async rows(
     query: RuntimeProjectionMatchQuery,
     orders: RuntimeProjectionMatchOrder[],
@@ -1005,6 +1130,17 @@ class InstalledRuntimeProjectionDirect implements RuntimeProjectionRemote {
     this.#native = native;
     this.#target = target;
     Object.freeze(this);
+  }
+
+  explainer(): RuntimeProjectionExplainer {
+    const native = loadNative();
+    const target = this.#target;
+    return new RuntimeProjectionExplainer(
+      native,
+      target.kind === "owned"
+        ? native.matchExplainOwned(target.database)
+        : native.matchExplainBorrowed(target.transaction),
+    );
   }
 
   rows(
@@ -1140,6 +1276,10 @@ class InstalledRuntimeProjectionRemote implements RuntimeProjectionRemote {
     this.#exchange = exchange;
     this.#cancellation = cancellation;
     Object.freeze(this);
+  }
+
+  explainer(): RuntimeProjectionExplainer {
+    return new RuntimeProjectionExplainer(this.#native, this.#native.matchExplainRemote(this.#context));
   }
 
   rows(
@@ -1355,6 +1495,12 @@ export class ProxyConnection implements RuntimeProjectionRemote {
     this.#native = native;
     proxyConnectionHandles.set(this, native);
     Object.freeze(this);
+  }
+
+  /** @internal Explain terminals on this connection from its cached policy. */
+  explainer(): RuntimeProjectionExplainer {
+    const native = loadNative();
+    return new RuntimeProjectionExplainer(native, native.matchExplainProxy(this.#native));
   }
 
   /** Configured delivery window, before the server ceiling is applied. */

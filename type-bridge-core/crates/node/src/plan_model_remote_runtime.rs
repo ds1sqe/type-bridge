@@ -29,7 +29,7 @@ use crate::plan_runtime::{NodePlanAuthority, bounded_response_snapshot, non_shar
 /// and cancellation owner its terminals run under.
 #[napi]
 pub struct NodeRemoteModelQueryContext {
-    connection: ProxyQueryConnection,
+    connection: Arc<ProxyQueryConnection>,
     resources: QueryExecutionResourceLimits,
     cancellation: AnswerCancellation,
 }
@@ -51,7 +51,7 @@ impl NodeRemoteModelQueryContext {
         )
         .map_err(napi_sdk_diagnostic)?;
         Ok(Self {
-            connection,
+            connection: Arc::new(connection),
             resources,
             cancellation,
         })
@@ -317,6 +317,197 @@ pub fn plan_prepare_remote_model_reduce_by_fields(
     inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
 ) -> napi::Result<NodePendingRemoteModelQuery> {
     context.prepare(query, || {
+        reduce_by_fields_request(query, root, &groups, &reducers, &inputs)
+    })
+}
+
+/// Where an explained terminal would run: the same target its executor uses.
+#[napi]
+pub struct NodeMatchExplainTarget {
+    target: ExplainTarget,
+}
+
+enum ExplainTarget {
+    Database(Arc<type_bridge_orm::Database>),
+    Transaction(type_bridge_orm::TransactionContext),
+    Proxy(Arc<ProxyQueryConnection>),
+    // The commit's provider is unknown while staging.
+    Staged,
+}
+
+/// Explain on a registered `Database`.
+#[napi(js_name = "matchExplainOwned")]
+pub fn match_explain_owned(database: &crate::NodeDatabase) -> NodeMatchExplainTarget {
+    NodeMatchExplainTarget {
+        target: ExplainTarget::Database(database.handles().0),
+    }
+}
+
+/// Explain on a registered borrowed transaction.
+#[napi(js_name = "matchExplainBorrowed")]
+pub fn match_explain_borrowed(
+    transaction: &crate::NodeRustTransactionContext,
+) -> NodeMatchExplainTarget {
+    NodeMatchExplainTarget {
+        target: ExplainTarget::Transaction(transaction.handles().0),
+    }
+}
+
+/// Explain on a built-in-route proxy connection.
+#[napi(js_name = "matchExplainProxy")]
+pub fn match_explain_proxy(
+    connection: &crate::proxy_connection_runtime::NodeProxyConnection,
+) -> NodeMatchExplainTarget {
+    NodeMatchExplainTarget {
+        target: ExplainTarget::Proxy(connection.handles().0),
+    }
+}
+
+/// Explain on a caller-exchanged proxy context.
+#[napi(js_name = "matchExplainRemote")]
+pub fn match_explain_remote(context: &NodeRemoteModelQueryContext) -> NodeMatchExplainTarget {
+    NodeMatchExplainTarget {
+        target: ExplainTarget::Proxy(Arc::clone(&context.connection)),
+    }
+}
+
+/// Explain a terminal queued on a staged transaction.
+#[napi(js_name = "matchExplainStaged")]
+pub fn match_explain_staged() -> NodeMatchExplainTarget {
+    NodeMatchExplainTarget {
+        target: ExplainTarget::Staged,
+    }
+}
+
+impl NodeMatchExplainTarget {
+    /// Canonical explanation JSON of `request` on this target; no provider I/O.
+    fn explain(
+        &self,
+        query: &NodeMatchQueryHandle,
+        request: impl FnOnce() -> napi::Result<ValidatedMatchRequest>,
+    ) -> napi::Result<String> {
+        query.ensure_open()?;
+        let request = request()?;
+        let registry = query.inner().registry_arc();
+        let explanation = match &self.target {
+            ExplainTarget::Database(database) => {
+                type_bridge_orm::QueryTarget::Database(database).explain_match(&registry, &request)
+            }
+            ExplainTarget::Transaction(transaction) => {
+                type_bridge_orm::QueryTarget::Transaction(transaction)
+                    .explain_match(&registry, &request)
+            }
+            ExplainTarget::Proxy(connection) => {
+                type_bridge_orm::QueryTarget::Proxy(connection).explain_match(&registry, &request)
+            }
+            ExplainTarget::Staged => {
+                type_bridge_orm::execution_program::explain_staged_match(&registry, &request)
+            }
+        }
+        .map_err(napi_target_error)?;
+        explanation
+            .canonical_bytes()
+            .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+            .map_err(|diagnostic| crate::plan_runtime::napi_error(&diagnostic))
+    }
+}
+
+/// Explain a selected-row or exactly-one query.
+#[napi(js_name = "planExplainModelRows")]
+pub fn plan_explain_model_rows(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    orders: Array,
+    offset: Unknown,
+    limit: Unknown,
+    cardinality: String,
+) -> napi::Result<String> {
+    target.explain(query, || {
+        rows_request(query, &orders, offset, limit, &cardinality)
+    })
+}
+
+/// Explain one distinct-root page.
+#[napi(js_name = "planExplainModelPage")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "terminal mirrors released grammar"
+)]
+pub fn plan_explain_model_page(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+    orders: Array,
+    offset: Unknown,
+    limit: Unknown,
+    include_total: Unknown,
+) -> napi::Result<String> {
+    target.explain(query, || {
+        page_request(query, root, &orders, offset, limit, include_total)
+    })
+}
+
+/// Explain one distinct-root count.
+#[napi(js_name = "planExplainModelCount")]
+pub fn plan_explain_model_count(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+) -> napi::Result<String> {
+    target.explain(query, || count_request(query, root))
+}
+
+/// Explain one distinct-root existence test.
+#[napi(js_name = "planExplainModelExists")]
+pub fn plan_explain_model_exists(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+) -> napi::Result<String> {
+    target.explain(query, || exists_request(query, root))
+}
+
+/// Explain one ungrouped or binding-grouped reduction.
+#[napi(js_name = "planExplainModelReduce")]
+pub fn plan_explain_model_reduce(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+    group: Option<&NodeMatchBindingHandle>,
+    reducers: Vec<String>,
+    inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+) -> napi::Result<String> {
+    target.explain(query, || {
+        reduce_request(query, root, group, &reducers, &inputs)
+    })
+}
+
+/// Explain one reduction grouped by a projected owned field.
+#[napi(js_name = "planExplainModelReduceByField")]
+pub fn plan_explain_model_reduce_by_field(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+    group: &NodeMatchFieldHandle,
+    reducers: Vec<String>,
+    inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+) -> napi::Result<String> {
+    target.explain(query, || {
+        reduce_by_field_request(query, root, group, &reducers, &inputs)
+    })
+}
+
+/// Explain one reduction grouped by a tuple of projected owned fields.
+#[napi(js_name = "planExplainModelReduceByFields")]
+pub fn plan_explain_model_reduce_by_fields(
+    query: &NodeMatchQueryHandle,
+    target: &NodeMatchExplainTarget,
+    root: &NodeMatchBindingHandle,
+    groups: Vec<Reference<NodeMatchFieldHandle>>,
+    reducers: Vec<String>,
+    inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+) -> napi::Result<String> {
+    target.explain(query, || {
         reduce_by_fields_request(query, root, &groups, &reducers, &inputs)
     })
 }

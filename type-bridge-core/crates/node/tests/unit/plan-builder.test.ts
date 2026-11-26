@@ -296,6 +296,18 @@ test("explain returns the shared metadata without given values", () => {
   assert.ok(!JSON.stringify(explanation).includes("EXPLAIN_SECRET"));
 });
 
+test("explainProgram wraps every staged plan without given values", () => {
+  const plan = purchase("PROGRAM_SECRET", "I1", "A1");
+  const program = plan.explainProgram();
+  assert.equal(program.format, "typebridge.execution-program-explanation/v1");
+  assert.equal(program.steps.length, 1);
+  const [step] = program.steps;
+  assert.equal(step?.kind, "bound");
+  assert.deepEqual(step?.kind === "bound" ? step.plan : undefined, plan.explain());
+  assert.deepEqual(program.write_statements, { min: 1, max: 1 });
+  assert.ok(!JSON.stringify(program).includes("PROGRAM_SECRET"));
+});
+
 test("staged builder keeps typed IID references and rejects authored reference values", () => {
   const builder = new PlanBuilder();
   const iid = builder.input("target_iid", "iid");

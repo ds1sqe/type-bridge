@@ -389,7 +389,7 @@ export declare class TransactionContext {
     transactionType(): TransactionType;
 }
 export { Pending, StagedTransaction, type PlanAnswer, type StagedTransactionKind, type StagedTransactionOptions, } from "./staged-transaction.js";
-export { Plan, PlanBuilder, PlanCondition, PlanCondition as Condition, PlanExpr, PlanInput, PlanInputValue, PlanNewThing, PlanRecording, PlanTemplate, Handle, planFieldToken, planMatch, planInsert, planInsertMany, PlanThing, PlanValue, type PlanExplanation, type PlanFieldToken, type PlanLiteral, type PlanModelToken, type PlanOperand, type PlanRoleToken, type PlanValueType, Matched, type FieldToken, type PlanModelAuthoring, type PlanOptions, StagedPlan, type StagedResultRef, } from "./plan.js";
+export { Plan, PlanBuilder, PlanCondition, PlanCondition as Condition, PlanExpr, PlanInput, PlanInputValue, PlanNewThing, PlanRecording, PlanTemplate, Handle, planFieldToken, planMatch, planInsert, planInsertMany, PlanThing, PlanValue, type PlanExplanation, type ExecutionProgramExplanation, type ExplainedJson, type ExplainedStep, type StatementCountRange, type PlanFieldToken, type PlanLiteral, type PlanModelToken, type PlanOperand, type PlanRoleToken, type PlanValueType, Matched, type FieldToken, type PlanModelAuthoring, type PlanOptions, StagedPlan, type StagedResultRef, } from "./plan.js";
 /** Metadata from Rust plan execution; transported input values are omitted. */
 export interface DebugEvent {
     readonly name: string;

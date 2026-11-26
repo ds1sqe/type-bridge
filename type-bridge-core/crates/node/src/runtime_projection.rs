@@ -37,7 +37,7 @@ use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
     MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS, SdkDiagnosticCategory, SdkDiagnosticCode,
     SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-    SdkProjectionEvidenceSlotPresence,
+    SdkProjectionEvidenceSlotPresence, SdkProviderOperation,
 };
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration,
@@ -3663,9 +3663,91 @@ impl NodeProjectedManagerFilter {
             })
             .map_err(napi_sdk_diagnostic)
     }
+
+    /// Explain `all`, `first`, `count` or `exists` without provider I/O.
+    #[napi(js_name = "explainRead")]
+    pub fn explain_read(&self, terminal: String) -> napi::Result<String> {
+        let terminal = read_terminal(&terminal)?;
+        explanation_json(
+            ProjectedManagerFilterExecutor::new(self.package.projection.as_ref())
+                .explain_on_target(self.target()?, &self.filter, terminal, self.control())
+                .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read)),
+        )
+    }
+
+    /// Explain `delete` without provider I/O.
+    #[napi(js_name = "explainDelete")]
+    pub fn explain_delete(&self) -> napi::Result<String> {
+        self.explain_delete_controlled(self.control())
+    }
+
+    /// Explain `update` without provider I/O or hooks.
+    #[napi(js_name = "explainUpdateProjected")]
+    pub fn explain_update_projected(
+        &self,
+        instance_json: String,
+        proofs: Unknown<'_>,
+    ) -> napi::Result<String> {
+        let manager = NodeProjectedModelManager {
+            package: Arc::clone(&self.package),
+            type_id: self.filter.model().clone(),
+            target: self.target.clone(),
+            runtime: Arc::clone(&self.runtime),
+            successor_batch_marker: self.successor_batch_marker.clone(),
+            filters: vec![],
+            closed_filter: None,
+            has_empty_iids: false,
+        };
+        let proofs =
+            raw_projected_input_proofs(proofs.value().env, proofs.raw(), &self.package, None)
+                .map_err(RawProjectedBindingError::into_napi)?;
+        let instance = manager.projected_create_input(&instance_json, &proofs)?;
+        manager.explain_single_write(
+            instance,
+            ProjectedSingleWriteSelection::Filter(&self.filter),
+        )
+    }
+}
+
+/// Canonical explanation JSON, or the terminal's own diagnostic.
+fn explanation_json(
+    explained: Result<
+        type_bridge_orm::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    >,
+) -> napi::Result<String> {
+    explained
+        .map_err(napi_sdk_diagnostic)?
+        .canonical_bytes()
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(|diagnostic| crate::plan_runtime::napi_error(&diagnostic))
+}
+
+fn read_terminal(terminal: &str) -> napi::Result<type_bridge_orm::ProjectedManagerReadTerminal> {
+    use type_bridge_orm::ProjectedManagerReadTerminal as Terminal;
+    match terminal {
+        "all" => Ok(Terminal::All),
+        "first" => Ok(Terminal::First),
+        "count" => Ok(Terminal::Count),
+        "exists" => Ok(Terminal::Exists),
+        _ => Err(invalid_error(format!(
+            "unknown manager read terminal: {terminal}"
+        ))),
+    }
 }
 
 impl NodeProjectedManagerFilter {
+    fn explain_delete_controlled(
+        &self,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> napi::Result<String> {
+        explanation_json(
+            ProjectedManagerFilterExecutor::new(&self.package.projection)
+                .explain_delete_on_target(self.target()?, &self.filter, control)
+                .map_err(|error| error.into_diagnostic(SdkProviderOperation::Write)),
+        )
+    }
+
     fn delete_controlled(
         &self,
         control: ProjectedManagerFilterInvocationControl,
@@ -3912,6 +3994,161 @@ impl NodeProjectedModelManager {
     pub fn delete_by_iid(&self, iid: String) -> napi::Result<()> {
         self.filter_iid(&Iid::new(iid).map_err(diagnostic_error)?)?
             .delete()
+    }
+
+    /// Explain `insert` or `put` of one value without provider I/O or hooks.
+    #[napi(js_name = "explainSingleWriteProjected")]
+    pub fn explain_single_write_projected(
+        &self,
+        operation: String,
+        instance_json: String,
+        proofs: Unknown<'_>,
+    ) -> napi::Result<String> {
+        let operation = match operation.as_str() {
+            "insert" => ProjectedBatchOperation::Insert,
+            "put" => ProjectedBatchOperation::Put,
+            _ => return Err(invalid_error(format!("unknown single write: {operation}"))),
+        };
+        let proofs =
+            raw_projected_input_proofs(proofs.value().env, proofs.raw(), &self.package, None)
+                .map_err(RawProjectedBindingError::into_napi)?;
+        let instance = self.projected_create_input(&instance_json, &proofs)?;
+        self.explain_single_write(
+            instance,
+            ProjectedSingleWriteSelection::Crud {
+                operation,
+                iid: None,
+            },
+        )
+    }
+
+    /// Explain `update(iid, replacement)` without provider I/O or hooks.
+    #[napi(js_name = "explainUpdateProjected")]
+    pub fn explain_update_projected(
+        &self,
+        iid: String,
+        instance_json: String,
+        proofs: Unknown<'_>,
+    ) -> napi::Result<String> {
+        let proofs =
+            raw_projected_input_proofs(proofs.value().env, proofs.raw(), &self.package, None)
+                .map_err(RawProjectedBindingError::into_napi)?;
+        let instance = self.projected_create_input(&instance_json, &proofs)?;
+        let filter = self.filter_iid(&Iid::new(iid).map_err(diagnostic_error)?)?;
+        self.explain_single_write(
+            instance,
+            ProjectedSingleWriteSelection::Filter(&filter.filter),
+        )
+    }
+
+    /// Explain `insertMany`, `putMany` or `updateMany` without provider I/O.
+    #[napi(js_name = "explainWriteManyProjected")]
+    pub fn explain_write_many_projected<'env>(
+        &self,
+        env: Env,
+        operation: String,
+        row_count: u32,
+        row_at: Function<'env, u32, Unknown<'env>>,
+    ) -> napi::Result<String> {
+        let operation = match operation.as_str() {
+            "insert" => ProjectedBatchOperation::Insert,
+            "put" => ProjectedBatchOperation::Put,
+            "update" => ProjectedBatchOperation::Update,
+            _ => return Err(invalid_error(format!("unknown batch write: {operation}"))),
+        };
+        let (batch, control) = capture_projected_batch(
+            env.raw(),
+            self.package.as_ref(),
+            &self.type_id,
+            operation,
+            row_count,
+            row_at.raw(),
+        )?;
+        self.explain_batch(&batch, control, false)
+    }
+
+    /// Explain `deleteMany` without provider I/O.
+    #[napi(js_name = "explainDeleteManyProjected")]
+    pub fn explain_delete_many_projected<'env>(
+        &self,
+        env: Env,
+        row_count: u32,
+        row_at: Function<'env, u32, Unknown<'env>>,
+    ) -> napi::Result<String> {
+        let (iids, control) = capture_projected_rows(
+            env.raw(),
+            self.package.as_ref(),
+            &self.type_id,
+            ProjectedBatchOperation::Delete,
+            row_count,
+            row_at.raw(),
+            |row| match row {
+                ProjectedBatchRow::Delete { iid } => Iid::new(iid).map_err(diagnostic_error),
+                _ => Err(runtime_error("IID capture returned a create row")),
+            },
+        )?;
+        let (limits, deadline, cancellation) = control.into_parts();
+        self.filter_iids(iids)?.explain_delete_controlled(
+            ProjectedManagerFilterInvocationControl::from_parts(limits, deadline, cancellation),
+        )
+    }
+
+    /// Explain `deleteReturning` / `deleteManyReturning` without provider I/O.
+    #[napi(js_name = "explainDeleteReturning")]
+    pub fn explain_delete_returning(&self, iids: Vec<String>) -> napi::Result<String> {
+        let (batch, control) = self.prepare_returning_delete(iids)?;
+        self.explain_batch(&batch, control, true)
+    }
+
+    /// Explain `delete(iid)` without provider I/O or hooks.
+    #[napi(js_name = "explainDeleteByIid")]
+    pub fn explain_delete_by_iid(&self, iid: String) -> napi::Result<String> {
+        self.filter_iid(&Iid::new(iid).map_err(diagnostic_error)?)?
+            .explain_delete()
+    }
+
+    /// Explain `getByIid` without provider I/O.
+    #[napi(js_name = "explainGetByIid")]
+    pub fn explain_get_by_iid(&self, iid: String) -> napi::Result<String> {
+        self.filter_iid(&Iid::new(iid).map_err(diagnostic_error)?)?
+            .explain_read("first".to_owned())
+    }
+
+    /// Explain `all`, `first`, `count` or `exists` on the keyword filter
+    /// through the same canonical or compatibility route the terminal takes.
+    #[napi(js_name = "explainRead")]
+    pub fn explain_read(&self, terminal: String) -> napi::Result<String> {
+        let parsed = read_terminal(&terminal)?;
+        let canonical = if parsed == type_bridge_orm::ProjectedManagerReadTerminal::First {
+            // `first` keeps the canonical route only for an exact single IID.
+            if self.has_empty_iids
+                || self
+                    .closed_filter
+                    .as_ref()
+                    .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1))
+            {
+                self.canonical_read_filter()?
+            } else {
+                None
+            }
+        } else {
+            self.canonical_read_filter()?
+        };
+        if let Some(filter) = canonical {
+            return self.filter_handle(filter).explain_read(terminal);
+        }
+        explanation_json(
+            ProjectedManagerFilterExecutor::new(self.package.projection.as_ref())
+                .explain_compatibility_on_target(
+                    self.execution_target()?,
+                    &self.type_id,
+                    &self.filters,
+                    type_bridge_orm::match_request::MatchMode::Exact,
+                    parsed,
+                    self.read_control(),
+                )
+                .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read)),
+        )
     }
 
     /// Start one immutable canonical field-token filter for a generated package.
@@ -4264,6 +4501,62 @@ impl NodeProjectedModelManager {
                 ),
             )
         })
+    }
+
+    fn explain_single_write(
+        &self,
+        instance: ProjectedCreate,
+        selection: ProjectedSingleWriteSelection<'_>,
+    ) -> napi::Result<String> {
+        let control =
+            ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
+        let target = self.execution_target()?;
+        let explained = match selection {
+            ProjectedSingleWriteSelection::Crud { operation, .. } => {
+                let executor = ProjectedCrudExecutor::new(self.package.projection.as_ref());
+                let batch = executor
+                    .single_controlled_write_batch(
+                        &self.type_id,
+                        operation,
+                        ProjectedBatchRow::Create(instance),
+                        &control,
+                    )
+                    .map_err(napi_sdk_diagnostic)?;
+                executor.explain_single_write_on_target(target, &batch, control)
+            }
+            ProjectedSingleWriteSelection::Filter(filter) => {
+                let (limits, deadline, cancellation) = control.into_parts();
+                ProjectedManagerFilterExecutor::new(&self.package.projection)
+                    .explain_update_on_target(
+                        target,
+                        filter,
+                        instance,
+                        ProjectedManagerFilterInvocationControl::from_parts(
+                            limits,
+                            deadline,
+                            cancellation,
+                        ),
+                    )
+            }
+        };
+        explanation_json(
+            explained.map_err(|error| error.into_diagnostic(SdkProviderOperation::Write)),
+        )
+    }
+
+    fn explain_batch(
+        &self,
+        batch: &ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+        returning_deleted: bool,
+    ) -> napi::Result<String> {
+        let executor = ProjectedBatchExecutor::new(self.package.projection.as_ref());
+        let executor = if returning_deleted {
+            executor.returning_deleted()
+        } else {
+            executor
+        };
+        explanation_json(executor.explain_on_target(self.execution_target()?, batch, control))
     }
 
     fn write_single_materialized<'env>(

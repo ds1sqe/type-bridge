@@ -1,4 +1,4 @@
-import { Iid } from "@type-bridge/node";
+import { Iid, type ExecutionProgramExplanation } from "@type-bridge/node";
 import {
   type BatchWriteResult,
   Identifier,
@@ -75,6 +75,12 @@ const canonicalFirst: Person | null = personManager
   .first();
 const canonicalCount: bigint = canonicalFilter.count();
 const canonicalExists: boolean = canonicalRoot.exists();
+const explainedInsert: ExecutionProgramExplanation = personManager.explain.insert(first);
+const explainedUpdateMany: ExecutionProgramExplanation = personManager.explain.updateMany(personUpdates);
+const explainedDeleteMany: ExecutionProgramExplanation = filtered.explain.deleteMany([new Iid("0xa1")] as const);
+const explainedFilterUpdate: ExecutionProgramExplanation = canonicalFilter.explain.update(first);
+const explainedFilterCount: ExecutionProgramExplanation = canonicalFilter.explain.count();
+const explainedGet: ExecutionProgramExplanation = personManager.explain.getByIid(new Iid("0xa1"));
 
 const membershipManager: OrderedProjectedModelManager<
   Membership,

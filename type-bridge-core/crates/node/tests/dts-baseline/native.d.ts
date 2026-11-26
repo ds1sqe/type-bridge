@@ -161,6 +161,9 @@ interface NativeValidatedThingHandle {
 }
 interface NativeRemoteModelQueryContext {
 }
+/** Opaque target an explained terminal would run on. */
+export interface NativeMatchExplainTarget {
+}
 export interface NativeQueryLimits {
     names(): string[];
     get(name: string): bigint;
@@ -211,6 +214,7 @@ export interface NativeStagedPlan {
 }
 export interface NativePlan {
     explainJson(): string;
+    explainProgramJson(): string;
     bindRows(authority: NativePlanAuthority, columns: number[][], rows: unknown[][]): NativePlan;
     scalarRowsJson(answerJson: string): string;
     canonicalBytes(): Uint8Array;
@@ -336,6 +340,18 @@ interface NativeRemoteModelQueryModule {
     planPrepareRemoteModelReduce(query: NativeMatchQueryHandle, context: NativeRemoteModelQueryContext, root: NativeMatchBindingHandle, group: NativeMatchBindingHandle | null, reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): NativePendingRemoteModelQuery;
     planPrepareRemoteModelReduceByField(query: NativeMatchQueryHandle, context: NativeRemoteModelQueryContext, root: NativeMatchBindingHandle, group: NativeMatchFieldHandle, reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): NativePendingRemoteModelQuery;
     planPrepareRemoteModelReduceByFields(query: NativeMatchQueryHandle, context: NativeRemoteModelQueryContext, root: NativeMatchBindingHandle, groups: NativeMatchFieldHandle[], reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): NativePendingRemoteModelQuery;
+    matchExplainOwned(database: NativeDatabase): NativeMatchExplainTarget;
+    matchExplainBorrowed(transaction: NativeTransactionContext): NativeMatchExplainTarget;
+    matchExplainProxy(connection: NativeProxyConnection): NativeMatchExplainTarget;
+    matchExplainRemote(context: NativeRemoteModelQueryContext): NativeMatchExplainTarget;
+    matchExplainStaged(): NativeMatchExplainTarget;
+    planExplainModelRows(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, cardinality: NativeMatchRowCardinality): string;
+    planExplainModelPage(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle, orders: NativeMatchOrderHandle[], offset: bigint, limit: bigint, includeTotal: boolean): string;
+    planExplainModelCount(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle): string;
+    planExplainModelExists(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle): string;
+    planExplainModelReduce(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle, group: NativeMatchBindingHandle | null, reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): string;
+    planExplainModelReduceByField(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle, group: NativeMatchFieldHandle, reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): string;
+    planExplainModelReduceByFields(query: NativeMatchQueryHandle, target: NativeMatchExplainTarget, root: NativeMatchBindingHandle, groups: NativeMatchFieldHandle[], reducers: NativeMatchReduction[], inputs: (NativeMatchFieldHandle | null)[]): string;
 }
 interface NativeRuntimeProjectionHandle {
     connectDirect(endpoint: string, database: string, username: string, password: string, httpPort: number, tlsMode: string, tlsRootCa?: string, connectionLimits?: NativeQueryExecutionResources, answerLimits?: NativeQueryExecutionResources, cancellation?: NativeQueryCancellation): NativeDatabase;

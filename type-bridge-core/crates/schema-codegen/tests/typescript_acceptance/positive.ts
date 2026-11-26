@@ -54,7 +54,7 @@ import {
   SEMANTIC_SCHEMA_FINGERPRINT,
   PROJECTION_FINGERPRINT,
 } from "./generated_package/src/index.js";
-import { Plan, type Pending, type Database, type StagedTransaction } from "@type-bridge/node";
+import { Plan, type ExecutionProgramExplanation, type Pending, type Database, type StagedTransaction } from "@type-bridge/node";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -314,6 +314,16 @@ const tupleFieldGroupedAggregate = await personQuery
 type _tupleFieldGroupedAggregate = Assert<Equal<typeof tupleFieldGroupedAggregate, readonly (
   readonly [readonly [ValBool, Score], readonly [bigint]]
 )[]>>;
+const explainedRows = personQuery.explain.rows({ limit: 10 });
+type _explainedRows = Assert<Equal<typeof explainedRows, ExecutionProgramExplanation>>;
+const explainedCount = personQuery.explain.count();
+type _explainedCount = Assert<Equal<typeof explainedCount, ExecutionProgramExplanation>>;
+const explainedReduce = personQuery.explain.reduce(count(personVar), sum(scoreField));
+type _explainedReduce = Assert<Equal<typeof explainedReduce, ExecutionProgramExplanation>>;
+const explainedGrouped = personQuery.groupBy(boolField).explain.reduce(count(personVar));
+type _explainedGrouped = Assert<Equal<typeof explainedGrouped, ExecutionProgramExplanation>>;
+const explainedPage = personQuery.explain.pageBy(personVar, { limit: 10n });
+type _explainedPage = Assert<Equal<typeof explainedPage, ExecutionProgramExplanation>>;
 declare const advertisement: Uint8Array;
 declare const exchange: (
   request: Uint8Array,

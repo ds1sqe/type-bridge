@@ -678,6 +678,62 @@ function exerciseProviderFreeManagerSurfaceChecks(package_, filters) {
   );
 }
 
+// Each manager and filter terminal explains its program without executing it.
+function explainManagerTerminals(package_, manager, inserted, fresh) {
+  const [ada] = inserted;
+  const iid = ada.iid;
+  const filter = manager.where(package_.Person.score, "ge", package_.Score.create(1n));
+  const programs = {
+    insert: manager.explain.insert(fresh),
+    insertMany: manager.explain.insertMany([fresh]),
+    put: manager.explain.put(fresh),
+    putMany: manager.explain.putMany([fresh]),
+    update: manager.explain.update(iid, ada),
+    updateMany: manager.explain.updateMany([[iid, ada]]),
+    delete: manager.explain.delete(iid),
+    deleteReturning: manager.explain.deleteReturning(iid),
+    deleteManyReturning: manager.explain.deleteManyReturning([iid]),
+    deleteMany: manager.explain.deleteMany([iid]),
+    getByIid: manager.explain.getByIid(iid),
+    all: manager.explain.all(),
+    first: manager.explain.first(),
+    count: manager.explain.count(),
+    exists: manager.explain.exists(),
+    filteredDelete: manager.filter({ score__gte: package_.Score.create(1n) }).explain.delete(),
+    filterAll: filter.explain.all(),
+    filterCount: filter.explain.count(),
+    filterExists: filter.explain.exists(),
+    filterDelete: filter.explain.delete(),
+    filterUpdate: filter.explain.update(ada),
+  };
+  // An identity-strict first refuses a field filter exactly as execution does.
+  diagnostic(
+    () => filter.explain.first(),
+    "explain_first_identity",
+    "invalid_input",
+    "manager_first_requires_identity",
+  );
+  for (const [name, program] of Object.entries(programs)) {
+    requireCondition(
+      program.format === "typebridge.execution-program-explanation/v1",
+      "explain_shape",
+      `${name} did not return an execution-program explanation`,
+    );
+  }
+  for (const name of ["insert", "put", "update", "delete", "deleteReturning", "filterDelete"]) {
+    requireCondition(
+      programs[name].write_statements.min > 0,
+      "explain_shape",
+      `${name} explained no write statement`,
+    );
+  }
+  requireCondition(
+    manager.count() === BigInt(inserted.length) && manager.getByIid(iid) !== null,
+    "explain_executed",
+    "explaining a manager terminal changed stored data",
+  );
+}
+
 function preIoRejections(local, foreign, database) {
   const manager = local.Person.manager(database);
   const rejections = [
@@ -1001,6 +1057,7 @@ async function runOwnedDatabase({
       "seed_mismatch",
       "manager fixture insertion drifted",
     );
+    explainManagerTerminals(local, manager, inserted, personValue(local, records[0]));
     exerciseProviderFreeManagerSurfaceChecks(local, providerFreeFilters);
     observation = await runManagerJourney(local, database);
     observation.rejections = hostile.rejections;

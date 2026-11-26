@@ -142,6 +142,12 @@ querySession.select(personVar).first({ sort: [personVar.identifier.asc()] });
 querySession.select(personVar).rows({ limit: 1, sort: [personVar.identifier.asc()] });
 // @ts-expect-error TS2684 rootless count needs a one-binding selection
 querySession.select(personVar, eventVar).count();
+// @ts-expect-error TS2684 explained rootless count needs a one-binding selection
+querySession.select(personVar, eventVar).explain.count();
+// @ts-expect-error TS2353 explained rows takes no order; use sort
+querySession.select(personVar).explain.rows({ limit: 1, sort: [personVar.identifier.asc()] });
+// @ts-expect-error TS2739 explain is synchronous and returns no rows
+const explainedRowsAreNotRows: Promise<readonly Person[]> = querySession.select(personVar).explain.rows({ limit: 1 });
 // @ts-expect-error TS2684 reduce needs a one-binding selection
 querySession.queryNamed({ person: personVar }).reduce(count(personVar));
 // @ts-expect-error TS2769 groupBy needs a one-binding selection

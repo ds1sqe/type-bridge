@@ -57,7 +57,11 @@ pub use migration_catalog_runtime::{
 };
 pub use plan_builder_runtime::{NodePlan, NodePlanBuilder, NodePlanOperand};
 pub use plan_model_remote_runtime::{
-    NodePendingRemoteModelQuery, NodeRemoteModelQueryContext, plan_prepare_remote_model_count,
+    NodeMatchExplainTarget, NodePendingRemoteModelQuery, NodeRemoteModelQueryContext,
+    match_explain_borrowed, match_explain_owned, match_explain_proxy, match_explain_remote,
+    match_explain_staged, plan_explain_model_count, plan_explain_model_exists,
+    plan_explain_model_page, plan_explain_model_reduce, plan_explain_model_reduce_by_field,
+    plan_explain_model_reduce_by_fields, plan_explain_model_rows, plan_prepare_remote_model_count,
     plan_prepare_remote_model_exists, plan_prepare_remote_model_page,
     plan_prepare_remote_model_reduce, plan_prepare_remote_model_reduce_by_field,
     plan_prepare_remote_model_reduce_by_fields, plan_prepare_remote_model_rows,

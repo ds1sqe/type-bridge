@@ -4,7 +4,8 @@ import { type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type RawValue } from "./raw-query.js";
 import { PlanAuthority, type NativeDatabase, type NativeTransactionContext, type Database, type TransactionContext, type MigrationTransaction } from "./index.js";
 import { loadNative } from "./native.js";
-import type { NativePlan, NativePendingPlanAnswer, NativeProxyConnection, NativeQueryCancellation, NativeQueryExecutionResources, NativeQueryLimits } from "./native.js";
+import type { ExecutionProgramExplanation } from "./plan.js";
+import type { NativeMatchExplainTarget, NativePlan, NativePendingPlanAnswer, NativeProxyConnection, NativeQueryCancellation, NativeQueryExecutionResources, NativeQueryLimits } from "./native.js";
 import { StagedTransaction, type StagedTransactionKind } from "./staged-transaction.js";
 type NativeModule = ReturnType<typeof loadNative>;
 type NativeRuntimeProjection = InstanceType<NativeModule["NodeRuntimeProjection"]>;
@@ -126,7 +127,25 @@ export interface RuntimeProjectionRemote<Result = RuntimeProjectionMatchResult> 
     reduce(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, group: RuntimeProjectionMatchBinding | null, reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): Promise<Result>;
     reduceByField(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, group: RuntimeProjectionMatchField, reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): Promise<Result>;
     reduceByFields(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, groups: RuntimeProjectionMatchField[], reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): Promise<Result>;
+    /** @internal The same terminals, explained on this executor's target. */
+    explainer(): RuntimeProjectionExplainer;
 }
+/**
+ * @internal The terminals of {@link RuntimeProjectionRemote}, explained on
+ * the target that executor runs them on. Synchronous; no provider I/O.
+ */
+declare class RuntimeProjectionExplainer {
+    #private;
+    constructor(native: NativeModule, target: NativeMatchExplainTarget);
+    rows(query: RuntimeProjectionMatchQuery, orders: RuntimeProjectionMatchOrder[], offset: bigint, limit: bigint, cardinality: "exactly_one" | "bounded_many"): ExecutionProgramExplanation;
+    page(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, orders: RuntimeProjectionMatchOrder[], offset: bigint, limit: bigint, includeTotal: boolean): ExecutionProgramExplanation;
+    count(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding): ExecutionProgramExplanation;
+    exists(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding): ExecutionProgramExplanation;
+    reduce(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, group: RuntimeProjectionMatchBinding | null, reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): ExecutionProgramExplanation;
+    reduceByField(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, group: RuntimeProjectionMatchField, reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): ExecutionProgramExplanation;
+    reduceByFields(query: RuntimeProjectionMatchQuery, root: RuntimeProjectionMatchBinding, groups: RuntimeProjectionMatchField[], reducers: RuntimeProjectionReduction[], inputs: (RuntimeProjectionMatchField | null)[]): ExecutionProgramExplanation;
+}
+export type { RuntimeProjectionExplainer };
 declare const nativeProjectedFacadeProof: unique symbol;
 /** @internal Opaque non-serializable proof retained only by generated successor facades. */
 export interface NativeProjectedFacadeProof {
@@ -214,6 +233,15 @@ export interface NativeProjectedManager {
     firstJson(): string;
     count(): bigint;
     exists(): boolean;
+    explainSingleWriteProjected(operation: "insert" | "put", instanceJson: string, proofs: (NativeProjectedInputProof | null)[]): string;
+    explainUpdateProjected(iid: string, instanceJson: string, proofs: (NativeProjectedInputProof | null)[]): string;
+    explainWriteManyProjected(operation: "insert" | "put", rowCount: number, rowAt: (ordinal: number) => NativeProjectedCreateBatchRow): string;
+    explainWriteManyProjected(operation: "update", rowCount: number, rowAt: (ordinal: number) => NativeProjectedUpdateBatchRow): string;
+    explainDeleteManyProjected(rowCount: number, rowAt: (ordinal: number) => string): string;
+    explainDeleteReturning(iids: string[]): string;
+    explainDeleteByIid(iid: string): string;
+    explainGetByIid(iid: string): string;
+    explainRead(terminal: "all" | "first" | "count" | "exists"): string;
 }
 /** @internal Immutable common field-token filter for ordered generated managers. */
 export interface NativeProjectedManagerFilter {
@@ -225,6 +253,9 @@ export interface NativeProjectedManagerFilter {
     exists(): boolean;
     delete(): void;
     updateProjected<Complete>(instanceJson: string, proofs: (NativeProjectedInputProof | null)[]): WriteResult<Complete>;
+    explainRead(terminal: "all" | "first" | "count" | "exists"): string;
+    explainDelete(): string;
+    explainUpdateProjected(instanceJson: string, proofs: (NativeProjectedInputProof | null)[]): string;
 }
 /** @internal Preserve structured SDK diagnostics from generated-manager N-API calls. */
 export declare function projectedManagerNativeCall<Result>(operation: () => Result): Result;
@@ -425,6 +456,8 @@ export declare class ProxyConnection implements RuntimeProjectionRemote {
      */
     executeQuery(query: string, kind?: import("./index.js").TransactionType): Promise<RawValue>;
     private constructor();
+    /** @internal Explain terminals on this connection from its cached policy. */
+    explainer(): RuntimeProjectionExplainer;
     /** Configured delivery window, before the server ceiling is applied. */
     get admissionWindowMilliseconds(): bigint;
     /** Open `endpoint` under `authority`, fetch or pin its advertisement, and verify it. */

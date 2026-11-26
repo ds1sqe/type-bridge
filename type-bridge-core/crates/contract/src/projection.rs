@@ -1208,11 +1208,13 @@ pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "PageOptions",
     "Predicate",
     "ProjectedManagerFilterValue",
+    "GroupedQueryExplain",
     "ProjectedModelManager",
     "PlaysToken",
     "ProjectedModelForm",
     "ProxyConnection",
     "ProxyConnectionOptions",
+    "ProjectedModelManagerExplain",
     "ProxyTlsMode",
     "ReferenceFacet",
     "Query",
@@ -1220,6 +1222,7 @@ pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "QueryConnection",
     "QueryExecutionResourceLimits",
     "QueryLimits",
+    "QueryExplain",
     "QueryMatchMode",
     "QueryModelToken",
     "QueryOrder",
@@ -1264,9 +1267,11 @@ pub const TYPESCRIPT_ORDERED_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "ProjectedManagerComparison",
     "ProjectedModelFilter",
     "defineOrderedModel",
+    "OrderedProjectedModelManagerExplain",
 ];
 
 /// Fixed public schema/evidence names re-exported from the package root.
+    "ProjectedModelFilterExplain",
 #[doc(hidden)]
 pub const TYPESCRIPT_PUBLIC_SCHEMA_NAMES: &[&str] = &[
     "PLAYING_FACTS",
