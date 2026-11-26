@@ -1011,6 +1011,37 @@ impl BatchExecutionTarget<'_> {
     }
 }
 
+/// The core's explanation of an empty batch on `target`. Execute reads no
+/// limits, cancellation or transaction state for an empty batch, so neither
+/// does this; an ended write transaction explains on its database, which
+/// gives the same empty program.
+fn explain_empty(
+    target: &BatchExecutionTarget<'_>,
+    batch: &ProjectedBatch,
+    return_deleted: bool,
+) -> Result<type_bridge_orm::execution_program::ExecutionProgramExplanation, SdkExecutionDiagnostic>
+{
+    let query_target = match target {
+        BatchExecutionTarget::Database(database) => QueryTarget::Database(database.orm_database()),
+        BatchExecutionTarget::WriteTransaction(transaction) => transaction.context().map_or_else(
+            || QueryTarget::Database(transaction.orm_database()),
+            QueryTarget::Transaction,
+        ),
+        BatchExecutionTarget::Proxy(proxy) => proxy.manager_target(),
+    };
+    let executor = ProjectedBatchExecutor::new(&target.package_state().installed_projection);
+    let executor = if return_deleted {
+        executor.returning_deleted()
+    } else {
+        executor
+    };
+    executor.explain_on_target(
+        query_target,
+        batch,
+        ProjectedBatchInvocationControl::capture(Default::default(), AnswerCancellation::default()),
+    )
+}
+
 unsafe fn execute_impl(
     target: BatchExecutionTarget<'_>,
     batch: *const TypeBridgeProjectedBatch,
@@ -1034,16 +1065,25 @@ unsafe fn execute_impl(
             return return_execution_error(invalid_operation(), out_diagnostics);
         }
 
-        // An empty explanation is the core's: it still parses limits below.
-        if batch.value.is_empty()
-            && let WriteOutput::Result(out_result) = out
-        {
+        // An empty batch returns before limits, cancellation and the
+        // transaction's state are read; its explanation is the core's empty one.
+        if batch.value.is_empty() {
             if let Err(diagnostic) = batch
                 .value
                 .validate_for(&target.package_state().installed_projection)
             {
                 return return_execution_error(diagnostic, out_diagnostics);
             }
+            let out_result = match out {
+                WriteOutput::Result(out_result) => out_result,
+                WriteOutput::Explain(out_bytes) => {
+                    let program = explain_empty(&target, &batch.value, return_deleted);
+                    // SAFETY: both outputs were fenced and initialized by the caller.
+                    return unsafe {
+                        crate::staged::publish_explanation(program, out_bytes, out_diagnostics)
+                    };
+                }
+            };
             let reservation = match ReservedBox::try_new(AllocationSite::ProjectedBatchResultHandle)
             {
                 Ok(value) => value,
@@ -4331,6 +4371,100 @@ plays:
         for batch in &mut batches {
             close_batch(batch);
         }
+    }
+
+    #[test]
+    fn empty_batch_explain_returns_where_execute_returns() {
+        let package = make_package("batchexplainempty");
+        let token = model_token(&package, type_id(TypeKind::Entity));
+        let (database, state) = make_database(&package, vec![], CommitBehavior::Success, None);
+        let mut batch = finish_builder(open_builder(
+            &package,
+            &token,
+            ProjectedBatchOperation::Delete,
+            ptr::null(),
+            ptr::null(),
+        ))
+        .0;
+        let mut cancellation = ptr::null_mut();
+        // SAFETY: output slot is valid.
+        unsafe { type_bridge_cancellation_open(&mut cancellation) };
+        // SAFETY: cancellation remains live.
+        unsafe { type_bridge_cancellation_request(cancellation) };
+        let empty = {
+            let executor = ProjectedBatchExecutor::new(&package.state.installed_projection);
+            executor
+                .explain_on_target(
+                    QueryTarget::Database(database.orm_database()),
+                    // SAFETY: the batch handle is live.
+                    unsafe { &(*batch).value },
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        AnswerCancellation::default(),
+                    ),
+                )
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        };
+        let context = database
+            .open_transaction_context(TxType::Write)
+            .expect("borrowed write transaction opens");
+        let mut transaction = Box::into_raw(Box::new(
+            TypeBridgeWriteTransaction::from_test_context(&database, context.clone()),
+        ));
+        // A cancelled call, a poisoned transaction and a closed context: execute
+        // returns the empty result before reading any of them, and so does explain.
+        for case in ["cancelled", "poisoned", "closed"] {
+            match case {
+                // SAFETY: the transaction owner is live.
+                "poisoned" => unsafe { &*transaction }.mark_poisoned(),
+                "closed" => database.block_on(context.close()).expect("context closes"),
+                _ => {}
+            }
+            let mut result = ptr::dangling_mut();
+            let mut diagnostics = ptr::dangling_mut();
+            // SAFETY: owners, batch and distinct output slots are live.
+            let executed = unsafe {
+                type_bridge_write_transaction_projected_batch_execute_v1_impl(
+                    transaction,
+                    batch,
+                    ptr::null(),
+                    cancellation,
+                    &mut result,
+                    &mut diagnostics,
+                )
+            };
+            assert_eq!(executed, TypeBridgeStatus::Ok, "{case}");
+            // SAFETY: a successful execute published one owned result.
+            unsafe { type_bridge_projected_batch_result_close_impl(&mut result) };
+            let mut bytes = ptr::dangling_mut();
+            // SAFETY: owners, batch and distinct output slots are live.
+            let explained = unsafe {
+                type_bridge_write_transaction_projected_batch_explain_v1_impl(
+                    transaction,
+                    batch,
+                    ptr::null(),
+                    cancellation,
+                    &mut bytes,
+                    &mut diagnostics,
+                )
+            };
+            assert_eq!(explained, executed, "{case}");
+            assert!(diagnostics.is_null(), "{case}");
+            // SAFETY: a successful call published one owned buffer.
+            assert_eq!(unsafe { &*bytes }.bytes, empty, "{case}");
+            // SAFETY: the exclusively owned buffer slot is live.
+            unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(&mut bytes) };
+        }
+        assert!(state.lock().unwrap().calls.is_empty());
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: the transaction owner and diagnostics slots are live.
+        unsafe { type_bridge_write_transaction_close(&mut transaction, &mut diagnostics) };
+        close_diagnostics(&mut diagnostics);
+        // SAFETY: cancellation owner slot is live.
+        unsafe { type_bridge_cancellation_close(&mut cancellation) };
+        close_batch(&mut batch);
     }
 
     #[test]

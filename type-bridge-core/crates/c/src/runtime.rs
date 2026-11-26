@@ -501,6 +501,10 @@ impl TypeBridgeWriteTransaction {
     pub(crate) fn block_on<F: Future>(&self, future: F) -> F::Output {
         self.state.database.block_on(future)
     }
+
+    pub(crate) fn orm_database(&self) -> &Database {
+        &self.state.database.database
+    }
 }
 
 impl TypeBridgeCancellation {
