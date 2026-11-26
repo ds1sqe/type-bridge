@@ -195,8 +195,6 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 36] = [
     ),
 ];
 const SDK_QUERIES_LIVE_LANES: [(&str, &str); 33] = [
-    ("terminal_explanations", "diagnostic"),
-    ("reducer_explanations", "diagnostic"),
     ("entity_lifecycle", "direct_runtime"),
     ("relation_lifecycle", "direct_runtime"),
     ("structured_query_diagnostic", "diagnostic"),
@@ -206,6 +204,7 @@ const SDK_QUERIES_LIVE_LANES: [(&str, &str); 33] = [
     ("exact_subtypes", "remote_runtime"),
     ("owner_iid_set", "direct_runtime"),
     ("owner_iid_set", "remote_runtime"),
+    ("reducer_explanations", "diagnostic"),
     ("grouped_reducer", "direct_runtime"),
     ("grouped_reducer", "remote_runtime"),
     ("hydrated_result", "direct_runtime"),
@@ -219,6 +218,7 @@ const SDK_QUERIES_LIVE_LANES: [(&str, &str); 33] = [
     ("schema_function", "remote_runtime"),
     ("selection_shapes", "direct_runtime"),
     ("selection_shapes", "remote_runtime"),
+    ("terminal_explanations", "diagnostic"),
     ("terminals", "direct_runtime"),
     ("terminals", "remote_runtime"),
     ("topology", "direct_runtime"),
@@ -771,6 +771,7 @@ fn validated_sdk_queries_proofs(
 fn parse_sdk_queries_live_facts(
     root: &Path,
     stdout: &str,
+    profile: &str,
 ) -> BTreeMap<support::SdkProofLane, Value> {
     let expected = SDK_QUERIES_LIVE_LANES
         .into_iter()
@@ -826,19 +827,26 @@ fn parse_sdk_queries_live_facts(
         "C queries live fact coverage differs from the frozen lane inventory"
     );
 
-    assert_sdk_queries_observations_match_journey(root, &observations);
+    assert_sdk_queries_observations_match_journey(root, &observations, profile);
     observations
 }
 
-/// The journey's observations with the requested profile's explanation pins.
-fn sdk_queries_expected_observations(journey: &Value) -> serde_json::Map<String, Value> {
-    let profile = support::sdk_profile_matrix::requested("queries").semantic_profile;
+/// The semantic profile this process's C queries producer targets.
+fn requested_queries_profile() -> String {
+    support::sdk_profile_matrix::requested("queries").semantic_profile
+}
+
+/// The journey's observations with `profile`'s explanation pins.
+fn sdk_queries_expected_observations(
+    journey: &Value,
+    profile: &str,
+) -> serde_json::Map<String, Value> {
     let mut expected = journey["expected_observations"]
         .as_object()
         .expect("queries expected observations are an object")
         .clone();
     expected.extend(
-        journey["profile_observations"][profile.as_str()]
+        journey["profile_observations"][profile]
             .as_object()
             .unwrap_or_else(|| panic!("journey pins no explanations for {profile}"))
             .clone(),
@@ -849,12 +857,13 @@ fn sdk_queries_expected_observations(journey: &Value) -> serde_json::Map<String,
 fn assert_sdk_queries_observations_match_journey(
     root: &Path,
     observations: &BTreeMap<support::SdkProofLane, Value>,
+    profile: &str,
 ) {
     let journey_bytes =
         fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable");
     let journey: Value =
         serde_json::from_slice(&journey_bytes).expect("queries journey is valid JSON");
-    let expected_observations = sdk_queries_expected_observations(&journey);
+    let expected_observations = sdk_queries_expected_observations(&journey, profile);
     for ((observation_ref, proof_kind), observation) in observations {
         assert_eq!(
             observation,
@@ -1141,7 +1150,10 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = sdk_queries_expected_observations(&journey);
+    // This provider-free fan-in check reads the profile the explanations were
+    // recorded on; a live run checks its own profile's pins.
+    let profile = "typedb-3.13.6/v1";
+    let expected = sdk_queries_expected_observations(&journey, profile);
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1158,7 +1170,7 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
         .expect("fact line formats");
     }
     assert_eq!(
-        parse_sdk_queries_live_facts(&root, &stdout).len(),
+        parse_sdk_queries_live_facts(&root, &stdout, profile).len(),
         SDK_QUERIES_LIVE_LANES.len()
     );
 
@@ -1169,7 +1181,8 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
     assert!(
         catch_unwind(AssertUnwindSafe(|| parse_sdk_queries_live_facts(
             &root,
-            &duplicated
+            &duplicated,
+            profile
         )))
         .is_err(),
         "duplicate fact lanes must fail closed"
@@ -1180,7 +1193,8 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
     assert!(
         catch_unwind(AssertUnwindSafe(|| parse_sdk_queries_live_facts(
             &root,
-            &unexpected
+            &unexpected,
+            profile
         )))
         .is_err(),
         "unexpected fact lanes must fail closed"
@@ -1200,7 +1214,8 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
     assert!(
         catch_unwind(AssertUnwindSafe(|| parse_sdk_queries_live_facts(
             &root,
-            &noncanonical
+            &noncanonical,
+            profile
         )))
         .is_err(),
         "noncanonical fact JSON must fail closed"
@@ -1265,7 +1280,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = sdk_queries_expected_observations(&journey);
+    let expected = sdk_queries_expected_observations(&journey, &requested_queries_profile());
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1281,7 +1296,8 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         )
         .expect("fact line formats");
     }
-    let mut observations = parse_sdk_queries_live_facts(&root, &stdout);
+    let mut observations =
+        parse_sdk_queries_live_facts(&root, &stdout, &requested_queries_profile());
     assert_eq!(observations.len(), 33);
     for (lane, observation) in fragment_observations {
         assert!(
@@ -1290,7 +1306,11 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         );
     }
     assert_eq!(observations.len(), 36);
-    assert_sdk_queries_observations_match_journey(&root, &observations);
+    assert_sdk_queries_observations_match_journey(
+        &root,
+        &observations,
+        &requested_queries_profile(),
+    );
 
     let profile = sdk_profile_matrix::requested("queries");
     let (_, _, semantic_fingerprint, projection_fingerprint) =
@@ -1817,7 +1837,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     let mut sdk_queries_observations = if sdk_serialization_evidence.is_some() {
         BTreeMap::new()
     } else {
-        parse_sdk_queries_live_facts(&repository_root, &stdout)
+        parse_sdk_queries_live_facts(&repository_root, &stdout, &requested_queries_profile())
     };
     if sdk_queries_report.is_some() {
         for (lane, observation) in sdk_queries_proofs {
@@ -1833,7 +1853,11 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
             36,
             "C queries producer requires exactly 36 observation lanes"
         );
-        assert_sdk_queries_observations_match_journey(&repository_root, &sdk_queries_observations);
+        assert_sdk_queries_observations_match_journey(
+            &repository_root,
+            &sdk_queries_observations,
+            &requested_queries_profile(),
+        );
     } else {
         assert!(
             sdk_queries_proofs.is_empty(),
