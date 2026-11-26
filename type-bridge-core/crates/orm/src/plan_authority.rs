@@ -99,6 +99,11 @@ impl QueryAuthority {
     }
 
     /// Build an authority from canonical declared-schema bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `unsupported_semantic_profile` for a profile no generated
+    /// package connects with, including the retired `typedb-3.12.1/v1`.
     pub fn from_declared_bytes(
         bytes: &[u8],
         scope: &str,
@@ -106,6 +111,7 @@ impl QueryAuthority {
     ) -> Result<Self, Diagnostic> {
         let declared = decode_declared_schema(bytes)?;
         let profile = SemanticProfileId::new(profile)?;
+        require_selectable_profile(&profile)?;
         let resolved = type_bridge_schema::resolve_schema_with_capabilities(
             &declared,
             &profile,
@@ -150,7 +156,8 @@ impl QueryAuthority {
     /// Returns `schema_authority_fingerprint_invalid` for a malformed
     /// fingerprint, the authority decode diagnostic, or
     /// `schema_authority_fingerprint_mismatch` when the bytes are not the
-    /// ones `fingerprint` names.
+    /// ones `fingerprint` names, and `unsupported_semantic_profile` as
+    /// [`Self::from_verified_schema_authority`] does.
     pub fn from_schema_authority(bytes: &[u8], fingerprint: &str) -> Result<Self, Diagnostic> {
         let verified = verify_schema_authority(bytes, fingerprint)?;
         Self::from_verified_schema_authority(&verified)
@@ -161,10 +168,12 @@ impl QueryAuthority {
     ///
     /// # Errors
     ///
-    /// Returns the declared-schema reconstruction diagnostic.
+    /// Returns `unsupported_semantic_profile` for a profile no generated
+    /// package connects with, including the retired `typedb-3.12.1/v1`.
     pub fn from_verified_schema_authority(
         verified: &type_bridge_schema::VerifiedSchemaAuthority,
     ) -> Result<Self, Diagnostic> {
+        require_selectable_profile(verified.semantic_profile().id())?;
         // The verified views are reused as they are, not recomputed.
         let declared = verified.shared_declared_schema();
         let delta_context = ManagedDeltaContext::new(
@@ -318,6 +327,22 @@ fn is_authority_fingerprint(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Plans run only on a profile some generated package connects with. A
+/// retired profile keeps its defaults for migration replay alone.
+fn require_selectable_profile(profile: &SemanticProfileId) -> Result<(), Diagnostic> {
+    if type_bridge_core_lib::version::GeneratedPackageRelease::for_profile(profile.as_str())
+        .is_none()
+    {
+        return Err(failure(
+            DiagnosticCategory::UnsupportedCapability,
+            "unsupported_semantic_profile",
+            "semantic profile is not supported by this release",
+        )
+        .with_detail("semantic_profile", profile.as_str().to_owned()));
+    }
+    Ok(())
 }
 
 fn schema_rejected() -> Diagnostic {

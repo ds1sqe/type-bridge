@@ -118,3 +118,11 @@ def test_bytes_that_the_fingerprint_does_not_name_are_refused(fingerprint: str, 
             bytearray.fromhex(AUTHORITY["authority_hex"]), fingerprint
         )
     assert error.value.code == code
+
+
+@pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-9.9.9/v1"])
+def test_a_profile_no_generated_package_connects_with_is_refused(profile: str) -> None:
+    # The retired 3.12.1 profile only replays migration history.
+    with pytest.raises(PlanError) as error:
+        PlanAuthority(bytes.fromhex(PURCHASE["declared_hex"]), AUTHORITY["scope"], profile)
+    assert error.value.code == "unsupported_semantic_profile"

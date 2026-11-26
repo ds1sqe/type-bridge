@@ -403,3 +403,44 @@ fn rebound_authorities_and_staged_stacks_share_the_schema_views() {
         QueryAuthority::from_declared_bytes(&bytes, "shared-views", "typedb-3.13.6/v1").unwrap();
     assert!(!Arc::ptr_eq(&first, &other.shared_declared()));
 }
+
+#[test]
+fn authorities_refuse_profiles_no_generated_package_connects_with() {
+    let declared = type_bridge_schema_compat::typeql_to_declared(
+        type_bridge_contract::schema::DocumentId::new("retired-profile.typeql").unwrap(),
+        "define attribute name, value string; entity person, owns name;",
+    )
+    .unwrap();
+    let bytes = type_bridge_contract::schema::encode_declared_schema(&declared).unwrap();
+    // The retired profile still resolves for migration replay, so only the
+    // constructors stand between it and a plan.
+    for profile in ["typedb-3.12.1/v1", "typedb-9.9.9/v1"] {
+        let error = QueryAuthority::from_declared_bytes(&bytes, "retired", profile)
+            .err()
+            .expect("declared bytes on an unselectable profile are refused");
+        assert_eq!(error.code().as_str(), "unsupported_semantic_profile");
+    }
+
+    // Authority bytes can still be built under the retired profile.
+    let retired = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &ManagedDeltaContext::new(
+            ManagedScopeId::new("retired").unwrap(),
+            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            declared.required_capabilities().clone(),
+        ),
+    )
+    .unwrap();
+    let authority_bytes = type_bridge_schema::encode_schema_authority(&retired);
+    let fingerprint = retired.authority_fingerprint().digest().to_hex();
+    for error in [
+        QueryAuthority::from_schema_authority(&authority_bytes, &fingerprint).err(),
+        QueryAuthority::from_verified_schema_authority(&retired).err(),
+    ] {
+        let error = error.expect("retired authority bytes are refused");
+        assert_eq!(error.code().as_str(), "unsupported_semantic_profile");
+    }
+    QueryAuthority::from_declared_bytes(&bytes, "current", "typedb-3.13.6/v1")
+        .expect("the selectable profile builds");
+}
