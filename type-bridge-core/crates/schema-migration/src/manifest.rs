@@ -123,6 +123,8 @@ impl SchemaMigrationDraft {
     /// the context it is built under. It carries no steps and exactly one
     /// parent: its source state is the parent's target under `from`, and its
     /// target state is the same declared schema under the newer profile.
+    /// A retired `from` (see [`MigrationProfile::is_retired`]) is accepted for
+    /// history replay and test construction only; the CLI refuses to author it.
     pub fn profile_bridge(
         id: MigrationId,
         parent: MigrationId,

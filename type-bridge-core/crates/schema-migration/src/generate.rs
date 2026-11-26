@@ -161,7 +161,9 @@ impl From<SchemaLoweringDiagnostic> for MigrationPreviewError {
 /// graph is empty); a multi-head history is refused until an explicit merge
 /// migration joins it. Conditional operations receive verifier-derived
 /// assertion steps; the structural inverse is recorded only when the
-/// verifier accepts it as a real rollback program.
+/// verifier accepts it as a real rollback program. A context on a retired
+/// profile (see [`crate::MigrationProfile::is_retired`]) is accepted for
+/// history replay and test construction only; workspaces cannot select one.
 pub fn generate_next_migration(
     graph: &MigrationHistoryGraph,
     request: &MigrationGenerationRequest<'_>,
