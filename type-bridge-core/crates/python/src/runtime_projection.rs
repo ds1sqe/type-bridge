@@ -9301,6 +9301,19 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// Canonical JSON of one manager explanation, refusing as execution does.
+fn explained(
+    program: Result<
+        type_bridge_orm::execution_program::ExecutionProgramExplanation,
+        type_bridge_orm::QueryTargetError,
+    >,
+    operation: SdkProviderOperation,
+) -> PyResult<String> {
+    crate::match_runtime::explanation_json(
+        program.map_err(|error| py_sdk_diagnostic(error.into_diagnostic(operation)))?,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     mod native_batch_answer_item {
@@ -19086,17 +19099,4 @@ class CyclicFinalizer:
             );
         });
     }
-}
-
-/// Canonical JSON of one manager explanation, refusing as execution does.
-fn explained(
-    program: Result<
-        type_bridge_orm::execution_program::ExecutionProgramExplanation,
-        type_bridge_orm::QueryTargetError,
-    >,
-    operation: SdkProviderOperation,
-) -> PyResult<String> {
-    crate::match_runtime::explanation_json(
-        program.map_err(|error| py_sdk_diagnostic(error.into_diagnostic(operation)))?,
-    )
 }
