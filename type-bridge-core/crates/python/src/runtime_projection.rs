@@ -3098,7 +3098,7 @@ impl PyProjectedModelManager {
 
     /// Fetch all exact instances of this projected type using `isa!`.
     fn all(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) = self.read_route(ProjectedManagerReadTerminal::All)? {
             return self.compatibility_filter_handle(filter).all(py);
         }
         self.legacy_all(py)
@@ -3133,13 +3133,7 @@ impl PyProjectedModelManager {
 
     /// Return the first exact filtered model, or `None` when no model matches.
     fn first(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        if (self.has_empty_iid_input
-            || self
-                .compatibility_filter
-                .as_ref()
-                .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1)))
-            && let Some(filter) = self.canonical_read_filter()?
-        {
+        if let Some(filter) = self.read_route(ProjectedManagerReadTerminal::First)? {
             return self.compatibility_filter_handle(filter).first(py);
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -3168,7 +3162,7 @@ impl PyProjectedModelManager {
 
     /// Count exact filtered models.
     fn count(&self, py: Python<'_>) -> PyResult<u64> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) = self.read_route(ProjectedManagerReadTerminal::Count)? {
             return self.compatibility_filter_handle(filter).count(py);
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -3192,7 +3186,7 @@ impl PyProjectedModelManager {
     }
     /// Return whether at least one exact filtered model exists.
     fn exists(&self, py: Python<'_>) -> PyResult<bool> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) = self.read_route(ProjectedManagerReadTerminal::Exists)? {
             return self.compatibility_filter_handle(filter).exists(py);
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -3287,22 +3281,7 @@ impl PyProjectedModelManager {
     /// Explain `all`, `first`, `count` or `exists` on this manager's selection.
     fn explain_read(&self, terminal: &str) -> PyResult<String> {
         let kind = PyProjectedManagerFilter::read_terminal(terminal)?;
-        let canonical = match kind {
-            // `first` keeps the identity-strict filter only for IID selections.
-            ProjectedManagerReadTerminal::First => {
-                if self.has_empty_iid_input
-                    || self.compatibility_filter.as_ref().is_some_and(|filter| {
-                        filter.exact_iids().is_some_and(|iids| iids.len() == 1)
-                    })
-                {
-                    self.canonical_read_filter()?
-                } else {
-                    None
-                }
-            }
-            _ => self.canonical_read_filter()?,
-        };
-        if let Some(filter) = canonical {
+        if let Some(filter) = self.read_route(kind)? {
             return self
                 .compatibility_filter_handle(filter)
                 .explain_read(terminal);
@@ -3330,6 +3309,25 @@ impl PyProjectedModelManager {
 }
 
 impl PyProjectedModelManager {
+    /// The canonical filter a read terminal and its explain twin run through,
+    /// or `None` for the keyword compatibility read. `first` keeps the
+    /// identity-strict filter only for IID selections.
+    fn read_route(
+        &self,
+        terminal: ProjectedManagerReadTerminal,
+    ) -> PyResult<Option<ProjectedManagerFilter>> {
+        if terminal == ProjectedManagerReadTerminal::First
+            && !(self.has_empty_iid_input
+                || self
+                    .compatibility_filter
+                    .as_ref()
+                    .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1)))
+        {
+            return Ok(None);
+        }
+        self.canonical_read_filter()
+    }
+
     fn explain_single_write(
         &self,
         py: Python<'_>,

@@ -4119,22 +4119,7 @@ impl NodeProjectedModelManager {
     #[napi(js_name = "explainRead")]
     pub fn explain_read(&self, terminal: String) -> napi::Result<String> {
         let parsed = read_terminal(&terminal)?;
-        let canonical = if parsed == type_bridge_orm::ProjectedManagerReadTerminal::First {
-            // `first` keeps the canonical route only for an exact single IID.
-            if self.has_empty_iids
-                || self
-                    .closed_filter
-                    .as_ref()
-                    .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1))
-            {
-                self.canonical_read_filter()?
-            } else {
-                None
-            }
-        } else {
-            self.canonical_read_filter()?
-        };
-        if let Some(filter) = canonical {
+        if let Some(filter) = self.read_route(parsed)? {
             return self.filter_handle(filter).explain_read(terminal);
         }
         explanation_json(
@@ -4244,7 +4229,9 @@ impl NodeProjectedModelManager {
     /// Count exact filtered values.
     #[napi]
     pub fn count(&self) -> napi::Result<BigInt> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) =
+            self.read_route(type_bridge_orm::ProjectedManagerReadTerminal::Count)?
+        {
             return self.filter_handle(filter).count();
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -4267,7 +4254,9 @@ impl NodeProjectedModelManager {
     /// Return whether at least one exact filtered value exists.
     #[napi]
     pub fn exists(&self) -> napi::Result<bool> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) =
+            self.read_route(type_bridge_orm::ProjectedManagerReadTerminal::Exists)?
+        {
             return self.filter_handle(filter).exists();
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -4314,6 +4303,25 @@ impl NodeProjectedModelManager {
             runtime: Arc::clone(&self.runtime),
             successor_batch_marker: self.successor_batch_marker.clone(),
         }
+    }
+
+    /// The canonical filter a read terminal and its explain twin run through,
+    /// or `None` for the keyword compatibility read. `first` keeps the
+    /// canonical route only for an exact single IID.
+    fn read_route(
+        &self,
+        terminal: type_bridge_orm::ProjectedManagerReadTerminal,
+    ) -> napi::Result<Option<ProjectedManagerFilter>> {
+        if terminal == type_bridge_orm::ProjectedManagerReadTerminal::First
+            && !(self.has_empty_iids
+                || self
+                    .closed_filter
+                    .as_ref()
+                    .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1)))
+        {
+            return Ok(None);
+        }
+        self.canonical_read_filter()
     }
 
     fn canonical_read_filter(&self) -> napi::Result<Option<ProjectedManagerFilter>> {
@@ -4773,7 +4781,7 @@ impl NodeProjectedModelManager {
     }
 
     fn read_all_projected(&self) -> napi::Result<Vec<Arc<ProjectedThing>>> {
-        if let Some(filter) = self.canonical_read_filter()? {
+        if let Some(filter) = self.read_route(type_bridge_orm::ProjectedManagerReadTerminal::All)? {
             return self.filter_handle(filter).execute_all();
         }
         let executor = ProjectedManagerFilterExecutor::new(self.package.projection.as_ref());
@@ -4793,12 +4801,8 @@ impl NodeProjectedModelManager {
     }
 
     fn read_first_projected(&self) -> napi::Result<Option<Arc<ProjectedThing>>> {
-        if (self.has_empty_iids
-            || self
-                .closed_filter
-                .as_ref()
-                .is_some_and(|filter| filter.exact_iids().is_some_and(|iids| iids.len() == 1)))
-            && let Some(filter) = self.canonical_read_filter()?
+        if let Some(filter) =
+            self.read_route(type_bridge_orm::ProjectedManagerReadTerminal::First)?
         {
             return self.filter_handle(filter).execute_first();
         }
