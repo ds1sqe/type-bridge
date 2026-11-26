@@ -282,6 +282,16 @@ impl TransactionContext {
         !self.owns_lifecycle
     }
 
+    /// Refuse, without waiting, as a statement dispatch on a context that
+    /// no longer owns an open transaction does. A context another call
+    /// holds is in use, so it counts as open.
+    pub(crate) fn require_reusable_now(&self) -> Result<()> {
+        match self.inner.try_lock() {
+            Ok(mut inner) => active_transaction(&mut inner).map(|_| ()),
+            Err(_) => Ok(()),
+        }
+    }
+
     pub(crate) fn borrowed(mut self) -> Self {
         self.owns_lifecycle = false;
         self

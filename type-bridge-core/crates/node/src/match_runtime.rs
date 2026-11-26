@@ -3899,6 +3899,22 @@ plays:
     }
 
     #[tokio::test]
+    async fn borrowed_explain_refuses_a_closed_transaction_like_its_terminal() {
+        let (query, registry) = projected_query();
+        let (database, events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Read)
+            .await
+            .unwrap();
+        context.close().await.unwrap();
+        let (explained, executed) =
+            explained_and_executed_codes(&query, &registry, &context).await;
+        assert_eq!(explained, "provider_statement_failed");
+        assert_eq!(executed, explained);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn explain_refuses_a_cancelled_session_on_entry_like_its_terminal() {
         let (query, _registry) = projected_query();
         let (database, events) = projected_query_database(projected_query_responses("0xa1"));

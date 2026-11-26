@@ -1323,10 +1323,11 @@ impl QueryTarget<'_> {
             limits.supports_hydration,
         )
         .map_err(|error| QueryTargetError::Direct(executor::adapter_match_error(error).into()))?;
-        Ok(executor::explain_statement_budget(
-            limits.annotate(program),
-            policy,
-        )?)
+        let program = executor::explain_statement_budget(limits.annotate(program), policy)?;
+        if let Some((transaction, _)) = borrowed {
+            executor::require_reusable_borrow(transaction)?;
+        }
+        Ok(program)
     }
 
     /// Run one validated request under `resources` and `deadline`, both of

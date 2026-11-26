@@ -804,6 +804,11 @@ fn fixed_statement_budget(
     Ok(())
 }
 
+/// The refusal a statement dispatch on a closed borrowed context returns.
+pub(crate) fn require_reusable_borrow(context: &TransactionContext) -> Result<(), OrmError> {
+    context.require_reusable_now().map_err(plan_execution_error)
+}
+
 /// Typed queries read a borrowed read transaction, or a write transaction
 /// the engine scoped to a migration step; manager reads (`allow_write`)
 /// also read the caller's write transaction.
