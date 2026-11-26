@@ -1269,6 +1269,30 @@ impl QueryTarget<'_> {
         }
     }
 
+    /// Inspect the program [`Self::execute`] would run for `validated`,
+    /// using only policy this target has already captured.
+    ///
+    /// No transaction is opened and no proxy advertisement is fetched; an
+    /// uncached proxy policy marks the explanation `provisional`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter or lowering diagnostic execution would return.
+    pub fn explain_match(
+        &self,
+        registry: &DescriptorRegistry,
+        validated: &ValidatedMatchRequest,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
+        let limits = self.captured_manager_query_limits();
+        crate::execution_program::explain_match_for(
+            registry,
+            validated,
+            self.captured_read_plan_inspector(),
+            limits.supports_hydration,
+        )
+        .map(|program| limits.annotate(program))
+    }
+
     /// Run one validated request under `resources` and `deadline`, both of
     /// which this call constrains by the connection's ceiling again, so a
     /// caller cannot exceed it.

@@ -991,14 +991,9 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             }
             Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
         };
-        crate::execution_program::explain_match_for(
-            &registry,
-            &request,
-            target.captured_read_plan_inspector(),
-            limits.supports_hydration,
-        )
-        .map(|program| limits.annotate(program))
-        .map_err(diagnostic)
+        target
+            .explain_match(&registry, &request)
+            .map_err(diagnostic)
     }
 
     /// Inspect keyword-based manager terminals, retaining their existing read builder.
