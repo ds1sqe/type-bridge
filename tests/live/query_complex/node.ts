@@ -1,10 +1,62 @@
 import { queries } from "./queries.js";
 import assert from "node:assert/strict";
-import { Database, Plan, PlanError } from "@type-bridge/node";
+import { Database, Plan, PlanError, setDebugListener } from "@type-bridge/node";
 import {
   Association, Friendship, Relay, Employment, Identifier, Party, Person,
   QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, count,
 } from "./index.js";
+
+// Debug records arrive asynchronously, in emission order. A read with a
+// window no other read uses marks the point every earlier record has passed.
+const TRACE_BARRIER_LIMIT = 912_873n;
+const programs: unknown[] = [];
+const providerStatements: string[] = [];
+let barrierSeen: (() => void) | undefined;
+setDebugListener((event) => {
+  if (event.name === "type_bridge.plan.program" && typeof event.fields.program === "string") {
+    programs.push(JSON.parse(event.fields.program));
+  }
+  if (event.name === "type_bridge.io.provider.statement") {
+    const statement = String(event.fields.statement);
+    if (statement.includes(`limit ${TRACE_BARRIER_LIMIT};`)) barrierSeen?.();
+    else providerStatements.push(statement);
+  }
+});
+
+async function settleTrace(s: ReturnType<typeof openQuery>): Promise<void> {
+  const party = s.subtypes(Party);
+  const seen = new Promise<void>((resolve) => { barrierSeen = resolve; });
+  const absent = s.select(party).where(party.identifier.eq(Identifier.create("absent-trace-barrier")));
+  assert.deepEqual(await absent.rows({ limit: TRACE_BARRIER_LIMIT }), []);
+  const timeout = setTimeout(() => { throw new Error("debug records did not reach the listener"); }, 20_000);
+  await seen;
+  clearTimeout(timeout);
+  programs.pop(); // the barrier read's own program
+}
+
+// The executed program equals the explanation, and its statements equal the
+// provider statements: the bound selection, then each hydration template once
+// per dispatched chunk (statements carry placeholders for inlined inputs).
+function assertTupleReadTrace(explained: unknown, hasRows: boolean): void {
+  assert.equal(programs.length, 1);
+  assert.deepEqual(explained, programs[0]);
+  const program = programs[0] as { steps: Array<Record<string, any>> };
+  const [selection, ...hydrations] = program.steps;
+  assert.equal(selection!.kind, "bound");
+  const statements: string[] = [...selection!.plan.statements];
+  assert.equal(hydrations.length, 2);
+  hydrations.forEach((step, column) => {
+    assert.equal(step.kind, "deferred_program");
+    assert.equal(step.template.kind, "iid_hydration");
+    assert.deepEqual([step.template.source_plan, step.template.source_column], [0, column]);
+    const statement: string = step.template.typeql;
+    const chunks = providerStatements.filter((value) => value === statement).length;
+    assert.equal(chunks > 0, hasRows);
+    statements.push(...Array<string>(chunks).fill(statement));
+  });
+  assert.deepEqual(statements, providerStatements);
+  programs.length = 0; providerStatements.length = 0;
+}
 
 async function main(): Promise<void> {
   for (const comparison of ["eq", "ne", "lt", "le", "gt", "ge"] as const) {
@@ -122,6 +174,19 @@ async function main(): Promise<void> {
     }
     const { p, e, query, rootQuery } = queries(s, width);
     const sort = [p.identifier.asc(), e.note.asc()] as const;
+    if (width === 2 || width === 10) {
+      await settleTrace(s);
+      programs.length = 0; providerStatements.length = 0;
+      const explained = query.sort(...sort).explain.rows({ limit });
+      const traced = await query.sort(...sort).rows({ limit });
+      await settleTrace(s);
+      assertTupleReadTrace(explained, traced.length > 0);
+      const empty = query.where(p.identifier.eq(Identifier.create("absent-from-fixture")));
+      const emptyExplained = empty.sort(...sort).explain.rows({ limit });
+      assert.deepEqual(await empty.sort(...sort).rows({ limit }), []);
+      await settleTrace(s);
+      assertTupleReadTrace(emptyExplained, false);
+    }
     const rows = await query.sort(...sort).rows({ limit });
     const first = await query.sort(...sort).first();
     const encode = (pair: readonly [Person, Employment]) => [pair[0].identifier.value, pair[1].note!.value];

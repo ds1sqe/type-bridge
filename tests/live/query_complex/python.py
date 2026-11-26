@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import threading
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -32,7 +33,7 @@ from queries import queries
 from type_bridge_core import MatchRequestError, QueryExecutionResourceLimits
 
 from type_bridge import Database
-from type_bridge.plan import Count, Plan, PlanError
+from type_bridge.plan import Count, ExecutionProgramExplanation, Plan, PlanError
 
 programs: list[dict[str, Any]] = []
 provider_statements: list[str] = []
@@ -107,6 +108,11 @@ def assert_tuple_read_trace(has_rows: bool) -> None:
         assert bounds["max"] is None or chunks <= bounds["max"]
         explained_statements.extend([statement] * chunks)
     assert explained_statements == provider_statements
+
+
+def program_json(explanation: ExecutionProgramExplanation) -> dict[str, Any]:
+    """The explanation as its canonical JSON object; absent optionals are omitted."""
+    return {key: value for key, value in asdict(explanation).items() if value is not None}
 
 
 async def main() -> None:
@@ -375,10 +381,12 @@ async def main() -> None:
         await settle_trace(db)
         programs.clear()
         provider_statements.clear()
+        explained = query.sort(*sort).explain.rows(limit=limit)
         rows = await query.sort(*sort).rows(limit=limit)
         if width in (2, 10):
             await settle_trace(db)
             assert_tuple_read_trace(bool(rows))
+            assert program_json(explained) == programs[0]
             with open(
                 os.environ["TYPE_BRIDGE_COMPLEX_TRACE"] + f".explain-{width}.json", "w"
             ) as proof:
@@ -386,9 +394,11 @@ async def main() -> None:
             programs.clear()
             provider_statements.clear()
             empty = query.where(p.identifier.eq(Identifier("absent-from-fixture")))
+            explained = empty.sort(*sort).explain.rows(limit=limit)
             assert await empty.sort(*sort).rows(limit=limit) == []
             await settle_trace(db)
             assert_tuple_read_trace(False)
+            assert program_json(explained) == programs[0]
         first = await query.sort(*sort).first()
 
         def encode(pair: tuple[Person, Employment]) -> list[str]:
