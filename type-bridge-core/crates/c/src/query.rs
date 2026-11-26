@@ -5100,6 +5100,205 @@ pub unsafe extern "C" fn type_bridge_read_transaction_query_execute(
     })
 }
 
+/// The program `terminal` runs on `target`, from captured policy only.
+fn explain_terminal(
+    terminal: &TypeBridgeQueryTerminal,
+    target: type_bridge_orm::QueryTarget<'_>,
+    parsed: ParsedLimits,
+    answer: type_bridge_orm::AnswerCancellation,
+) -> Result<type_bridge_orm::execution_program::ExecutionProgramExplanation, SdkExecutionDiagnostic>
+{
+    match &terminal.spec {
+        TerminalSpec::Manager { operation, filter } => {
+            use type_bridge_orm::ProjectedManagerReadTerminal as Read;
+            let read = match operation {
+                ManagerTerminalKind::All => Read::All,
+                ManagerTerminalKind::First => Read::First,
+                ManagerTerminalKind::Count => Read::Count,
+                ManagerTerminalKind::Exists => Read::Exists,
+            };
+            ProjectedManagerFilterExecutor::new(&terminal.state.package.installed_projection)
+                .explain_on_target(
+                    target,
+                    filter,
+                    read,
+                    ProjectedManagerFilterInvocationControl::from_parts(
+                        parsed.resources,
+                        parsed.deadline,
+                        answer,
+                    ),
+                )
+                .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read))
+        }
+        _ => {
+            let request = validate_terminal(&terminal.query, &terminal.spec).map_err(lower)?;
+            target
+                .explain_match(&terminal.state.registry, &request)
+                .map_err(lower_target)
+        }
+    }
+}
+
+/// Shared body of every `*_query_explain`: the execute peer's preflight,
+/// refusal order and target, with the result replaced by canonical bytes.
+#[allow(clippy::too_many_arguments)]
+unsafe fn query_explain<T>(
+    owner: *const T,
+    owner_ranges: impl FnOnce(&DirectOutputPreflight, &T) -> Result<(), TypeBridgeStatus>,
+    resolve: for<'a> fn(
+        &'a T,
+        &TypeBridgeQueryTerminal,
+    ) -> Result<type_bridge_orm::QueryTarget<'a>, SdkExecutionDiagnostic>,
+    terminal: *const TypeBridgeQueryTerminal,
+    expected_terminal_kind: u32,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: shared execution preflight checks every complete active input.
+    let invocation = match unsafe {
+        execute_preflight(
+            owner,
+            owner_ranges,
+            terminal,
+            limits,
+            cancellation,
+            out_bytes,
+            out_diagnostics,
+        )
+    } {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
+    let ExecuteInvocationPreflight {
+        outputs: _preflight,
+        answer,
+        parsed,
+    } = invocation;
+    // SAFETY: full alias preflight precedes independent output initialization.
+    if let Err(status) = unsafe { initialize_execution_outputs(out_bytes, out_diagnostics) } {
+        return status;
+    }
+    guarded(|| {
+        if owner.is_null() || terminal.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller retains both immutable handles through the call.
+        let owner = unsafe { &*owner };
+        // SAFETY: caller retains the immutable terminal.
+        let terminal = unsafe { &*terminal };
+        let parsed = match parsed {
+            Ok(value) => value,
+            Err(error) => return return_execution_error(error, out_diagnostics),
+        };
+        if let Err(error) = parsed.deadline.check(&answer) {
+            return return_execution_error(error, out_diagnostics);
+        }
+        if terminal.kind != expected_terminal_kind {
+            return return_execution_error(nominal_mismatch(), out_diagnostics);
+        }
+        let program = resolve(owner, terminal)
+            .and_then(|target| explain_terminal(terminal, target, parsed, answer));
+        // SAFETY: both outputs were fenced and initialized above.
+        unsafe { crate::staged::publish_explanation(program, out_bytes, out_diagnostics) }
+    })
+}
+
+fn database_explain_target<'a>(
+    database: &'a TypeBridgeDatabase,
+    terminal: &TypeBridgeQueryTerminal,
+) -> Result<type_bridge_orm::QueryTarget<'a>, SdkExecutionDiagnostic> {
+    if !Arc::ptr_eq(database.package_state(), &terminal.state.package) {
+        return Err(package_mismatch());
+    }
+    Ok(type_bridge_orm::QueryTarget::Database(
+        database.orm_database(),
+    ))
+}
+
+fn read_transaction_explain_target<'a>(
+    transaction: &'a TypeBridgeReadTransaction,
+    terminal: &TypeBridgeQueryTerminal,
+) -> Result<type_bridge_orm::QueryTarget<'a>, SdkExecutionDiagnostic> {
+    if !Arc::ptr_eq(transaction.package_state(), &terminal.state.package) {
+        return Err(package_mismatch());
+    }
+    if transaction.is_poisoned() {
+        return Err(poisoned_transaction_diagnostic());
+    }
+    transaction
+        .context()
+        .map(type_bridge_orm::QueryTarget::Transaction)
+        .ok_or_else(inactive_transaction)
+}
+
+/// Explain one reusable terminal as `type_bridge_database_query_execute`
+/// would run it: owned canonical `typebridge.execution-program-explanation/v1`
+/// JSON, without opening a transaction. Close the buffer with
+/// `type_bridge_canonical_bytes_close`.
+///
+/// # Safety
+/// As `type_bridge_database_query_execute`, with `out_bytes` in place of
+/// `out_result`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_database_query_explain(
+    database: *const TypeBridgeDatabase,
+    terminal: *const TypeBridgeQueryTerminal,
+    expected_terminal_kind: u32,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        query_explain(
+            database,
+            check_database_query_borrowed_ranges,
+            database_explain_target,
+            terminal,
+            expected_terminal_kind,
+            limits,
+            cancellation,
+            out_bytes,
+            out_diagnostics,
+        )
+    }
+}
+
+/// Explain one reusable terminal as
+/// `type_bridge_read_transaction_query_execute` would run it.
+///
+/// # Safety
+/// As `type_bridge_read_transaction_query_execute`, with `out_bytes` in
+/// place of `out_result`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_read_transaction_query_explain(
+    transaction: *const TypeBridgeReadTransaction,
+    terminal: *const TypeBridgeQueryTerminal,
+    expected_terminal_kind: u32,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        query_explain(
+            transaction,
+            check_read_transaction_query_borrowed_ranges,
+            read_transaction_explain_target,
+            terminal,
+            expected_terminal_kind,
+            limits,
+            cancellation,
+            out_bytes,
+            out_diagnostics,
+        )
+    }
+}
+
 /// Open one managed caller-transport remote query context.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_query_remote_context_open(
@@ -15725,5 +15924,93 @@ mod tests {
         }
         assert_eq!(manager_read_mode(&state, &party), MatchMode::Subtypes);
         assert_eq!(manager_read_mode(&state, &person), MatchMode::Exact);
+    }
+
+    #[test]
+    fn database_query_explain_returns_the_core_program_without_io() {
+        let explained = package("queryexplain");
+        // SAFETY: fixture owns exact generated handles.
+        let built = unsafe { BuiltQuery::open(&explained, TERMINAL_FIRST, ROWS_BOUNDED_MANY) };
+        let database = fake_database(&explained, Vec::new(), Vec::new());
+        let terminal = unsafe { &*built.terminal };
+        let request = validate_terminal(&terminal.query, &terminal.spec).unwrap();
+        let expected = type_bridge_orm::QueryTarget::Database(database.value.orm_database())
+            .explain_match(&terminal.state.registry, &request)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let mut bytes = ptr::null_mut();
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: live fixture handles and distinct output slots.
+        let status = unsafe {
+            type_bridge_database_query_explain(
+                &*database.value,
+                built.terminal,
+                TERMINAL_FIRST,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        assert_eq!(status, TypeBridgeStatus::Ok);
+        assert!(diagnostics.is_null());
+        // SAFETY: a successful call returned this owned buffer.
+        assert_eq!(unsafe { &*bytes }.bytes, expected);
+        assert_eq!(
+            unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(&mut bytes) },
+            TypeBridgeStatus::Ok
+        );
+        // The execute peer's kind refusal, before any provider work.
+        let status = unsafe {
+            type_bridge_database_query_explain(
+                &*database.value,
+                built.terminal,
+                TERMINAL_ROWS,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        assert_ne!(status, TypeBridgeStatus::Ok);
+        assert!(bytes.is_null());
+        assert!(!diagnostics.is_null());
+        unsafe { close_diagnostics(&mut diagnostics) };
+        // A foreign package's database is refused like execute.
+        let other_package = package("queryexplainother");
+        let foreign = fake_database(&other_package, Vec::new(), Vec::new());
+        let status = unsafe {
+            type_bridge_database_query_explain(
+                &*foreign.value,
+                built.terminal,
+                TERMINAL_FIRST,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        assert_ne!(status, TypeBridgeStatus::Ok);
+        unsafe { close_diagnostics(&mut diagnostics) };
+        assert_eq!(
+            unsafe {
+                type_bridge_database_query_explain(
+                    ptr::null(),
+                    built.terminal,
+                    TERMINAL_FIRST,
+                    ptr::null(),
+                    ptr::null(),
+                    &mut bytes,
+                    &mut diagnostics,
+                )
+            },
+            TypeBridgeStatus::InvalidArgument
+        );
+        assert_eq!(
+            database.events.opens.load(Ordering::Acquire)
+                + database.events.queries.load(Ordering::Acquire),
+            0
+        );
     }
 }

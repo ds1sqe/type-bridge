@@ -11,14 +11,12 @@ use type_bridge_orm::{
 
 use crate::abi::{TypeBridgeStatus, guarded};
 use crate::allocation::{AllocationSite, ReservedBox, allocation_exhausted, try_reserve};
-use crate::execution_diagnostic::{
-    TypeBridgeExecutionDiagnostics, initialize_execution_outputs, return_execution_error,
-};
+use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
 use crate::generated_preflight::{
     GENERATED_INPUT_IID, GENERATED_INPUT_PROJECTED_TOKEN, direct_output_preflight,
 };
 use crate::iid::TypeBridgeIid;
-use crate::manager_target::{RawTarget, policy_preflight};
+use crate::manager_target::{RawTarget, WriteOutput, policy_preflight};
 use crate::projected_batch::{TypeBridgeProjectedBatchResult, copy_iid};
 use crate::projected_token::{TypeBridgeProjectedTokenV1, resolve_model_token};
 use crate::query::{TypeBridgeProxyConnection, TypeBridgeQueryExecutionLimitsV1};
@@ -32,12 +30,12 @@ unsafe fn delete_returning(
     count: usize,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> TypeBridgeStatus {
     guarded(|| {
         let outputs = match direct_output_preflight(&[
-            (out.cast(), size_of::<*mut TypeBridgeProjectedBatchResult>()),
+            out.range(),
             (
                 diagnostics.cast(),
                 size_of::<*mut TypeBridgeExecutionDiagnostics>(),
@@ -72,7 +70,7 @@ unsafe fn delete_returning(
             }
         }
         // SAFETY: outputs are disjoint from each other and every retained input.
-        if let Err(status) = unsafe { initialize_execution_outputs(out, diagnostics) } {
+        if let Err(status) = unsafe { out.initialize(diagnostics) } {
             return status;
         }
         // SAFETY: complete target was fenced and remains live.
@@ -125,6 +123,14 @@ unsafe fn delete_returning(
         };
         let executor =
             ProjectedBatchExecutor::new(&target.package().installed_projection).returning_deleted();
+        let out = match out {
+            WriteOutput::Result(out) => out,
+            WriteOutput::Explain(out) => {
+                let program = executor.explain_on_target(query_target, &batch, control);
+                // SAFETY: both outputs were fenced and initialized above.
+                return unsafe { crate::staged::publish_explanation(program, out, diagnostics) };
+            }
+        };
         let package = Arc::clone(target.package());
         match target.block_on(executor.execute_on_target_mapped(
             query_target,
@@ -147,7 +153,65 @@ unsafe fn delete_returning(
 }
 
 macro_rules! returning {
-    ($owner:ty, $target:ident, $single:ident, $many:ident) => {
+    (
+        $owner:ty,
+        $target:ident,
+        $single:ident,
+        $many:ident,
+        $explain_single:ident,
+        $explain_many:ident
+    ) => {
+        /// Explain the single returning delete without provider I/O.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain_single(
+            owner: *const $owner,
+            model: *const TypeBridgeProjectedTokenV1,
+            iid: *const TypeBridgeIid,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: shared implementation fences the retained IID and all caller outputs.
+            unsafe {
+                delete_returning(
+                    RawTarget::$target(owner),
+                    model,
+                    &iid,
+                    1,
+                    limits,
+                    cancellation,
+                    WriteOutput::Explain(out_bytes),
+                    diagnostics,
+                )
+            }
+        }
+        /// Explain the IID-list returning delete without provider I/O.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain_many(
+            owner: *const $owner,
+            model: *const TypeBridgeProjectedTokenV1,
+            iids: *const *const TypeBridgeIid,
+            count: usize,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: shared implementation fences the complete retained IID table and outputs.
+            unsafe {
+                delete_returning(
+                    RawTarget::$target(owner),
+                    model,
+                    iids,
+                    count,
+                    limits,
+                    cancellation,
+                    WriteOutput::Explain(out_bytes),
+                    diagnostics,
+                )
+            }
+        }
         /// Delete one typed IID and return its complete snapshot, or an empty result if absent.
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $single(
@@ -168,7 +232,7 @@ macro_rules! returning {
                     1,
                     limits,
                     cancellation,
-                    out,
+                    WriteOutput::Result(out),
                     diagnostics,
                 )
             }
@@ -194,7 +258,7 @@ macro_rules! returning {
                     count,
                     limits,
                     cancellation,
-                    out,
+                    WriteOutput::Result(out),
                     diagnostics,
                 )
             }
@@ -205,19 +269,25 @@ returning!(
     TypeBridgeDatabase,
     Database,
     type_bridge_database_manager_delete_returning,
-    type_bridge_database_manager_delete_many_returning
+    type_bridge_database_manager_delete_many_returning,
+    type_bridge_database_manager_explain_delete_returning,
+    type_bridge_database_manager_explain_delete_many_returning
 );
 returning!(
     TypeBridgeWriteTransaction,
     Write,
     type_bridge_write_transaction_manager_delete_returning,
-    type_bridge_write_transaction_manager_delete_many_returning
+    type_bridge_write_transaction_manager_delete_many_returning,
+    type_bridge_write_transaction_manager_explain_delete_returning,
+    type_bridge_write_transaction_manager_explain_delete_many_returning
 );
 returning!(
     TypeBridgeProxyConnection,
     Proxy,
     type_bridge_proxy_connection_manager_delete_returning,
-    type_bridge_proxy_connection_manager_delete_many_returning
+    type_bridge_proxy_connection_manager_delete_many_returning,
+    type_bridge_proxy_connection_manager_explain_delete_returning,
+    type_bridge_proxy_connection_manager_explain_delete_many_returning
 );
 
 #[cfg(test)]
@@ -290,7 +360,7 @@ mod tests {
                                 2,
                                 ptr::null(),
                                 ptr::null(),
-                                &mut result,
+                                WriteOutput::Result(&mut result),
                                 &mut diagnostics,
                             )
                         },
@@ -333,7 +403,7 @@ mod tests {
                                 0,
                                 ptr::null(),
                                 ptr::null(),
-                                &mut result,
+                                WriteOutput::Result(&mut result),
                                 &mut diagnostics,
                             )
                         },

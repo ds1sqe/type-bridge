@@ -2195,6 +2195,77 @@ entities:
 }
 
 #[test]
+fn every_query_and_manager_terminal_has_an_explain_wrapper() {
+    let source = r#"format: typebridge.schema/v2
+attributes:
+  name: {value: string}
+  tag: {value: string}
+entities:
+  item:
+    owns:
+      name: {card: 1}
+      tag: {card: {min: 0, max: 3}, ordered: true}
+"#;
+    let authority = support::authority(source);
+    let schema = authority.resolved_schema();
+    let emitter = CEmitter::new();
+    let projection = project(
+        schema,
+        BindingTarget::C,
+        &ProjectionConfig::c(CSymbolPrefix::new("test").unwrap()),
+        &emitter.generator_handlers_for(schema),
+        &emitter.code_resources_for(schema).unwrap(),
+    )
+    .unwrap();
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let header = package
+        .files()
+        .iter()
+        .filter(|(path, _)| path.ends_with(".h"))
+        .map(|(_, content)| String::from_utf8(content.clone()).unwrap())
+        .collect::<String>();
+    for scope in ["database", "read_transaction", "proxy"] {
+        for kind in [
+            "rows",
+            "first",
+            "page",
+            "count",
+            "exists",
+            "reduction",
+            "field_reduction",
+            "field_tuple_reduction",
+        ] {
+            let symbol = format!("test_{scope}_query_explain_{kind}(");
+            assert!(header.contains(&symbol), "missing {symbol}");
+        }
+    }
+    for scope in [
+        "database",
+        "read_transaction",
+        "write_transaction",
+        "proxy_connection",
+    ] {
+        for operation in ["all", "first", "count", "exists"] {
+            let symbol = format!("test_item_manager_{scope}_explain_{operation}(");
+            assert!(header.contains(&symbol), "missing {symbol}");
+        }
+    }
+    for scope in ["database", "write_transaction", "proxy_connection"] {
+        for operation in [
+            "insert",
+            "put",
+            "update",
+            "delete",
+            "delete_returning",
+            "delete_many_returning",
+        ] {
+            let symbol = format!("test_item_manager_{scope}_explain_{operation}(");
+            assert!(header.contains(&symbol), "missing {symbol}");
+        }
+    }
+}
+
+#[test]
 fn emitted_symbols_belong_to_the_allocated_model_families() {
     let emitter = CEmitter::new();
     let mut missing = BTreeSet::new();

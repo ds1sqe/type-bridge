@@ -676,6 +676,51 @@ pub unsafe extern "C" fn type_bridge_proxy_query_execute(
     })
 }
 
+fn proxy_explain_target<'a>(
+    proxy: &'a TypeBridgeProxyConnection,
+    terminal: &TypeBridgeQueryTerminal,
+) -> Result<QueryTarget<'a>, SdkExecutionDiagnostic> {
+    if !Arc::ptr_eq(&proxy.package, &terminal.state.package) {
+        return Err(package_mismatch());
+    }
+    Ok(QueryTarget::Proxy(&proxy.connection))
+}
+
+/// Explain one reusable terminal as `type_bridge_proxy_query_execute` would
+/// send it, from the connection's cached policy: no request is sent and an
+/// uncached server policy marks the explanation `provisional`.
+///
+/// # Safety
+/// As `type_bridge_proxy_query_execute`, with `out_bytes` in place of
+/// `out_result`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_proxy_query_explain(
+    proxy: *const TypeBridgeProxyConnection,
+    terminal: *const TypeBridgeQueryTerminal,
+    expected_terminal_kind: u32,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    cancellation: *const TypeBridgeCancellation,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        query_explain(
+            proxy,
+            |preflight, proxy: &TypeBridgeProxyConnection| {
+                preflight.check_package_borrowed_ranges(&proxy.package)
+            },
+            proxy_explain_target,
+            terminal,
+            expected_terminal_kind,
+            limits,
+            cancellation,
+            out_bytes,
+            out_diagnostics,
+        )
+    }
+}
+
 /// Fetch the server's schema-authority fingerprint on demand.
 ///
 /// # Safety

@@ -1076,6 +1076,15 @@ fn render_package_query_declarations(
                    {result} **out_result,\n\
                    type_bridge_execution_diagnostics_t **out_diagnostics);\n",
             );
+            let _ = write!(
+                output,
+                "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_{scope}_query_explain_{kind}(\n\
+                   const {owner} *owner, const {terminal} *terminal,\n\
+                   const type_bridge_query_execution_limits_v1_t *limits,\n\
+                   const type_bridge_cancellation_t *cancellation,\n\
+                   type_bridge_canonical_bytes_t **out_bytes,\n\
+                   type_bridge_execution_diagnostics_t **out_diagnostics);\n",
+            );
         }
     }
     let _ = write!(
@@ -1582,6 +1591,20 @@ fn render_package_definitions(
                        limits, cancellation,\n\
                        (type_bridge_query_result_t **)out_result, out_diagnostics);\n\
                  }}\n\n",
+            );
+            let _ = write!(
+                output,
+                "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_{scope}_query_explain_{kind}(\n\
+                   const {owner} *owner, const {terminal} *terminal,\n\
+                   const type_bridge_query_execution_limits_v1_t *limits,\n\
+                   const type_bridge_cancellation_t *cancellation,\n\
+                   type_bridge_canonical_bytes_t **out_bytes,\n\
+                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
+                   return {explain}(owner,\n\
+                       (const type_bridge_query_terminal_t *)terminal, {terminal_kind},\n\
+                       limits, cancellation, out_bytes, out_diagnostics);\n\
+                 }}\n\n",
+                explain = runtime.replace("_execute", "_explain"),
             );
         }
     }

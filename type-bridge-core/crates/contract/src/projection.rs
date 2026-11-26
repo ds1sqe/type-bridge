@@ -278,6 +278,21 @@ pub const C_QUERY_PACKAGE_FUNCTIONS: &[&str] = &[
     "proxy_query_execute_page",
     "proxy_query_execute_count",
     "proxy_query_execute_exists",
+    "database_query_explain_rows",
+    "database_query_explain_first",
+    "database_query_explain_page",
+    "database_query_explain_count",
+    "database_query_explain_exists",
+    "read_transaction_query_explain_rows",
+    "read_transaction_query_explain_first",
+    "read_transaction_query_explain_page",
+    "read_transaction_query_explain_count",
+    "read_transaction_query_explain_exists",
+    "proxy_query_explain_rows",
+    "proxy_query_explain_first",
+    "proxy_query_explain_page",
+    "proxy_query_explain_count",
+    "proxy_query_explain_exists",
     "query_rows_result_ref",
     "query_page_result_ref",
     "query_result_row_count",
@@ -405,6 +420,7 @@ pub fn c_package_query_suffixes() -> Vec<String> {
         }
         for scope in ["database", "read_transaction", "proxy"] {
             names.push(format!("{scope}_query_execute_{family}"));
+            names.push(format!("{scope}_query_explain_{family}"));
         }
     }
     for kind in ["count", "integer_64", "double_64"] {
@@ -592,6 +608,16 @@ pub fn c_manager_suffixes(constructible: bool) -> Vec<String> {
     ]
     .map(str::to_owned)
     .to_vec();
+    for scope in [
+        "database",
+        "read_transaction",
+        "write_transaction",
+        "proxy_connection",
+    ] {
+        for operation in ["all", "first", "count", "exists"] {
+            suffixes.push(format!("{scope}_explain_{operation}"));
+        }
+    }
     if constructible {
         for scope in ["database", "write_transaction", "proxy_connection"] {
             for operation in [
@@ -603,6 +629,7 @@ pub fn c_manager_suffixes(constructible: bool) -> Vec<String> {
                 "delete_many_returning",
             ] {
                 suffixes.push(format!("{scope}_{operation}"));
+                suffixes.push(format!("{scope}_explain_{operation}"));
             }
         }
     }

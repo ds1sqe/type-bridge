@@ -450,33 +450,97 @@ pub unsafe extern "C" fn type_bridge_plan_explain(
     guarded(|| {
         // SAFETY: a non-null plan is live by the caller contract.
         let plan = unsafe { &*plan };
-        let bytes = match type_bridge_orm::plan_explain::explain(&plan.source.plan)
+        let bytes = type_bridge_orm::plan_explain::explain(&plan.source.plan)
             .and_then(|explanation| explanation.canonical_bytes())
-        {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                return return_execution_error(
-                    contract_error(&error, "the plan cannot be explained"),
-                    out_diagnostics,
-                );
-            }
-        };
-        let handle = match crate::allocation::try_box(
-            crate::allocation::AllocationSite::CanonicalBytesHandle,
-            crate::canonical_archive::TypeBridgeCanonicalBytes { bytes },
-        ) {
-            Ok(handle) => handle,
-            Err(_) => {
-                return return_execution_error(
-                    crate::allocation::allocation_exhausted(),
-                    out_diagnostics,
-                );
-            }
-        };
-        // SAFETY: the output slot was fenced and initialized above.
-        unsafe { out_bytes.write_unaligned(Box::into_raw(handle)) };
-        TypeBridgeStatus::Ok
+            .map_err(|error| contract_error(&error, "the plan cannot be explained"));
+        // SAFETY: both output slots were fenced and initialized above.
+        unsafe { publish_canonical_bytes(bytes, out_bytes, out_diagnostics) }
     })
+}
+
+/// Explain every plan this plan stages, in order, as owned canonical
+/// `typebridge.execution-program-explanation/v1` JSON. Performs no I/O.
+/// Close the returned buffer with `type_bridge_canonical_bytes_close`.
+///
+/// # Safety
+/// As [`type_bridge_plan_explain`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_explain_program(
+    plan: *const TypeBridgePlan,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: validate and initialize caller outputs before reading the plan.
+    if let Err(status) = unsafe {
+        prepare_handle_outputs(out_bytes, out_diagnostics, |outputs| {
+            check_plan(outputs, plan)
+        })
+    } {
+        return status;
+    }
+    if plan.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: a non-null plan is live by the caller contract.
+        let plan = unsafe { &*plan };
+        let program = type_bridge_orm::execution_program::ExecutionProgram::Bound(
+            plan.source.as_ref().as_ref(),
+        )
+        .explain()
+        .map_err(|error| contract_error(&error, "the plan cannot be explained"));
+        // SAFETY: both output slots were fenced and initialized above.
+        unsafe { publish_explanation(program, out_bytes, out_diagnostics) }
+    })
+}
+
+/// Publish an execution-program explanation as owned canonical bytes.
+///
+/// # Safety
+/// Both output slots must already be fenced and initialized.
+pub(crate) unsafe fn publish_explanation(
+    program: Result<
+        type_bridge_orm::execution_program::ExecutionProgramExplanation,
+        SdkExecutionDiagnostic,
+    >,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let bytes = program.and_then(|program| {
+        program
+            .canonical_bytes()
+            .map_err(|error| contract_error(&error, "the program cannot be encoded"))
+    });
+    // SAFETY: forwarded caller contract.
+    unsafe { publish_canonical_bytes(bytes, out_bytes, out_diagnostics) }
+}
+
+/// # Safety
+/// Both output slots must already be fenced and initialized.
+unsafe fn publish_canonical_bytes(
+    bytes: Result<Vec<u8>, SdkExecutionDiagnostic>,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => return return_execution_error(error, out_diagnostics),
+    };
+    let handle = match crate::allocation::try_box(
+        crate::allocation::AllocationSite::CanonicalBytesHandle,
+        crate::canonical_archive::TypeBridgeCanonicalBytes { bytes },
+    ) {
+        Ok(handle) => handle,
+        Err(_) => {
+            return return_execution_error(
+                crate::allocation::allocation_exhausted(),
+                out_diagnostics,
+            );
+        }
+    };
+    // SAFETY: the output slot was fenced and initialized by the caller.
+    unsafe { out_bytes.write_unaligned(Box::into_raw(handle)) };
+    TypeBridgeStatus::Ok
 }
 
 /// Write the canonical bytes of `plan` into a caller buffer. With a null or
@@ -2316,6 +2380,47 @@ mod explain_tests {
         // SAFETY: null plan with writable outputs is an invalid-input probe.
         assert_eq!(
             unsafe { type_bridge_plan_explain(ptr::null(), &mut output, &mut diagnostics) },
+            TypeBridgeStatus::InvalidArgument
+        );
+        assert!(output.is_null());
+    }
+
+    #[test]
+    fn program_explanation_matches_core_and_checks_inputs() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/contracts/plan");
+        let schema = type_bridge_contract::schema::decode_declared_schema(
+            &std::fs::read(root.join("schema.json")).unwrap(),
+        )
+        .unwrap();
+        let bytes = std::fs::read(root.join("purchase.json")).unwrap();
+        let plan = type_bridge_contract::query_plan::decode_query_plan(&bytes, &schema).unwrap();
+        let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
+            std::slice::from_ref(&plan),
+        )
+        .explain()
+        .unwrap()
+        .canonical_bytes()
+        .unwrap();
+        let plan = TypeBridgePlan::new(plan, bytes);
+        let mut output = ptr::null_mut();
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: the plan and distinct output slots are live for the call.
+        assert_eq!(
+            unsafe { type_bridge_plan_explain_program(&plan, &mut output, &mut diagnostics) },
+            TypeBridgeStatus::Ok
+        );
+        assert!(diagnostics.is_null());
+        // SAFETY: a successful call returned this owned buffer.
+        assert_eq!(unsafe { &*output }.bytes, expected);
+        // SAFETY: the exclusively owned buffer slot is live.
+        assert_eq!(
+            unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(&mut output) },
+            TypeBridgeStatus::Ok
+        );
+        // SAFETY: null plan with writable outputs is an invalid-input probe.
+        assert_eq!(
+            unsafe { type_bridge_plan_explain_program(ptr::null(), &mut output, &mut diagnostics) },
             TypeBridgeStatus::InvalidArgument
         );
         assert!(output.is_null());

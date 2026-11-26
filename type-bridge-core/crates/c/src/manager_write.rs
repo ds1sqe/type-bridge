@@ -12,7 +12,7 @@ use crate::allocation::{AllocationSite, ReservedBox, allocation_exhausted};
 use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
 use crate::generated_preflight::{GENERATED_INPUT_PROJECTED_CREATE, direct_output_preflight};
 use crate::manager_filter::{TypeBridgeManagerFilter, check_filter};
-use crate::manager_target::{RawTarget, policy_preflight};
+use crate::manager_target::{RawTarget, WriteOutput, policy_preflight};
 use crate::projected_batch::TypeBridgeProjectedBatchResult;
 use crate::projected_model::TypeBridgeProjectedCreate;
 use crate::projected_value::{invalid_brand_diagnostic, same_package_brand};
@@ -24,10 +24,8 @@ unsafe fn mutate(
     filter: *const TypeBridgeManagerFilter,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    update: Option<(
-        *const TypeBridgeProjectedCreate,
-        *mut *mut TypeBridgeProjectedBatchResult,
-    )>,
+    update: Option<*const TypeBridgeProjectedCreate>,
+    out: Option<WriteOutput>,
     diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> TypeBridgeStatus {
     guarded(|| {
@@ -41,8 +39,8 @@ unsafe fn mutate(
                 size_of::<*mut TypeBridgeProjectedBatchResult>(),
             ),
         ];
-        if let Some((_, out)) = update {
-            ranges[1].0 = out.cast();
+        if let Some(out) = out {
+            ranges[1] = out.range();
         }
         let outputs = match direct_output_preflight(&ranges) {
             Ok(value) => value,
@@ -55,7 +53,7 @@ unsafe fn mutate(
         {
             return status;
         }
-        if let Some((create, _)) = update {
+        if let Some(create) = update {
             if let Err(status) =
                 outputs.check_object_kind(GENERATED_INPUT_PROJECTED_CREATE, create.cast())
             {
@@ -72,11 +70,14 @@ unsafe fn mutate(
         if !diagnostics.is_null() {
             unsafe { diagnostics.write_unaligned(ptr::null_mut()) };
         }
-        if let Some((_, out)) = update {
-            if out.is_null() {
+        if let Some(out) = out {
+            if out.range().0.is_null() {
                 return TypeBridgeStatus::InvalidArgument;
             }
-            unsafe { out.write_unaligned(ptr::null_mut()) };
+            match out {
+                WriteOutput::Result(out) => unsafe { out.write_unaligned(ptr::null_mut()) },
+                WriteOutput::Explain(out) => unsafe { out.write_unaligned(ptr::null_mut()) },
+            }
         }
         if diagnostics.is_null() || filter.is_null() {
             return TypeBridgeStatus::InvalidArgument;
@@ -99,15 +100,32 @@ unsafe fn mutate(
             Err(error) => return return_execution_error(error, diagnostics),
         };
         let executor = ProjectedManagerFilterExecutor::new(&filter.package.installed_projection);
-        let result = if let Some((create, out)) = update {
-            if create.is_null() {
-                return TypeBridgeStatus::InvalidArgument;
-            }
+        let create = match update {
+            Some(create) if create.is_null() => return TypeBridgeStatus::InvalidArgument,
             // SAFETY: complete create graph was fenced above.
-            let create = unsafe { &*create };
-            if !same_package_brand(&filter.package, &create.package) {
-                return return_execution_error(invalid_brand_diagnostic(), diagnostics);
+            Some(create) => Some(unsafe { &*create }),
+            None => None,
+        };
+        if let Some(create) = create
+            && !same_package_brand(&filter.package, &create.package)
+        {
+            return return_execution_error(invalid_brand_diagnostic(), diagnostics);
+        }
+        if let Some(WriteOutput::Explain(out)) = out {
+            let program = match create {
+                Some(create) => executor.explain_update_on_target(
+                    query_target,
+                    &filter.value,
+                    create.value.clone(),
+                    control,
+                ),
+                None => executor.explain_delete_on_target(query_target, &filter.value, control),
             }
+            .map_err(|error| error.into_diagnostic(SdkProviderOperation::Write));
+            // SAFETY: both outputs were fenced and initialized above.
+            return unsafe { crate::staged::publish_explanation(program, out, diagnostics) };
+        }
+        let result = if let (Some(create), Some(WriteOutput::Result(out))) = (create, out) {
             let slot = match ReservedBox::try_new(AllocationSite::CrudWriteResultHandle) {
                 Ok(value) => value,
                 Err(_) => return return_execution_error(allocation_exhausted(), diagnostics),
@@ -147,7 +165,61 @@ unsafe fn mutate(
 }
 
 macro_rules! mutations {
-    ($owner:ty, $target:ident, $update:ident, $delete:ident) => {
+    (
+        $owner:ty,
+        $target:ident,
+        $update:ident,
+        $delete:ident,
+        $explain_update:ident,
+        $explain_delete:ident
+    ) => {
+        /// Explain the filtered replacement without provider I/O.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain_update(
+            owner: *const $owner,
+            filter: *const TypeBridgeManagerFilter,
+            replacement: *const TypeBridgeProjectedCreate,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: common mutation preflights all retained inputs and outputs.
+            unsafe {
+                mutate(
+                    RawTarget::$target(owner),
+                    filter,
+                    limits,
+                    cancellation,
+                    Some(replacement),
+                    Some(WriteOutput::Explain(out_bytes)),
+                    diagnostics,
+                )
+            }
+        }
+        /// Explain the filtered deletion without provider I/O.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain_delete(
+            owner: *const $owner,
+            filter: *const TypeBridgeManagerFilter,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: common mutation preflights all retained inputs and outputs.
+            unsafe {
+                mutate(
+                    RawTarget::$target(owner),
+                    filter,
+                    limits,
+                    cancellation,
+                    None,
+                    Some(WriteOutput::Explain(out_bytes)),
+                    diagnostics,
+                )
+            }
+        }
         /// Replace every matching root through the shared mutation executor.
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $update(
@@ -166,7 +238,8 @@ macro_rules! mutations {
                     filter,
                     limits,
                     cancellation,
-                    Some((replacement, out)),
+                    Some(replacement),
+                    Some(WriteOutput::Result(out)),
                     diagnostics,
                 )
             }
@@ -188,6 +261,7 @@ macro_rules! mutations {
                     limits,
                     cancellation,
                     None,
+                    None,
                     diagnostics,
                 )
             }
@@ -198,19 +272,25 @@ mutations!(
     TypeBridgeDatabase,
     Database,
     type_bridge_database_manager_update,
-    type_bridge_database_manager_delete
+    type_bridge_database_manager_delete,
+    type_bridge_database_manager_explain_update,
+    type_bridge_database_manager_explain_delete
 );
 mutations!(
     TypeBridgeWriteTransaction,
     Write,
     type_bridge_write_transaction_manager_update,
-    type_bridge_write_transaction_manager_delete
+    type_bridge_write_transaction_manager_delete,
+    type_bridge_write_transaction_manager_explain_update,
+    type_bridge_write_transaction_manager_explain_delete
 );
 mutations!(
     TypeBridgeProxyConnection,
     Proxy,
     type_bridge_proxy_connection_manager_update,
-    type_bridge_proxy_connection_manager_delete
+    type_bridge_proxy_connection_manager_delete,
+    type_bridge_proxy_connection_manager_explain_update,
+    type_bridge_proxy_connection_manager_explain_delete
 );
 
 #[cfg(test)]
@@ -353,7 +433,8 @@ mod tests {
                     filter,
                     ptr::null(),
                     ptr::null(),
-                    Some((&*fixture.create, &mut result)),
+                    Some(&*fixture.create),
+                    Some(WriteOutput::Result(&mut result)),
                     &mut diagnostics,
                 )
             };
@@ -375,6 +456,7 @@ mod tests {
                         filter,
                         ptr::null(),
                         ptr::null(),
+                        None,
                         None,
                         &mut diagnostics,
                     )
@@ -435,6 +517,194 @@ mod tests {
         assert_eq!(fixture.state.commits.load(Ordering::Acquire), 0);
         assert_eq!(fixture.state.rollbacks.load(Ordering::Acquire), 1);
         close_diagnostics(&mut diagnostics);
+        assert_eq!(unsafe { filter_close(&mut filter) }, TypeBridgeStatus::Ok);
+    }
+
+    #[test]
+    fn manager_explains_match_the_core_programs_without_io() {
+        use crate::manager_read::{
+            type_bridge_database_manager_explain_all, type_bridge_database_manager_explain_count,
+        };
+        use type_bridge_orm::{ProjectedManagerReadTerminal, QueryTarget};
+        let fixture = fixture(vec![], COMMIT_SUCCESS);
+        let mut filter = selection(&fixture, false);
+        let target = QueryTarget::Database(fixture.database.orm_database());
+        let installed = &fixture.package.state.installed_projection;
+        let executor = ProjectedManagerFilterExecutor::new(installed);
+        let control = || unsafe {
+            crate::manager_target::Target::Database(&fixture.database)
+                .control(ptr::null(), ptr::null())
+                .unwrap()
+        };
+        let filter_value = unsafe { &(*filter).value };
+        let core = |program: type_bridge_orm::execution_program::ExecutionProgramExplanation| {
+            program.canonical_bytes().unwrap()
+        };
+        let mut bytes: *mut crate::canonical_archive::TypeBridgeCanonicalBytes = ptr::null_mut();
+        let mut diagnostics: *mut TypeBridgeExecutionDiagnostics = ptr::null_mut();
+        fn take(
+            status: TypeBridgeStatus,
+            bytes: &mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut TypeBridgeExecutionDiagnostics,
+            expected: Vec<u8>,
+        ) {
+            assert_eq!(
+                status,
+                TypeBridgeStatus::Ok,
+                "{:?}",
+                (!diagnostics.is_null()).then(|| diagnostic(diagnostics))
+            );
+            assert_eq!(unsafe { &**bytes }.bytes, expected);
+            assert_eq!(
+                unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(bytes) },
+                TypeBridgeStatus::Ok
+            );
+        }
+        // SAFETY: fixture owners and distinct output slots stay live.
+        let status = unsafe {
+            type_bridge_database_manager_explain_all(
+                &*fixture.database,
+                filter,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        take(
+            status,
+            &mut bytes,
+            diagnostics,
+            core(
+                executor
+                    .explain_on_target(
+                        target,
+                        filter_value,
+                        ProjectedManagerReadTerminal::All,
+                        control(),
+                    )
+                    .unwrap(),
+            ),
+        );
+        let status = unsafe {
+            type_bridge_database_manager_explain_count(
+                &*fixture.database,
+                filter,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        take(
+            status,
+            &mut bytes,
+            diagnostics,
+            core(
+                executor
+                    .explain_on_target(
+                        target,
+                        filter_value,
+                        ProjectedManagerReadTerminal::Count,
+                        control(),
+                    )
+                    .unwrap(),
+            ),
+        );
+        let status = unsafe {
+            type_bridge_database_manager_explain_update(
+                &*fixture.database,
+                filter,
+                &*fixture.create,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        take(
+            status,
+            &mut bytes,
+            diagnostics,
+            core(
+                executor
+                    .explain_update_on_target(
+                        target,
+                        filter_value,
+                        fixture.create.value.clone(),
+                        control(),
+                    )
+                    .unwrap(),
+            ),
+        );
+        let status = unsafe {
+            type_bridge_database_manager_explain_delete(
+                &*fixture.database,
+                filter,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        take(
+            status,
+            &mut bytes,
+            diagnostics,
+            core(
+                executor
+                    .explain_delete_on_target(target, filter_value, control())
+                    .unwrap(),
+            ),
+        );
+        let status = unsafe {
+            crate::manager_create::type_bridge_database_manager_explain_insert(
+                &*fixture.database,
+                &fixture.token,
+                &*fixture.create,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        assert_eq!(status, TypeBridgeStatus::Ok);
+        assert!(unsafe { &*bytes }.bytes.starts_with(b"{"));
+        assert_eq!(
+            unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(&mut bytes) },
+            TypeBridgeStatus::Ok
+        );
+        let iid = TypeBridgeIid::new("0x10").unwrap();
+        let status = unsafe {
+            crate::manager_returning::type_bridge_database_manager_explain_delete_returning(
+                &*fixture.database,
+                &fixture.token,
+                &iid,
+                ptr::null(),
+                ptr::null(),
+                &mut bytes,
+                &mut diagnostics,
+            )
+        };
+        assert_eq!(status, TypeBridgeStatus::Ok);
+        assert_eq!(
+            unsafe { crate::canonical_archive::type_bridge_canonical_bytes_close(&mut bytes) },
+            TypeBridgeStatus::Ok
+        );
+        // Aliased outputs are refused before any work.
+        let status = unsafe {
+            type_bridge_database_manager_explain_delete(
+                &*fixture.database,
+                filter,
+                ptr::null(),
+                ptr::null(),
+                (&mut diagnostics as *mut *mut TypeBridgeExecutionDiagnostics).cast(),
+                &mut diagnostics,
+            )
+        };
+        assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+        assert!(fixture.state.opened_transactions().is_empty());
+        assert_eq!(fixture.state.query_count(), 0);
         assert_eq!(unsafe { filter_close(&mut filter) }, TypeBridgeStatus::Ok);
     }
 }

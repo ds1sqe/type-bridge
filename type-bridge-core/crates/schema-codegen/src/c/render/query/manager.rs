@@ -198,6 +198,17 @@ type_bridge_status_t TYPE_BRIDGE_CALL {manager}_filter_{suffix}(
                    const type_bridge_cancellation_t *cancellation, uint8_t *out_exists,\n\
                    type_bridge_execution_diagnostics_t **out_diagnostics);\n"
             );
+            for operation in ["all", "first", "count", "exists"] {
+                let _ = write!(
+                    output,
+                    "type_bridge_status_t TYPE_BRIDGE_CALL {manager}_{scope}_explain_{operation}(\n\
+                       const {owner} *owner, const {manager} *manager, {filter_ref} filter,\n\
+                       const type_bridge_query_execution_limits_v1_t *limits,\n\
+                       const type_bridge_cancellation_t *cancellation,\n\
+                       type_bridge_canonical_bytes_t **out_bytes,\n\
+                       type_bridge_execution_diagnostics_t **out_diagnostics);\n"
+                );
+            }
         }
         render_writes(output, projection, model, prefix, false)?;
         let _ = write!(
@@ -517,7 +528,24 @@ type_bridge_status_t TYPE_BRIDGE_CALL {function}(
             ),
             ("count", "uint64_t".to_owned(), "uint64_t", "0u"),
             ("exists", "uint8_t".to_owned(), "uint8_t", "0u"),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            [
+                "explain_all",
+                "explain_first",
+                "explain_count",
+                "explain_exists",
+            ]
+            .map(|operation| {
+                (
+                    operation,
+                    "type_bridge_canonical_bytes_t *".to_owned(),
+                    "type_bridge_canonical_bytes_t *",
+                    "NULL",
+                )
+            }),
+        ) {
             let _ = write!(
                 output,
                 r#"
@@ -644,25 +672,43 @@ fn render_writes(
             "TYPE_BRIDGE_GENERATED_INPUT_PROXY_CONNECTION",
         ),
     ] {
-        for operation in [
-            "insert",
-            "put",
-            "update",
-            "delete",
-            "delete_returning",
-            "delete_many_returning",
-        ] {
+        for (explain, operation) in [false, true].into_iter().flat_map(|explain| {
+            [
+                "insert",
+                "put",
+                "update",
+                "delete",
+                "delete_returning",
+                "delete_many_returning",
+            ]
+            .map(|operation| (explain, operation))
+        }) {
             let selected = matches!(operation, "update" | "delete");
-            let returns = operation != "delete";
+            // An explanation is always returned, even for a plain delete.
+            let returns = explain || operation != "delete";
             let returning = operation.ends_with("_returning");
             let many = operation == "delete_many_returning";
-            let has_create = returns && !returning;
+            let has_create = matches!(operation, "insert" | "put" | "update");
             let result_operation = if returning {
                 "delete_returning"
             } else {
                 operation
             };
-            let result = format!("{target}_{result_operation}_batch_result");
+            let result = if explain {
+                "type_bridge_canonical_bytes_t".to_owned()
+            } else {
+                format!("{target}_{result_operation}_batch_result")
+            };
+            let value = if explain {
+                "type_bridge_canonical_bytes_t"
+            } else {
+                "type_bridge_projected_batch_result_t"
+            };
+            let operation = if explain {
+                format!("explain_{operation}")
+            } else {
+                operation.to_owned()
+            };
             let _ = write!(
                 output,
                 "\ntype_bridge_status_t TYPE_BRIDGE_CALL {manager}_{scope}_{operation}(\n    const {owner} *owner, const {manager} *manager,"
@@ -688,7 +734,7 @@ fn render_writes(
             }
             output.push_str(" {\n");
             if returns {
-                output.push_str("  type_bridge_projected_batch_result_t *value = NULL;\n");
+                let _ = writeln!(output, "  {value} *value = NULL;");
             }
             // The root pointer is read only after fencing the complete manager below.
             if !selected {

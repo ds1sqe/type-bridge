@@ -121,7 +121,10 @@ pub use runtime::{
 
 pub use runtime::{TypeBridgeDebugListener, type_bridge_debug_listener_set};
 
-pub use staged::{TypeBridgeStagedTransactionOptionsV1, type_bridge_plan_explain};
+pub use staged::{
+    TypeBridgeStagedTransactionOptionsV1, type_bridge_plan_explain,
+    type_bridge_plan_explain_program,
+};
 
 pub use plan_builder::idioms::{
     TypeBridgePlanBoolean, TypeBridgePlanCondition, TypeBridgePlanDate, TypeBridgePlanDateTime,

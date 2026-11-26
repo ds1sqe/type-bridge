@@ -9,7 +9,9 @@ use type_bridge_contract::id::TypeId;
 use type_bridge_contract::sdk_diagnostic::{
     SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
-use type_bridge_orm::{ProjectedManagerFilterExecutor, ProjectedThing};
+use type_bridge_orm::{
+    ProjectedManagerFilterExecutor, ProjectedManagerReadTerminal, ProjectedThing,
+};
 
 use crate::abi::{SchemaPackageState, TypeBridgeStatus, close_box, guarded};
 use crate::allocation::{AllocationSite, ReservedBox, allocation_exhausted};
@@ -58,6 +60,10 @@ enum Output {
     First(*mut *mut TypeBridgeProjectedThing),
     Count(*mut u64),
     Exists(*mut u8),
+    Explain(
+        ProjectedManagerReadTerminal,
+        *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    ),
 }
 
 impl Output {
@@ -67,6 +73,7 @@ impl Output {
             Self::First(out) => (out.cast(), size_of::<*mut TypeBridgeProjectedThing>()),
             Self::Count(out) => (out.cast(), size_of::<u64>()),
             Self::Exists(out) => (out.cast(), size_of::<u8>()),
+            Self::Explain(_, out) => (out.cast(), size_of::<*mut c_void>()),
         }
     }
 
@@ -88,6 +95,7 @@ impl Output {
                 Self::First(out) => out.write_unaligned(ptr::null_mut()),
                 Self::Count(out) => out.write_unaligned(0),
                 Self::Exists(out) => out.write_unaligned(0),
+                Self::Explain(_, out) => out.write_unaligned(ptr::null_mut()),
             }
         };
         if diagnostics.is_null() {
@@ -206,13 +214,53 @@ unsafe fn read(
                 // SAFETY: exact scalar output was fenced and initialized.
                 unsafe { out.write_unaligned(u8::from(exists)) };
             }
+            Output::Explain(read, out) => {
+                let program = executor
+                    .explain_on_target(query_target, &filter.value, read, control)
+                    .map_err(|error| error.into_diagnostic(SdkProviderOperation::Read));
+                // SAFETY: both outputs were fenced and initialized above.
+                return unsafe { crate::staged::publish_explanation(program, out, diagnostics) };
+            }
         }
         TypeBridgeStatus::Ok
     })
 }
 
 macro_rules! reads {
-    ($owner:ty, $target:ident, $all:ident, $first:ident, $count:ident, $exists:ident) => {
+    (
+        $owner:ty,
+        $target:ident,
+        $all:ident,
+        $first:ident,
+        $count:ident,
+        $exists:ident,
+        [$($explain:ident = $read:ident),+]
+    ) => {
+        $(
+        /// Explain this read on this target without provider I/O, as owned
+        /// canonical execution-program JSON.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain(
+            owner: *const $owner,
+            filter: *const TypeBridgeManagerFilter,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: common read preflights every retained input and output.
+            unsafe {
+                read(
+                    RawTarget::$target(owner),
+                    filter,
+                    limits,
+                    cancellation,
+                    Output::Explain(ProjectedManagerReadTerminal::$read, out_bytes),
+                    diagnostics,
+                )
+            }
+        }
+        )+
         /// Read all matches on this connection target.
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $all(
@@ -309,7 +357,13 @@ reads!(
     type_bridge_database_manager_all,
     type_bridge_database_manager_first,
     type_bridge_database_manager_count,
-    type_bridge_database_manager_exists
+    type_bridge_database_manager_exists,
+    [
+        type_bridge_database_manager_explain_all = All,
+        type_bridge_database_manager_explain_first = First,
+        type_bridge_database_manager_explain_count = Count,
+        type_bridge_database_manager_explain_exists = Exists
+    ]
 );
 reads!(
     TypeBridgeReadTransaction,
@@ -317,7 +371,13 @@ reads!(
     type_bridge_read_transaction_manager_all,
     type_bridge_read_transaction_manager_first,
     type_bridge_read_transaction_manager_count,
-    type_bridge_read_transaction_manager_exists
+    type_bridge_read_transaction_manager_exists,
+    [
+        type_bridge_read_transaction_manager_explain_all = All,
+        type_bridge_read_transaction_manager_explain_first = First,
+        type_bridge_read_transaction_manager_explain_count = Count,
+        type_bridge_read_transaction_manager_explain_exists = Exists
+    ]
 );
 reads!(
     TypeBridgeWriteTransaction,
@@ -325,7 +385,13 @@ reads!(
     type_bridge_write_transaction_manager_all,
     type_bridge_write_transaction_manager_first,
     type_bridge_write_transaction_manager_count,
-    type_bridge_write_transaction_manager_exists
+    type_bridge_write_transaction_manager_exists,
+    [
+        type_bridge_write_transaction_manager_explain_all = All,
+        type_bridge_write_transaction_manager_explain_first = First,
+        type_bridge_write_transaction_manager_explain_count = Count,
+        type_bridge_write_transaction_manager_explain_exists = Exists
+    ]
 );
 reads!(
     TypeBridgeProxyConnection,
@@ -333,7 +399,13 @@ reads!(
     type_bridge_proxy_connection_manager_all,
     type_bridge_proxy_connection_manager_first,
     type_bridge_proxy_connection_manager_count,
-    type_bridge_proxy_connection_manager_exists
+    type_bridge_proxy_connection_manager_exists,
+    [
+        type_bridge_proxy_connection_manager_explain_all = All,
+        type_bridge_proxy_connection_manager_explain_first = First,
+        type_bridge_proxy_connection_manager_explain_count = Count,
+        type_bridge_proxy_connection_manager_explain_exists = Exists
+    ]
 );
 
 fn invalid_result() -> SdkExecutionDiagnostic {

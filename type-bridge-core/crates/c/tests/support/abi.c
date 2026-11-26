@@ -481,6 +481,30 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_delete_
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *migration_register_fn)(const type_bridge_migration_catalog_t *, type_bridge_byte_view_t, type_bridge_migration_callback_t, type_bridge_migration_callback_t, void *, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *migration_raw_fn)(const type_bridge_write_transaction_t *, type_bridge_byte_view_t, type_bridge_raw_result_t **, type_bridge_execution_diagnostics_t **);
 
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_query_explain_fn)(const type_bridge_database_t *, const type_bridge_query_terminal_t *, type_bridge_query_terminal_kind_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *read_transaction_query_explain_fn)(const type_bridge_read_transaction_t *, const type_bridge_query_terminal_t *, type_bridge_query_terminal_kind_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_query_explain_fn)(const type_bridge_proxy_connection_t *, const type_bridge_query_terminal_t *, type_bridge_query_terminal_kind_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_read_fn)(const type_bridge_database_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *read_transaction_manager_explain_read_fn)(const type_bridge_read_transaction_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_read_fn)(const type_bridge_write_transaction_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_read_fn)(const type_bridge_proxy_connection_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_create_fn)(const type_bridge_database_t *, const type_bridge_projected_token_v1_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_update_fn)(const type_bridge_database_t *, const type_bridge_manager_filter_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_delete_fn)(const type_bridge_database_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_delete_returning_fn)(const type_bridge_database_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *database_manager_explain_delete_many_returning_fn)(const type_bridge_database_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *const *, size_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_create_fn)(const type_bridge_write_transaction_t *, const type_bridge_projected_token_v1_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_update_fn)(const type_bridge_write_transaction_t *, const type_bridge_manager_filter_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_delete_fn)(const type_bridge_write_transaction_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_delete_returning_fn)(const type_bridge_write_transaction_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *write_transaction_manager_explain_delete_many_returning_fn)(const type_bridge_write_transaction_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *const *, size_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_create_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_token_v1_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_update_fn)(const type_bridge_proxy_connection_t *, const type_bridge_manager_filter_t *, const type_bridge_projected_create_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_fn)(const type_bridge_proxy_connection_t *, const type_bridge_manager_filter_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_returning_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_connection_manager_explain_delete_many_returning_fn)(const type_bridge_proxy_connection_t *, const type_bridge_projected_token_v1_t *, const type_bridge_iid_t *const *, size_t, const type_bridge_query_execution_limits_v1_t *, const type_bridge_cancellation_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *plan_explain_program_fn)(const type_bridge_plan_t *, type_bridge_canonical_bytes_t **, type_bridge_execution_diagnostics_t **);
+
 #define TAKE(type, symbol) do { type value = &symbol; (void)value; } while (0)
 
 void type_bridge_abi_probe(void) {
@@ -590,4 +614,42 @@ void type_bridge_abi_probe(void) {
   TAKE(schema_authority_decode_plan_fn, type_bridge_schema_authority_decode_plan);
   TAKE(schema_authority_close_fn, type_bridge_schema_authority_close);
   TAKE(package_view_fn, type_bridge_schema_package_authority_fingerprint);
+  TAKE(database_query_explain_fn, type_bridge_database_query_explain);
+  TAKE(read_transaction_query_explain_fn, type_bridge_read_transaction_query_explain);
+  TAKE(proxy_query_explain_fn, type_bridge_proxy_query_explain);
+  TAKE(database_manager_explain_read_fn, type_bridge_database_manager_explain_all);
+  TAKE(database_manager_explain_read_fn, type_bridge_database_manager_explain_first);
+  TAKE(database_manager_explain_read_fn, type_bridge_database_manager_explain_count);
+  TAKE(database_manager_explain_read_fn, type_bridge_database_manager_explain_exists);
+  TAKE(read_transaction_manager_explain_read_fn, type_bridge_read_transaction_manager_explain_all);
+  TAKE(read_transaction_manager_explain_read_fn, type_bridge_read_transaction_manager_explain_first);
+  TAKE(read_transaction_manager_explain_read_fn, type_bridge_read_transaction_manager_explain_count);
+  TAKE(read_transaction_manager_explain_read_fn, type_bridge_read_transaction_manager_explain_exists);
+  TAKE(write_transaction_manager_explain_read_fn, type_bridge_write_transaction_manager_explain_all);
+  TAKE(write_transaction_manager_explain_read_fn, type_bridge_write_transaction_manager_explain_first);
+  TAKE(write_transaction_manager_explain_read_fn, type_bridge_write_transaction_manager_explain_count);
+  TAKE(write_transaction_manager_explain_read_fn, type_bridge_write_transaction_manager_explain_exists);
+  TAKE(proxy_connection_manager_explain_read_fn, type_bridge_proxy_connection_manager_explain_all);
+  TAKE(proxy_connection_manager_explain_read_fn, type_bridge_proxy_connection_manager_explain_first);
+  TAKE(proxy_connection_manager_explain_read_fn, type_bridge_proxy_connection_manager_explain_count);
+  TAKE(proxy_connection_manager_explain_read_fn, type_bridge_proxy_connection_manager_explain_exists);
+  TAKE(database_manager_explain_create_fn, type_bridge_database_manager_explain_insert);
+  TAKE(database_manager_explain_create_fn, type_bridge_database_manager_explain_put);
+  TAKE(database_manager_explain_update_fn, type_bridge_database_manager_explain_update);
+  TAKE(database_manager_explain_delete_fn, type_bridge_database_manager_explain_delete);
+  TAKE(database_manager_explain_delete_returning_fn, type_bridge_database_manager_explain_delete_returning);
+  TAKE(database_manager_explain_delete_many_returning_fn, type_bridge_database_manager_explain_delete_many_returning);
+  TAKE(write_transaction_manager_explain_create_fn, type_bridge_write_transaction_manager_explain_insert);
+  TAKE(write_transaction_manager_explain_create_fn, type_bridge_write_transaction_manager_explain_put);
+  TAKE(write_transaction_manager_explain_update_fn, type_bridge_write_transaction_manager_explain_update);
+  TAKE(write_transaction_manager_explain_delete_fn, type_bridge_write_transaction_manager_explain_delete);
+  TAKE(write_transaction_manager_explain_delete_returning_fn, type_bridge_write_transaction_manager_explain_delete_returning);
+  TAKE(write_transaction_manager_explain_delete_many_returning_fn, type_bridge_write_transaction_manager_explain_delete_many_returning);
+  TAKE(proxy_connection_manager_explain_create_fn, type_bridge_proxy_connection_manager_explain_insert);
+  TAKE(proxy_connection_manager_explain_create_fn, type_bridge_proxy_connection_manager_explain_put);
+  TAKE(proxy_connection_manager_explain_update_fn, type_bridge_proxy_connection_manager_explain_update);
+  TAKE(proxy_connection_manager_explain_delete_fn, type_bridge_proxy_connection_manager_explain_delete);
+  TAKE(proxy_connection_manager_explain_delete_returning_fn, type_bridge_proxy_connection_manager_explain_delete_returning);
+  TAKE(proxy_connection_manager_explain_delete_many_returning_fn, type_bridge_proxy_connection_manager_explain_delete_many_returning);
+  TAKE(plan_explain_program_fn, type_bridge_plan_explain_program);
 }

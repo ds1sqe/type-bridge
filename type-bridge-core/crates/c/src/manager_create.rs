@@ -8,13 +8,11 @@ use type_bridge_orm::{ProjectedBatchOperation, ProjectedBatchRow, ProjectedCrudE
 
 use crate::abi::{TypeBridgeStatus, guarded};
 use crate::allocation::{AllocationSite, ReservedBox, allocation_exhausted};
-use crate::execution_diagnostic::{
-    TypeBridgeExecutionDiagnostics, initialize_execution_outputs, return_execution_error,
-};
+use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
 use crate::generated_preflight::{
     GENERATED_INPUT_PROJECTED_CREATE, GENERATED_INPUT_PROJECTED_TOKEN, direct_output_preflight,
 };
-use crate::manager_target::{RawTarget, policy_preflight};
+use crate::manager_target::{RawTarget, WriteOutput, policy_preflight};
 use crate::projected_batch::TypeBridgeProjectedBatchResult;
 use crate::projected_model::TypeBridgeProjectedCreate;
 use crate::projected_token::{TypeBridgeProjectedTokenV1, resolve_model_token};
@@ -30,12 +28,12 @@ unsafe fn create(
     operation: ProjectedBatchOperation,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
     cancellation: *const TypeBridgeCancellation,
-    out: *mut *mut TypeBridgeProjectedBatchResult,
+    out: WriteOutput,
     diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> TypeBridgeStatus {
     guarded(|| {
         let outputs = match direct_output_preflight(&[
-            (out.cast(), size_of::<*mut TypeBridgeProjectedBatchResult>()),
+            out.range(),
             (
                 diagnostics.cast(),
                 size_of::<*mut TypeBridgeExecutionDiagnostics>(),
@@ -61,7 +59,7 @@ unsafe fn create(
             }
         }
         // SAFETY: output slots are pairwise and input disjoint.
-        if let Err(status) = unsafe { initialize_execution_outputs(out, diagnostics) } {
+        if let Err(status) = unsafe { out.initialize(diagnostics) } {
             return status;
         }
         // SAFETY: target and input remain live for the synchronous invocation.
@@ -98,6 +96,16 @@ unsafe fn create(
             Ok(value) => value,
             Err(error) => return return_execution_error(error, diagnostics),
         };
+        let out = match out {
+            WriteOutput::Result(out) => out,
+            WriteOutput::Explain(out) => {
+                let program = executor
+                    .explain_single_write_on_target(query_target, &batch, control)
+                    .map_err(|error| error.into_diagnostic(SdkProviderOperation::Write));
+                // SAFETY: both outputs were fenced and initialized above.
+                return unsafe { crate::staged::publish_explanation(program, out, diagnostics) };
+            }
+        };
         let slot = match ReservedBox::try_new(AllocationSite::CrudWriteResultHandle) {
             Ok(value) => value,
             Err(_) => return return_execution_error(allocation_exhausted(), diagnostics),
@@ -123,7 +131,33 @@ unsafe fn create(
 }
 
 macro_rules! creates {
-    ($owner:ty, $target:ident, $name:ident, $operation:ident) => {
+    ($owner:ty, $target:ident, $name:ident, $explain:ident, $operation:ident) => {
+        /// Explain this create without provider I/O, as owned canonical
+        /// execution-program JSON.
+        #[unsafe(no_mangle)]
+        pub(crate) unsafe extern "C" fn $explain(
+            owner: *const $owner,
+            model: *const TypeBridgeProjectedTokenV1,
+            input: *const TypeBridgeProjectedCreate,
+            limits: *const TypeBridgeQueryExecutionLimitsV1,
+            cancellation: *const TypeBridgeCancellation,
+            out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+            diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+        ) -> TypeBridgeStatus {
+            // SAFETY: common create preflights the complete retained input graph.
+            unsafe {
+                create(
+                    RawTarget::$target(owner),
+                    model,
+                    input,
+                    ProjectedBatchOperation::$operation,
+                    limits,
+                    cancellation,
+                    WriteOutput::Explain(out_bytes),
+                    diagnostics,
+                )
+            }
+        }
         /// Execute one create and retain every returned root.
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name(
@@ -144,7 +178,7 @@ macro_rules! creates {
                     ProjectedBatchOperation::$operation,
                     limits,
                     cancellation,
-                    out,
+                    WriteOutput::Result(out),
                     diagnostics,
                 )
             }
@@ -155,36 +189,42 @@ creates!(
     TypeBridgeDatabase,
     Database,
     type_bridge_database_manager_insert,
+    type_bridge_database_manager_explain_insert,
     Insert
 );
 creates!(
     TypeBridgeDatabase,
     Database,
     type_bridge_database_manager_put,
+    type_bridge_database_manager_explain_put,
     Put
 );
 creates!(
     TypeBridgeWriteTransaction,
     Write,
     type_bridge_write_transaction_manager_insert,
+    type_bridge_write_transaction_manager_explain_insert,
     Insert
 );
 creates!(
     TypeBridgeWriteTransaction,
     Write,
     type_bridge_write_transaction_manager_put,
+    type_bridge_write_transaction_manager_explain_put,
     Put
 );
 creates!(
     TypeBridgeProxyConnection,
     Proxy,
     type_bridge_proxy_connection_manager_insert,
+    type_bridge_proxy_connection_manager_explain_insert,
     Insert
 );
 creates!(
     TypeBridgeProxyConnection,
     Proxy,
     type_bridge_proxy_connection_manager_put,
+    type_bridge_proxy_connection_manager_explain_put,
     Put
 );
 
@@ -237,7 +277,7 @@ mod tests {
                         operation,
                         ptr::null(),
                         ptr::null(),
-                        &mut result,
+                        WriteOutput::Result(&mut result),
                         &mut diagnostics,
                     )
                 };

@@ -206,3 +206,38 @@ pub(crate) fn policy_preflight(
     }
     outputs.check_object_kind(GENERATED_INPUT_CANCELLATION, cancellation.cast())
 }
+
+/// The output slot of a manager write: its result, or its explanation.
+#[derive(Clone, Copy)]
+pub(crate) enum WriteOutput {
+    Result(*mut *mut crate::projected_batch::TypeBridgeProjectedBatchResult),
+    Explain(*mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes),
+}
+
+impl WriteOutput {
+    pub(crate) fn range(self) -> (*mut std::ffi::c_void, usize) {
+        match self {
+            Self::Result(out) => (out.cast(), size_of::<*mut std::ffi::c_void>()),
+            Self::Explain(out) => (out.cast(), size_of::<*mut std::ffi::c_void>()),
+        }
+    }
+
+    /// # Safety
+    /// Both slots must be fenced, pairwise disjoint and input disjoint.
+    pub(crate) unsafe fn initialize(
+        self,
+        diagnostics: *mut *mut crate::execution_diagnostic::TypeBridgeExecutionDiagnostics,
+    ) -> Result<(), TypeBridgeStatus> {
+        // SAFETY: forwarded caller contract.
+        unsafe {
+            match self {
+                Self::Result(out) => {
+                    crate::execution_diagnostic::initialize_execution_outputs(out, diagnostics)
+                }
+                Self::Explain(out) => {
+                    crate::execution_diagnostic::initialize_execution_outputs(out, diagnostics)
+                }
+            }
+        }
+    }
+}

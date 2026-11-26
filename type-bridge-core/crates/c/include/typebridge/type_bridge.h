@@ -3792,6 +3792,327 @@ type_bridge_proxy_connection_manager_delete(
     const type_bridge_query_execution_limits_v1_t *limits,
     const type_bridge_cancellation_t *cancellation,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+
+/* Explain: each function takes its execute peer's arguments and returns,
+ * instead of a result, the owned canonical
+ * `typebridge.execution-program-explanation/v1` JSON of the program that
+ * peer would run, with the same refusals. No transaction is opened and no
+ * request is sent; an uncached proxy policy marks the program provisional.
+ * Close the buffer with type_bridge_canonical_bytes_close. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_query_explain(
+    const type_bridge_database_t *database,
+    const type_bridge_query_terminal_t *terminal,
+    type_bridge_query_terminal_kind_t expected_terminal_kind,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_read_transaction_query_explain(
+    const type_bridge_read_transaction_t *transaction,
+    const type_bridge_query_terminal_t *terminal,
+    type_bridge_query_terminal_kind_t expected_terminal_kind,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_query_explain(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_query_terminal_t *terminal,
+    type_bridge_query_terminal_kind_t expected_terminal_kind,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_all(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_first(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_count(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_exists(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_read_transaction_manager_explain_all(
+    const type_bridge_read_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_read_transaction_manager_explain_first(
+    const type_bridge_read_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_read_transaction_manager_explain_count(
+    const type_bridge_read_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_read_transaction_manager_explain_exists(
+    const type_bridge_read_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_all(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_first(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_count(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_exists(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_all(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_first(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_count(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_exists(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_insert(
+    const type_bridge_database_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_put(
+    const type_bridge_database_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_update(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_projected_create_t *replacement,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_delete(
+    const type_bridge_database_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_delete_returning(
+    const type_bridge_database_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *iid,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_manager_explain_delete_many_returning(
+    const type_bridge_database_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *const *iids, size_t count,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_insert(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_put(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_update(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_projected_create_t *replacement,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_delete(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_delete_returning(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *iid,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_write_transaction_manager_explain_delete_many_returning(
+    const type_bridge_write_transaction_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *const *iids, size_t count,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_insert(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_put(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_projected_create_t *input,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_update(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_projected_create_t *replacement,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_delete(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_manager_filter_t *filter,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_delete_returning(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *iid,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_manager_explain_delete_many_returning(
+    const type_bridge_proxy_connection_t *owner,
+    const type_bridge_projected_token_v1_t *model,
+    const type_bridge_iid_t *const *iids, size_t count,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 /* Bounded homogeneous projected mutation batches. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_batch_builder_open_v1(
@@ -4176,6 +4497,11 @@ type_bridge_migration_verification_finding_close(type_bridge_migration_verificat
  * carried in given rows are omitted; embedded plan constants remain visible.
  * Close the buffer with type_bridge_canonical_bytes_close. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_explain(
+    const type_bridge_plan_t *plan, type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Every plan the plan stages, in order, as owned canonical
+ * `typebridge.execution-program-explanation/v1` JSON. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_explain_program(
     const type_bridge_plan_t *plan, type_bridge_canonical_bytes_t **out_bytes,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 

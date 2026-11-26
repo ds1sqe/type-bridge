@@ -162,6 +162,15 @@ pub(super) fn function_names(
         "proxy_query_execute_reduction",
         "proxy_query_execute_field_reduction",
         "proxy_query_execute_field_tuple_reduction",
+        "database_query_explain_reduction",
+        "database_query_explain_field_reduction",
+        "database_query_explain_field_tuple_reduction",
+        "read_transaction_query_explain_reduction",
+        "read_transaction_query_explain_field_reduction",
+        "read_transaction_query_explain_field_tuple_reduction",
+        "proxy_query_explain_reduction",
+        "proxy_query_explain_field_reduction",
+        "proxy_query_explain_field_tuple_reduction",
         "query_reduction_result_ref",
         "query_field_reduction_result_ref",
         "query_field_tuple_reduction_result_ref",
@@ -400,6 +409,15 @@ fn render_common_declarations(
                    const type_bridge_query_execution_limits_v1_t *limits,\n\
                    const type_bridge_cancellation_t *cancellation,\n\
                    {result} **out_result,\n\
+                   type_bridge_execution_diagnostics_t **out_diagnostics);\n",
+            );
+            let _ = write!(
+                output,
+                "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_{scope}_query_explain_{family}(\n\
+                   const {owner} *owner, const {terminal} *terminal,\n\
+                   const type_bridge_query_execution_limits_v1_t *limits,\n\
+                   const type_bridge_cancellation_t *cancellation,\n\
+                   type_bridge_canonical_bytes_t **out_bytes,\n\
                    type_bridge_execution_diagnostics_t **out_diagnostics);\n",
             );
         }
@@ -728,6 +746,20 @@ fn render_result_definitions(
                        limits, cancellation,\n\
                        (type_bridge_query_result_t **)out_result, out_diagnostics);\n\
                  }}\n\n",
+            );
+            let _ = write!(
+                output,
+                "type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_{scope}_query_explain_{family}(\n\
+                   const {owner} *owner, const {terminal} *terminal,\n\
+                   const type_bridge_query_execution_limits_v1_t *limits,\n\
+                   const type_bridge_cancellation_t *cancellation,\n\
+                   type_bridge_canonical_bytes_t **out_bytes,\n\
+                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
+                   return {explain}(owner,\n\
+                       (const type_bridge_query_terminal_t *)terminal, {terminal_kind},\n\
+                       limits, cancellation, out_bytes, out_diagnostics);\n\
+                 }}\n\n",
+                explain = runtime.replace("_execute", "_explain"),
             );
         }
         let _ = write!(
