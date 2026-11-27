@@ -3106,6 +3106,11 @@
       "message": "Migration apply group step kind mismatch"
     },
     {
+      "category": "integrity",
+      "code": "migration_apply_join_unreachable",
+      "message": "no parent of the join continues the applied frontier"
+    },
+    {
       "category": "invalid_contract",
       "code": "migration_apply_lowering_profile_mismatch",
       "message": "manifest lowering profile differs from the explicit execution binding"
@@ -3149,6 +3154,11 @@
       "category": "integrity",
       "code": "migration_apply_state_chain_mismatch",
       "message": "planned manifest source state does not continue the applied chain"
+    },
+    {
+      "category": "integrity",
+      "code": "migration_apply_target_superseded",
+      "message": "the target builds on a migration an applied join superseded"
     },
     {
       "category": "invalid_input",
@@ -4017,6 +4027,11 @@
     },
     {
       "category": "integrity",
+      "code": "migration_history_join_without_applied_parent",
+      "message": "an applied join has no applied parent"
+    },
+    {
+      "category": "integrity",
       "code": "migration_history_missing_parent",
       "message": "migration history references a missing parent"
     },
@@ -4034,6 +4049,11 @@
       "category": "integrity",
       "code": "migration_history_old_profile_not_bridge_ancestor",
       "message": "every migration on the old profile must be an ancestor of the profile bridge"
+    },
+    {
+      "category": "integrity",
+      "code": "migration_history_parent_state_mismatch",
+      "message": "a migration does not start at its parent's verified target state"
     },
     {
       "category": "integrity",
@@ -4492,6 +4512,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "migration_manifest_join_shape",
+      "message": "a join carries at least two parents, no steps and no bridge members"
+    },
+    {
+      "category": "invalid_contract",
       "code": "migration_manifest_legacy_applied_set_contract",
       "message": "legacy applied-set binding carries unsupported digest vocabulary"
     },
@@ -4617,6 +4642,56 @@
     },
     {
       "category": "integrity",
+      "code": "migration_merge_ambiguous_base",
+      "message": "the merged heads have several latest common ancestors with different schemas"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_ambiguous_key",
+      "message": "a merged schema declares one label twice or one type with two supertypes"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_arm_unrepresentable",
+      "message": "no schema delta can bring the arm to the workspace schema"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_dropped_change",
+      "message": "the workspace schema loses changes of the merged heads it was not proven unable to keep"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_heads_required",
+      "message": "a merge joins exactly two distinct history heads"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_not_divergent",
+      "message": "the history has at most one head; there is nothing to merge"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_profile_divergence",
+      "message": "a merged head is on another semantic profile than the workspace"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_step_unbindable",
+      "message": "a transplanted step cannot be bound to the merged schema"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_unknown_accepted_drop",
+      "message": "an accepted drop names no dropped, undecided or unresolved entry"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_merge_unknown_head",
+      "message": "merge head is outside verified history"
+    },
+    {
+      "category": "integrity",
       "code": "migration_old_writer_after_import",
       "message": "the old journal changed after import; stop old migration runners and reconcile history"
     },
@@ -4631,6 +4706,11 @@
       "message": "unsupported work cannot be admitted by policy"
     },
     {
+      "category": "invalid_contract",
+      "code": "migration_preview_not_a_join",
+      "message": "join preview requested for a migration that is not a join in history"
+    },
+    {
       "category": "integrity",
       "code": "migration_preview_schema_replay_failed",
       "message": "Migration preview schema replay failed"
@@ -4639,6 +4719,26 @@
       "category": "invalid_contract",
       "code": "migration_provider_test_failed",
       "message": "migration provider operation failed"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_rebase_branch_applied",
+      "message": "an environment holds a migration of the rebased branch, applied or in an open plan"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_rebase_heads_required",
+      "message": "a rebase moves one history head onto another"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_rebase_nonlinear_branch",
+      "message": "a rebased branch is a chain of single-parent ordinary migrations"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_rebase_unknown_migration",
+      "message": "rebase names a migration outside verified history"
     },
     {
       "category": "invalid_contract",
@@ -10324,6 +10424,21 @@
       "category": "integrity",
       "code": "workspace_migration_preview_publish_failed",
       "message": "The migration preview could not be published"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "workspace_migration_rebase_remove_failed",
+      "message": "a rebased branch file could not be removed"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "workspace_migration_unbundle_adopted_history",
+      "message": "the bundled history starts at a legacy-frontier bridge; its adopted genesis cannot be recovered from a bundle"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "workspace_migration_unbundle_directory_not_empty",
+      "message": "migration unbundle writes only into an empty migration directory"
     },
     {
       "category": "invalid_contract",

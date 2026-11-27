@@ -708,6 +708,7 @@ codes! {
     MIGRATION_APPLY_GROUP_SOURCE_STATE_MISMATCH = "migration_apply_group_source_state_mismatch", Integrity, "validated assertion source differs from the following delta source";
     // Several sites use this code with different texts.
     MIGRATION_APPLY_GROUP_STEP_KIND_MISMATCH = "migration_apply_group_step_kind_mismatch", Integrity, "Migration apply group step kind mismatch";
+    MIGRATION_APPLY_JOIN_UNREACHABLE = "migration_apply_join_unreachable", Integrity, "no parent of the join continues the applied frontier";
     MIGRATION_APPLY_LOWERING_PROFILE_MISMATCH = "migration_apply_lowering_profile_mismatch", InvalidContract, "manifest lowering profile differs from the explicit execution binding";
     MIGRATION_APPLY_MANIFEST_REPLAY_MISMATCH = "migration_apply_manifest_replay_mismatch", Integrity, "independent apply-plan replay differs from the verified manifest target";
     MIGRATION_APPLY_MISSING_FRONTIER_MANIFEST = "migration_apply_missing_frontier_manifest", Integrity, "applied frontier identity has no verified manifest";
@@ -717,6 +718,7 @@ codes! {
     MIGRATION_APPLY_SAFETY_POLICY_REJECTED = "migration_apply_safety_policy_rejected", InvalidContract, "explicit apply policy rejects a manifest safety classification";
     MIGRATION_APPLY_SCHEMA_CHAIN_MISMATCH = "migration_apply_schema_chain_mismatch", Integrity, "planned manifest source schema does not continue the applied chain";
     MIGRATION_APPLY_STATE_CHAIN_MISMATCH = "migration_apply_state_chain_mismatch", Integrity, "planned manifest source state does not continue the applied chain";
+    MIGRATION_APPLY_TARGET_SUPERSEDED = "migration_apply_target_superseded", Integrity, "the target builds on a migration an applied join superseded";
     MIGRATION_APPROVAL_INDEX_INVALID = "migration_approval_index_invalid", InvalidInput, "Migration approval index invalid";
     MIGRATION_APPROVAL_NOT_REQUIRED = "migration_approval_not_required", InvalidInput, "Migration approval not required";
     MIGRATION_APPROVAL_PLAN_MISMATCH = "migration_approval_plan_mismatch", InvalidContract, "migration catalog rejected [migration_approval_plan_mismatch]";
@@ -929,10 +931,12 @@ codes! {
     // Several sites use this code with different texts.
     MIGRATION_HISTORY_CYCLE = "migration_history_cycle", Integrity, "Migration history cycle";
     MIGRATION_HISTORY_DUPLICATE_ID = "migration_history_duplicate_id", Integrity, "migration history contains a duplicate compound identity";
+    MIGRATION_HISTORY_JOIN_WITHOUT_APPLIED_PARENT = "migration_history_join_without_applied_parent", Integrity, "an applied join has no applied parent";
     MIGRATION_HISTORY_MISSING_PARENT = "migration_history_missing_parent", Integrity, "migration history references a missing parent";
     MIGRATION_HISTORY_MULTIPLE_LEGACY_BRIDGES = "migration_history_multiple_legacy_bridges", Integrity, "migration history contains more than one legacy-frontier bridge";
     MIGRATION_HISTORY_MULTIPLE_PROFILE_BRIDGES = "migration_history_multiple_profile_bridges", Integrity, "migration history crosses more than one profile-upgrade bridge";
     MIGRATION_HISTORY_OLD_PROFILE_NOT_BRIDGE_ANCESTOR = "migration_history_old_profile_not_bridge_ancestor", Integrity, "every migration on the old profile must be an ancestor of the profile bridge";
+    MIGRATION_HISTORY_PARENT_STATE_MISMATCH = "migration_history_parent_state_mismatch", Integrity, "a migration does not start at its parent's verified target state";
     MIGRATION_HISTORY_PROFILE_BRIDGE_PARENT_MISMATCH = "migration_history_profile_bridge_parent_mismatch", Integrity, "a profile bridge must move from its parent's exact profile";
     MIGRATION_HISTORY_PROFILE_BRIDGE_STATE_MISMATCH = "migration_history_profile_bridge_state_mismatch", Integrity, "a profile bridge must start at its parent's verified target state";
     MIGRATION_HISTORY_PROFILE_CHANGE_WITHOUT_BRIDGE = "migration_history_profile_change_without_bridge", Integrity, "a migration changes profile from its parent without a profile bridge";
@@ -1034,6 +1038,7 @@ codes! {
     MIGRATION_MANIFEST_INVERSE_PLAN_INVALID = "migration_manifest_inverse_plan_invalid", Integrity, "schema step inverse has no dependency-safe plan";
     // Several sites use this code with different texts.
     MIGRATION_MANIFEST_INVERSE_REPLAY_MISMATCH = "migration_manifest_inverse_replay_mismatch", Integrity, "Migration manifest inverse replay mismatch";
+    MIGRATION_MANIFEST_JOIN_SHAPE = "migration_manifest_join_shape", InvalidContract, "a join carries at least two parents, no steps and no bridge members";
     MIGRATION_MANIFEST_LEGACY_APPLIED_SET_CONTRACT = "migration_manifest_legacy_applied_set_contract", InvalidContract, "legacy applied-set binding carries unsupported digest vocabulary";
     MIGRATION_MANIFEST_LEGACY_APPLIED_SET_MISSING = "migration_manifest_legacy_applied_set_missing", InvalidContract, "a legacy-frontier bridge requires its complete applied-set digest";
     MIGRATION_MANIFEST_LEGACY_APPLIED_SET_WITHOUT_BRIDGE = "migration_manifest_legacy_applied_set_without_bridge", InvalidContract, "an ordinary migration cannot carry a legacy applied-set digest";
@@ -1060,12 +1065,27 @@ codes! {
     MIGRATION_MANIFEST_UNRESOLVABLE_CONDITIONAL_ASSERTION = "migration_manifest_unresolvable_conditional_assertion", InvalidContract, "conditional schema work has no canonical assertion representation";
     MIGRATION_MANIFEST_UNRESOLVED_SAFETY = "migration_manifest_unresolved_safety", InvalidContract, "migration manifest cannot carry unresolved backfill, opaque, or unsupported work";
     MIGRATION_MANIFEST_VERIFICATION_MISMATCH = "migration_manifest_verification_mismatch", Integrity, "manifest claims do not equal the replay-derived verified encoding";
+    MIGRATION_MERGE_AMBIGUOUS_BASE = "migration_merge_ambiguous_base", Integrity, "the merged heads have several latest common ancestors with different schemas";
+    MIGRATION_MERGE_AMBIGUOUS_KEY = "migration_merge_ambiguous_key", InvalidContract, "a merged schema declares one label twice or one type with two supertypes";
+    MIGRATION_MERGE_ARM_UNREPRESENTABLE = "migration_merge_arm_unrepresentable", InvalidContract, "no schema delta can bring the arm to the workspace schema";
+    MIGRATION_MERGE_DROPPED_CHANGE = "migration_merge_dropped_change", InvalidContract, "the workspace schema loses changes of the merged heads it was not proven unable to keep";
+    MIGRATION_MERGE_HEADS_REQUIRED = "migration_merge_heads_required", InvalidContract, "a merge joins exactly two distinct history heads";
+    MIGRATION_MERGE_NOT_DIVERGENT = "migration_merge_not_divergent", InvalidContract, "the history has at most one head; there is nothing to merge";
+    MIGRATION_MERGE_PROFILE_DIVERGENCE = "migration_merge_profile_divergence", InvalidContract, "a merged head is on another semantic profile than the workspace";
+    MIGRATION_MERGE_STEP_UNBINDABLE = "migration_merge_step_unbindable", InvalidContract, "a transplanted step cannot be bound to the merged schema";
+    MIGRATION_MERGE_UNKNOWN_ACCEPTED_DROP = "migration_merge_unknown_accepted_drop", InvalidContract, "an accepted drop names no dropped, undecided or unresolved entry";
+    MIGRATION_MERGE_UNKNOWN_HEAD = "migration_merge_unknown_head", InvalidContract, "merge head is outside verified history";
     MIGRATION_OLD_WRITER_AFTER_IMPORT = "migration_old_writer_after_import", Integrity, "the old journal changed after import; stop old migration runners and reconcile history";
     // Several sites use this code with different texts.
     MIGRATION_POLICY_FORBIDDEN_ALLOW = "migration_policy_forbidden_allow", InvalidContract, "Migration policy forbidden allow";
     MIGRATION_POLICY_UNRESOLVABLE_CLASS = "migration_policy_unresolvable_class", InvalidContract, "unsupported work cannot be admitted by policy";
+    MIGRATION_PREVIEW_NOT_A_JOIN = "migration_preview_not_a_join", InvalidContract, "join preview requested for a migration that is not a join in history";
     MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED = "migration_preview_schema_replay_failed", Integrity, "Migration preview schema replay failed";
     MIGRATION_PROVIDER_TEST_FAILED = "migration_provider_test_failed", InvalidContract, "migration provider operation failed";
+    MIGRATION_REBASE_BRANCH_APPLIED = "migration_rebase_branch_applied", InvalidContract, "an environment holds a migration of the rebased branch, applied or in an open plan";
+    MIGRATION_REBASE_HEADS_REQUIRED = "migration_rebase_heads_required", InvalidContract, "a rebase moves one history head onto another";
+    MIGRATION_REBASE_NONLINEAR_BRANCH = "migration_rebase_nonlinear_branch", InvalidContract, "a rebased branch is a chain of single-parent ordinary migrations";
+    MIGRATION_REBASE_UNKNOWN_MIGRATION = "migration_rebase_unknown_migration", InvalidContract, "rebase names a migration outside verified history";
     MIGRATION_ROLLBACK_APPROVAL_REQUIRED = "migration_rollback_approval_required", InvalidContract, "reverse program requires an approval bound to this exact rollback";
     MIGRATION_ROLLBACK_BACKFILL_SCHEMA_MISMATCH = "migration_rollback_backfill_schema_mismatch", Integrity, "backfill reverse is not bound to the current historical schema";
     MIGRATION_ROLLBACK_CAPABILITY_CONTEXT_MISMATCH = "migration_rollback_capability_context_mismatch", InvalidContract, "schema and lowering contexts must expose the same capability set";
@@ -2369,6 +2389,9 @@ codes! {
     WORKSPACE_MIGRATION_PLAN_MISSING_MANIFEST = "workspace_migration_plan_missing_manifest", Integrity, "planned identity has no verified manifest";
     WORKSPACE_MIGRATION_PREVIEW_MISMATCH = "workspace_migration_preview_mismatch", Integrity, "derived migration preview is missing, unreadable, or differs from verified history (renderer changed or file edited)";
     WORKSPACE_MIGRATION_PREVIEW_PUBLISH_FAILED = "workspace_migration_preview_publish_failed", Integrity, "The migration preview could not be published";
+    WORKSPACE_MIGRATION_REBASE_REMOVE_FAILED = "workspace_migration_rebase_remove_failed", InvalidContract, "a rebased branch file could not be removed";
+    WORKSPACE_MIGRATION_UNBUNDLE_ADOPTED_HISTORY = "workspace_migration_unbundle_adopted_history", InvalidContract, "the bundled history starts at a legacy-frontier bridge; its adopted genesis cannot be recovered from a bundle";
+    WORKSPACE_MIGRATION_UNBUNDLE_DIRECTORY_NOT_EMPTY = "workspace_migration_unbundle_directory_not_empty", InvalidContract, "migration unbundle writes only into an empty migration directory";
     WORKSPACE_PATH_CANONICALIZATION_UNAVAILABLE = "workspace_path_canonicalization_unavailable", InvalidContract, "Workspace path canonicalization unavailable";
     WORKSPACE_PATH_CANONICALIZE_FAILED = "workspace_path_canonicalize_failed", InvalidContract, "Workspace path canonicalize failed";
     WORKSPACE_PATH_IS_NOT_A_FILE = "workspace_path_is_not_a_file", InvalidInput, "Workspace path is not a file";
