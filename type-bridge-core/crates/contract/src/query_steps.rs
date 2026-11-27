@@ -387,6 +387,35 @@ struct StepNode {
     shape: Shape,
     narrow: Narrow,
     crosses: Vec<(Thing, Thing)>,
+    /// The things earlier and parent steps' results read: a later step
+    /// replaces the result, but they still filter the rows.
+    mentions: Vec<Thing>,
+}
+
+/// The things a result reads; an optional column does not filter.
+fn shape_things(shape: &Shape) -> Vec<Thing> {
+    let mut things = Vec::new();
+    match shape {
+        Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
+            for column in columns {
+                match column {
+                    Column::Model(thing) => things.push(thing.clone()),
+                    Column::Value(value) => owners(value, &mut things),
+                    Column::Optional(_) => {}
+                }
+            }
+        }
+        Shape::Written(thing) | Shape::Created(thing, _) => things.push(thing.clone()),
+        Shape::Reduce { groups, reducers } => {
+            for value in groups
+                .iter()
+                .chain(reducers.iter().filter_map(|(_, value)| value.as_ref()))
+            {
+                owners(value, &mut things);
+            }
+        }
+    }
+    things
 }
 
 /// One stage of a statement, or the result it ends with. A single step is
@@ -401,6 +430,7 @@ impl Step {
             shape,
             narrow: Narrow::All,
             crosses: vec![],
+            mentions: vec![],
         }))
     }
 
@@ -411,11 +441,14 @@ impl Step {
     fn narrowed(&self, stage: Option<Stage>, shape: Shape, narrow: Narrow) -> Self {
         let mut stages = self.0.stages.clone();
         stages.extend(stage);
+        let mut mentions = self.0.mentions.clone();
+        mentions.extend(shape_things(&self.0.shape));
         Self(Arc::new(StepNode {
             stages,
             shape,
             narrow,
             crosses: self.0.crosses.clone(),
+            mentions,
         }))
     }
 
@@ -580,6 +613,7 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
         ]),
         narrow: Narrow::All,
         crosses: vec![(left.clone(), right.clone())],
+        mentions: vec![],
     }))
 }
 
@@ -589,9 +623,14 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
 pub fn plan(steps: &[Step]) -> Step {
     let mut stages = Vec::new();
     let mut crosses = Vec::new();
-    for step in steps {
+    let mut mentions = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
+        mentions.extend(step.0.mentions.iter().cloned());
+        if index + 1 < steps.len() {
+            mentions.extend(shape_things(&step.0.shape));
+        }
     }
     let (shape, narrow) = steps
         .last()
@@ -603,6 +642,7 @@ pub fn plan(steps: &[Step]) -> Step {
         shape,
         narrow,
         crosses,
+        mentions,
     }))
 }
 
@@ -1140,8 +1180,12 @@ impl Step {
             operands: BTreeMap::new(),
             depth: 0,
         };
-        // Things, in first-mention order: stages in order, then the result.
+        // Things, in first-mention order: earlier and parent steps' results,
+        // stages in order, then the result.
         let mut pending = Vec::new();
+        for thing in &node.mentions {
+            flatten.mention(thing, &mut pending);
+        }
         let mut writes = false;
         for stage in &node.stages {
             match stage {

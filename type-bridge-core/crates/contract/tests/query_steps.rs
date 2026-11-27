@@ -490,3 +490,32 @@ fn a_created_thing_is_visible_only_after_its_step() {
     );
     plan(&[create, early]).record().unwrap();
 }
+
+fn binds(plan: &QueryPlan, type_id: &TypeId) -> bool {
+    plan.bindings().iter().any(|binding| {
+        plan.binding_types(binding.id())
+            .is_some_and(|types| types.contains(type_id))
+    })
+}
+
+#[test]
+fn an_earlier_or_parent_step_keeps_its_things_and_conditions() {
+    // Accounts that bought something: the purchase is the filter.
+    let account = Thing::exact(entity("account"));
+    let bought = Thing::exact(purchase_type());
+    let bought = bought.and(bought.links(buyer_role(), &account));
+    let zero = || vec![(owns(entity("account"), "balance"), long(0))];
+    for step in [
+        plan(&[bought.step(), account.set(zero())]),
+        bought.step().set(&account, zero()),
+        bought.step().reduce(
+            vec![account.field(attribute("id"))],
+            vec![(Reducer::Count, None)],
+        ),
+    ] {
+        assert!(
+            binds(&build(&step), &purchase_type()),
+            "the purchase filter was dropped"
+        );
+    }
+}
