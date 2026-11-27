@@ -924,7 +924,7 @@ run_live_lane() {
         # The C staged plans and the four-language writes emit SDK conformance
         # reports, which the profile matrix pairs with one server per profile.
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
-        run_step "C ABI 2.0 staged contract plans (TypeDB $typedb_server_version)" \
+        run_step "C ABI 3.0 staged contract plans (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
@@ -933,7 +933,7 @@ run_live_lane() {
                 live_c17_consumer_stages_and_commits_contract_plans \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-c --test schema_package_abi
-        run_step "C ABI 1.7 builder purchase race (TypeDB $typedb_server_version)" \
+        run_step "C ABI 3.0 builder purchase race (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \

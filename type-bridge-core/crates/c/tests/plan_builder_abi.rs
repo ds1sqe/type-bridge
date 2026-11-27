@@ -395,8 +395,8 @@ impl OpenPackage {
         .collect();
         let descriptor = TypeBridgeSchemaPackageDescriptorV1 {
             struct_size: u32::try_from(size_of::<TypeBridgeSchemaPackageDescriptorV1>()).unwrap(),
-            abi_major: 2,
-            abi_minor: 0,
+            abi_major: type_bridge_contract::projection::TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: type_bridge_contract::projection::TYPE_BRIDGE_C_ABI_MINOR,
             schema_authority_json: view(&bytes[0]),
             declared_schema_json: view(&bytes[1]),
             runtime_projection_json: view(&bytes[2]),

@@ -35,7 +35,8 @@ use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ProjectedTokenIdentity, ProjectedTokenKind, ProjectionConfig,
-    RuntimeProjection, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
+    RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR,
+    TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
 use type_bridge_contract::schema::{DocumentId, OwnsFactId, encode_declared_schema};
 use type_bridge_schema::{
@@ -413,8 +414,8 @@ impl Fixture {
         };
         let descriptor = TypeBridgeSchemaPackageDescriptorV1 {
             struct_size: size_of::<TypeBridgeSchemaPackageDescriptorV1>() as u32,
-            abi_major: 2,
-            abi_minor: 0,
+            abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
             schema_authority_json: view(&authority),
             declared_schema_json: view(&declared),
             runtime_projection_json: view(&projection_json),

@@ -10,12 +10,12 @@
     "public_support_authorized": true
   },
   "abi": {
-    "decision": "breaking-2.0",
-    "version": "2.0.0",
-    "package_metadata_version": "2.0.0",
-    "package_metadata_description": "CMake and pkg-config require ABI 2.0.0; regenerate all ABI 1.x schema packages.",
+    "decision": "breaking-3.0",
+    "version": "3.0.0",
+    "package_metadata_version": "3.0.0",
+    "package_metadata_description": "CMake and pkg-config require ABI 3.0.0; regenerate all earlier schema packages.",
     "contract_path": "tests/contracts/c-abi.json",
-    "contract_sha256": "30c9d6635bde1112efc3da5982aa0f3146b2544f21e0dfaef5f1b6334f6c8645",
+    "contract_sha256": "35b92adc898f48a2863e21037b3bdc0a5d333cbb93ce7dd704cb97b637560725",
     "static_linkage": "unsupported",
     "shared_linkage": "artifact",
     "accepted_descriptor_minors": [
@@ -434,7 +434,7 @@
     },
     "runtime": {
       "name": "type-bridge-c-runtime",
-      "archive_stem": "type-bridge-c-runtime-abi-2.0-{target}",
+      "archive_stem": "type-bridge-c-runtime-abi-3.0-{target}",
       "cmake_package": "TypeBridge",
       "cmake_target": "TypeBridge::C",
       "pkg_config": "type-bridge",
@@ -450,7 +450,7 @@
   },
   "compatibility": {
     "runtime_abi": {
-      "exact": "2.0.0"
+      "exact": "3.0.0"
     },
     "required_pre_io_checks": [
       "product-version",
@@ -605,7 +605,7 @@
     },
     {
       "path": "type-bridge-core/crates/c/CMakeLists.txt",
-      "sha256": "78ad36e498fff8e7b40e9f476cf54bddf3fd226ba9287c46fb287d41d9d4ebe6"
+      "sha256": "ef306c5ccb67b0939e9ef3323e0d25066d93a80e3641faa61dc866301e6cd2bc"
     },
     {
       "path": "type-bridge-core/crates/c/cmake/TypeBridgeConfig.cmake.in",
@@ -613,27 +613,27 @@
     },
     {
       "path": "type-bridge-core/crates/c/cmake/TypeBridgeConfigVersion.cmake.in",
-      "sha256": "cdd56fd736121aaaa29dfa9b7632e48165830881f381d7f268a7c2a65576ebe7"
+      "sha256": "3736e41165ca6d80a0c4cfcf0a03a466f3d4ebc5f84bb03b9887ad913055daa6"
     },
     {
       "path": "type-bridge-core/crates/c/cmake/type-bridge.pc.in",
-      "sha256": "cb6c95775d0a5d69d4c44f916d67b39a714ef018f7635de5ffdd87bb499ee7cc"
+      "sha256": "51dfad8824bdaa38f023e3b2e80e2db713112d87ea2b9894e6a4a2bf003aa33f"
     },
     {
       "path": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-      "sha256": "6070a612d07b00f7eea16846e582f20f15d7dff0215367e2f416c0661579af39"
+      "sha256": "1b94057d73d01716727ddf0b92409adf32d91023b2bbc7c2be4f41cd42b9c10b"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/CMakeLists.txt.in",
-      "sha256": "d76ca1d30911ad9a0c4a6592d7490e70e246a6f94ce5ece4b254608908b317d5"
+      "sha256": "5b84659a97fe36d619a2c87410172399eb71fe3909d6f15c49d172951a9a26b9"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/SchemaConfig.cmake.in",
-      "sha256": "55361e1fcdc645596e264f95121734d1a91fba6d4f95bd7f9ca855ca7215a462"
+      "sha256": "382da4dbb2789466ba9b21dec625e0e0a4b1bae3d85d66b5bbe953b7784ee909"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/schema.pc.in",
-      "sha256": "03d3480eb74ea78b52646cfaca97e2a3438d1dbaefe66a07334fb5fe5efd3aa7"
+      "sha256": "d5f7544603cb22b16db83a95aab6a2fc08435d486706ec31f2411d80df548c2b"
     }
   ]
 }

@@ -2713,7 +2713,7 @@ static int run_typed_query_function_and_remote(
   type_bridge_byte_view_t request = {NULL, 0u};
   const type_bridge_query_execution_limits_v1_t current_defaults =
       TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
-  /* Replay the frozen 30 s policy explicitly; the ABI 2.0 default is 60 s. */
+  /* Replay the frozen 30 s policy explicitly; the current default is 60 s. */
   type_bridge_query_execution_limits_v1_t limits = {
       .struct_size = (uint32_t)sizeof(type_bridge_query_execution_limits_v1_t),
       .version = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_VERSION,

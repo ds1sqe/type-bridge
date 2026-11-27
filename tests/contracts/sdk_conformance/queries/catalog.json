@@ -33,7 +33,7 @@
       "c": {
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
-        "digest": "444c43c53598178327036d7e380f324e3f15fb45a18818e1b2197037a70e9546",
+        "digest": "3cdb0e04b7d24782f3b4e4cd60faefab00584efbb50493b552b21e846f8f2d1d",
         "domain": "typebridge.binding.projection",
         "semantic_profile": "typedb-3.13.6/v1"
       },

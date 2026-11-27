@@ -94,7 +94,7 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         )
     for step in (
         "Run concurrency guide races as staged plans",
-        "Run C ABI 2.0 staged contract plans",
+        "Run C ABI 3.0 staged contract plans",
         "Run SDK writes in four languages",
     ):
         assert selected["ci_jobs"]["Staged plans live (typedb/typedb:3.14.0)"][step] == "skipped"

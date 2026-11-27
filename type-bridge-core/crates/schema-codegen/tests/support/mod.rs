@@ -21,7 +21,10 @@ use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
-use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, RuntimeProjection};
+use type_bridge_contract::projection::{
+    BindingTarget, ProjectionConfig, RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR,
+    TYPE_BRIDGE_C_ABI_MINOR,
+};
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_schema::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, SchemaDocumentSet, VerifiedSchemaAuthority,
@@ -31,6 +34,19 @@ use type_bridge_schema::{
 use type_bridge_schema_codegen::{GeneratedPackage, RustEmitter};
 
 pub const TEST_PROFILE: &str = "typedb-3.13.6/v1";
+
+/// The runtime ABI generated C packages require, from the contract constants.
+pub fn c_abi_version() -> String {
+    format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}.0")
+}
+
+/// The literal ABI fields of a generated chunked package descriptor.
+pub fn c_descriptor_abi() -> String {
+    format!(
+        "sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  \
+         {TYPE_BRIDGE_C_ABI_MAJOR}u,\n  {TYPE_BRIDGE_C_ABI_MINOR}u,"
+    )
+}
 pub const TEST_SCOPE: &str = "schema-codegen-acceptance";
 pub const SDK_QUERIES_PROOF_SCHEMA: &str =
     "tests/contracts/sdk_conformance/queries/proof-fragment-schema.json";

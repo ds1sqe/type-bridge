@@ -30,9 +30,9 @@ def _write(tmp_path: Path, value: dict[str, Any]) -> Path:
 
 def test_distribution_contract_matches_every_live_source_authority() -> None:
     contract = VALIDATOR.validate()
-    assert contract["abi"]["decision"] == "breaking-2.0"
-    assert contract["abi"]["version"] == "2.0.0"
-    assert contract["abi"]["package_metadata_version"] == "2.0.0"
+    assert contract["abi"]["decision"] == "breaking-3.0"
+    assert contract["abi"]["version"] == "3.0.0"
+    assert contract["abi"]["package_metadata_version"] == "3.0.0"
     assert contract["matrix"]["public_supported"] == ["x86_64-unknown-linux-gnu"]
     assert contract["publication_disposition"] == "signed-github-release"
 

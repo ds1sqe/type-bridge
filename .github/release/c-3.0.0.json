@@ -1,5 +1,5 @@
 {
-  "abi": "2.0.0",
+  "abi": "3.0.0",
   "abi_contract": {
     "exports": [
       "type_bridge_c_abi_major",
@@ -681,7 +681,7 @@
       "type_bridge_write_transaction_rollback_keep"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "6070a612d07b00f7eea16846e582f20f15d7dff0215367e2f416c0661579af39"
+    "header_sha256": "1b94057d73d01716727ddf0b92409adf32d91023b2bbc7c2be4f41cd42b9c10b"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",
@@ -705,8 +705,8 @@
       "signature-policy.json"
     ],
     "c-package-artifacts-linux-x86_64-gnu": [
-      "type-bridge-c-runtime-abi-2.0-x86_64-unknown-linux-gnu.tar.gz",
-      "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz"
+      "type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz",
+      "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz"
     ],
     "standalone-cli-artifact-linux-x86_64-gnu": [
       "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz"
@@ -1366,8 +1366,8 @@
       "Install the source-tree Python product": "success",
       "Install uv": "success",
       "Restore cargo build cache": "success",
-      "Run C ABI 2.0 builder purchase race": "success",
-      "Run C ABI 2.0 staged contract plans": "success",
+      "Run C ABI 3.0 builder purchase race": "success",
+      "Run C ABI 3.0 staged contract plans": "success",
       "Run Rust SDK plan builder over the staged proxy": "success",
       "Run SDK administration in four languages": "success",
       "Run SDK serialization in four languages": "success",
@@ -1397,8 +1397,8 @@
       "Install the source-tree Python product": "success",
       "Install uv": "success",
       "Restore cargo build cache": "success",
-      "Run C ABI 2.0 builder purchase race": "skipped",
-      "Run C ABI 2.0 staged contract plans": "skipped",
+      "Run C ABI 3.0 builder purchase race": "skipped",
+      "Run C ABI 3.0 staged contract plans": "skipped",
       "Run Rust SDK plan builder over the staged proxy": "success",
       "Run SDK administration in four languages": "skipped",
       "Run SDK serialization in four languages": "success",
@@ -1483,15 +1483,15 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "73ab30e16ea54ac7b67d0884399907115147ce76c1f1b5231509d36f594eb188",
+  "ci_workflow_sha256": "f1cf2b5ddd644e7f353dd9b785d18bc357c53c8204db43f19fe17e6f2351a006",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
   "linkage": "shared",
   "promotion_record": "type-bridge-c-promotion-3.0.0.json",
   "public_files": {
-    "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
-    "type-bridge-c-runtime-abi-2.0-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-c-runtime-3.0.0-abi-2.0-x86_64-unknown-linux-gnu.tar.gz",
+    "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
+    "type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-c-runtime-3.0.0-abi-3.0-x86_64-unknown-linux-gnu.tar.gz",
     "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-cli-3.0.0-x86_64-unknown-linux-gnu.tar.gz"
   },
   "recovery": "draft-only; absent-or-identical payloads; verify and retain existing signatures",

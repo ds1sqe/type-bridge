@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::limits::{
     MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES,
 };
@@ -13,10 +13,10 @@ use type_bridge_schema::{
 use type_bridge_schema_codegen::CEmitter;
 
 use crate::abi::{
-    SCHEMA_PACKAGE_CHUNK_BYTES_MAX, SCHEMA_PACKAGE_HOSTED_OBJECT_BYTES_MAX, SchemaPackageState,
-    TYPE_BRIDGE_CHUNKED_BYTE_VIEW_VERSION, TypeBridgeChunkedByteViewV1, TypeBridgeSchemaPackage,
-    TypeBridgeSchemaPackageChunkedDescriptorV1, TypeBridgeSchemaPackageDescriptorV1,
-    TypeBridgeStatus, invalid_view,
+    ABI_MAJOR, ABI_MINOR, SCHEMA_PACKAGE_CHUNK_BYTES_MAX, SCHEMA_PACKAGE_HOSTED_OBJECT_BYTES_MAX,
+    SchemaPackageState, TYPE_BRIDGE_CHUNKED_BYTE_VIEW_VERSION, TypeBridgeChunkedByteViewV1,
+    TypeBridgeSchemaPackage, TypeBridgeSchemaPackageChunkedDescriptorV1,
+    TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus, invalid_view,
 };
 use crate::allocation::{AllocationSite, try_reserve};
 use crate::diagnostic::{authority_diagnostics, stable};
@@ -34,11 +34,7 @@ pub(crate) fn open(
         )));
     }
     if !crate::abi::descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor) {
-        return Err(rejected(stable(
-            DiagnosticCategory::UnsupportedCapability,
-            "c_schema_descriptor_abi_unsupported",
-            "C schema descriptor requires an unsupported ABI version",
-        )));
+        return Err(abi_unsupported(descriptor.abi_major, descriptor.abi_minor));
     }
 
     let authority_bytes = unsafe {
@@ -102,11 +98,7 @@ pub(crate) unsafe fn open_chunked(
         )));
     }
     if !crate::abi::descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor) {
-        return Err(rejected(stable(
-            DiagnosticCategory::UnsupportedCapability,
-            "c_schema_descriptor_abi_unsupported",
-            "C schema descriptor requires an unsupported ABI version",
-        )));
+        return Err(abi_unsupported(descriptor.abi_major, descriptor.abi_minor));
     }
     let views = [
         (
@@ -385,6 +377,25 @@ fn open_owned(
             remote_authority: std::sync::OnceLock::new(),
         }),
     })
+}
+
+/// Refuse a descriptor emitted for another C ABI, naming both versions.
+fn abi_unsupported(abi_major: u32, abi_minor: u32) -> (TypeBridgeStatus, Vec<Diagnostic>) {
+    let found = format!("{abi_major}.{abi_minor}");
+    let expected = format!("{ABI_MAJOR}.{ABI_MINOR}");
+    rejected(
+        Diagnostic::new(
+            DiagnosticCategory::UnsupportedCapability,
+            DiagnosticCode::new("c_schema_descriptor_abi_unsupported")
+                .expect("static C ABI diagnostic code is valid"),
+            format!(
+                "C schema descriptor targets ABI {found}, but this runtime implements ABI \
+                 {expected}; regenerate the schema package"
+            ),
+        )
+        .with_detail("descriptor_abi", found)
+        .with_detail("runtime_abi", expected),
+    )
 }
 
 fn rejected(error: Diagnostic) -> (TypeBridgeStatus, Vec<Diagnostic>) {

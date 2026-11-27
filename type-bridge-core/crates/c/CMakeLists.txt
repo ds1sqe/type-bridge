@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-# Installed package metadata and the native runtime use the same ABI version.
-project(TypeBridge VERSION 2.0.0 LANGUAGES NONE)
-set(TYPE_BRIDGE_C_ABI_OLDEST "2.0.0")
+# Installed package metadata and the native runtime use the ABI version the
+# runtime header declares.
 file(STRINGS "include/typebridge/type_bridge.h" TYPE_BRIDGE_C_ABI_MAJOR
      REGEX "^#define TYPE_BRIDGE_C_ABI_MAJOR [0-9]+u$")
 file(STRINGS "include/typebridge/type_bridge.h" TYPE_BRIDGE_C_ABI_MINOR
@@ -13,6 +12,8 @@ if(NOT TYPE_BRIDGE_C_ABI_MAJOR MATCHES "^[0-9]+$" OR
   message(FATAL_ERROR "the runtime header does not declare its native ABI version")
 endif()
 set(TYPE_BRIDGE_C_ABI_VERSION "${TYPE_BRIDGE_C_ABI_MAJOR}.${TYPE_BRIDGE_C_ABI_MINOR}.0")
+project(TypeBridge VERSION "${TYPE_BRIDGE_C_ABI_VERSION}" LANGUAGES NONE)
+set(TYPE_BRIDGE_C_ABI_OLDEST "3.0.0")
 
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)

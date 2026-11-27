@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, validate, and consume ABI 2.0 C package artifacts."""
+"""Build, validate, and consume C package artifacts."""
 
 from __future__ import annotations
 
@@ -32,11 +32,10 @@ NOTICE_PATH = CORE / "crates/c/THIRD_PARTY_NOTICES.md"
 TARGET = "x86_64-unknown-linux-gnu"
 RUNTIME_NAME = "type-bridge-c-runtime"
 RUNTIME_LIBRARY = "libtype_bridge_c.so"
-# The generated example uses the unversioned prefix selected for ABI 2.0.
+HEADER_PATH = CORE / "crates/c/include/typebridge/type_bridge.h"
+# The generated example uses the unversioned package prefix.
 PACKAGE_NAME = "tb_sdk"
 PACKAGE_VERSION = "1.0.0"
-# Installed package metadata matches the native runtime ABI.
-ABI_VERSION = "2.0.0"
 PUBLICATION_DISPOSITION = "signed-github-release"
 RUNTIME_FORMAT = "typebridge.c-runtime-artifact/v1"
 PACKAGE_FORMAT = "typebridge.generated-c-package-artifact/v1"
@@ -67,6 +66,25 @@ PACKAGE_MEMBERS = (
 
 class ArtifactError(RuntimeError):
     """A C package artifact is incomplete, stale, or unsafe."""
+
+
+def runtime_abi_line(header: Path = HEADER_PATH) -> str:
+    """Return the `major.minor` C ABI line the runtime header declares."""
+    text = header.read_text(encoding="utf-8")
+    major, minor = (
+        re.search(rf"^#define TYPE_BRIDGE_C_ABI_{part} (\d+)u$", text, re.M)
+        for part in ("MAJOR", "MINOR")
+    )
+    if major is None or minor is None:
+        raise ArtifactError("the runtime header declares no C ABI version")
+    return f"{major[1]}.{minor[1]}"
+
+
+# Runtime archive names, installed package metadata and generated-package
+# fences all follow the ABI line the runtime header declares.
+ABI_LINE = runtime_abi_line()
+ABI_VERSION = f"{ABI_LINE}.0"
+RUNTIME_ARCHIVE = f"{RUNTIME_NAME}-abi-{ABI_LINE}-{TARGET}.tar.gz"
 
 
 def run(
@@ -341,7 +359,7 @@ def runtime_manifest(
         "abi": ABI_VERSION,
         "artifact-id": f"sha256:{identity}",
         "dependencies": inspect_shared_elf(library_path),
-        "filename": f"type-bridge-c-runtime-abi-2.0-{TARGET}.tar.gz",
+        "filename": RUNTIME_ARCHIVE,
         "format": RUNTIME_FORMAT,
         "members": payload_members,
         "name": RUNTIME_NAME,
@@ -407,7 +425,7 @@ def build_runtime(output: Path, build_root: Path, *, commit: str, tree: str) -> 
 def generated_config() -> bytes:
     return f'''# Generated TypeBridge C schema source-package config.
 include(CMakeFindDependencyMacro)
-find_dependency(TypeBridge 2.0.0 EXACT CONFIG)
+find_dependency(TypeBridge {ABI_VERSION} EXACT CONFIG)
 get_filename_component(_tb_package_prefix "${{CMAKE_CURRENT_LIST_DIR}}/../../.." ABSOLUTE)
 if(NOT TARGET {PACKAGE_NAME}::schema)
   add_library({PACKAGE_NAME}_schema STATIC "${{_tb_package_prefix}}/src/{PACKAGE_NAME}.c")
@@ -440,7 +458,7 @@ generated_source=${{prefix}}/src/{PACKAGE_NAME}.c
 Name: {PACKAGE_NAME} schema
 Description: Generated TypeBridge C schema source package
 Version: {PACKAGE_VERSION}
-Requires: type-bridge-abi >= 2.0.0
+Requires: type-bridge-abi >= {ABI_VERSION}
 Cflags: -I${{includedir}}
 """.encode()
 
@@ -548,7 +566,7 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         "payload-sha256": payload_digest,
         "projection-fingerprint": projection,
         "publication-disposition": PUBLICATION_DISPOSITION,
-        "required-runtime-abi": {"exact": "2.0.0"},
+        "required-runtime-abi": {"exact": ABI_VERSION},
         "semantic-fingerprint": semantic,
         "source-commit": commit,
         "source-generated": {
@@ -646,9 +664,9 @@ def validate_generated(archive: Path) -> dict[str, Any]:
         raise ArtifactError("generated license template drifted")
     config = files[PACKAGE_MEMBERS[2]].decode("utf-8")
     pc = files[PACKAGE_MEMBERS[4]].decode("utf-8")
-    if "find_dependency(TypeBridge 2.0.0 EXACT CONFIG)" not in config:
+    if f"find_dependency(TypeBridge {ABI_VERSION} EXACT CONFIG)" not in config:
         raise ArtifactError("generated CMake runtime ABI fence drifted")
-    if "type-bridge-abi >= 2.0.0" not in pc:
+    if f"type-bridge-abi >= {ABI_VERSION}" not in pc:
         raise ArtifactError("generated pkg-config runtime ABI fence drifted")
     if manifest.get("publication-disposition") != PUBLICATION_DISPOSITION:
         raise ArtifactError(f"generated publication disposition must be {PUBLICATION_DISPOSITION}")
@@ -658,7 +676,7 @@ def validate_generated(archive: Path) -> dict[str, Any]:
 def cmake_consumer_source() -> tuple[bytes, bytes, bytes]:
     cmake = f"""cmake_minimum_required(VERSION 3.20)
 project(type_bridge_artifact_consumer LANGUAGES C CXX)
-find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge {ABI_VERSION} EXACT CONFIG REQUIRED)
 find_package({PACKAGE_NAME} 1.0.0 EXACT CONFIG REQUIRED)
 add_executable(consumer main.c)
 add_library(cpp_header OBJECT header.cpp)

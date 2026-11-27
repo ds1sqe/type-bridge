@@ -10,16 +10,18 @@ import re
 from pathlib import Path
 from typing import Any
 
+import c_package_artifacts as packages
+
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / ".github/release/c-3.0.0.json"
 CI = ROOT / ".github/workflows/ci.yml"
 VERSION = "3.0.0"
-# Runtime and installed package metadata share ABI 2.0.
-ABI = "2.0.0"
-TARGET = "x86_64-unknown-linux-gnu"
+# The runtime, its archive and installed package metadata share the header's ABI.
+ABI = packages.ABI_VERSION
+TARGET = packages.TARGET
 CLI = f"type-bridge-cli-artifact-{TARGET}.tar.gz"
-RUNTIME = f"type-bridge-c-runtime-abi-2.0-{TARGET}.tar.gz"
-GENERATED = "tb_sdk-c-a8f9bd35166572882f14f96381ecce09ac240339e12f3f02f0d4179fd06ec134.tar.gz"
+RUNTIME = packages.RUNTIME_ARCHIVE
+GENERATED = "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz"
 SECURITY_FILES = [
     "artifact-manifest.json",
     "cli.spdx.json",
@@ -42,7 +44,7 @@ ARTIFACTS = {
 }
 PUBLIC_FILES = {
     CLI: f"type-bridge-cli-{VERSION}-{TARGET}.tar.gz",
-    RUNTIME: f"type-bridge-c-runtime-{VERSION}-abi-2.0-{TARGET}.tar.gz",
+    RUNTIME: f"type-bridge-c-runtime-{VERSION}-abi-{packages.ABI_LINE}-{TARGET}.tar.gz",
     GENERATED: f"type-bridge-c-sdk-example-{VERSION}.tar.gz",
 }
 EVIDENCE = f"type-bridge-c-evidence-{VERSION}.tar.gz"

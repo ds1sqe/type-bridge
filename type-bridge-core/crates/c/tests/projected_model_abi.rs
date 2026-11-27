@@ -30,7 +30,7 @@ use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ProjectedTokenIdentity, ProjectionConfig, RuntimeProjection,
-    TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
+    TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
 use type_bridge_contract::schema::{
     DeclaredIdentityFingerprint, DocumentId, OwnsFactId, encode_declared_schema,
@@ -570,8 +570,8 @@ fn open_fixture(source: &str, prefix: &str, scope: &str) -> Fixture {
     let descriptor = TypeBridgeSchemaPackageDescriptorV1 {
         struct_size: u32::try_from(size_of::<TypeBridgeSchemaPackageDescriptorV1>())
             .expect("descriptor size fits u32"),
-        abi_major: 2,
-        abi_minor: 0,
+        abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+        abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
         schema_authority_json: bytes(&authority_json),
         declared_schema_json: bytes(&declared_json),
         runtime_projection_json: bytes(&projection_json),

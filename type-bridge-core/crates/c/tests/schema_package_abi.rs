@@ -37,7 +37,7 @@ use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::ProjectedTokenIdentity;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, CodeResourceDigest, EmissionPlan, ProjectionConfig,
-    RuntimeProjection, TYPE_BRIDGE_C_ABI_MINOR,
+    RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR,
 };
 use type_bridge_contract::projection_wire::decode_runtime_projection_verified;
 use type_bridge_contract::schema::DocumentId;
@@ -256,8 +256,8 @@ impl EmittedDescriptorBytes {
             struct_size: size_of::<TypeBridgeSchemaPackageDescriptorV1>()
                 .try_into()
                 .expect("C descriptor size fits u32"),
-            abi_major: 2,
-            abi_minor: 0,
+            abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
             schema_authority_json: view(&self.authority),
             declared_schema_json: view(&self.declared),
             runtime_projection_json: view(&self.projection),
@@ -309,8 +309,8 @@ impl ChunkedDescriptorParts {
         }
         TypeBridgeSchemaPackageChunkedDescriptorV1 {
             struct_size: size_of::<TypeBridgeSchemaPackageChunkedDescriptorV1>() as u32,
-            abi_major: 2,
-            abi_minor: 0,
+            abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
             reserved0: 0,
             schema_authority_json: scatter(&self.authority),
             declared_schema_json: scatter(&self.declared),
@@ -700,9 +700,14 @@ fn native_import_library(native_library: &Path) -> PathBuf {
     })
 }
 
+/// The installed runtime package version: the header's ABI, patch zero.
+fn abi_version() -> String {
+    format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}.0")
+}
+
 fn rust_abi_layout() -> Vec<usize> {
     let mut layout = vec![
-        2,
+        TYPE_BRIDGE_C_ABI_MAJOR as usize,
         TYPE_BRIDGE_C_ABI_MINOR as usize,
         TypeBridgeStatus::Ok as usize,
         TypeBridgeStatus::InvalidArgument as usize,
@@ -2710,13 +2715,16 @@ fn clean_staged_cmake_consumer_finds_links_and_runs_generated_package() {
     assert!(
         fs::read_to_string(&installed_config)
             .expect("CMake metadata is UTF-8")
-            .contains("set(TypeBridge_C_ABI_VERSION \"2.0.0\")")
+            .contains(&format!(
+                "set(TypeBridge_C_ABI_VERSION \"{}\")",
+                abi_version()
+            ))
     );
     assert!(
         fs::read_to_string(&installed_pkg_config)
             .expect("pkg-config metadata is UTF-8")
             .lines()
-            .any(|line| line == "Version: 2.0.0")
+            .any(|line| line == format!("Version: {}", abi_version()))
     );
     for metadata in [&installed_config, &installed_pkg_config] {
         let contents = fs::read_to_string(metadata).expect("installed metadata is UTF-8");
@@ -2752,16 +2760,19 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
         "the installed package incorrectly satisfied an incompatible ABI request"
     );
 
-    // ABI 2.0 refuses all previous-major packages.
+    // ABI 3.0 refuses every previous-major request, including the unreleased 2.0.
     for (request, accepted) in [
         ("1.6.0 EXACT", false),
         ("1.11.0 EXACT", false),
         ("1.6...1.11", false),
-        ("2.0.0 EXACT", true),
-        ("2.0", true),
-        ("2.0.1 EXACT", false),
-        ("2.1", false),
-        ("2.0...2.1", true),
+        ("2.0.0 EXACT", false),
+        ("2.0", false),
+        ("2.0...2.1", false),
+        ("3.0.0 EXACT", true),
+        ("3.0", true),
+        ("3.0.1 EXACT", false),
+        ("3.1", false),
+        ("3.0...3.1", true),
     ] {
         let source = stage.path().join("version-request");
         let build = stage.path().join("version-request-build");
@@ -2804,16 +2815,17 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
                 .success()
         };
         assert!(
-            pkg_config("type-bridge = 2.0.0"),
+            pkg_config("type-bridge = 3.0.0"),
             "current exact pins resolve"
         );
+        assert!(!pkg_config("type-bridge = 2.0.0"));
         assert!(
             pkg_config("type-bridge-abi >= 1.8.0"),
             "current consumers resolve"
         );
         assert!(pkg_config("type-bridge-abi >= 1.9.0"));
-        assert!(pkg_config("type-bridge-abi >= 2.0.0"));
-        assert!(!pkg_config("type-bridge-abi >= 2.1.0"));
+        assert!(pkg_config("type-bridge-abi >= 3.0.0"));
+        assert!(!pkg_config("type-bridge-abi >= 3.1.0"));
     }
 
     let output = Command::new("cmake")
@@ -2897,7 +2909,7 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
         r#"cmake_minimum_required(VERSION 3.20)
 project(type_bridge_clean_consumer LANGUAGES C CXX)
 
-find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 find_package(fixture 1.0.0 EXACT CONFIG REQUIRED)
 
 add_executable(type_bridge_clean_consumer main.c migration_smoke.c)
@@ -3362,7 +3374,8 @@ fn clean_staged_pkg_config_consumer_supports_nested_library_directories() {
         );
     }
 
-    for (package, expected_version) in [("type-bridge", "2.0.0"), ("fixture", "1.0.0")] {
+    for (package, expected_version) in [("type-bridge", abi_version()), ("fixture", "1.0.0".into())]
+    {
         let output = Command::new("pkg-config")
             .args(["--modversion", package])
             .env("PKG_CONFIG_LIBDIR", &pkg_config_directory)
@@ -3597,7 +3610,7 @@ type_bridge_status_t TYPE_BRIDGE_CALL fixture_schema_package_open(
 int main(void) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  if (type_bridge_c_abi_major() != 2u || type_bridge_c_abi_minor() != 0u) return 1;
+  if (type_bridge_c_abi_major() != 3u || type_bridge_c_abi_minor() != 0u) return 1;
   if (fixture_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_UNSUPPORTED) return 2;
   if (package != NULL || diagnostics == NULL) return 3;
   return type_bridge_execution_diagnostics_close(&diagnostics) == TYPE_BRIDGE_STATUS_OK ? 0 : 4;
@@ -3676,15 +3689,7 @@ fn abi_1_6_package_source(generated: &str) -> String {
         })
         .min()
         .expect("descriptor names its chunks");
-    let body = &generated[start..end];
-    let previous = body.replace(
-        &format!("  2u,\n  {}u,\n  0u,", TYPE_BRIDGE_C_ABI_MINOR),
-        "  1u,\n  6u,\n  0u,",
-    );
-    assert_ne!(
-        body, previous,
-        "fixture must carry a literal ABI descriptor"
-    );
+    let previous = with_descriptor_abi(&generated[start..end], 1, 6);
     format!(
         "#include <typebridge/type_bridge.h>\n\
          type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_schema_package_open_chunked(const type_bridge_schema_package_chunked_descriptor_v1_t *, type_bridge_schema_package_t **, type_bridge_execution_diagnostics_t **);\n\
@@ -3693,6 +3698,131 @@ fn abi_1_6_package_source(generated: &str) -> String {
              type_bridge_schema_package_t **out_package,\n\
              type_bridge_execution_diagnostics_t **out_diagnostics);\n\n{previous}"
     )
+}
+
+/// Rewrite the one emitted descriptor's ABI fields to those another
+/// generator line emitted; nothing else in the package source differs.
+#[cfg(unix)]
+fn with_descriptor_abi(generated: &str, major: u32, minor: u32) -> String {
+    const SIZE: &str = "sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n";
+    let current = format!("{SIZE}  {TYPE_BRIDGE_C_ABI_MAJOR}u,\n  {TYPE_BRIDGE_C_ABI_MINOR}u,\n");
+    assert_eq!(
+        generated.matches(&current).count(),
+        1,
+        "fixture must carry one literal ABI descriptor"
+    );
+    generated.replace(&current, &format!("{SIZE}  {major}u,\n  {minor}u,\n"))
+}
+
+/// A package the previous tree generated for the unreleased ABI 2.0 (its
+/// descriptor names 2.0) is refused before any I/O, and the admission cause
+/// names both the package's ABI and the runtime's.
+#[cfg(unix)]
+#[test]
+fn abi_2_0_package_is_refused_naming_both_versions() {
+    let Some(native_library) =
+        native_library_or_skip("abi_2_0_package_is_refused_naming_both_versions")
+    else {
+        return;
+    };
+    let fixture = emitted_fixture();
+    let stage = TempDirectory::new("abi_2_0_package");
+    write_package(&fixture.package, stage.path());
+    let generated_source = stage.path().join("src/models.c");
+    let generated = fs::read_to_string(&generated_source).expect("generated source exists");
+    fs::write(&generated_source, with_descriptor_abi(&generated, 2, 0))
+        .expect("ABI 2.0 package source is staged");
+    let consumer = stage.path().join("consumer.c");
+    fs::write(
+        &consumer,
+        r#"#include <stdio.h>
+#include <typebridge/type_bridge.h>
+#include <fixture/models.h>
+int main(void) {
+  type_bridge_schema_package_t *package = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostic_view_v1_t view = {0};
+  size_t index;
+  if (fixture_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_UNSUPPORTED) return 1;
+  if (package != NULL || diagnostics == NULL) return 2;
+  if (type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &view) != TYPE_BRIDGE_STATUS_OK) return 3;
+  fwrite(view.code.data, 1u, view.code.length, stdout);
+  for (index = 0u; index < view.detail_count; ++index) {
+    type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
+    if (type_bridge_execution_diagnostics_detail_get_v1(diagnostics, 0u, index, &detail) != TYPE_BRIDGE_STATUS_OK) return 4;
+    if (detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_ADMISSION_CAUSE) {
+      putchar('\n');
+      fwrite(detail.primary.data, 1u, detail.primary.length, stdout);
+    }
+  }
+  return type_bridge_execution_diagnostics_close(&diagnostics) == TYPE_BRIDGE_STATUS_OK ? 0 : 5;
+}
+"#,
+    )
+    .expect("ABI 2.0 consumer is written");
+    let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
+    let native_directory = native_library.parent().expect("native directory exists");
+    let mut invocations = 0;
+    for compiler in ["gcc", "clang"] {
+        if !command_exists(compiler) {
+            continue;
+        }
+        invocations += 1;
+        let executable = stage.path().join(format!("abi-2-0-consumer-{compiler}"));
+        let compile = Command::new(compiler)
+            .args([
+                "-std=c17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic-errors",
+            ])
+            .arg("-I")
+            .arg(&runtime_include)
+            .arg("-I")
+            .arg(stage.path().join("include"))
+            .arg(&generated_source)
+            .arg(&consumer)
+            .arg("-L")
+            .arg(native_directory)
+            .arg("-ltype_bridge_c")
+            .arg(format!("-Wl,-rpath,{}", native_directory.display()))
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .expect("ABI 2.0 consumer compiler runs");
+        assert!(
+            compile.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = Command::new(executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
+            .output()
+            .expect("ABI 2.0 consumer runs");
+        assert!(
+            run.status.success(),
+            "ABI 2.0 consumer: {:?}, {}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8(run.stdout).expect("diagnostic output is UTF-8");
+        let (code, cause) = stdout
+            .split_once('\n')
+            .expect("the refusal carries its cause");
+        assert_eq!(code, "c_schema_descriptor_abi_unsupported");
+        let cause: serde_json::Value = serde_json::from_str(cause).expect("cause is JSON");
+        assert_eq!(cause[0]["code"], "c_schema_descriptor_abi_unsupported");
+        assert_eq!(
+            cause[0]["message"],
+            "C schema descriptor targets ABI 2.0, but this runtime implements ABI 3.0; \
+             regenerate the schema package"
+        );
+        assert_eq!(cause[0]["details"]["descriptor_abi"]["value"], "2.0");
+        assert_eq!(cause[0]["details"]["runtime_abi"]["value"], "3.0");
+    }
+    assert!(invocations > 0);
 }
 
 #[cfg(unix)]
@@ -6429,7 +6559,7 @@ fn aliased_open_output_slots_are_rejected_without_writes() {
 #[test]
 fn abi_metadata_and_null_handle_paths_are_stable_and_initialize_views() {
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
-    assert_eq!(unsafe { type_bridge_c_abi_major() }, 2);
+    assert_eq!(unsafe { type_bridge_c_abi_major() }, TYPE_BRIDGE_C_ABI_MAJOR);
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
     assert_eq!(
         unsafe { type_bridge_c_abi_minor() },

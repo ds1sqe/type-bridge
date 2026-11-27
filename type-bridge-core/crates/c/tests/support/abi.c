@@ -38,7 +38,7 @@ ABI_ASSERT(ABI_ALIGNOF(type_bridge_projected_codec_options_v1_t) == 8u, "codec o
 ABI_ASSERT(offsetof(type_bridge_projected_codec_options_v1_t, cancellation) == 64u, "codec cancellation offset");
 #endif
 
-ABI_ASSERT(TYPE_BRIDGE_C_ABI_MAJOR == 2u, "ABI major drifted");
+ABI_ASSERT(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "ABI major drifted");
 ABI_ASSERT(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI is no longer supported");
 ABI_ASSERT(TYPE_BRIDGE_DATABASE_CONFIG_VERSION == 2u,
                     "database config version drifted");

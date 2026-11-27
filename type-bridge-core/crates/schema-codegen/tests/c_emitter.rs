@@ -25,7 +25,10 @@ use type_bridge_schema_codegen::CEmitter;
 use type_bridge_schema_codegen::GeneratedPackage;
 
 mod support;
-use support::{Stage as TempDirectory, command_exists, runtime_include, write_package};
+use support::{
+    Stage as TempDirectory, c_abi_version, c_descriptor_abi, command_exists, runtime_include,
+    write_package,
+};
 
 // Mach-O records dead-strippable symbol atoms without ELF-style section splitting.
 #[cfg(all(unix, target_os = "macos"))]
@@ -437,9 +440,8 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
     assert!(header.contains("ACME_NOMINAL_MIGRATION_HISTORY_RESOURCE"));
     assert!(header.contains("acme_nominal_migration_catalog_open("));
     assert!(
-        source
-            .contains("sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  2u,\n  0u,"),
-        "ordered descriptor must require literal ABI 2.0",
+        source.contains(&c_descriptor_abi()),
+        "ordered descriptor must require the literal current ABI",
     );
     assert!(!source.contains("TYPE_BRIDGE_C_ABI_MINOR"));
     assert!(source.contains("type_bridge_schema_package_open_chunked("));
@@ -450,9 +452,15 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
         1
     );
     assert!(header.contains("type_bridge_execution_diagnostics_t **out_diagnostics"));
-    assert!(cmake.contains("find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)"));
-    assert!(package_config.contains("find_dependency(TypeBridge 2.0.0 EXACT CONFIG)"));
-    assert!(pkg_config.contains("Requires: type-bridge-abi >= 2.0.0"));
+    assert!(cmake.contains(&format!(
+        "find_package(TypeBridge {} EXACT CONFIG REQUIRED)",
+        c_abi_version()
+    )));
+    assert!(package_config.contains(&format!(
+        "find_dependency(TypeBridge {} EXACT CONFIG)",
+        c_abi_version()
+    )));
+    assert!(pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
     assert!(!cmake.contains("TypeBridge 1.3"));
     assert!(!package_config.contains("TypeBridge 1.3"));
     assert!(!pkg_config.contains("type-bridge >= 1.3.0"));
@@ -956,27 +964,30 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     );
 
     let cmake = std::str::from_utf8(first.get("CMakeLists.txt").unwrap()).unwrap();
-    assert!(cmake.contains("find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)"));
+    assert!(cmake.contains(&format!(
+        "find_package(TypeBridge {} EXACT CONFIG REQUIRED)",
+        c_abi_version()
+    )));
     assert!(cmake.contains("RELATIVE_PATH TYPE_BRIDGE_PC_PREFIX_FROM_PCDIR"));
     assert!(cmake.contains("CMAKE_INSTALL_LIBDIR must be a non-empty relative path"));
     assert!(cmake.contains("PROPERTIES EXPORT_NAME schema POSITION_INDEPENDENT_CODE ON"));
     assert!(cmake.contains("configure_package_config_file("));
     assert!(cmake.contains("install(\n  EXPORT acmeTargets"));
     let package_config = std::str::from_utf8(first.get("acmeConfig.cmake.in").unwrap()).unwrap();
-    assert!(package_config.contains("find_dependency(TypeBridge 2.0.0 EXACT CONFIG)"));
+    assert!(package_config.contains(&format!(
+        "find_dependency(TypeBridge {} EXACT CONFIG)",
+        c_abi_version()
+    )));
     assert!(package_config.contains("acmeTargets.cmake"));
     let pkg_config = std::str::from_utf8(first.get("acme.pc.in").unwrap()).unwrap();
     assert!(pkg_config.contains("prefix=${pcfiledir}/@TYPE_BRIDGE_PC_PREFIX_FROM_PCDIR@"));
     assert!(pkg_config.contains("includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@"));
-    assert!(pkg_config.contains("Requires: type-bridge-abi >= 2.0.0"));
+    assert!(pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
     assert!(pkg_config.contains("Libs: -L${libdir} -lacme_schema"));
 
     let source = std::str::from_utf8(first.get("src/models.c").expect("C source is emitted"))
         .expect("generated C source is UTF-8");
-    assert!(
-        source
-            .contains("sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  2u,\n  0u,")
-    );
+    assert!(source.contains(&c_descriptor_abi()));
     assert!(!source.contains("TYPE_BRIDGE_C_ABI_MAJOR"));
     assert!(!source.contains("TYPE_BRIDGE_C_ABI_MINOR"));
     assert_eq!(
@@ -2902,7 +2913,7 @@ fn generated_header_and_source_are_strict_c11_and_c17_for_installed_compilers() 
      (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
 
 
-_Static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 2u, "C ABI major changed");
+_Static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "C ABI major changed");
 _Static_assert(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI minor changed");
 _Static_assert(sizeof(acme_membership_member_player_kind_t) == sizeof(uint32_t),
                "role-player kind ABI is not fixed-width");
@@ -3082,7 +3093,7 @@ int main(void) {
   (void)type_bridge_schema_package_close(&opened_package);
 
   return person != 0 || display_name != 0 || text.length != 0 ||
-      TYPE_BRIDGE_C_ABI_MAJOR != 2u;
+      TYPE_BRIDGE_C_ABI_MAJOR != 3u;
 }
 "#,
     )
@@ -3257,7 +3268,7 @@ fn assert_generated_runtime_floor(package: &GeneratedPackage, cases: &[(&str, bo
                  if(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n\
                    set(PACKAGE_VERSION_COMPATIBLE FALSE)\n\
                    set(PACKAGE_VERSION_UNSUITABLE TRUE)\n\
-                 elseif(PACKAGE_FIND_VERSION_MAJOR STREQUAL \"2\")\n\
+                 elseif(PACKAGE_FIND_VERSION_MAJOR STREQUAL \"3\")\n\
                    set(PACKAGE_VERSION_COMPATIBLE TRUE)\n\
                  if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n\
                    set(PACKAGE_VERSION_EXACT TRUE)\n\
@@ -3268,7 +3279,7 @@ fn assert_generated_runtime_floor(package: &GeneratedPackage, cases: &[(&str, bo
             ),
         )
         .expect("fake runtime version config is written");
-        if ["1.10.0", "2.0.0"].contains(version) {
+        if ["2.0.0", "3.0.0"].contains(version) {
             let (_, template) = package
                 .files()
                 .iter()
@@ -3291,7 +3302,7 @@ fn assert_generated_runtime_floor(package: &GeneratedPackage, cases: &[(&str, bo
             assert_eq!(
                 output.status.success(),
                 *should_succeed,
-                "generated 2.0 package pkg-config runtime floor for {version}: {}",
+                "generated package pkg-config runtime floor for {version}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }
@@ -3335,7 +3346,8 @@ fn generated_cmake_requires_the_current_abi() {
             ("1.8.0", false),
             ("1.9.0", false),
             ("1.10.0", false),
-            ("2.0.0", true),
+            ("2.0.0", false),
+            ("3.0.0", true),
             ("1.12.0", false),
         ],
     );
@@ -3360,7 +3372,8 @@ fn ordered_generated_cmake_requires_the_current_abi() {
             ("1.8.0", false),
             ("1.9.0", false),
             ("1.10.0", false),
-            ("2.0.0", true),
+            ("2.0.0", false),
+            ("3.0.0", true),
             ("1.12.0", false),
         ],
     );
@@ -5201,7 +5214,7 @@ fn generated_header_is_strict_cpp17_for_installed_compilers() {
      (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
 
 
-static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 2u, "C ABI major changed");
+static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "C ABI major changed");
 static_assert(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI minor changed");
 static_assert(sizeof(acme_membership_member_player_kind_t) == sizeof(uint32_t),
               "role-player kind ABI is not fixed-width");
@@ -5381,7 +5394,7 @@ int main() {
   (void)type_bridge_execution_diagnostics_close(&package_diagnostics);
   (void)type_bridge_schema_package_close(&opened_package);
   return person != nullptr || display_name != nullptr || text.length != 0u ||
-      TYPE_BRIDGE_C_ABI_MAJOR != 2u;
+      TYPE_BRIDGE_C_ABI_MAJOR != 3u;
 }
 "#,
     )

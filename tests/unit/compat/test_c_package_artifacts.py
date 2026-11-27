@@ -57,9 +57,20 @@ def test_frozen_archive_layouts_match_artifact_implementation() -> None:
 
     assert runtime_layout == [path.as_posix() for path in ARTIFACT.RUNTIME_MEMBERS]
     assert package_layout == [path.as_posix() for path in ARTIFACT.PACKAGE_MEMBERS]
-    assert contract["abi"]["version"] == "2.0.0"
-    assert contract["abi"]["package_metadata_version"] == ARTIFACT.ABI_VERSION == "2.0.0"
+    assert contract["abi"]["version"] == "3.0.0"
+    assert contract["abi"]["package_metadata_version"] == ARTIFACT.ABI_VERSION == "3.0.0"
     assert contract["publication_disposition"] == ARTIFACT.PUBLICATION_DISPOSITION
+
+
+def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
+    assert ARTIFACT.ABI_LINE == ARTIFACT.runtime_abi_line() == "3.0"
+    assert ARTIFACT.RUNTIME_ARCHIVE == f"type-bridge-c-runtime-abi-3.0-{ARTIFACT.TARGET}.tar.gz"
+    header = tmp_path / "type_bridge.h"
+    header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n#define TYPE_BRIDGE_C_ABI_MINOR 1u\n")
+    assert ARTIFACT.runtime_abi_line(header) == "4.1"
+    header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n")
+    with pytest.raises(ARTIFACT.ArtifactError, match="declares no C ABI version"):
+        ARTIFACT.runtime_abi_line(header)
 
 
 def test_archive_encoding_is_byte_deterministic_and_exact(tmp_path: Path) -> None:
@@ -95,9 +106,9 @@ def test_generated_metadata_has_exact_runtime_fences_and_source_discovery() -> N
     config = ARTIFACT.generated_config().decode()
     package_config = ARTIFACT.generated_pc().decode()
 
-    assert "find_dependency(TypeBridge 2.0.0 EXACT CONFIG)" in config
+    assert "find_dependency(TypeBridge 3.0.0 EXACT CONFIG)" in config
     assert f"src/{ARTIFACT.PACKAGE_NAME}.c" in config
-    assert "type-bridge-abi >= 2.0.0" in package_config
+    assert "type-bridge-abi >= 3.0.0" in package_config
     assert f"generated_source=${{prefix}}/src/{ARTIFACT.PACKAGE_NAME}.c" in package_config
 
 

@@ -82,7 +82,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     contract = _load("tests/contracts/c-abi.json")
     header = ROOT / contract["header"]
     assert hashlib.sha256(header.read_bytes()).hexdigest() == contract["header_sha256"]
-    assert contract["version"] == "2.0.0"
+    assert contract["version"] == "3.0.0"
     assert not any(key.startswith("parent_") for key in contract)
     exports = set(
         re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", header.read_text())
@@ -96,7 +96,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     previous_exports: set[str] = set(
         re.findall(r"\b(type_bridge_[a-z0-9_]+)\s*\(", previous.read_text())
     )
-    # ABI 2.0 renames the typed query entry points retained from ABI 1.6.
+    # ABI 3.0 renames the typed query entry points retained from ABI 1.6.
     previous_exports = {
         name.removesuffix("_v1")
         if name.startswith("type_bridge_query_") or "_query_execute_" in name
@@ -108,7 +108,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         "type_bridge_query_role_connects": "type_bridge_query_role_links",
     }
     previous_exports = {query_names.get(name, name) for name in previous_exports}
-    # ABI 2.0 consolidates old package/database openers into current signatures.
+    # ABI 3.0 consolidates old package/database openers into current signatures.
     opener_names = {
         "type_bridge_schema_package_open_v1": "type_bridge_schema_package_open",
         "type_bridge_schema_package_open_v2": "type_bridge_schema_package_open",
@@ -138,7 +138,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         }
     )
     previous_exports = {opener_names.get(name, name) for name in previous_exports}
-    # ABI 2.0 names integer and double accessors with their width.
+    # ABI 3.0 names integer and double accessors with their width.
     previous_exports = {
         re.sub(r"_double(_open|_bits)?$", r"_double_64\1", name) for name in previous_exports
     }

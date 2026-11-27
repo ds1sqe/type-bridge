@@ -18,7 +18,7 @@ use type_bridge_schema_codegen::{
 };
 
 mod support;
-use support::{Stage, write_package};
+use support::{Stage, c_abi_version, c_descriptor_abi, write_package};
 
 const UNORDERED_SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
@@ -416,14 +416,17 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     assert!(c_header.contains("ordered_codegen_schema_package_open("));
     assert!(contains_hex_bytes(c_source, b"ordered_list"));
     assert!(contains_hex_bytes(c_source, b"distinct"));
-    assert!(
-        c_source
-            .contains("sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  2u,\n  0u,")
-    );
+    assert!(c_source.contains(&c_descriptor_abi()));
     assert!(c_source.contains("type_bridge_schema_package_open_chunked("));
-    assert!(c_cmake.contains("find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)"));
-    assert!(c_package_config.contains("find_dependency(TypeBridge 2.0.0 EXACT CONFIG)"));
-    assert!(c_pkg_config.contains("Requires: type-bridge-abi >= 2.0.0"));
+    assert!(c_cmake.contains(&format!(
+        "find_package(TypeBridge {} EXACT CONFIG REQUIRED)",
+        c_abi_version()
+    )));
+    assert!(c_package_config.contains(&format!(
+        "find_dependency(TypeBridge {} EXACT CONFIG)",
+        c_abi_version()
+    )));
+    assert!(c_pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
 }
 
 #[test]
