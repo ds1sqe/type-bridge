@@ -618,10 +618,7 @@ fn python_delete_outcome(
 }
 
 fn py_administration_error(error: type_bridge_contract::diagnostic::Diagnostic) -> PyErr {
-    py_runtime_error(format!(
-        "database administration failed [{}]",
-        error.code().as_str()
-    ))
+    crate::errors::contract_error(&error)
 }
 
 #[pymethods]

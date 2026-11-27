@@ -1,6 +1,5 @@
 import json
 import os
-import re
 
 from sdk_administration_generated import Person, open_migration_catalog
 from sdk_administration_generated._authority import SCHEMA_AUTHORITY_BYTES
@@ -9,15 +8,13 @@ from type_bridge_core import (
     MigrationExecutionResources,
     MigrationIdentity,
     PyDatabase,
+    TypeBridgeError,
 )
 from type_bridge_core import open_migration_catalog as open_bundle
 
 
-def error_code(error: BaseException) -> str:
-    match = re.search(r"\[([a-z0-9_]+)\]", str(error))
-    if match is None:
-        raise AssertionError(f"structured migration code absent: {error}")
-    return match.group(1)
+def error_code(error: TypeBridgeError) -> str:
+    return error.code
 
 
 def identity(value: object) -> str:
@@ -105,7 +102,7 @@ def main() -> None:
     try:
         database.database_exists_controlled(cancellation=cancellation)
         raise AssertionError("pre-cancelled existence check succeeded")
-    except (RuntimeError, ValueError) as error:
+    except TypeBridgeError as error:
         cancellation_code = error_code(error)
 
     catalog = open_migration_catalog()
@@ -133,7 +130,7 @@ def main() -> None:
             resources=MigrationExecutionResources(0, 0),
         )
         raise AssertionError("zero group limit succeeded")
-    except (RuntimeError, ValueError) as error:
+    except TypeBridgeError as error:
         resource_code = error_code(error)
 
     initial_preview = catalog.preview_apply([], [initial_id])
@@ -155,7 +152,7 @@ def main() -> None:
     try:
         backfill_plan.execute(database, "administration-python-backfill-conflict")
         raise AssertionError("conflicting backfill succeeded")
-    except (RuntimeError, ValueError) as error:
+    except TypeBridgeError as error:
         conflict_code = error_code(error)
     conflict_count = len(
         execute(
@@ -185,7 +182,7 @@ def main() -> None:
     try:
         rollback_preview.authorize(rollback_preview.approval_builder().finish())
         raise AssertionError("unapproved reverse succeeded")
-    except (RuntimeError, ValueError) as error:
+    except TypeBridgeError as error:
         approval_code = error_code(error)
     rollback_builder = rollback_preview.approval_builder()
     rollback_builder.approve(0)
@@ -205,7 +202,7 @@ def main() -> None:
             applied_after_rollback, [MigrationIdentity("administration", "9999_unknown")]
         )
         raise AssertionError("unknown rollback target succeeded")
-    except (RuntimeError, ValueError) as error:
+    except TypeBridgeError as error:
         unknown_code = error_code(error)
     repeat_status = (
         "up_to_date"
