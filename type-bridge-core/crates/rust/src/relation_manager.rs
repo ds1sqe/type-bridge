@@ -377,9 +377,7 @@ where
             true,
         )?;
         let create = project_create(input, &id, installed)?;
-        create
-            .validate_native_write()
-            .map_err(|error| Error::from_sdk_execution(error, ModelValidationPhase::Input))?;
+        create.validate_native_write().map_err(Error::from_sdk)?;
         ManagerTarget { installed, target }
             .write(create, operation, iid, ModelKind::Relation)
             .await

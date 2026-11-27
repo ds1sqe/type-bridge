@@ -332,17 +332,8 @@ async fn public_preflight_failures_are_zero_io() {
         ])
         .await
         .unwrap_err();
-    assert!(matches!(&err, crate::Error::Classified { .. }));
-    assert_eq!(err.category(), crate::ErrorCategory::ModelValidation);
-    assert_eq!(
-        err.model_validation_phase(),
-        Some(crate::error::ModelValidationPhase::Input)
-    );
-    assert_eq!(err.code(), Some("rejected_create"));
-    assert_eq!(
-        err.path(),
-        Some(&["rows".into(), "[1]".into(), "name".into()][..])
-    );
+    assert_eq!(err.reported_code(), "rejected_create");
+    assert_eq!(err.flat_path(), ["rows", "[1]", "name"]);
     assert_eq!(state.lock().unwrap().events.as_slice(), &[] as &[Event]);
 }
 
@@ -382,8 +373,8 @@ async fn public_canonical_database_and_batch_paths_select_canonical_queries() {
 async fn public_canonical_read_error_closes_once_and_preserves_primary() {
     let (db, state) = test_db(vec![Response::Error("canonical read failed".into())]);
     let error = db.entities::<Record>().all().await.unwrap_err();
-    assert!(matches!(error, crate::Error::QueryExecution { .. }));
-    assert!(error.to_string().contains("Provider query failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Provider);
+    assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     assert!(!error.to_string().contains("canonical read failed"));
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
@@ -407,21 +398,10 @@ async fn public_exact_managers_report_schema_not_bound_before_io() {
         OrmDatabase::with_backend(Box::new(backend), "e01"),
     );
     let check = |error: crate::Error| {
-        let crate::Error::ModelValidation {
-            phase,
-            code,
-            path,
-            message,
-            source,
-        } = error
-        else {
-            panic!("wrong error: {error:?}")
-        };
-        assert_eq!(phase, crate::error::ModelValidationPhase::Input);
-        assert_eq!(code, "schema_not_bound");
-        assert!(path.is_empty());
-        assert_eq!(message, "database is not schema-bound");
-        assert!(source.is_none());
+        assert_eq!(error.reported_code(), "schema_not_bound");
+        assert!(error.flat_path().is_empty());
+        assert_eq!(error.message(), "database is not schema-bound");
+        assert!(std::error::Error::source(&error).is_none());
         assert_eq!(state.lock().unwrap().events.as_slice(), &[] as &[Event]);
     };
     check(
@@ -560,20 +540,10 @@ async fn public_all_materializer_failure_returns_no_vector() {
         serde_json::json!({"_iid":"0x2","_type":"record","attributes":{"name":["n2"],"text":["reject-materialize"]}}),
     ]))]);
     let error = db.entities::<Record>().all().await.unwrap_err();
-    let crate::Error::ModelValidation {
-        phase,
-        code,
-        path,
-        message,
-        ..
-    } = &error
-    else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(*phase, crate::error::ModelValidationPhase::Hydration);
-    assert_eq!(code, "rejected_materialization");
-    assert_eq!(path, &["text"]);
-    assert_eq!(message, "text: rejected_materialization");
+
+    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.flat_path(), &["text"]);
+    assert_eq!(error.message(), "text: rejected_materialization");
     let source = std::error::Error::source(&error).expect("materializer source");
     assert!(source.is::<ValidationError>());
     assert_eq!(source.to_string(), "text: rejected_materialization");
@@ -619,17 +589,7 @@ fn assert_post_write_events(events: &[Event], insert_value_needle: &str) {
 }
 
 fn assert_precommit_insert_correlation_error(error: &crate::Error) {
-    assert_eq!(
-        error.category(),
-        crate::error::ErrorCategory::ModelValidation
-    );
-    assert_eq!(error.code(), Some("query_remote_document_value"));
-    assert_eq!(
-        error.model_validation_phase(),
-        Some(crate::error::ModelValidationPhase::Input)
-    );
-    assert_eq!(error.path(), Some([].as_slice()));
-    assert_eq!(error.diagnostic_path(), Some([].as_slice()));
+    assert_eq!(error.code(), "query_remote_document_value");
     assert_eq!(
         error.message(),
         type_bridge_contract::error_code::ErrorCode::find("query_remote_document_value")
@@ -672,7 +632,7 @@ async fn public_insert_wrong_concrete_provider_row_rolls_back() {
         .await
         .unwrap_err();
     // The exact-type plan rejects attributes of an undeclared result type before hydration.
-    assert_eq!(error.code(), Some("query_remote_answer_kind"));
+    assert_eq!(error.code(), "query_remote_answer_kind");
     assert_post_write_events(&state.lock().unwrap().events, "\"v\"");
 }
 
@@ -689,20 +649,10 @@ async fn public_insert_materializer_rejection_rolls_back() {
         })
         .await
         .unwrap_err();
-    let crate::Error::ModelValidation {
-        phase,
-        code,
-        path,
-        message,
-        ..
-    } = &error
-    else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(*phase, crate::error::ModelValidationPhase::Hydration);
-    assert_eq!(code, "rejected_materialization");
-    assert_eq!(path, &["text"]);
-    assert_eq!(message, "text: rejected_materialization");
+
+    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.flat_path(), &["text"]);
+    assert_eq!(error.message(), "text: rejected_materialization");
     let source = std::error::Error::source(&error).expect("materializer source");
     assert!(source.is::<ValidationError>());
     assert_eq!(source.to_string(), "text: rejected_materialization");
@@ -726,9 +676,8 @@ async fn public_insert_many_provider_failure_returns_no_partial_vector_and_rolls
         ])
         .await
         .unwrap_err();
-    assert!(matches!(&error, crate::Error::Classified { .. }));
-    assert_eq!(error.category(), crate::ErrorCategory::QueryExecution);
-    assert_eq!(error.code(), Some("provider_operation_failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Provider);
+    assert_eq!(error.code(), "provider_operation_failed");
     assert!(!error.to_string().contains("batch insert failed"));
     assert!(std::error::Error::source(&error).is_some());
     let events = state.lock().unwrap();
@@ -756,16 +705,7 @@ async fn public_insert_provider_error_survives_rollback_failure() {
         })
         .await
         .unwrap_err();
-    let crate::Error::QueryExecution { message, .. } = &error else {
-        panic!("expected query error")
-    };
-    assert_eq!(message, "Query execution error: Provider query failed");
-    let source = std::error::Error::source(&error).expect("query source");
-    assert!(source.is::<type_bridge_orm::OrmError>());
-    assert_eq!(
-        source.to_string(),
-        "Query execution error: Provider query failed"
-    );
+    assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     assert!(!error.to_string().contains("recording rollback failed"));
     let guard = state.lock().unwrap();
     assert!(matches!(guard.events.last(), Some(Event::Close)));
@@ -1028,19 +968,16 @@ async fn public_subtypes_reject_invalid_evidence_before_materialization() {
     ] {
         let (db, state) = test_db(vec![Response::Result(QueryResult::Documents(documents))]);
         let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
-        assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-        assert_eq!(error.sdk_category(), Some("integrity"));
-        assert_eq!(error.code(), Some(code));
+        assert_eq!(error.code(), code);
         assert_eq!(
             error.path(),
-            Some(
-                if code == "query_plan_hydration_conflict" {
-                    vec!["result".to_owned()]
-                } else {
-                    vec![]
-                }
-                .as_slice()
-            )
+            if code == "query_plan_hydration_conflict" {
+                vec![crate::ErrorPathSegment::Query(
+                    crate::QueryDiagnosticPathKind::Result,
+                )]
+            } else {
+                vec![]
+            }
         );
         let source = std::error::Error::source(&error).unwrap();
         assert!(source.is::<type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic>());
@@ -1061,8 +998,7 @@ async fn public_leaf_subtypes_reject_wrong_identity_before_materializer() {
         serde_json::json!({"_iid":"0x1","_type":"outside","attributes":{"name":["n1"],"text":["v"]}}),
     ]))]);
     let error = db.entities::<Leaf>().subtypes().all().await.unwrap_err();
-    assert_eq!(error.code(), Some("query_remote_answer_kind"));
-    assert_eq!(error.sdk_category(), Some("integrity"));
+    assert_eq!(error.code(), "query_remote_answer_kind");
     assert_eq!(LEAF_MATERIALIZE_CALLS.load(Ordering::SeqCst), 0);
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
@@ -1076,20 +1012,10 @@ async fn public_leaf_subtypes_reject_wrong_identity_before_materializer() {
 async fn public_subtypes_all_generated_materializer_rejection_fails_closed() {
     let (db, state) = test_db(vec![fetch("0x1", "n1", "reject-materialize")]);
     let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
-    let crate::Error::ModelValidation {
-        phase,
-        code,
-        path,
-        message,
-        ..
-    } = &error
-    else {
-        panic!("wrong error: {error:?}");
-    };
-    assert_eq!(*phase, crate::error::ModelValidationPhase::Hydration);
-    assert_eq!(code, "rejected_materialization");
-    assert_eq!(path, &["text"]);
-    assert_eq!(message, "text: rejected_materialization");
+
+    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.flat_path(), &["text"]);
+    assert_eq!(error.message(), "text: rejected_materialization");
     let source = std::error::Error::source(&error).unwrap();
     assert!(source.is::<ValidationError>());
     assert_eq!(source.to_string(), "text: rejected_materialization");
@@ -1128,13 +1054,7 @@ async fn public_subtypes_count_uses_one_inclusive_reduction() {
 async fn public_subtypes_all_discovery_provider_failure_closes_and_preserves_primary() {
     let (db, state) = test_db(vec![Response::Error("discovery failed".into())]);
     let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
-    let crate::Error::QueryExecution { message, .. } = &error else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(message, "Query execution error: Provider query failed");
-    let source = std::error::Error::source(&error).unwrap();
-    assert!(source.is::<type_bridge_orm::OrmError>());
-    assert_eq!(source.to_string(), message.as_str());
+    assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(root), Event::Close] = guard.events.as_slice()
     else {
@@ -1143,18 +1063,8 @@ async fn public_subtypes_all_discovery_provider_failure_closes_and_preserves_pri
     assert_subtype_fetch_query(root);
 }
 fn assert_authority_error(error: crate::Error, code: &str) {
-    let crate::Error::ModelValidation {
-        phase,
-        code: actual,
-        path,
-        ..
-    } = error
-    else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(phase, crate::error::ModelValidationPhase::Input);
-    assert_eq!(actual, code);
-    assert_eq!(path, vec!["type"]);
+    assert_eq!(error.reported_code(), code);
+    assert_eq!(error.flat_path(), vec!["type"]);
 }
 
 #[tokio::test]
@@ -1213,14 +1123,7 @@ async fn public_insert_provider_query_error_rolls_back() {
         })
         .await
         .unwrap_err();
-    let crate::Error::QueryExecution { message, .. } = &err else {
-        panic!("wrong public error")
-    };
-    assert_eq!(message, "Query execution error: Provider query failed");
-    assert_eq!(
-        std::error::Error::source(&err).unwrap().to_string(),
-        "Query execution error: Provider query failed"
-    );
+    assert_eq!(err.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     assert_insert_failure_events(&state.lock().unwrap().events);
 }
 
@@ -1270,7 +1173,7 @@ async fn public_insert_noncanonical_iid_rolls_back_without_refetch() {
         })
         .await
         .unwrap_err();
-    assert_eq!(err.code(), Some("query_remote_document_value"));
+    assert_eq!(err.code(), "query_remote_document_value");
     assert_insert_failure_events(&state.lock().unwrap().events);
 }
 
@@ -1492,13 +1395,7 @@ async fn public_insert_many_and_put_many_preserve_order() {
 async fn public_subtypes_all_successful_read_reports_close_failure() {
     let (db, state) = test_db_with_failures(vec![fetch("0x1", "n1", "v")], false, true);
     let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
-    let crate::Error::Transaction { message, .. } = &error else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(message, "Transaction error: close failed");
-    let source = std::error::Error::source(&error).unwrap();
-    assert!(source.is::<type_bridge_orm::OrmError>());
-    assert_eq!(source.to_string(), message.as_str());
+    assert_eq!(error.code(), crate::ErrorCode::TRANSACTION_STATE_INVALID);
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(root), Event::Close] = guard.events.as_slice()
     else {
@@ -1515,13 +1412,7 @@ async fn public_subtypes_all_provider_error_survives_close_failure() {
         true,
     );
     let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
-    let crate::Error::QueryExecution { message, .. } = &error else {
-        panic!("wrong error: {error:?}")
-    };
-    assert_eq!(message, "Query execution error: Provider query failed");
-    let source = std::error::Error::source(&error).unwrap();
-    assert!(source.is::<type_bridge_orm::OrmError>());
-    assert_eq!(source.to_string(), message.as_str());
+    assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     assert!(!error.to_string().contains("close failed"));
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(root), Event::Close] = guard.events.as_slice()
@@ -1650,7 +1541,7 @@ async fn schema_less_generated_managers_keep_the_query_authority_fence() {
     let mut session = db.query();
     let record = session.exact::<Record>();
     let error = session.select(record).count().await.unwrap_err();
-    assert_eq!(error.code(), Some("schema_authority_required"));
+    assert_eq!(error.code(), "schema_authority_required");
     assert_eq!(state.lock().unwrap().events.len(), before);
 }
 
@@ -1676,10 +1567,7 @@ async fn nonempty_ordered_write_is_refused_before_provider_io() {
         })
         .await
         .unwrap_err();
-    assert_eq!(
-        error.code(),
-        Some("query_plan_ordered_collection_unsupported")
-    );
+    assert_eq!(error.code(), "query_plan_ordered_collection_unsupported");
     assert!(state.lock().unwrap().events.is_empty());
 }
 
@@ -1761,20 +1649,11 @@ async fn iid_lookup_preserves_provider_errors_and_classifies_bad_documents_as_hy
                 manager.get_by_iid(&iid).await.unwrap_err()
             };
             if case == 0 {
-                assert_eq!(error.category(), crate::ErrorCategory::QueryExecution);
-                assert_eq!(
-                    std::error::Error::source(&error).unwrap().to_string(),
-                    "Query execution error: Provider query failed"
-                );
+                assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
             } else {
-                assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-                assert_eq!(
-                    error.model_validation_phase(),
-                    Some(crate::ModelValidationPhase::Hydration)
-                );
                 assert_eq!(
                     error.code(),
-                    Some(if case == 2 {
+                    (if case == 2 {
                         "query_remote_answer_kind"
                     } else {
                         "query_remote_document_value"
@@ -1850,7 +1729,7 @@ async fn explain_view_covers_every_terminal_and_equals_the_executed_count() {
         filter.explain().exists().unwrap_err(),
         unfiltered.explain().all().unwrap_err(),
     ] {
-        assert_eq!(refusal.code(), Some("schema_authority_required"));
+        assert_eq!(refusal.code(), "schema_authority_required");
     }
     assert!(
         state.lock().unwrap().events.is_empty(),
@@ -1858,7 +1737,7 @@ async fn explain_view_covers_every_terminal_and_equals_the_executed_count() {
     );
     assert_eq!(
         unfiltered.all().await.unwrap_err().code(),
-        Some("schema_authority_required")
+        "schema_authority_required"
     );
 
     let program = explain.count().unwrap();

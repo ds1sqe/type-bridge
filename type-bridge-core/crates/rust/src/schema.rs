@@ -1,5 +1,6 @@
 //! Schema package markers and type-branded installation handshake.
 
+use crate::ErrorCode;
 use core::marker::PhantomData;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -42,23 +43,16 @@ impl sealed::Sealed for Unbound {}
 impl Schema for Unbound {}
 
 fn canonical_contract_error(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    let code = error.code().as_str().to_owned();
-    Error::model_validation(
-        ModelValidationPhase::Input,
-        code,
-        Vec::new(),
-        "canonical projected-record contract rejected the value",
-        Some(Box::new(error)),
-    )
+    Error::from_contract_diagnostic(error)
 }
 
 fn canonical_codec_error(error: type_bridge_orm::ProjectedCodecError) -> Error {
     if let Some(diagnostic) = error.record_schema_mismatch() {
-        return Error::from_sdk_execution(diagnostic, ModelValidationPhase::Input);
+        return Error::from_sdk(diagnostic);
     }
     Error::model_validation(
         ModelValidationPhase::Input,
-        "canonical_projected_codec_failure",
+        ErrorCode::CANONICAL_PROJECTED_CODEC_FAILURE,
         Vec::new(),
         "installed projection rejected canonical record materialization",
         Some(Box::new(error)),
@@ -86,30 +80,10 @@ impl GeneratedProjectionValidator {
 }
 
 fn generated_validation_error(error: Error) -> ValidationError {
-    let code = error
-        .code()
-        .expect("generated projected validation always returns a classified model error")
-        .to_owned();
-    let path = error
-        .path()
-        .map(generated_validation_path)
-        .unwrap_or_default();
-    ValidationError::new(path, code)
-}
-
-fn generated_validation_path(segments: &[String]) -> String {
-    let mut path = String::new();
-    for segment in segments {
-        if segment.starts_with('[') {
-            path.push_str(segment);
-        } else {
-            if !path.is_empty() {
-                path.push('.');
-            }
-            path.push_str(segment);
-        }
-    }
-    path
+    ValidationError::new(
+        error.generated_field_path(),
+        error.reported_code().to_owned(),
+    )
 }
 
 /// Address and length of each embedded authority evidence string.
@@ -228,7 +202,7 @@ impl<S: Schema> SchemaPackage<S> {
         let type_bridge_orm::ProjectedCodecValue::Attribute(value) = value else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_record_kind_mismatch",
+                ErrorCode::CANONICAL_RECORD_KIND_MISMATCH,
                 Vec::new(),
                 "canonical record is not a generated attribute value",
                 None,
@@ -241,7 +215,7 @@ impl<S: Schema> SchemaPackage<S> {
         if value.attribute_type() != &expected {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_attribute_type_mismatch",
+                ErrorCode::CANONICAL_ATTRIBUTE_TYPE_MISMATCH,
                 Vec::new(),
                 "canonical attribute record does not match the requested generated type",
                 None,
@@ -251,7 +225,7 @@ impl<S: Schema> SchemaPackage<S> {
         let decoded = T::from_group_scalar(scalar).map_err(|error| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_attribute_materialization_failed",
+                ErrorCode::CANONICAL_ATTRIBUTE_MATERIALIZATION_FAILED,
                 Vec::new(),
                 "canonical attribute could not materialize as the requested generated type",
                 Some(Box::new(error)),
@@ -392,7 +366,7 @@ impl<S: Schema> SchemaPackage<S> {
         let type_bridge_orm::ProjectedCodecValue::Create(value) = value else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_record_kind_mismatch",
+                ErrorCode::CANONICAL_RECORD_KIND_MISMATCH,
                 Vec::new(),
                 "canonical record is not a generated create payload",
                 None,
@@ -403,7 +377,7 @@ impl<S: Schema> SchemaPackage<S> {
             T::materialize_create(&decoded, &ValidationPath::root()).map_err(|error| {
                 Error::model_validation(
                     ModelValidationPhase::Input,
-                    "canonical_create_materialization_failed",
+                    ErrorCode::CANONICAL_CREATE_MATERIALIZATION_FAILED,
                     Vec::new(),
                     "canonical create could not materialize as the requested generated type",
                     Some(Box::new(error)),
@@ -477,7 +451,7 @@ impl<S: Schema> SchemaPackage<S> {
         let type_bridge_orm::ProjectedCodecValue::Reference(value) = value else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_record_kind_mismatch",
+                ErrorCode::CANONICAL_RECORD_KIND_MISMATCH,
                 Vec::new(),
                 "canonical record is not a generated reference",
                 None,
@@ -488,7 +462,7 @@ impl<S: Schema> SchemaPackage<S> {
             T::materialize_reference(&decoded, &ValidationPath::root()).map_err(|error| {
                 Error::model_validation(
                     ModelValidationPhase::Input,
-                    "canonical_reference_materialization_failed",
+                    ErrorCode::CANONICAL_REFERENCE_MATERIALIZATION_FAILED,
                     Vec::new(),
                     "canonical reference could not materialize as the requested generated type",
                     Some(Box::new(error)),
@@ -562,7 +536,7 @@ impl<S: Schema> SchemaPackage<S> {
         let type_bridge_orm::ProjectedCodecValue::Snapshot(value) = value else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "canonical_record_kind_mismatch",
+                ErrorCode::CANONICAL_RECORD_KIND_MISMATCH,
                 Vec::new(),
                 "canonical record is not a generated hydrated snapshot",
                 None,
@@ -616,7 +590,7 @@ impl<S: Schema> SchemaPackage<S> {
                     cancellation,
                 )
                 .await
-                .map_err(Error::from_direct_connection)?;
+                .map_err(Error::from_sdk)?;
                 Ok(crate::Connection::Direct(
                     crate::session::Database::from_bound_parts(
                         inner,
@@ -712,7 +686,7 @@ impl<S: Schema> SchemaPackage<S> {
         let type_bridge_orm::ProjectedCodecValue::Struct(value) = value else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "canonical_record_kind_mismatch",
+                ErrorCode::CANONICAL_RECORD_KIND_MISMATCH,
                 Vec::new(),
                 "canonical record is not a generated struct",
                 None,
@@ -723,7 +697,7 @@ impl<S: Schema> SchemaPackage<S> {
             T::materialize_struct(&decoded, &ValidationPath::root()).map_err(|error| {
                 Error::model_validation(
                     ModelValidationPhase::Input,
-                    "canonical_struct_materialization_failed",
+                    ErrorCode::CANONICAL_STRUCT_MATERIALIZATION_FAILED,
                     Vec::new(),
                     "canonical struct could not materialize as the requested generated type",
                     Some(Box::new(error)),
@@ -857,7 +831,10 @@ impl<S: Schema> SchemaPackage<S> {
     /// The verified compiled authority plans of this package are built under.
     pub(crate) fn plan_authority(&self) -> Result<Arc<VerifiedSchemaAuthority>> {
         self.verify_embedded_authority()?.ok_or_else(|| {
-            authority_error("plans require a generated schema package with compiled authority")
+            authority_error(
+                ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                "plans require a generated schema package with compiled authority",
+            )
         })
     }
 
@@ -941,10 +918,12 @@ impl<S: Schema> SchemaPackage<S> {
             classify_admission_error(
                 authority_backed,
                 semantic_fingerprint_presence,
-                Error::SchemaVerification {
-                    message: err.to_string(),
-                    source: Some(Box::new(err)),
-                },
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    err.to_string(),
+                    Some(Box::new(err)),
+                ),
             )
         })?;
         if let Some(authority) = authority.as_ref() {
@@ -960,6 +939,7 @@ impl<S: Schema> SchemaPackage<S> {
                 successor,
                 semantic_fingerprint_presence,
                 authority_error(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
                     "generated schema authority does not match the installed runtime projection",
                 ),
             ));
@@ -1027,6 +1007,7 @@ impl<S: Schema> SchemaPackage<S> {
                 return Ok(None);
             }
             return Err(authority_error(
+                ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
                 "generated schema package contains incomplete compiled authority evidence",
             ));
         };
@@ -1034,6 +1015,7 @@ impl<S: Schema> SchemaPackage<S> {
         AUTHORITY_VERIFICATIONS.with(|count| count.set(count.get() + 1));
         if envelope.len() > MAX_SCHEMA_AUTHORITY_BYTES {
             return Err(authority_error(
+                ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
                 "generated schema authority exceeds the canonical byte ceiling",
             ));
         }
@@ -1041,26 +1023,32 @@ impl<S: Schema> SchemaPackage<S> {
             envelope.as_bytes(),
             &schema_authority_capability_vocabulary(),
         )
-        .map_err(|error| Error::SchemaVerification {
-            message: format!(
-                "generated schema package contains invalid compiled authority ({:?})",
-                error.code()
-            ),
-            source: Some(Box::new(error)),
+        .map_err(|error| {
+            Error::coded(
+                ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                Vec::new(),
+                format!(
+                    "generated schema package contains invalid compiled authority ({:?})",
+                    error.code()
+                ),
+                Some(Box::new(error)),
+            )
         })?;
         let reconstructed_declared =
             encode_declared_schema(authority.declared_schema()).map_err(|error| {
-                Error::SchemaVerification {
-                    message: "generated schema authority declaration cannot be reconstructed"
-                        .into(),
-                    source: Some(Box::new(error)),
-                }
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "generated schema authority declaration cannot be reconstructed",
+                    Some(Box::new(error)),
+                )
             })?;
         if reconstructed_declared != declared.as_bytes()
             || authority.managed_scope().id().as_str() != scope
             || authority.semantic_profile().id().as_str() != profile
         {
             return Err(authority_error(
+                ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
                 "generated schema authority disagrees with its extracted query evidence",
             ));
         }
@@ -1078,33 +1066,34 @@ fn verify_rust_projection_evidence(
         || projection.config().rust_create_policy() != ProjectionConfig::rust().rust_create_policy()
     {
         return Err(authority_error(
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
             "generated Rust schema package does not match the exact shipped projection configuration",
         ));
     }
     if let Some(authority) = authority {
         return type_bridge_schema_codegen::verify_projection_evidence(authority, projection)
-            .map_err(|error| Error::SchemaVerification {
-                message: "generated Rust schema package does not match compiled schema authority and exact shipped emitter evidence"
-                    .into(),
-                source: Some(Box::new(error)),
-            });
+            .map_err(|error| Error::coded(ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH, Vec::new(), "generated Rust schema package does not match compiled schema authority and exact shipped emitter evidence" , Some(Box::new(error))));
     }
 
     if projection_uses_ordered_collections(projection) {
         return Err(authority_error(
+            ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
             "ordered Rust schema packages require compiled schema authority",
         ));
     }
-    let resources = emitter
-        .code_resources()
-        .map_err(|error| Error::SchemaVerification {
-            message: "legacy Rust schema package resource evidence cannot be reconstructed".into(),
-            source: Some(Box::new(error)),
-        })?;
+    let resources = emitter.code_resources().map_err(|error| {
+        Error::coded(
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+            Vec::new(),
+            "legacy Rust schema package resource evidence cannot be reconstructed",
+            Some(Box::new(error)),
+        )
+    })?;
     if projection.generator_handlers() != emitter.generator_handlers()
         || projection.code_resources() != resources
     {
         return Err(authority_error(
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
             "legacy Rust schema package does not match the exact shipped handler and resource evidence",
         ));
     }
@@ -1127,11 +1116,8 @@ fn projection_uses_ordered_collections(projection: &RuntimeProjection) -> bool {
     })
 }
 
-fn authority_error(message: &'static str) -> Error {
-    Error::SchemaVerification {
-        message: message.into(),
-        source: None,
-    }
+fn authority_error(code: ErrorCode, message: &'static str) -> Error {
+    Error::coded(code, Vec::new(), message, None)
 }
 
 fn projection_evidence_error(presence: SdkProjectionEvidenceSlotPresence) -> Error {
@@ -1415,7 +1401,11 @@ mod tests {
         let error = package
             .open_migration_catalog(&tampered)
             .expect_err("foreign bundle rejects before provider I/O");
-        assert!(matches!(error, Error::SchemaVerification { .. }));
+        assert_eq!(
+            error.category(),
+            crate::ErrorCategory::InvalidContract,
+            "{error:?}"
+        );
     }
 
     fn resign(value: &mut Value) {
@@ -1431,28 +1421,17 @@ mod tests {
 
     fn assert_projection_evidence_mismatch(error: &Error) {
         assert_eq!(error.category(), crate::ErrorCategory::Integrity);
-        assert_eq!(error.model_validation_phase(), None);
-        assert_eq!(error.code(), Some("projection_evidence_mismatch"));
-        assert_eq!(
-            error.path().expect("evidence mismatch has a stable path"),
-            ["projection_evidence"],
-        );
+        assert_eq!(error.code(), "projection_evidence_mismatch");
         assert_eq!(
             error.message(),
             "Generated projection evidence does not match the verified schema package",
         );
         assert!(matches!(
             error
-                .diagnostic_path()
-                .expect("evidence mismatch retains its typed path"),
+                .path(),
             [crate::ErrorPathSegment::Argument(name)] if name == "projection_evidence"
         ));
-        assert!(
-            error
-                .details()
-                .expect("evidence mismatch retains typed details")
-                .is_empty()
-        );
+        assert!(error.details().is_empty());
 
         let diagnostic = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
@@ -1468,16 +1447,10 @@ mod tests {
 
     fn assert_missing_semantic_fingerprint(error: &Error) {
         assert_eq!(error.category(), crate::ErrorCategory::Integrity);
-        assert_eq!(error.model_validation_phase(), None);
-        assert_eq!(error.code(), Some("projection_evidence_mismatch"));
-        assert_eq!(
-            error.path().expect("missing evidence has a stable path"),
-            ["projection_evidence", "[0]", "semantic_schema_fingerprint",],
-        );
+        assert_eq!(error.code(), "projection_evidence_mismatch");
         assert!(matches!(
             error
-                .diagnostic_path()
-                .expect("missing evidence retains its typed path"),
+                .path(),
             [
                 crate::ErrorPathSegment::Argument(argument),
                 crate::ErrorPathSegment::Index(0),
@@ -1486,9 +1459,7 @@ mod tests {
                 && identity == "semantic_schema_fingerprint"
         ));
         assert_eq!(
-            error
-                .details()
-                .expect("missing evidence retains typed details"),
+            error.details(),
             &std::collections::BTreeMap::from([
                 (
                     "actual_occurrence_count".to_owned(),
@@ -1918,9 +1889,11 @@ mod tests {
         match tampered_package.verify() {
             Err(err) => {
                 use std::error::Error as _;
-                assert_eq!(err.category(), crate::ErrorCategory::Schema);
-                assert_eq!(err.code(), None);
-                assert_eq!(err.path(), None);
+                assert_eq!(err.category(), crate::ErrorCategory::InvalidContract);
+                assert_eq!(
+                    err.code(),
+                    crate::ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID
+                );
                 assert!(err.source().is_some());
             }
             Ok(_) => panic!("tampered schema package must fail verification"),
@@ -1963,9 +1936,10 @@ mod tests {
         let py_package: SchemaPackage<TestSchema> =
             SchemaPackage::new(semantic_ref, projection_ref, runtime_ref);
         let err = py_package.verify().unwrap_err();
-        assert_eq!(err.category(), crate::ErrorCategory::Schema);
-        assert_eq!(err.code(), None);
-        assert_eq!(err.path(), None);
+        assert_eq!(
+            err.code(),
+            crate::ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID
+        );
         assert!(err.to_string().contains("target mismatch") || err.to_string().contains("Rust"));
     }
 

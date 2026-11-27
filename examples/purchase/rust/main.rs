@@ -359,7 +359,7 @@ async fn run(
     }
     if let Err(error) = tx.commit().await {
         // A rejected commit answers every plan with its typed failure.
-        let Some(failure) = error.failure.as_deref() else {
+        let Some(failure) = error.failure() else {
             return Err(error.into());
         };
         let host = failure.host_json();
@@ -367,7 +367,7 @@ async fn run(
             "phase": host["phase"],
             "reason": host["reason"],
             "code": host["code"],
-            "retry_safe": host["retry_safe"],
+            "retry_safe": error.retry_safe(),
         }]);
         return Ok(Json::Object(
             names

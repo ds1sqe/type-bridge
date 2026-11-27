@@ -5,6 +5,7 @@ pub use input::{
     FieldInput, LiteralInput, ManagerInput, RecordingInput, RoleInput, WriteInputFor, WriteMode,
 };
 
+use crate::ErrorCode;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -34,7 +35,7 @@ static NEXT_RECORDING: AtomicU64 = AtomicU64::new(1);
 fn context_error() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "plan_context_missing",
+        ErrorCode::PLAN_CONTEXT_MISSING,
         vec![],
         "the handle belongs to another or closed recording",
         None,
@@ -561,7 +562,7 @@ struct CachedField {
 }
 
 fn attribute_name(identity: &'static str) -> Result<&'static str> {
-    let invalid = || super::identity_error("invalid_field_identity");
+    let invalid = || super::identity_error(ErrorCode::INVALID_FIELD_IDENTITY);
     let fields: BTreeMap<&str, &serde_json::value::RawValue> =
         serde_json::from_str(identity).map_err(|_| invalid())?;
     let field = fields.get("attribute").ok_or_else(invalid)?;
@@ -691,7 +692,7 @@ impl<M: ThingModel, Mode: SelectionMode> Handle<'_, M, Mode> {
                 .get_or_insert_with(|| {
                     Error::model_validation(
                         ModelValidationPhase::Input,
-                        "plan_duplicate_match_field",
+                        ErrorCode::PLAN_DUPLICATE_MATCH_FIELD,
                         vec![],
                         "a named match field was supplied more than once",
                         None,

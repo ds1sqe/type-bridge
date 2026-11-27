@@ -435,12 +435,12 @@ fn require_diagnostic(
     category: &'static str,
     code: &'static str,
 ) -> ProducerResult<Value> {
-    if error.sdk_category() != Some(category) || error.code() != Some(code) {
+    if error.category().as_str() != category || error.code() != code {
         return Err(ProducerError::new(
             "diagnostic_mismatch",
             format!(
                 "{kind} returned {:?}/{:?}",
-                error.sdk_category(),
+                error.category().as_str(),
                 error.code(),
             ),
         ));

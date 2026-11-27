@@ -51,8 +51,8 @@ pub use canonical_codec::{CanonicalCodecLimits, CanonicalCodecOptions};
 pub use connection::{Connection, ConnectionPolicy};
 pub use entity_manager::{EntityManager, EntitySubtypeManager};
 pub use error::{
-    Error, ErrorCategory, ErrorDetail, ErrorDiagnostic, ErrorPathSegment, ModelValidationPhase,
-    QueryDiagnosticCategory, QueryDiagnosticPathKind, Result,
+    CommitFailure, Error, ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment,
+    QueryDiagnosticPathKind, Result,
 };
 pub use hooks::{
     CrudOperation, HookContext, HookError, HookFuture, LifecycleHook, ModelKind, PreHookResult,
@@ -75,7 +75,7 @@ pub use query::{
     QueryOperand, QuerySession, RowsOptions, Selectable, SelectedRowSpec, SelectedShape,
     SelectedSlot, SelectionMode, SingularSelectedShape, Slot, SortScope, Subtypes,
 };
-pub use raw::{RawQueryError, RawTransaction};
+pub use raw::RawTransaction;
 pub use relation_manager::{RelationManager, RelationSubtypeManager};
 pub use remote::{ProxyConnectionPolicy, ProxyDatabase, ProxyExchange};
 pub use schema::{Schema, SchemaAuthority, SchemaPackage, Unbound};

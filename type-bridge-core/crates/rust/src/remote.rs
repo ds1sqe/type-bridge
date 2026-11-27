@@ -2,6 +2,7 @@
 //! Proxy connections: generated queries executed by a TypeBridge server, one
 //! authenticated exchange per terminal.
 
+use crate::ErrorCode;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -38,17 +39,14 @@ pub trait ProxyExchange: Send + Sync + 'static {
     fn exchange_raw<'a>(
         &'a self,
         _request: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<Vec<u8>, crate::RawQueryError>> + Send + 'a>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
         Box::pin(async {
-            Err(crate::RawQueryError {
-                code: "raw_unsupported".into(),
-                message: "this proxy exchange does not support raw queries".into(),
-                status: 400,
-                details: None,
-                provider_code: None,
-                commit_outcome: None,
-            })
+            Err(Error::coded(
+                ErrorCode::RAW_UNSUPPORTED,
+                Vec::new(),
+                "this proxy exchange does not support raw queries",
+                None,
+            ))
         })
     }
 
@@ -77,10 +75,8 @@ pub trait ProxyExchange: Send + Sync + 'static {
 }
 
 fn authority_route_unsupported() -> Error {
-    Error::classified(
-        crate::ErrorCategory::Capability,
-        None,
-        "proxy_authority_route_unsupported",
+    Error::coded(
+        ErrorCode::PROXY_AUTHORITY_ROUTE_UNSUPPORTED,
         Vec::new(),
         "The proxy route does not reach the schema authority endpoints",
         None,
@@ -217,8 +213,8 @@ impl ProxyConnectionPolicy {
 
 fn query_limits_error(error: QueryLimitsError) -> Error {
     Error::model_validation(
-        crate::ModelValidationPhase::Input,
-        "query_limits_invalid",
+        crate::error::ModelValidationPhase::Input,
+        ErrorCode::QUERY_LIMITS_INVALID,
         vec![],
         error.to_string(),
         None,
@@ -234,6 +230,33 @@ struct RemoteRuntime {
     answer_limits: QueryExecutionResourceLimits,
 }
 
+/// A caller exchange's raw failure in the form the raw runtime carries: the
+/// received code, TypeDB's text and code, the HTTP status and the commit
+/// outcome survive the round trip back to the caller.
+fn raw_query_error(error: Error) -> type_bridge_orm::session::raw::RawQueryError {
+    let text = |name: &str| match error.details().get(name) {
+        Some(crate::ErrorDetail::Text(value)) => Some(value.clone()),
+        _ => None,
+    };
+    let status = match error.details().get("status") {
+        Some(crate::ErrorDetail::Long(status)) => u16::try_from(*status).unwrap_or(400),
+        _ => 400,
+    };
+    type_bridge_orm::session::raw::RawQueryError {
+        code: text("remote_code").unwrap_or_else(|| error.code().as_str().to_owned()),
+        message: error.message().to_owned(),
+        status,
+        details: None,
+        provider_code: text("provider_code"),
+        commit_outcome: error.commit_failure().map(|outcome| match outcome {
+            crate::CommitFailure::OutcomeUnknown => {
+                type_bridge_orm::CommitFailureCertainty::Unknown
+            }
+            _ => type_bridge_orm::CommitFailureCertainty::DefinitelyAborted,
+        }),
+    }
+}
+
 struct ExchangeTransport(Arc<dyn ProxyExchange>);
 impl StagedTransport for ExchangeTransport {
     fn exchange_raw<'a>(
@@ -241,9 +264,9 @@ impl StagedTransport for ExchangeTransport {
         request: &'a [u8],
     ) -> type_bridge_orm::session::backend::BoxFuture<
         'a,
-        std::result::Result<Vec<u8>, crate::RawQueryError>,
+        std::result::Result<Vec<u8>, type_bridge_orm::session::raw::RawQueryError>,
     > {
-        self.0.exchange_raw(request)
+        Box::pin(async move { self.0.exchange_raw(request).await.map_err(raw_query_error) })
     }
 
     fn staged_capabilities(
@@ -372,9 +395,13 @@ impl ProxyDatabase<Unbound> {
     pub fn with_schema<S: Schema>(mut self, schema: SchemaPackage<S>) -> Result<ProxyDatabase<S>> {
         let (installed, embedded_authority) = schema.verify_and_install_with_authority()?;
         let registry = installed.shared_match_registry().map_err(Error::from_orm)?;
-        let options = self.options.take().ok_or_else(|| Error::Other {
-            message: "proxy connection policy is unavailable".into(),
-            source: None,
+        let options = self.options.take().ok_or_else(|| {
+            Error::coded(
+                ErrorCode::INTERNAL_FAILURE,
+                Vec::new(),
+                "proxy connection policy is unavailable",
+                None,
+            )
         })?;
         let authority = if let Some(embedded) = embedded_authority {
             let embedded_scope = embedded.managed_scope().id().as_str();
@@ -388,58 +415,68 @@ impl ProxyDatabase<Unbound> {
                     .as_deref()
                     .is_some_and(|profile| profile != embedded_profile)
             {
-                return Err(Error::SchemaVerification {
-                    message: "proxy policy authority disagrees with the generated schema authority"
-                        .into(),
-                    source: None,
-                });
+                return Err(Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
+                    Vec::new(),
+                    "proxy policy authority disagrees with the generated schema authority",
+                    None,
+                ));
             }
             let declared =
                 type_bridge_contract::schema::encode_declared_schema(embedded.declared_schema())
-                    .map_err(|error| Error::SchemaVerification {
-                        message: "verified generated authority cannot reconstruct its declaration"
-                            .into(),
-                        source: Some(Box::new(error)),
+                    .map_err(|error| {
+                        Error::coded(
+                            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                            Vec::new(),
+                            "verified generated authority cannot reconstruct its declaration",
+                            Some(Box::new(error)),
+                        )
                     })?;
             QueryAuthority::from_declared_bytes(&declared, embedded_scope, embedded_profile)
                 .map_err(remote_diagnostic)?
         } else {
-            let declared =
-                schema
-                    .declared_schema_json()
-                    .ok_or_else(|| Error::SchemaVerification {
-                        message: "generated schema package omits remote declared-schema authority"
-                            .into(),
-                        source: None,
-                    })?;
-            let scope = options
-                .scope
-                .as_deref()
-                .ok_or_else(|| Error::SchemaVerification {
-                    message: "schema package has no embedded managed scope".into(),
-                    source: None,
-                })?;
-            let semantic_profile =
-                options
-                    .semantic_profile
-                    .as_deref()
-                    .ok_or_else(|| Error::SchemaVerification {
-                        message: "schema package has no embedded semantic profile".into(),
-                        source: None,
-                    })?;
+            let declared = schema.declared_schema_json().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "generated schema package omits remote declared-schema authority",
+                    None,
+                )
+            })?;
+            let scope = options.scope.as_deref().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "schema package has no embedded managed scope",
+                    None,
+                )
+            })?;
+            let semantic_profile = options.semantic_profile.as_deref().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "schema package has no embedded semantic profile",
+                    None,
+                )
+            })?;
             QueryAuthority::from_declared_bytes(declared.as_bytes(), scope, semantic_profile)
                 .map_err(remote_diagnostic)?
         };
         if !authority.matches_semantic_fingerprint(installed.projection().semantic_fingerprint()) {
-            return Err(Error::SchemaVerification {
-                message: "remote declared-schema authority does not match the generated projection"
-                    .into(),
-                source: None,
-            });
+            return Err(Error::coded(
+                ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
+                Vec::new(),
+                "remote declared-schema authority does not match the generated projection",
+                None,
+            ));
         }
-        let advertisement = options.advertisement.ok_or_else(|| Error::Other {
-            message: "remote capability advertisement is unavailable".into(),
-            source: None,
+        let advertisement = options.advertisement.ok_or_else(|| {
+            Error::coded(
+                ErrorCode::INTERNAL_FAILURE,
+                Vec::new(),
+                "remote capability advertisement is unavailable",
+                None,
+            )
         })?;
         let (http, exchange) = match options.route {
             ProxyRoute::Http(http) => (Some(http), None),
@@ -494,12 +531,13 @@ impl<S: Schema> ProxyDatabase<S> {
     pub async fn raw_transaction(
         &self,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<crate::RawTransaction, crate::RawQueryError> {
+    ) -> crate::Result<crate::RawTransaction> {
         if let Some(runtime) = &self.runtime {
             return runtime
                 .connection
                 .raw_transaction(kind.into())
-                .map(crate::RawTransaction::new);
+                .map(crate::RawTransaction::new)
+                .map_err(Error::from_raw);
         }
         let options = self
             .options
@@ -511,7 +549,12 @@ impl<S: Schema> ProxyDatabase<S> {
                 let exchange = Arc::clone(exchange);
                 Arc::new(move |request| {
                     let exchange = Arc::clone(&exchange);
-                    Box::pin(async move { exchange.exchange_raw(&request).await })
+                    Box::pin(async move {
+                        exchange
+                            .exchange_raw(&request)
+                            .await
+                            .map_err(raw_query_error)
+                    })
                 })
             }
             ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
@@ -538,7 +581,7 @@ impl<S: Schema> ProxyDatabase<S> {
         &self,
         query: &str,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<serde_json::Value, crate::RawQueryError> {
+    ) -> crate::Result<serde_json::Value> {
         self.raw_transaction(kind).await?.execute_one(query).await
     }
 
@@ -813,16 +856,12 @@ fn check_remote_execution_budget(
     cancellation: &AnswerCancellation,
     deadline: QueryExecutionDeadline,
 ) -> Result<()> {
-    deadline
-        .check(cancellation)
-        .map_err(|error| Error::from_sdk_execution(error, crate::ModelValidationPhase::Input))
+    deadline.check(cancellation).map_err(Error::from_sdk)
 }
 
 fn remote_cancelled() -> Error {
-    Error::classified(
-        crate::ErrorCategory::Cancelled,
-        None,
-        "provider_cancelled",
+    Error::coded(
+        ErrorCode::PROVIDER_CANCELLED,
         Vec::new(),
         "query execution was cancelled",
         None,
@@ -830,10 +869,8 @@ fn remote_cancelled() -> Error {
 }
 
 fn remote_timeout() -> Error {
-    Error::classified(
-        crate::ErrorCategory::ResourceLimit,
-        None,
-        "transaction_deadline_exceeded",
+    Error::coded(
+        ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         Vec::new(),
         "query execution exceeded its timeout",
         None,
@@ -841,19 +878,18 @@ fn remote_timeout() -> Error {
 }
 
 pub(crate) fn remote_not_bound() -> Error {
-    Error::ModelValidation {
-        phase: crate::ModelValidationPhase::Input,
-        code: "schema_not_bound".into(),
-        path: vec![],
-        message: "remote database is not schema-bound".into(),
-        source: None,
-    }
+    Error::coded(
+        ErrorCode::SCHEMA_NOT_BOUND,
+        Vec::new(),
+        "remote database is not schema-bound",
+        None,
+    )
 }
 
 /// Lower a terminal failure, keeping the phase it happened in.
 pub(crate) fn target_error(error: QueryTargetError) -> Error {
     match error {
-        QueryTargetError::Direct(error) => Error::from_orm_hydration(error),
+        QueryTargetError::Direct(error) => Error::from_orm(error),
         QueryTargetError::Commit(error) => Error::from(*error),
         QueryTargetError::Prepare(error) => remote_model_input_error(error),
         QueryTargetError::Reply(error) => remote_model_hydration_error(error),
@@ -865,50 +901,35 @@ pub(crate) fn target_error(error: QueryTargetError) -> Error {
                 Some(source),
             ),
         },
-        QueryTargetError::Interrupted(error) => {
-            Error::from_sdk_execution(error, crate::ModelValidationPhase::Input)
-        }
+        QueryTargetError::Interrupted(error) => Error::from_sdk(error),
     }
 }
 
 fn connect_error(error: type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic) -> Error {
-    Error::from_sdk_execution(error, crate::ModelValidationPhase::Input)
+    Error::from_sdk(error)
 }
 
 fn remote_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    Error::from_sdk_execution(
-        lower_remote_query_diagnostic(error),
-        crate::ModelValidationPhase::Input,
-    )
+    Error::from_sdk(lower_remote_query_diagnostic(error))
 }
 
 fn remote_model_input_error(error: RemoteModelQueryError) -> Error {
     match error {
-        RemoteModelQueryError::Execution(error) => {
-            Error::from_sdk_execution(error, crate::ModelValidationPhase::Input)
+        RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
+        RemoteModelQueryError::Diagnostic(error) => {
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
-        RemoteModelQueryError::Diagnostic(error) => Error::from_sdk_execution(
-            lower_remote_query_diagnostic(error),
-            crate::ModelValidationPhase::Input,
-        ),
-        RemoteModelQueryError::Match(error) => {
-            Error::from_match(error, crate::ModelValidationPhase::Input)
-        }
+        RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
 }
 
 fn remote_model_hydration_error(error: RemoteModelQueryError) -> Error {
     match error {
-        RemoteModelQueryError::Execution(error) => {
-            Error::from_sdk_execution(error, crate::ModelValidationPhase::Hydration)
+        RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
+        RemoteModelQueryError::Diagnostic(error) => {
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
-        RemoteModelQueryError::Diagnostic(error) => Error::from_sdk_execution(
-            lower_remote_query_diagnostic(error),
-            crate::ModelValidationPhase::Hydration,
-        ),
-        RemoteModelQueryError::Match(error) => {
-            Error::from_match(error, crate::ModelValidationPhase::Hydration)
-        }
+        RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
 }
 
@@ -972,7 +993,7 @@ mod tests {
         limits.structural.bindings = 0;
         assert_eq!(
             policy.query_limits(limits).unwrap_err().code(),
-            Some("query_limits_invalid")
+            "query_limits_invalid"
         );
     }
 
@@ -1172,7 +1193,7 @@ mod tests {
         let pre_provider_calls = pre_state.opens.load(AtomicOrdering::SeqCst)
             + pre_state.statements.load(AtomicOrdering::SeqCst);
         assert_eq!(pre_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(pre_error.code(), Some("provider_cancelled"));
+        assert_eq!(pre_error.code(), "provider_cancelled");
         assert!(!pre_partial_result);
         assert_eq!(pre_provider_calls, 0);
 
@@ -1208,7 +1229,7 @@ mod tests {
             .expect("direct cancellation requester completes")
             && in_flight_state.statements.load(AtomicOrdering::SeqCst) == 1;
         assert_eq!(in_flight_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(in_flight_error.code(), Some("provider_cancelled"));
+        assert_eq!(in_flight_error.code(), "provider_cancelled");
         assert!(!in_flight_partial_result);
         assert!(provider_await_woken);
         assert_eq!(in_flight_state.opens.load(AtomicOrdering::SeqCst), 1);
@@ -1217,13 +1238,13 @@ mod tests {
         serde_json::json!({
             "in_flight": {
                 "category": in_flight_error.category().as_str(),
-                "code": in_flight_error.code().expect("cancelled errors carry a stable code"),
+                "code": in_flight_error.code().as_str(),
                 "partial_result": in_flight_partial_result,
                 "provider_await_woken": provider_await_woken,
             },
             "pre_dispatch": {
                 "category": pre_error.category().as_str(),
-                "code": pre_error.code().expect("cancelled errors carry a stable code"),
+                "code": pre_error.code().as_str(),
                 "partial_result": pre_partial_result,
                 "provider_calls": pre_provider_calls,
             },
@@ -1241,15 +1262,11 @@ mod tests {
         let local = Error::from_orm(OrmError::Match(match_error.clone()));
         let remote = remote_model_input_error(RemoteModelQueryError::Match(match_error));
 
-        assert_eq!(local.category(), crate::ErrorCategory::QueryAuthoring);
+        assert_eq!(local.category(), crate::ErrorCategory::InvalidPlan);
         assert_eq!(remote.category(), local.category());
-        assert_eq!(remote.code(), Some("unknown_descriptor"));
+        assert_eq!(remote.code(), "unknown_descriptor");
         assert_eq!(remote.code(), local.code());
         assert_eq!(remote.path(), local.path());
-        assert_eq!(
-            remote.model_validation_phase(),
-            local.model_validation_phase()
-        );
 
         let diagnostic = Diagnostic::new(
             DiagnosticCategory::UnsupportedCapability,
@@ -1260,13 +1277,18 @@ mod tests {
         .at(DiagnosticPathSegment::Index(2));
         let classified = remote_diagnostic(diagnostic);
 
-        assert_eq!(classified.category(), crate::ErrorCategory::Capability);
-        assert_eq!(classified.code(), Some("missing_remote_capability"));
+        assert_eq!(
+            classified.category(),
+            crate::ErrorCategory::UnsupportedCapability
+        );
+        assert_eq!(classified.code(), "missing_remote_capability");
         assert_eq!(
             classified.path(),
-            Some(&["capabilities".to_owned(), "[2]".to_owned()][..])
+            &[
+                crate::ErrorPathSegment::ContractField("capabilities".to_owned()),
+                crate::ErrorPathSegment::Index(2)
+            ][..]
         );
-        assert_eq!(classified.model_validation_phase(), None);
     }
 
     #[test]
@@ -1279,24 +1301,12 @@ mod tests {
         let error = remote_model_hydration_error(RemoteModelQueryError::Diagnostic(internal));
 
         assert_eq!(error.category(), crate::ErrorCategory::ResourceLimit);
-        assert_eq!(error.code(), Some("hydrated_role_player_limit"));
-        assert_eq!(error.path(), Some(&["provider_evidence".to_owned()][..]));
+        assert_eq!(error.code(), "hydrated_role_player_limit");
         assert_eq!(
-            error.diagnostic_path(),
-            Some(
-                &[crate::ErrorPathSegment::Query(
-                    crate::QueryDiagnosticPathKind::ProviderEvidence,
-                )][..]
-            )
-        );
-        assert_eq!(error.model_validation_phase(), None);
-        assert_eq!(
-            error
-                .details()
-                .and_then(|details| details.get("query_category")),
-            Some(&crate::ErrorDetail::QueryCategory(
-                crate::QueryDiagnosticCategory::ResourceLimit,
-            ))
+            error.path(),
+            &[crate::ErrorPathSegment::Query(
+                crate::QueryDiagnosticPathKind::ProviderEvidence,
+            )][..]
         );
     }
 
@@ -1450,7 +1460,7 @@ mod tests {
             let proxy = unconnected_remote(ProxyConnectionPolicy::with_exchange(transport(body)));
             assert_eq!(
                 proxy.authority_fingerprint().await.unwrap_err().code(),
-                Some("proxy_authority_response_invalid")
+                "proxy_authority_response_invalid"
             );
         }
         // An executor that publishes nothing answers a signed refusal; both
@@ -1480,14 +1490,14 @@ mod tests {
             unpublished.authority_fingerprint().await.unwrap_err(),
             unpublished.schema_authority().await.unwrap_err(),
         ] {
-            assert_eq!(error.code(), Some("query_remote_authority_unpublished"));
+            assert_eq!(error.code(), "query_remote_authority_unpublished");
         }
         let unsupported = unconnected_remote(ProxyConnectionPolicy::with_exchange(UnusedTransport));
         for error in [
             unsupported.authority_fingerprint().await.unwrap_err(),
             unsupported.schema_authority().await.unwrap_err(),
         ] {
-            assert_eq!(error.code(), Some("proxy_authority_route_unsupported"));
+            assert_eq!(error.code(), "proxy_authority_route_unsupported");
         }
     }
 
@@ -1990,7 +2000,7 @@ mod tests {
                 assert!(one_exchange!(manager.get_by_iid(&crate::Iid::new("0x10").unwrap())).is_none());
                 assert!(one_exchange!(manager.filter().unwrap().all()).is_empty());
                 let refusal = manager.filter().unwrap().first().await.unwrap_err();
-                assert_eq!(refusal.code(), Some("manager_first_requires_identity"));
+                assert_eq!(refusal.code(), "manager_first_requires_identity");
                 assert_eq!(exchanges.lock().unwrap().len(), expected);
                 let crate::Connection::Proxy(proxy) = &connection else {
                     unreachable!()
@@ -2056,7 +2066,7 @@ mod tests {
                 let missing = manager.update_many(typed_update_inputs(vec![("0x10".into(), $create)])).await.unwrap_err();
                 expected += 1;
                 assert_eq!(exchanges.lock().unwrap().len(), expected);
-                assert_eq!(missing.code(), Some("query_plan_key_update"));
+                assert_eq!(missing.code(), "query_plan_key_update");
                 one_exchange!(manager.delete(&crate::Iid::new("0x10").unwrap()));
                 one_exchange!(manager.delete_many(&typed_iids(&["0x10".into()])));
                 assert_eq!(one_exchange!(manager.delete_returning(&crate::Iid::new("0x10").unwrap())).count(), 0);
@@ -2156,12 +2166,8 @@ mod tests {
             .unwrap()
             .downcast_ref::<Error>()
             .unwrap();
-        assert_eq!(original.code(), Some("rejected_materialization"));
-        assert_eq!(
-            original.model_validation_phase(),
-            Some(crate::ModelValidationPhase::Hydration)
-        );
-        assert_eq!(original.path().unwrap(), &["name"]);
+        assert_eq!(original.reported_code(), "rejected_materialization");
+        assert_eq!(original.flat_path(), ["name"]);
         assert!(
             std::error::Error::source(original)
                 .unwrap()
@@ -2232,8 +2238,8 @@ mod tests {
         let mut session = remote.query();
         let person = session.exact::<Person>();
         let error = session.select(person).count().await.unwrap_err();
-        assert_eq!(error.category(), crate::ErrorCategory::Remote);
-        assert_eq!(error.code(), Some("application_transport_down"));
+        assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(error.reported_code(), "application_transport_down");
         assert_eq!(
             std::error::Error::source(&error).unwrap().to_string(),
             "application cause"
@@ -2254,8 +2260,8 @@ mod tests {
                 .await
                 .unwrap_err(),
         ] {
-            assert_eq!(error.category(), crate::ErrorCategory::Remote);
-            assert_eq!(error.code(), Some("application_transport_down"));
+            assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+            assert_eq!(error.reported_code(), "application_transport_down");
             assert_eq!(
                 std::error::Error::source(&error).unwrap().to_string(),
                 "application cause"
@@ -2284,8 +2290,8 @@ mod tests {
             .unwrap_err();
         assert_eq!(format!("{error:?}"), "Callback([REDACTED])");
         let error = target_error(error);
-        assert_eq!(error.category(), crate::ErrorCategory::Remote);
-        assert_eq!(error.code(), Some("application_transport_down"));
+        assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(error.reported_code(), "application_transport_down");
         assert_eq!(
             std::error::Error::source(&error).unwrap().to_string(),
             "application cause"
@@ -2299,14 +2305,14 @@ mod tests {
             .await
             .unwrap();
         let pending = transaction.stage(&plan).unwrap();
-        let commit = transaction.commit().await.unwrap_err();
+        let error = transaction.commit().await.unwrap_err();
+        assert_eq!(error.code(), "commit_outcome_unknown");
         assert_eq!(
-            commit.diagnostic().code().as_str(),
-            "commit_outcome_unknown"
+            error.commit_failure(),
+            Some(crate::CommitFailure::OutcomeUnknown)
         );
-        let error = Error::from(commit);
         assert_eq!(error.category(), crate::ErrorCategory::Transaction);
-        assert_eq!(error.sdk_category(), Some("transaction"));
+        assert_eq!(error.category().as_str(), "transaction");
         assert!(matches!(
             error.failure(),
             Some(type_bridge_contract::failure::Failure::Indeterminate { .. })
@@ -2387,7 +2393,7 @@ mod tests {
         let pre_error = pre_result.expect_err("pre-cancellation rejects before remote exchange");
         let pre_exchange_count = pre_exchanges.lock().unwrap().len();
         assert_eq!(pre_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(pre_error.code(), Some("provider_cancelled"));
+        assert_eq!(pre_error.code(), "provider_cancelled");
         assert_eq!(pre_exchange_count, 0);
         assert!(!pre_partial_result);
 
@@ -2413,7 +2419,7 @@ mod tests {
         let decode_error = decode_result.expect_err("cancellation rejects before reply decode");
         let decode_exchange_count = decode_exchanges.lock().unwrap().len();
         assert_eq!(decode_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(decode_error.code(), Some("provider_cancelled"));
+        assert_eq!(decode_error.code(), "provider_cancelled");
         assert_eq!(decode_exchange_count, 1);
         assert!(!decode_partial_result);
 
@@ -2462,7 +2468,7 @@ mod tests {
             .expect("caller transport cancellation requester completes");
         let caller_transport_abort_supported = abort_error.category()
             == crate::ErrorCategory::Cancelled
-            && abort_error.code() == Some("provider_cancelled")
+            && abort_error.code() == "provider_cancelled"
             && abort_exchanges.load(AtomicOrdering::SeqCst) == 1
             && abort_dropped.load(AtomicOrdering::SeqCst);
         assert!(caller_transport_abort_supported);
@@ -2470,13 +2476,13 @@ mod tests {
         serde_json::json!({
             "before_exchange": {
                 "category": pre_error.category().as_str(),
-                "code": pre_error.code().expect("cancelled errors carry a stable code"),
+                "code": pre_error.code().as_str(),
                 "exchange_count": pre_exchange_count,
                 "partial_result": pre_partial_result,
             },
             "during_decode": {
                 "category": decode_error.category().as_str(),
-                "code": decode_error.code().expect("cancelled errors carry a stable code"),
+                "code": decode_error.code().as_str(),
                 "exchange_count": decode_exchange_count,
                 "partial_result": decode_partial_result,
             },
@@ -2485,27 +2491,12 @@ mod tests {
         })
     }
 
-    fn sdk_queries_query_category(error: &crate::Error) -> &'static str {
-        error
-            .details()
-            .and_then(|details| {
-                details.values().find_map(|detail| match detail {
-                    crate::ErrorDetail::QueryCategory(
-                        crate::QueryDiagnosticCategory::ResultDecode,
-                    ) => Some("result_decode"),
-                    _ => None,
-                })
-            })
-            .expect("authenticated remote diagnostic carries result_decode")
-    }
-
     fn sdk_queries_remote_diagnostic_observation(
         error: &crate::Error,
         claim_consumed: bool,
     ) -> serde_json::Value {
         let path = error
-            .diagnostic_path()
-            .expect("authenticated remote diagnostic carries typed path")
+            .path()
             .iter()
             .map(|segment| match segment {
                 crate::ErrorPathSegment::ContractField(value) => {
@@ -2521,10 +2512,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut details = serde_json::Map::new();
-        for (name, detail) in error
-            .details()
-            .expect("authenticated remote diagnostic carries typed details")
-        {
+        for (name, detail) in error.details() {
             let value = match detail {
                 crate::ErrorDetail::Long(value) => {
                     serde_json::json!({"kind": "signed", "value": value.to_string()})
@@ -2538,7 +2526,6 @@ mod tests {
                 crate::ErrorDetail::QueryIdentityList(values) => {
                     serde_json::json!({"kind": "query_identity_list", "value": values})
                 }
-                crate::ErrorDetail::QueryCategory(_) => continue,
                 other => panic!("unexpected authenticated proof detail: {other:?}"),
             };
             assert!(details.insert(name.clone(), value).is_none());
@@ -2546,12 +2533,8 @@ mod tests {
         let visible = format!("{}{:?}{:?}", error.message(), path, details);
         let redacted = !visible.contains("provider-secret") && !visible.contains("must-not-cross");
         serde_json::json!({
-            "category": match (error.category(), sdk_queries_query_category(error)) {
-                (crate::ErrorCategory::ModelValidation, "result_decode") => "integrity",
-                (category, _) => category.as_str(),
-            },
-            "query_category": sdk_queries_query_category(error),
-            "code": error.code().expect("authenticated remote diagnostic carries a stable code"),
+            "category": error.category().as_str(),
+            "code": error.code().as_str(),
             "message": error.message(),
             "path": path,
             "details": details,
@@ -2612,8 +2595,8 @@ mod tests {
             .expect_err("signed application failure reaches the generated query facade");
         let exchange_count = exchanges.lock().unwrap().len();
         let claim_consumed = exchange_count == 1
-            && error.code() == Some("remote_application_failure")
-            && error.details().is_some();
+            && error.code() == "remote_application_failure"
+            && !error.details().is_empty();
         assert_eq!(exchange_count, 1);
         assert!(claim_consumed);
         let observation = sdk_queries_remote_diagnostic_observation(&error, claim_consumed);
@@ -2803,7 +2786,7 @@ mod tests {
             .await
             .expect_err("pre-cancellation must reject before caller transport");
         assert_eq!(cancelled_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(cancelled_error.code(), Some("provider_cancelled"));
+        assert_eq!(cancelled_error.code(), "provider_cancelled");
 
         // A session's own query limits bound what it may prepare: a plan
         // ceiling of one byte refuses before the caller's transport.
@@ -2826,12 +2809,12 @@ mod tests {
             limited_error.category(),
             crate::ErrorCategory::ResourceLimit
         );
-        assert_eq!(limited_error.code(), Some("canonical_json_too_large"));
+        assert_eq!(limited_error.code(), "canonical_json_too_large");
         let Err(after_binding) = limited_session.with_query_limits(crate::QueryLimits::CANONICAL)
         else {
             panic!("limits cannot change once a binding exists");
         };
-        assert_eq!(after_binding.code(), Some("query_limits_after_binding"));
+        assert_eq!(after_binding.code(), "query_limits_after_binding");
 
         let terminal_resources =
             QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
@@ -2937,24 +2920,18 @@ mod tests {
             .await
             .expect_err("generated query must return the authenticated application failure");
 
-        assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-        assert_eq!(error.code(), Some("remote_application_failure"));
+        assert_eq!(error.category(), crate::ErrorCategory::Provider);
+        assert_eq!(error.code(), "remote_application_failure");
         assert_eq!(error.message(), "The application's remote transport failed");
         assert_eq!(
             error.path(),
-            Some(&["plan".to_owned(), "[2]".to_owned(), "person".to_owned()][..])
+            &[
+                crate::ErrorPathSegment::ContractField("plan".into()),
+                crate::ErrorPathSegment::Index(2),
+                crate::ErrorPathSegment::ContractIdentity("person".into()),
+            ][..]
         );
-        assert_eq!(
-            error.diagnostic_path(),
-            Some(
-                &[
-                    crate::ErrorPathSegment::ContractField("plan".into()),
-                    crate::ErrorPathSegment::Index(2),
-                    crate::ErrorPathSegment::ContractIdentity("person".into()),
-                ][..]
-            )
-        );
-        let details = error.details().expect("authenticated diagnostic details");
+        let details = error.details();
         assert_eq!(details.get("attempt"), Some(&crate::ErrorDetail::Long(-7)));
         assert_eq!(
             details.get("expected"),
@@ -2970,12 +2947,6 @@ mod tests {
         assert_eq!(
             details.get("subject"),
             Some(&crate::ErrorDetail::QueryIdentity("person".to_owned()))
-        );
-        assert_eq!(
-            details.get("query_category"),
-            Some(&crate::ErrorDetail::QueryCategory(
-                crate::QueryDiagnosticCategory::ResultDecode
-            ))
         );
         assert_eq!(*capability_calls.lock().unwrap(), 1);
         assert_eq!(exchanges.lock().unwrap().len(), 1);
@@ -3013,7 +2984,7 @@ mod tests {
     }
     #[tokio::test]
     async fn raw_pair_works_before_and_after_schema_binding_with_one_proxy_call() {
-        use crate::raw::{RawQueryError, TransactionKind};
+        use crate::raw::TransactionKind;
         struct RawOnly(Arc<Mutex<Vec<Vec<u8>>>>, u64);
         impl ProxyExchange for RawOnly {
             fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
@@ -3028,9 +2999,7 @@ mod tests {
             fn exchange_raw<'a>(
                 &'a self,
                 request: &'a [u8],
-            ) -> Pin<
-                Box<dyn Future<Output = std::result::Result<Vec<u8>, RawQueryError>> + Send + 'a>,
-            > {
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
                 let wire: serde_json::Value = serde_json::from_slice(request).unwrap();
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -3055,12 +3024,16 @@ mod tests {
                 .unwrap();
             transaction.execute_query("exact raw write").await.unwrap();
             assert_eq!(
-                transaction.execute_query("second").await.unwrap_err().code,
+                transaction
+                    .execute_query("second")
+                    .await
+                    .unwrap_err()
+                    .code(),
                 "raw_transaction_single_query"
             );
             transaction.commit().await.unwrap();
             assert_eq!(
-                transaction.rollback().await.unwrap_err().code,
+                transaction.rollback().await.unwrap_err().code(),
                 "raw_transaction_already_committed"
             );
         }

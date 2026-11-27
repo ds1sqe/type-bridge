@@ -156,9 +156,8 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
                 }),
             }));
         }
-        self.ensure_open(ModelValidationPhase::Input)?;
-        self.session
-            .check_invocation(deadline, ModelValidationPhase::Input)?;
+        self.ensure_open()?;
+        self.session.check_invocation(deadline)?;
         let target = match &self.session.execution {
             QueryExecution::Staged { .. } | QueryExecution::Decode(_) => {
                 unreachable!("staged queries execute at commit")
@@ -175,7 +174,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
                         deadline,
                     )
                     .await?;
-                self.ensure_open(ModelValidationPhase::Hydration)?;
+                self.ensure_open()?;
                 let (validated, result) = result;
                 return decode(self, &validated, &result, deadline).map(Target::immediate);
             }
@@ -189,9 +188,8 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
                 deadline,
             )
             .await;
-        self.session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
-        self.ensure_open(ModelValidationPhase::Hydration)?;
+        self.session.check_invocation(deadline)?;
+        self.ensure_open()?;
         let (validated, result) = result.map_err(crate::remote::target_error)?;
         decode(self, &validated, &result, deadline).map(Target::immediate)
     }

@@ -74,12 +74,15 @@ async fn staged_deadline_none_and_typed_timeout_direct_and_proxy() {
             let started = Instant::now();
             let result = transaction.commit().await;
             if timeout != 0 {
-                let diagnostic = result.unwrap_err().diagnostic();
-                assert_eq!(diagnostic.code().as_str(), "transaction_deadline_exceeded");
-                let host = serde_json::to_value(diagnostic.host_json()).unwrap();
-                let stamps = host["details"]["execution_timeline"]["value"]["stamps"]
-                    .as_array()
-                    .unwrap();
+                let error = result.unwrap_err();
+                assert_eq!(error.code(), "transaction_deadline_exceeded");
+                let Some(type_bridge::ErrorDetail::ExecutionTimeline(timeline)) =
+                    error.details().get("execution_timeline")
+                else {
+                    panic!("deadline refusal carries its timeline: {error:?}")
+                };
+                let host = serde_json::to_value(timeline).unwrap();
+                let stamps = host["stamps"].as_array().unwrap();
                 assert_eq!(stamps[0]["phase"], "fired");
                 assert_eq!(stamps.last().unwrap()["phase"], "failed");
                 assert_eq!(

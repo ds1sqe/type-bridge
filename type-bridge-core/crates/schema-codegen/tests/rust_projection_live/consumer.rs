@@ -18,10 +18,11 @@ use type_bridge::value::{
     Decimal as QueryDecimal, Double as QueryDouble, Regex, Text,
 };
 use type_bridge::{
+    ErrorCode,
     AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS,
     Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment,
     PageOptions, ProjectedManagerComparison, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint,
-    ProxyExchange, QueryDiagnosticCategory, QueryDiagnosticPathKind, QueryExecutionResourceLimits,
+    ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits,
     QuerySession, RowsOptions, TlsPolicy, aggregate,
 };
 use type_bridge_generated_schema::{
@@ -1208,28 +1209,10 @@ fn sdk_queries_network_destination_key(player: &Person) -> &str {
     player.identifier().value()
 }
 
-fn sdk_queries_query_category(error: &Error) -> Option<&'static str> {
-    error.details()?.values().find_map(|value| match value {
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::InvalidPlan) => Some("invalid_plan"),
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::Cardinality) => Some("cardinality"),
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::UnsupportedCapability) => {
-            Some("unsupported_capability")
-        }
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::StaleSchema) => Some("stale_schema"),
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::ResourceLimit) => {
-            Some("resource_limit")
-        }
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::Cancelled) => Some("cancelled"),
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::Provider) => Some("provider"),
-        ErrorDetail::QueryCategory(QueryDiagnosticCategory::ResultDecode) => Some("result_decode"),
-        _ => None,
-    })
-}
 
 fn sdk_queries_diagnostic_path(error: &Error) -> Vec<Value> {
     error
-        .diagnostic_path()
-        .expect("queries query error carries a typed path")
+        .path()
         .iter()
         .map(|segment| match segment {
             ErrorPathSegment::Field(value) => json!({"kind": "field", "value": value}),
@@ -1289,11 +1272,7 @@ fn sdk_queries_diagnostic_details(error: &Error) -> Value {
     let mut details = serde_json::Map::new();
     for (name, value) in error
         .details()
-        .expect("queries query error carries typed details")
     {
-        if matches!(value, ErrorDetail::QueryCategory(_)) {
-            continue;
-        }
         let normalized = match value {
             ErrorDetail::Text(value) => json!({"kind": "text", "value": value}),
             ErrorDetail::Long(value) if name == "actual" => {
@@ -1308,7 +1287,6 @@ fn sdk_queries_diagnostic_details(error: &Error) -> Value {
             ErrorDetail::QueryIdentityList(value) => {
                 json!({"kind": "query_identity_list", "value": value})
             }
-            ErrorDetail::QueryCategory(_) => unreachable!(),
             _ => panic!("queries received an unsupported diagnostic detail"),
         };
         assert!(
@@ -1324,13 +1302,6 @@ fn sdk_queries_diagnostic(
     claim_consumed: Option<bool>,
     forbidden_values: &[&str],
 ) -> Value {
-    let query_category =
-        sdk_queries_query_category(error).expect("queries query error carries a query category");
-    let category = match (error.category(), query_category) {
-        (ErrorCategory::ModelValidation, "cardinality") => "invalid_input",
-        (ErrorCategory::ModelValidation, "result_decode") => "integrity",
-        (category, _) => category.as_str(),
-    };
     let path = sdk_queries_diagnostic_path(error);
     let details = sdk_queries_diagnostic_details(error);
     let rendered = format!("{}{:?}{:?}", error.message(), path, details);
@@ -1338,9 +1309,8 @@ fn sdk_queries_diagnostic(
         .iter()
         .any(|secret| !secret.is_empty() && rendered.contains(secret));
     let mut observation = json!({
-        "category": category,
-        "query_category": query_category,
-        "code": error.code().expect("queries query error carries a stable code"),
+        "category": error.category().as_str(),
+        "code": error.code().as_str(),
         "message": error.message(),
         "path": path,
         "details": details,
@@ -2036,7 +2006,7 @@ async fn sdk_queries_query_observations(
         .one()
         .await
         .expect_err("queries two rows must refuse one");
-    assert_eq!(sdk_queries_query_category(&error), Some("cardinality"));
+    assert_eq!(error.category(), ErrorCategory::Cardinality);
 
     let explanations = exchange_count.is_none().then(|| {
         let explained = |program: type_bridge::Result<type_bridge::plan::ExecutionProgramExplanation>| {
@@ -2120,7 +2090,7 @@ async fn sdk_queries_query_observations(
 fn sdk_queries_cancellation_error(error: &Error, partial_result: bool) -> Value {
     json!({
         "category": error.category().as_str(),
-        "code": error.code().expect("queries cancellation has a stable code"),
+        "code": error.code().as_str(),
         "partial_result": partial_result,
     })
 }
@@ -2145,7 +2115,7 @@ async fn sdk_queries_remote_cancellation(
     let before_error = before_result.expect_err("queries pre-cancelled remote query must fail");
     let exchanges_after = exchange_count.load(Ordering::SeqCst);
     assert_eq!(before_error.category(), ErrorCategory::Cancelled);
-    assert_eq!(before_error.code(), Some("provider_cancelled"));
+    assert_eq!(before_error.code(), "provider_cancelled");
     let mut before_exchange = sdk_queries_cancellation_error(&before_error, before_partial_result);
     before_exchange["exchange_count"] = json!(exchanges_after - exchanges_before);
 
@@ -2177,7 +2147,7 @@ async fn sdk_queries_remote_cancellation(
     let decode_partial_result = decode_result.is_ok();
     let decode_error = decode_result.expect_err("queries remote decode cancellation must fail");
     assert_eq!(decode_error.category(), ErrorCategory::Cancelled);
-    assert_eq!(decode_error.code(), Some("provider_cancelled"));
+    assert_eq!(decode_error.code(), "provider_cancelled");
     let mut during_decode = sdk_queries_cancellation_error(&decode_error, decode_partial_result);
     during_decode["exchange_count"] = json!(decode_exchange_count.load(Ordering::SeqCst));
 
@@ -2190,8 +2160,12 @@ async fn sdk_queries_remote_cancellation(
     let abort_error = abort_future
         .await
         .expect_err("queries caller transport abort probe must stop");
-    let caller_transport_abort_supported = abort_error.category() == ErrorCategory::Remote
-        && abort_error.code() == Some("caller_transport_aborted");
+    // An application transport's own code reaches the caller as a detail.
+    let caller_transport_abort_supported = abort_error.code() == ErrorCode::REMOTE_CODE_UNKNOWN
+        && matches!(
+            abort_error.details().get("remote_code"),
+            Some(ErrorDetail::Text(code)) if code == "caller_transport_aborted"
+        );
 
     json!({
         "before_exchange": before_exchange,
@@ -2302,7 +2276,7 @@ async fn sdk_queries_enforced_role_player_limit(
     json!({
         "dimension": dimension,
         "category": error.category().as_str(),
-        "code": error.code().expect("queries resource limit has a stable code"),
+        "code": error.code().as_str(),
         "no_partial_result": no_partial_result,
     })
 }
@@ -2348,7 +2322,7 @@ async fn sdk_queries_lifecycle_lane(
     let post_close_io_count = exchanges_before
         .zip(exchanges_after)
         .map_or(0, |(before, after)| after - before);
-    let post_close_rejected = post_close_error.code() == Some("query_resource_closed");
+    let post_close_rejected = post_close_error.code() == "query_resource_closed";
 
     let sibling_usable = sibling.count().await.is_ok_and(|count| count == 1);
     let session_query = session
@@ -5043,9 +5017,8 @@ async fn role_player_refusal(
     assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     json!({
         "category": error.category().as_str(),
-        "sdk_category": error.sdk_category(),
-        "code": error.code(),
-        "path": format!("{:?}", error.diagnostic_path()),
+        "code": error.code().as_str(),
+        "path": format!("{:?}", error.path()),
         "details": format!("{:?}", error.details()),
     })
 }
@@ -5936,7 +5909,7 @@ async fn generated_lifecycle_hooks_and_atomic_mutation_batches() {
         Ok(_) => panic!("second generated pre-hook must cancel the whole batch"),
         Err(error) => error,
     };
-    assert_eq!(error.category(), type_bridge::ErrorCategory::Lifecycle);
+    assert_eq!(error.code(), type_bridge::ErrorCode::LIFECYCLE_HOOK_REJECTED);
     assert_eq!(
         events.lock().expect("hook event lock").as_slice(),
         [
@@ -6315,7 +6288,7 @@ async fn sdk_serialization_live() {
         )
         .await
         .expect_err("Serialization detached snapshot cannot authorize mutation");
-    assert_eq!(detached_error.code(), Some("projected_snapshot_detached"));
+    assert_eq!(detached_error.code(), "projected_snapshot_detached");
 
     let rebound = {
         let mut session = db.query();
@@ -6777,20 +6750,17 @@ async fn sdk_models_data_model_runtime_live() {
         ])
         .await
         .expect_err("duplicate entity batch key is rejected");
-    assert_eq!(duplicate_key.category(), ErrorCategory::ModelValidation);
-    assert_eq!(duplicate_key.code(), Some("duplicate_batch_key"));
-    assert!(matches!(
-        duplicate_key.diagnostic_path(),
-        Some([
+    assert_eq!(duplicate_key.category(), ErrorCategory::InvalidInput);
+    assert_eq!(duplicate_key.code(), "duplicate_batch_key");
+    assert!(matches!(duplicate_key.path(), [
             ErrorPathSegment::Argument(argument),
             ErrorPathSegment::Index(1),
             ErrorPathSegment::Identifier(field),
-        ]) if argument == "rows" && field == "person:identifier"
+        ] if argument == "rows" && field == "person:identifier"
     ));
     assert_eq!(
         duplicate_key
-            .details()
-            .and_then(|details| details.get("first_conflicting_index")),
+            .details().get("first_conflicting_index"),
         Some(&ErrorDetail::Long(0))
     );
     for person in &inserted_people {
@@ -6863,7 +6833,7 @@ async fn sdk_models_data_model_runtime_live() {
         "duplicate_key": {
             "key": "data-ada",
             "category": "invalid_input",
-            "code": duplicate_key.code().expect("duplicate key code"),
+            "code": duplicate_key.code().as_str(),
             "path": [
                 {"kind": "argument", "value": "rows"},
                 {"kind": "index", "value": 1},
@@ -6933,14 +6903,12 @@ async fn sdk_models_data_model_runtime_live() {
         ]))
         .await
         .expect_err("duplicate update target is rejected");
-    assert_eq!(duplicate_target.code(), Some("duplicate_batch_target"));
-    assert!(matches!(
-        duplicate_target.diagnostic_path(),
-        Some([
+    assert_eq!(duplicate_target.code(), "duplicate_batch_target");
+    assert!(matches!(duplicate_target.path(), [
             ErrorPathSegment::Argument(argument),
             ErrorPathSegment::Index(1),
             ErrorPathSegment::Argument(iid),
-        ]) if argument == "rows" && iid == "iid"
+        ] if argument == "rows" && iid == "iid"
     ));
     let delete_failure = db
         .entities::<Counter>()
@@ -6993,7 +6961,7 @@ async fn sdk_models_data_model_runtime_live() {
         },
         "duplicate_target": {
             "category": "invalid_input",
-            "code": duplicate_target.code().expect("duplicate target code"),
+            "code": duplicate_target.code().as_str(),
             "path": [
                 {"kind": "argument", "value": "rows"},
                 {"kind": "index", "value": 1},
@@ -7187,7 +7155,7 @@ async fn sdk_models_data_model_runtime_live() {
         ])
         .await
         .expect_err("duplicate relation key is rejected");
-    assert_eq!(duplicate_network_key.code(), Some("duplicate_batch_key"));
+    assert_eq!(duplicate_network_key.code(), "duplicate_batch_key");
     for relation in &inserted_networks {
         db.relations::<NetworkLink>()
             .delete(relation.iid())
@@ -7268,7 +7236,7 @@ async fn sdk_models_data_model_runtime_live() {
         "duplicate_key": {
             "key": "data-link-forward",
             "category": "invalid_input",
-            "code": duplicate_network_key.code().expect("duplicate relation key code"),
+            "code": duplicate_network_key.code().as_str(),
             "path": [
                 {"kind": "argument", "value": "rows"},
                 {"kind": "index", "value": 1},
@@ -7389,7 +7357,7 @@ async fn sdk_models_data_model_runtime_live() {
         },
         "duplicate_target": {
             "category": "invalid_input",
-            "code": duplicate_membership_target.code().expect("duplicate membership code"),
+            "code": duplicate_membership_target.code().as_str(),
             "path": [
                 {"kind": "argument", "value": "rows"},
                 {"kind": "index", "value": 1},
@@ -7701,7 +7669,7 @@ async fn sdk_models_data_model_runtime_live() {
         ])
         .await
         .expect_err("borrowed provider failure poisons transaction");
-    assert_eq!(first_cause.code(), Some("provider_operation_failed"));
+    assert_eq!(first_cause.code(), "provider_operation_failed");
     let limit = usize::try_from(DEFAULT_DIRECT_QUERY_ITEMS).expect("query item limit fits usize");
     // Deliberate clones: row-count admission runs before duplicate-key validation.
     let excessive = vec![ownership_edge_person_input("data-excessive", &[], None); limit + 1];
@@ -7710,12 +7678,12 @@ async fn sdk_models_data_model_runtime_live() {
         .insert_many(excessive)
         .await
         .expect_err("later resource limit is rejected");
-    assert_eq!(later_cause.code(), Some("batch_item_limit"));
+    assert_eq!(later_cause.code(), "batch_item_limit");
     let commit_rejection = poison_transaction
         .commit()
         .await
         .expect_err("rollback-only transaction cannot commit");
-    assert_eq!(commit_rejection.code(), Some("transaction_rollback_only"));
+    assert_eq!(commit_rejection.code(), "transaction_rollback_only");
     let poison_prefix_visible = db
         .entities::<Person>()
         .all()
@@ -7771,12 +7739,12 @@ async fn sdk_models_data_model_runtime_live() {
         },
         "poison": {
             "state": "rollback_only",
-            "first_cause": {"category": "provider", "code": first_cause.code().expect("first poison code")},
-            "later_cause": {"category": "resource_limit", "code": later_cause.code().expect("later poison code")},
-            "retained_cause": {"category": "provider", "code": recovery_cause.code().expect("retained poison code")},
+            "first_cause": {"category": "provider", "code": first_cause.code().as_str()},
+            "later_cause": {"category": "resource_limit", "code": later_cause.code().as_str()},
+            "retained_cause": {"category": "provider", "code": recovery_cause.code().as_str()},
             "commit_rejection": {
                 "category": "transaction",
-                "code": commit_rejection.code().expect("commit rejection code"),
+                "code": commit_rejection.code().as_str(),
                 "provider_commit_calls": 0,
             },
         },
@@ -7807,7 +7775,7 @@ async fn sdk_models_data_model_runtime_live() {
     let database_close_in_use = db
         .close()
         .expect_err("database close rejects an open child");
-    assert_eq!(database_close_in_use.code(), Some("resource_in_use"));
+    assert_eq!(database_close_in_use.code(), "resource_in_use");
     let child_remains_usable = resource_read
         .entities::<Person>()
         .filter()
@@ -7837,7 +7805,7 @@ async fn sdk_models_data_model_runtime_live() {
         "parent_child": {
             "runtime_close_with_database": "in_use",
             "database_close_with_transaction": "in_use",
-            "parent_handle_retained_on_rejection": database_close_in_use.code() == Some("resource_in_use"),
+            "parent_handle_retained_on_rejection": database_close_in_use.code() == "resource_in_use",
             "child_remains_usable": child_remains_usable,
             "parent_closes_after_children": true,
         },

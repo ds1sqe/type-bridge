@@ -1,6 +1,7 @@
 #![deny(missing_docs)]
 //! Client-owned write transactions and their borrowing exact managers.
 
+use crate::ErrorCode;
 use crate::plan::recording::WriteInputFor;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -32,7 +33,7 @@ mod tests;
 fn schema_not_bound() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "schema_not_bound",
+        ErrorCode::SCHEMA_NOT_BOUND,
         vec![],
         "database is not schema-bound",
         None,
@@ -193,7 +194,7 @@ impl<'db, S: Schema> WriteTransaction<'db, S> {
         self.tx
             .commit_sdk()
             .await
-            .map_err(|error| Error::from_projected_batch(error, ModelValidationPhase::Input))
+            .map_err(Error::from_projected_batch)
     }
 
     /// Roll back every operation performed in this transaction, consuming it.
@@ -277,7 +278,6 @@ where
             create,
             CrudOperation::Insert,
             None,
-            ModelKind::Entity,
         )
         .await
     }
@@ -301,7 +301,6 @@ where
             create,
             CrudOperation::Put,
             None,
-            ModelKind::Entity,
         )
         .await
     }
@@ -522,7 +521,6 @@ where
             create,
             CrudOperation::Insert,
             None,
-            ModelKind::Relation,
         )
         .await
     }
@@ -546,7 +544,6 @@ where
             create,
             CrudOperation::Put,
             None,
-            ModelKind::Relation,
         )
         .await
     }

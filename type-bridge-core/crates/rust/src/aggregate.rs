@@ -6,6 +6,7 @@
 //! terminals and lower onto the canonical typed reduce operation; they
 //! never route through legacy string-keyed aggregate maps.
 
+use crate::ErrorCode;
 use std::marker::PhantomData;
 
 use type_bridge_orm::match_request::{ReducedValue, Reduction};
@@ -20,7 +21,7 @@ use crate::schema::Schema;
 pub(crate) fn wrong_reduction_value() -> Error {
     Error::model_validation(
         ModelValidationPhase::Hydration,
-        "wrong_result_shape",
+        ErrorCode::WRONG_RESULT_SHAPE,
         vec![],
         "provider reduction value does not fit its requested reducer",
         None,

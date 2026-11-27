@@ -146,7 +146,7 @@ impl ConnectionOptions {
             (Some(username), Some(password)) if !username.is_empty() && !password.is_empty() => {
                 Ok((username, password))
             }
-            _ => Err(Error::from_sdk_execution(
+            _ => Err(Error::from_sdk(
                 type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::invalid_input(
                     type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
                         "connection_credentials_invalid",
@@ -157,7 +157,6 @@ impl ConnectionOptions {
                     )
                     .expect("credential diagnostic message is bounded"),
                 ),
-                crate::error::ModelValidationPhase::Input,
             )),
         }
     }
@@ -298,11 +297,12 @@ impl<S: Schema> Database<S> {
     pub async fn raw_transaction(
         &self,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<crate::RawTransaction, crate::RawQueryError> {
+    ) -> crate::Result<crate::RawTransaction> {
         self.inner
             .raw_transaction(kind.into())
             .await
             .map(crate::RawTransaction::new)
+            .map_err(crate::Error::from_raw)
     }
 
     /// Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
@@ -318,7 +318,7 @@ impl<S: Schema> Database<S> {
         &self,
         query: &str,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<serde_json::Value, crate::RawQueryError> {
+    ) -> crate::Result<serde_json::Value> {
         self.raw_transaction(kind).await?.execute_one(query).await
     }
 
@@ -521,15 +521,14 @@ impl<S: Schema> Database<S> {
     /// Inspect the exact managed database and reserved journal pair.
     #[cfg(feature = "typedb")]
     pub async fn inspect_database_pair(&self) -> Result<ManagedDatabasePairState> {
-        let scope = self
-            .managed_scope_id
-            .clone()
-            .ok_or_else(|| Error::Database {
-                message:
-                    "managed database administration requires verified generated schema authority"
-                        .to_owned(),
-                source: None,
-            })?;
+        let scope = self.managed_scope_id.clone().ok_or_else(|| {
+            Error::coded(
+                crate::ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                Vec::new(),
+                "managed database administration requires verified generated schema authority",
+                None,
+            )
+        })?;
         self.pair_administrator(scope)?
             .inspect()
             .await
@@ -543,15 +542,14 @@ impl<S: Schema> Database<S> {
         &self,
         control: &crate::MigrationExecutionControl,
     ) -> Result<ManagedDatabasePairState> {
-        let scope = self
-            .managed_scope_id
-            .clone()
-            .ok_or_else(|| Error::Database {
-                message:
-                    "managed database administration requires verified generated schema authority"
-                        .to_owned(),
-                source: None,
-            })?;
+        let scope = self.managed_scope_id.clone().ok_or_else(|| {
+            Error::coded(
+                crate::ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                Vec::new(),
+                "managed database administration requires verified generated schema authority",
+                None,
+            )
+        })?;
         self.pair_administrator(scope)?
             .inspect_controlled(control)
             .await
@@ -562,14 +560,14 @@ impl<S: Schema> Database<S> {
     /// Inspect and retain an explicit pair-aware destructive deletion plan.
     #[cfg(feature = "typedb")]
     pub async fn plan_database_delete(&self) -> Result<ManagedDatabaseDeletionPlan> {
-        let scope = self
-            .managed_scope_id
-            .clone()
-            .ok_or_else(|| Error::Database {
-                message: "managed database deletion requires verified generated schema authority"
-                    .to_owned(),
-                source: None,
-            })?;
+        let scope = self.managed_scope_id.clone().ok_or_else(|| {
+            Error::coded(
+                crate::ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                Vec::new(),
+                "managed database deletion requires verified generated schema authority",
+                None,
+            )
+        })?;
         self.pair_administrator(scope)?
             .plan_delete()
             .await
@@ -583,14 +581,14 @@ impl<S: Schema> Database<S> {
         &self,
         control: &crate::MigrationExecutionControl,
     ) -> Result<ManagedDatabaseDeletionPlan> {
-        let scope = self
-            .managed_scope_id
-            .clone()
-            .ok_or_else(|| Error::Database {
-                message: "managed database deletion requires verified generated schema authority"
-                    .to_owned(),
-                source: None,
-            })?;
+        let scope = self.managed_scope_id.clone().ok_or_else(|| {
+            Error::coded(
+                crate::ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                Vec::new(),
+                "managed database deletion requires verified generated schema authority",
+                None,
+            )
+        })?;
         self.pair_administrator(scope)?
             .plan_delete_controlled(control)
             .await
@@ -865,7 +863,7 @@ mod tests {
             .database_exists_controlled(&control)
             .await
             .expect_err("pre-cancelled administration rejects before an effect");
-        assert_eq!(cancelled.code(), Some("migration_execution_cancelled"));
+        assert_eq!(cancelled.code(), "migration_execution_cancelled");
         assert_eq!(cancelled.category(), crate::ErrorCategory::Cancelled);
 
         assert_eq!(

@@ -59,7 +59,7 @@ impl<S: Schema> Connection<S> {
     pub async fn raw_transaction(
         &self,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<crate::RawTransaction, crate::RawQueryError> {
+    ) -> crate::Result<crate::RawTransaction> {
         match self {
             Self::Direct(database) => database.raw_transaction(kind).await,
             Self::Proxy(proxy) => proxy.raw_transaction(kind).await,
@@ -79,7 +79,7 @@ impl<S: Schema> Connection<S> {
         &self,
         query: &str,
         kind: crate::raw::TransactionKind,
-    ) -> std::result::Result<serde_json::Value, crate::RawQueryError> {
+    ) -> crate::Result<serde_json::Value> {
         self.raw_transaction(kind).await?.execute_one(query).await
     }
 

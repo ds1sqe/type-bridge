@@ -21,11 +21,7 @@ pub(crate) fn map_target_execution_error(error: QueryTargetError) -> Error {
         QueryTargetError::Commit(error)
             if error.diagnostic().category() == SdkDiagnosticCategory::Integrity =>
         {
-            Error::from_sdk_execution_with_source(
-                error.diagnostic(),
-                ModelValidationPhase::Hydration,
-                Some(error),
-            )
+            Error::from_sdk(error.diagnostic())
         }
         other => crate::remote::target_error(other),
     }
@@ -40,7 +36,6 @@ pub(crate) async fn execute_transaction_single<M: CompleteModel>(
     create: type_bridge_orm::ProjectedCreate,
     operation: crate::hooks::CrudOperation,
     iid: Option<&str>,
-    kind: crate::hooks::ModelKind,
 ) -> Result<crate::WriteResult<M>> {
     let control = transaction_control(transaction);
     let executor = type_bridge_orm::ProjectedCrudExecutor::new(installed);
@@ -69,7 +64,7 @@ pub(crate) async fn execute_transaction_single<M: CompleteModel>(
     {
         return Err(error);
     }
-    result.map_err(|error| Error::from_projected_crud(error, kind, Some(operation)))
+    result.map_err(Error::from_projected_crud)
 }
 
 fn prepare_single(
@@ -103,7 +98,7 @@ fn prepare_single(
     };
     type_bridge_orm::ProjectedCrudExecutor::new(installed)
         .single_controlled_write_batch(&model, batch_operation, row, control)
-        .map_err(|error| Error::from_sdk_execution(error, ModelValidationPhase::Input))
+        .map_err(Error::from_sdk)
 }
 
 pub(crate) async fn execute_target_single<M: CompleteModel>(
@@ -184,8 +179,7 @@ pub(crate) fn create_operation(put: bool) -> ProjectedBatchOperation {
 }
 
 pub(crate) fn validate_binding_row_count(row_count: usize) -> Result<()> {
-    ProjectedBatch::validate_binding_row_count(row_count)
-        .map_err(|error| Error::from_projected_batch(error, ModelValidationPhase::Input))
+    ProjectedBatch::validate_binding_row_count(row_count).map_err(Error::from_projected_batch)
 }
 
 pub(crate) fn checked_batch_ordinal(ordinal: usize) -> u64 {
@@ -341,8 +335,7 @@ pub(crate) fn prepare_batch(
     operation: ProjectedBatchOperation,
     rows: Vec<ProjectedBatchRow>,
 ) -> Result<ProjectedBatch> {
-    ProjectedBatch::try_new(installed, model, operation, rows)
-        .map_err(|error| Error::from_projected_batch(error, ModelValidationPhase::Input))
+    ProjectedBatch::try_new(installed, model, operation, rows).map_err(Error::from_projected_batch)
 }
 
 fn materialize_result<M: CompleteModel>(
@@ -376,7 +369,6 @@ fn reserved_binding_vec_inner<T>(capacity: usize, fail_reservation: bool) -> Res
     if fail_reservation || rows.try_reserve_exact(capacity).is_err() {
         return Err(Error::from_projected_batch(
             ProjectedBatch::binding_allocation_failure(),
-            ModelValidationPhase::Input,
         ));
     }
     Ok(rows)
@@ -391,10 +383,5 @@ fn transaction_control(transaction: &TransactionContext) -> ProjectedBatchInvoca
 }
 
 fn map_execution_error(error: SdkExecutionDiagnostic) -> Error {
-    let phase = if error.category() == SdkDiagnosticCategory::Integrity {
-        ModelValidationPhase::Hydration
-    } else {
-        ModelValidationPhase::Input
-    };
-    Error::from_projected_batch(error, phase)
+    Error::from_projected_batch(error)
 }

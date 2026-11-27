@@ -1210,7 +1210,7 @@
               "anchors": [
                 "generated_remote_query_preserves_complete_authenticated_structured_diagnostic",
                 "StagedOutcome::Failed {",
-                "error.diagnostic_path()",
+                "\"category\": error.category().as_str(),",
                 "crate::ErrorDetail::QueryIdentityList",
                 "assert_eq!(exchanges.lock().unwrap().len(), 1)"
               ]

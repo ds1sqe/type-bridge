@@ -834,8 +834,15 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
         .insert(Robot::new().robot_id(7))
         .await
         .unwrap_err();
-    assert_eq!(missing.code(), Some("missing_required_member"));
-    assert_eq!(missing.path().unwrap(), ["val_constrained"]);
+    assert_eq!(missing.code(), "missing_required_member");
+    assert!(
+        matches!(
+            missing.path().last(),
+            Some(type_bridge::ErrorPathSegment::Field(name)
+                | type_bridge::ErrorPathSegment::Identifier(name)) if name.ends_with("val_constrained")
+        ),
+        "{missing:?}"
+    );
     assert_eq!(*exchanges.lock().expect("exchange counter locks"), 0);
 
     macro_rules! hydrate_one {
@@ -857,8 +864,8 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     let mut session=database.query();
     let binding=session.exact::<NetworkLink>();
     let refusal=session.select(binding).one().await.expect_err("populated ordered query role must refuse");
-    assert_eq!(refusal.code(),Some("query_plan_hydration_ordered_role"));
-    assert_eq!(refusal.diagnostic_path(),Some(&[type_bridge::ErrorPathSegment::Query(type_bridge::QueryDiagnosticPathKind::ProviderEvidence)][..]));
+    assert_eq!(refusal.code(),"query_plan_hydration_ordered_role");
+    assert_eq!(refusal.path(), &[type_bridge::ErrorPathSegment::Query(type_bridge::QueryDiagnosticPathKind::ProviderEvidence)][..]);
     println!("INTENDED_STAGED_DIFFERENCE ordered roles refused: network-link:participant");
     let empty=hydrate_one!(NetworkLink);
     assert!(empty.participant().is_empty());

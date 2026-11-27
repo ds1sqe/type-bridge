@@ -186,12 +186,14 @@ fn positive_attributes() -> Vec<(String, AttributeValue)> {
     ]
 }
 
+/// The phase a refusal came from, its rule and its flat path.
 fn error_code(error: Error) -> (ModelValidationPhase, String, Vec<String>) {
-    (
-        error.model_validation_phase().unwrap(),
-        error.code().unwrap().to_owned(),
-        error.path().unwrap().to_vec(),
-    )
+    let phase = if error.category() == crate::ErrorCategory::Integrity {
+        ModelValidationPhase::Hydration
+    } else {
+        ModelValidationPhase::Input
+    };
+    (phase, error.rule().to_owned(), error.flat_path())
 }
 
 fn assert_hydration(error: Error, code: &str) {

@@ -1,5 +1,6 @@
 //! Projection-authoritative relation model authority (private F2C-02A seam).
 use crate::__codegen::{HydratedPlayer, HydratedRow};
+use crate::ErrorCode;
 use crate::entity_codec::{
     canonical_owns_identity, canonical_type_identity, hydrate_projected_read_fields,
     hydrate_scalar, projected_domain,
@@ -30,7 +31,7 @@ pub(crate) fn resolve_relation_authority(
     let id = from_canonical_json::<TypeId>(identity_json.as_bytes()).map_err(|e| {
         Error::model_validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not canonical",
             Some(Box::new(e)),
@@ -40,7 +41,7 @@ pub(crate) fn resolve_relation_authority(
     if canonical.as_slice() != identity_json.as_bytes() {
         return Err(Error::model_validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not byte-for-byte canonical",
             None,
@@ -49,7 +50,7 @@ pub(crate) fn resolve_relation_authority(
     if id.kind() != TypeKind::Relation {
         return Err(Error::model_validation(
             phase,
-            "wrong_model_kind",
+            ErrorCode::WRONG_MODEL_KIND,
             vec!["type".into()],
             "the selected model is not a relation",
             None,
@@ -58,7 +59,7 @@ pub(crate) fn resolve_relation_authority(
     if installed.projection().target() != type_bridge_contract::projection::BindingTarget::Rust {
         return Err(Error::model_validation(
             phase,
-            "model_not_projected",
+            ErrorCode::MODEL_NOT_PROJECTED,
             vec!["type".into()],
             "the installed projection is not a Rust projection",
             None,
@@ -67,7 +68,7 @@ pub(crate) fn resolve_relation_authority(
     let model = installed.projection().models().get(&id).ok_or_else(|| {
         Error::model_validation(
             phase,
-            "model_not_projected",
+            ErrorCode::MODEL_NOT_PROJECTED,
             vec!["type".into()],
             "the selected relation is not projected",
             None,
@@ -78,7 +79,7 @@ pub(crate) fn resolve_relation_authority(
     {
         return Err(Error::model_validation(
             phase,
-            "model_not_constructible",
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             vec!["type".into()],
             "the selected relation is not constructible",
             None,
@@ -89,7 +90,7 @@ pub(crate) fn resolve_relation_authority(
         .map_err(|e| {
             Error::model_validation(
                 phase,
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 vec!["type".into()],
                 "the selected relation descriptor is not installed",
                 Some(Box::new(e)),
@@ -106,7 +107,7 @@ pub(crate) fn resolve_discovered_relation(
     let id = TypeId::new(TypeKind::Relation, type_name).map_err(|e| {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered relation type label is invalid",
             Some(Box::new(e)),
@@ -115,7 +116,7 @@ pub(crate) fn resolve_discovered_relation(
     let rendered = to_canonical_json(&id).map_err(|e| {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered relation identity cannot be rendered canonically",
             Some(Box::new(e)),
@@ -124,7 +125,7 @@ pub(crate) fn resolve_discovered_relation(
     let rendered = std::str::from_utf8(&rendered).map_err(|e| {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered relation identity is not UTF-8",
             Some(Box::new(e)),
@@ -152,7 +153,7 @@ fn require_projected_player<'a>(
     if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
         return Err(Error::model_validation(
             phase,
-            "wrong_player_kind",
+            ErrorCode::WRONG_PLAYER_KIND,
             path(),
             "the selected player is not an entity or relation",
             None,
@@ -161,7 +162,7 @@ fn require_projected_player<'a>(
     let player_model = installed.projection().models().get(id).ok_or_else(|| {
         Error::model_validation(
             phase,
-            "player_not_projected",
+            ErrorCode::PLAYER_NOT_PROJECTED,
             path(),
             "the selected player is not projected",
             None,
@@ -173,7 +174,7 @@ fn require_projected_player<'a>(
         TypeKind::Attribute | TypeKind::Struct => {
             return Err(Error::model_validation(
                 phase,
-                "wrong_player_kind",
+                ErrorCode::WRONG_PLAYER_KIND,
                 path(),
                 "the selected player is not an entity or relation",
                 None,
@@ -183,7 +184,7 @@ fn require_projected_player<'a>(
     if let Some(source) = descriptor_installed {
         return Err(Error::model_validation(
             phase,
-            "player_not_projected",
+            ErrorCode::PLAYER_NOT_PROJECTED,
             path(),
             "the selected player descriptor is not installed",
             Some(Box::new(source)),
@@ -192,7 +193,7 @@ fn require_projected_player<'a>(
     if player_model.declaration().is_abstract() || !player_model.declaration().is_constructible() {
         return Err(Error::model_validation(
             phase,
-            "player_not_constructible",
+            ErrorCode::PLAYER_NOT_CONSTRUCTIBLE,
             path(),
             "the selected player is not constructible",
             None,
@@ -201,7 +202,7 @@ fn require_projected_player<'a>(
     if player_model.reference_read().target_name().is_none() {
         return Err(Error::model_validation(
             phase,
-            "player_reference_not_projected",
+            ErrorCode::PLAYER_REFERENCE_NOT_PROJECTED,
             path(),
             "the selected player has no projected reference target",
             None,
@@ -210,7 +211,7 @@ fn require_projected_player<'a>(
     if !token.accepted_players().contains(id) {
         return Err(Error::model_validation(
             phase,
-            "player_not_allowed",
+            ErrorCode::PLAYER_NOT_ALLOWED,
             path(),
             "the selected player is outside the role",
             None,
@@ -230,7 +231,7 @@ fn require_projected_player<'a>(
     if descriptor_players != 1 || labeled.next().is_some() || first != Some(id) {
         return Err(Error::model_validation(
             phase,
-            "invalid_installed_projection",
+            ErrorCode::INVALID_INSTALLED_PROJECTION,
             path(),
             "projected player authority is ambiguous",
             None,
@@ -248,7 +249,7 @@ fn enforce_role_cardinality(
     let count = u64::try_from(count).map_err(|source| {
         Error::model_validation(
             phase,
-            "cardinality_overflow",
+            ErrorCode::CARDINALITY_OVERFLOW,
             vec![target.to_owned()],
             "relation role evidence cardinality overflow",
             Some(Box::new(source)),
@@ -257,7 +258,7 @@ fn enforce_role_cardinality(
     if count == 0 && cardinality.min() > 0 {
         return Err(Error::model_validation(
             phase,
-            "missing_role_evidence",
+            ErrorCode::MISSING_ROLE_EVIDENCE,
             vec![target.to_owned()],
             "required relation role evidence is missing",
             None,
@@ -266,7 +267,7 @@ fn enforce_role_cardinality(
     if cardinality.max() == Some(1) && count > 1 {
         return Err(Error::model_validation(
             phase,
-            "duplicate_role_evidence",
+            ErrorCode::DUPLICATE_ROLE_EVIDENCE,
             vec![target.to_owned()],
             "relation role cardinality violation",
             None,
@@ -275,7 +276,7 @@ fn enforce_role_cardinality(
     if count < cardinality.min() || cardinality.max().is_some_and(|max| count > max) {
         return Err(Error::model_validation(
             phase,
-            "role_cardinality_violation",
+            ErrorCode::ROLE_CARDINALITY_VIOLATION,
             vec![target.to_owned()],
             "relation role cardinality violation",
             None,
@@ -310,7 +311,7 @@ pub(crate) fn hydrate_relation(
         .ok_or_else(|| {
             Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 vec!["type".into()],
                 "the selected relation is absent from the installed Rust projection",
                 None,
@@ -319,7 +320,7 @@ pub(crate) fn hydrate_relation(
     if !model.declaration().is_constructible() {
         return Err(Error::model_validation(
             ModelValidationPhase::Hydration,
-            "model_not_constructible",
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             Vec::new(),
             "the requested relation cannot be a concrete hydration result",
             None,
@@ -329,7 +330,7 @@ pub(crate) fn hydrate_relation(
     let iid = row.iid.ok_or_else(|| {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "missing_iid",
+            ErrorCode::MISSING_IID,
             vec!["iid".into()],
             "provider relation row omitted its IID",
             None,
@@ -338,7 +339,7 @@ pub(crate) fn hydrate_relation(
     if !is_canonical_thing_iid(&iid) {
         return Err(Error::model_validation(
             ModelValidationPhase::Hydration,
-            "noncanonical_iid",
+            ErrorCode::NONCANONICAL_IID,
             vec!["iid".into()],
             "provider relation row contains a noncanonical IID",
             None,
@@ -347,7 +348,7 @@ pub(crate) fn hydrate_relation(
     let type_name = row.type_name.ok_or_else(|| {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "missing_concrete_type",
+            ErrorCode::MISSING_CONCRETE_TYPE,
             vec!["type".into()],
             "provider relation row omitted its concrete type",
             None,
@@ -356,7 +357,7 @@ pub(crate) fn hydrate_relation(
     if type_name != descriptor.type_name || type_name != requested_id.label().as_str() {
         return Err(Error::model_validation(
             ModelValidationPhase::Hydration,
-            "wrong_concrete_type",
+            ErrorCode::WRONG_CONCRETE_TYPE,
             vec!["type".into()],
             "provider relation row has the wrong exact concrete type",
             None,
@@ -371,7 +372,7 @@ pub(crate) fn hydrate_relation(
         if by_label.insert(role_id.label().as_str(), role_id).is_some() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "invalid_installed_projection",
+                ErrorCode::INVALID_INSTALLED_PROJECTION,
                 Vec::new(),
                 "projected read roles have ambiguous labels",
                 None,
@@ -383,7 +384,7 @@ pub(crate) fn hydrate_relation(
         let Some(role_id) = by_label.get(player.role_name.as_str()) else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "unexpected_provider_role",
+                ErrorCode::UNEXPECTED_PROVIDER_ROLE,
                 vec![format!("role_players[{index}]")],
                 "provider row contains an unprojected active role",
                 None,
@@ -397,7 +398,7 @@ pub(crate) fn hydrate_relation(
         let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
             Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "invalid_installed_projection",
+                ErrorCode::INVALID_INSTALLED_PROJECTION,
                 Vec::new(),
                 "read role has no query token",
                 None,
@@ -412,7 +413,7 @@ pub(crate) fn hydrate_relation(
         if matches.len() != 1 {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "invalid_installed_projection",
+                ErrorCode::INVALID_INSTALLED_PROJECTION,
                 Vec::new(),
                 "role descriptor does not match projected role",
                 None,
@@ -440,7 +441,7 @@ pub(crate) fn hydrate_relation(
             let rendered = to_canonical_json(role_id).map_err(|source| {
                 Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "invalid_role_identity",
+                    ErrorCode::INVALID_ROLE_IDENTITY,
                     vec![token.target_name().as_str().to_owned()],
                     "projected role identity cannot be rendered canonically",
                     Some(Box::new(source)),
@@ -480,7 +481,7 @@ fn hydrate_role_player(
     let iid = player.player_iid.as_deref().ok_or_else(|| {
         Error::model_validation(
             phase,
-            "missing_player_iid",
+            ErrorCode::MISSING_PLAYER_IID,
             vec![segment.clone(), "iid".to_owned()],
             "provider role player omitted its IID",
             None,
@@ -489,7 +490,7 @@ fn hydrate_role_player(
     if !is_canonical_thing_iid(iid) {
         return Err(Error::model_validation(
             phase,
-            "noncanonical_player_iid",
+            ErrorCode::NONCANONICAL_PLAYER_IID,
             vec![segment.clone(), "iid".to_owned()],
             "provider role player contains a noncanonical IID",
             None,
@@ -498,7 +499,7 @@ fn hydrate_role_player(
     let type_name = player.player_type_name.as_deref().ok_or_else(|| {
         Error::model_validation(
             phase,
-            "missing_player_type",
+            ErrorCode::MISSING_PLAYER_TYPE,
             vec![segment.clone(), "type".to_owned()],
             "provider role player omitted its concrete type",
             None,
@@ -511,7 +512,7 @@ fn hydrate_role_player(
     let Some(id) = candidates.next() else {
         return Err(Error::model_validation(
             phase,
-            "player_not_allowed",
+            ErrorCode::PLAYER_NOT_ALLOWED,
             vec![segment.clone(), "type".to_owned()],
             "provider role player type is outside the role",
             None,
@@ -520,7 +521,7 @@ fn hydrate_role_player(
     if candidates.next().is_some() {
         return Err(Error::model_validation(
             phase,
-            "invalid_installed_projection",
+            ErrorCode::INVALID_INSTALLED_PROJECTION,
             vec![segment.clone(), "type".to_owned()],
             "projected player authority is ambiguous",
             None,
@@ -533,14 +534,14 @@ fn hydrate_role_player(
         .map_err(|source| {
             Error::model_validation(
                 phase,
-                "invalid_player_attributes",
+                ErrorCode::INVALID_PLAYER_ATTRIBUTES,
                 vec![segment.clone(), "attributes".to_owned()],
                 "provider role player attributes are outside the projected descriptor",
                 Some(Box::new(source)),
             )
         })?;
     let form = ProjectedRolePlayer::form_for_read_role(installed, read_role, id)
-        .map_err(|error| Error::from_sdk_execution(error, ModelValidationPhase::Hydration))?;
+        .map_err(Error::from_sdk)?;
     let identity = canonical_type_identity(id, phase, vec![segment.clone(), "type".to_owned()])?;
     let mut keys = Vec::new();
     for key_id in player_model.reference_read().key_fields() {
@@ -551,7 +552,7 @@ fn hydrate_role_player(
             .ok_or_else(|| {
                 Error::model_validation(
                     phase,
-                    "invalid_installed_projection",
+                    ErrorCode::INVALID_INSTALLED_PROJECTION,
                     Vec::new(),
                     "projected reference key has no query token",
                     None,
@@ -568,7 +569,7 @@ fn hydrate_role_player(
         if values.next().is_some() {
             return Err(Error::model_validation(
                 phase,
-                "duplicate_reference_key",
+                ErrorCode::DUPLICATE_REFERENCE_KEY,
                 key_path(),
                 "provider role player repeats one projected reference key",
                 None,
@@ -582,7 +583,7 @@ fn hydrate_role_player(
             .ok_or_else(|| {
                 Error::model_validation(
                     phase,
-                    "invalid_installed_projection",
+                    ErrorCode::INVALID_INSTALLED_PROJECTION,
                     Vec::new(),
                     "projected reference key has no complete-read field",
                     None,

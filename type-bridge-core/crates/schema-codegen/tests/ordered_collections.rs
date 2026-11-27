@@ -1195,7 +1195,7 @@ import * as Runtime from "./generated/dist/runtime.js";
 import * as ForeignRuntime from "./foreign/dist/runtime.js";
 
 const require = createRequire(import.meta.url);
-const { Iid, PlanError } = require("@type-bridge/node");
+const { Iid, TypeBridgeError } = require("@type-bridge/node");
 const iidValue = (value) => {
   assert.ok(value instanceof Iid);
   return value.toString();
@@ -1298,17 +1298,20 @@ const temporalLinkDocument = (iid, playerIid) => ({
 });
 
 const diagnostic = (error) => {
-  assert.ok(error instanceof Error);
-  if (error instanceof PlanError) {
-    return { code: error.code, sdk_category: error.sdkCategory, path: error.path };
-  }
-  return JSON.parse(error.message);
+  assert.ok(error instanceof TypeBridgeError, String(error));
+  return { code: error.code, category: error.category, path: error.path, details: error.details };
 };
+// A stored value that breaks an input rule names the rule; other hydration
+// refusals keep their own integrity code.
 const rejects = (operation, code, memberKind) => {
   assert.throws(operation, (error) => {
     const value = diagnostic(error);
-    assert.equal(value.sdk_category, "integrity");
-    assert.equal(value.code, code);
+    assert.equal(value.category, "integrity");
+    if (value.code === "stored_value_constraint_violation") {
+      assert.equal(value.details.rule.value, code);
+    } else {
+      assert.equal(value.code, code);
+    }
     assert.equal(value.path[0].kind, "type");
     if (memberKind !== undefined) assert.equal(value.path[1].kind, memberKind);
     return true;
@@ -1350,9 +1353,8 @@ rejects(
 assert.throws(
   () => hydrate(Local.Person, "person-a5", { tag: [] }),
   (error) => {
-    assert.ok(error instanceof PlanError);
+    assert.ok(error instanceof TypeBridgeError);
     assert.equal(error.code, "invalid_iid");
-    assert.equal(error.sdkCategory, "invalid_contract");
     assert.deepEqual(error.path, []);
     return true;
   },
@@ -1507,7 +1509,7 @@ for (const faultOrdinal of [0, 1, 2]) {
     () => Local.Record.manager(failedMixedBatch.connection).insertMany(recordBatchInputs()),
     (error) => {
       const value = diagnostic(error);
-      assert.equal(value.sdk_category, "integrity");
+      assert.equal(value.category, "integrity");
       assert.equal(value.code, "generated_model_materialization_failed");
       assert.deepEqual(value.path, [
         { kind: "argument", value: "rows" },
@@ -1568,7 +1570,7 @@ for (const fault of ["throw", "null", "primitive"]) {
       ),
       (error) => {
         const value = diagnostic(error);
-        assert.equal(value.sdk_category, "integrity");
+        assert.equal(value.category, "integrity");
         assert.equal(value.code, "generated_model_materialization_failed");
         assert.deepEqual(value.path, [
           { kind: "argument", value: "rows" },
@@ -2457,7 +2459,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let error = materialize_model_for_test::<Person>(&duplicate_field_row).unwrap_err();
-    assert_eq!(error.code(), "ordered_distinct_duplicate");
+    assert_eq!(error.code(), "stored_value_constraint_violation");
     assert_eq!(error.field(), "type.tag[1]");
 
     let duplicate_shape_row = HydratedRow::new(
@@ -2499,7 +2501,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )],
     );
     let error = materialize_model_for_test::<Membership>(&duplicate_role_row).unwrap_err();
-    assert_eq!(error.code(), "ordered_distinct_duplicate");
+    assert_eq!(error.code(), "stored_value_constraint_violation");
     assert_eq!(error.field(), "type.participant[1].type");
 
     let accepted_role_row = HydratedRow::new(

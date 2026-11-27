@@ -105,15 +105,10 @@ fn selected_materialization_canonicalizes_remote_compatibility_scalars() {
         super::canonicalize_selected_value(AttributeValue::Duration("PT1H".into())).unwrap(),
         AttributeValue::Duration("PT1H".into())
     );
-    match super::canonicalize_selected_value(AttributeValue::DateTime("not-a-datetime".into()))
-        .unwrap_err()
-    {
-        crate::Error::ModelValidation { phase, code, .. } => {
-            assert_eq!(phase, crate::ModelValidationPhase::Hydration);
-            assert_eq!(code, "hydrated_attribute_value_type");
-        }
-        other => panic!("unexpected scalar canonicalization error: {other:?}"),
-    }
+    let error =
+        super::canonicalize_selected_value(AttributeValue::DateTime("not-a-datetime".into()))
+            .unwrap_err();
+    assert_eq!(error.code(), "hydrated_attribute_value_type", "{error:?}");
 }
 
 #[derive(Debug)]
@@ -925,16 +920,7 @@ fn test_db() -> (crate::session::Database<TestSchema>, Arc<Mutex<State>>) {
 }
 
 fn assert_model_error(error: crate::Error, code: &str) {
-    let crate::Error::ModelValidation {
-        phase,
-        code: actual,
-        ..
-    } = error
-    else {
-        panic!("expected model validation error")
-    };
-    assert_eq!(phase, crate::error::ModelValidationPhase::Input);
-    assert_eq!(actual, code);
+    assert_eq!(error.reported_code(), code);
 }
 
 #[test]
@@ -1310,13 +1296,13 @@ async fn count_of_another_binding_is_refused_before_io() {
         .matching(other)
         .allow_cross_join(root, other);
     let ungrouped = query.reduce((aggregate::count(other),)).await.unwrap_err();
-    assert_eq!(ungrouped.code(), Some("reduce_count_binding_mismatch"));
+    assert_eq!(ungrouped.code(), "reduce_count_binding_mismatch");
     let grouped = query
         .group_by(other)
         .reduce((aggregate::count(other),))
         .await
         .unwrap_err();
-    assert_eq!(grouped.code(), Some("reduce_count_binding_mismatch"));
+    assert_eq!(grouped.code(), "reduce_count_binding_mismatch");
     assert_eq!(state.opened.load(Ordering::SeqCst), 0);
 }
 
@@ -1404,7 +1390,7 @@ async fn successor_cancellation_during_generated_materialization_publishes_no_pa
         1
     );
     assert_eq!(error.category(), crate::ErrorCategory::Cancelled);
-    assert_eq!(error.code(), Some("provider_cancelled"));
+    assert_eq!(error.code(), "provider_cancelled");
     assert_eq!(state.opened.load(Ordering::SeqCst), 1);
     assert_eq!(state.closed.load(Ordering::SeqCst), 1);
 }
@@ -1426,7 +1412,7 @@ fn query_resources_close_idempotently_with_independent_persistent_lineages() {
         .where_(record.iid(&crate::Iid::new("0x02").unwrap()))
         .lineage()
         .unwrap_err();
-    assert_eq!(derived_error.code(), Some("query_resource_closed"));
+    assert_eq!(derived_error.code(), "query_resource_closed");
     assert!(input.lineage().is_ok());
     assert!(cloned.lineage().is_ok());
     assert!(sibling.lineage().is_ok());
@@ -1434,10 +1420,7 @@ fn query_resources_close_idempotently_with_independent_persistent_lineages() {
     input.close();
     input.close();
     assert!(input.is_closed());
-    assert_eq!(
-        input.lineage().unwrap_err().code(),
-        Some("query_resource_closed")
-    );
+    assert_eq!(input.lineage().unwrap_err().code(), "query_resource_closed");
     assert!(cloned.lineage().is_ok());
     assert!(sibling.lineage().is_ok());
 
@@ -1446,12 +1429,12 @@ fn query_resources_close_idempotently_with_independent_persistent_lineages() {
     assert!(session.is_closed());
     assert_eq!(
         sibling.lineage().unwrap_err().code(),
-        Some("query_resource_closed")
+        "query_resource_closed"
     );
     let closed_binding = session.exact::<Record>();
     assert_eq!(
         session.select(closed_binding).lineage().unwrap_err().code(),
-        Some("query_resource_closed")
+        "query_resource_closed"
     );
     assert_eq!(state.lock().unwrap().opened, 0);
 }
@@ -1471,8 +1454,7 @@ fn query_session_rejects_cross_session_and_unprojected_handles() {
     );
     let ghost_binding = session_a.exact::<Ghost>();
     let ghost = session_a.select(ghost_binding).lineage().unwrap_err();
-    assert!(!matches!(ghost, crate::Error::ModelValidation { .. }));
-    assert_eq!(ghost.code(), Some("unknown_descriptor"));
+    assert_eq!(ghost.code(), "unknown_descriptor");
     assert_eq!(state.lock().unwrap().opened, 0);
 }
 
@@ -2131,10 +2113,9 @@ async fn query_facade_rejects_cross_owner_fields_and_zero_limits_before_io() {
             },
         )
         .unwrap_err();
-    assert_eq!(error.category(), crate::ErrorCategory::QueryAuthoring);
-    assert_eq!(error.code(), Some("cross_owner_field"));
-    assert_eq!(error.path(), Some(&[][..]));
-    assert_eq!(error.model_validation_phase(), None);
+    assert_eq!(error.category(), crate::ErrorCategory::InvalidPlan);
+    assert_eq!(error.code(), "cross_owner_field");
+    assert_eq!(error.path(), &[][..]);
 
     let mut foreign_session = db.query();
     let foreign = foreign_session.exact::<Record>();
@@ -2230,7 +2211,7 @@ async fn query_terminal_unbounded_timeout_preserves_precancellation_before_provi
         .await
         .expect_err("pre-cancellation must fail before opening a transaction");
     assert_eq!(cancelled_error.category(), crate::ErrorCategory::Cancelled);
-    assert_eq!(cancelled_error.code(), Some("provider_cancelled"));
+    assert_eq!(cancelled_error.code(), "provider_cancelled");
     assert_eq!(state.lock().unwrap().opened, 0);
 }
 
@@ -2271,7 +2252,7 @@ fn rust_generated_materialization_observes_the_same_absolute_deadline() {
         .expect_err("expiry during generated-model construction must discard the partial output");
     assert_eq!(SLOW_MATERIALIZATION_CALLS.load(Ordering::SeqCst), 1);
     assert_eq!(error.category(), crate::ErrorCategory::ResourceLimit);
-    assert_eq!(error.code(), Some("transaction_deadline_exceeded"));
+    assert_eq!(error.code(), "transaction_deadline_exceeded");
 }
 
 #[tokio::test]
@@ -2349,7 +2330,11 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
         Agg<TestSchema, i64>,
     ) as crate::aggregate::AggregateTuple<TestSchema>>::decode(rows[0].values())
     .unwrap_err();
-    assert!(matches!(error, crate::Error::ModelValidation { .. }));
+    assert_eq!(
+        error.category(),
+        crate::ErrorCategory::Integrity,
+        "{error:?}"
+    );
     let partial = <(
         Agg<TestSchema, u64>,
         Agg<TestSchema, Option<f64>>,
@@ -2459,7 +2444,7 @@ async fn staged_typed_queries_preserve_caller_cancellation_before_io() {
         let mut session = tx.query_with_resources(Default::default(), cancellation);
         let root = session.exact::<OriginRecord>();
         let error = session.select(root).one().await.unwrap_err();
-        assert_eq!(error.code(), Some("provider_cancelled"));
+        assert_eq!(error.code(), "provider_cancelled");
     }
     tx.commit().await.unwrap();
     assert_eq!(state.opened.load(Ordering::SeqCst), 0);
@@ -2492,7 +2477,7 @@ async fn explain_refuses_the_statement_ceiling_its_terminal_refuses() {
     let options = || crate::PageOptions::new(5).include_total(true);
     let explained = query.explain().page_by(root, options()).unwrap_err();
     let executed = query.page_by(root, options()).await.unwrap_err();
-    assert_eq!(explained.code(), Some("statement_count_limit"));
+    assert_eq!(explained.code(), "statement_count_limit");
     assert_eq!(executed.code(), explained.code());
     assert_eq!(state.opened.load(Ordering::SeqCst), 0);
     // One fixed read fits; the program is the same one an unlimited session sees.
@@ -2512,7 +2497,7 @@ async fn explain_refuses_a_cancelled_session_like_its_terminal() {
     cancellation.cancel();
     let explained = query.explain().rows(10).unwrap_err();
     let executed = query.rows(10).await.unwrap_err();
-    assert_eq!(explained.code(), Some("provider_cancelled"));
+    assert_eq!(explained.code(), "provider_cancelled");
     assert_eq!(executed.code(), explained.code());
     assert_eq!(executed.category(), explained.category());
     // The session's refusal comes before the arguments', as for the terminal.
@@ -2560,13 +2545,13 @@ fn explain_view_mirrors_each_terminal_without_io() {
         .group_by(other);
     assert!(statements(&grouped.explain().reduce((aggregate::count(root),)).unwrap()) > 0);
     // The terminal's own refusals, in its order.
-    assert_eq!(explain.rows(0).unwrap_err().code(), Some("zero_limit"));
+    assert_eq!(explain.rows(0).unwrap_err().code(), "zero_limit");
     assert_eq!(
         explain
             .reduce((aggregate::count(other),))
             .unwrap_err()
             .code(),
-        Some("reduce_count_binding_mismatch")
+        "reduce_count_binding_mismatch"
     );
     // The program is the one the direct target executes, from the same lowerer.
     let request = query.rows_request(10.into()).unwrap();
@@ -2580,7 +2565,7 @@ fn explain_view_mirrors_each_terminal_without_io() {
     query.close();
     assert_eq!(
         explain.rows(10).unwrap_err().code(),
-        Some("query_resource_closed")
+        "query_resource_closed"
     );
     assert_eq!(state.opened.load(Ordering::SeqCst), 0);
 }

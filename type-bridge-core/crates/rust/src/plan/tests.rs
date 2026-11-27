@@ -11,7 +11,7 @@ use models::*;
 
 use crate::Database;
 use crate::plan::Plan;
-use crate::staged::{PendingError, PlanAnswer, TransactionKind, TransactionOptions};
+use crate::staged::{PlanAnswer, TransactionKind, TransactionOptions};
 
 #[test]
 fn generated_field_cache_and_implicit_inputs_equal_the_explicit_builder() {
@@ -151,7 +151,10 @@ async fn empty_bulk_keeps_the_commit_barrier_without_provider_io() {
     let (db, log) = database();
     let mut tx = db.transaction(TransactionOptions::default());
     let answer = tx.stage(&raw).unwrap();
-    assert!(matches!(answer.get(), Err(PendingError::NotCommitted)));
+    assert_eq!(
+        answer.get().unwrap_err().code(),
+        crate::ErrorCode::TRANSACTION_NOT_COMMITTED
+    );
     tx.commit().await.unwrap();
     assert_eq!(*answer.get().unwrap(), PlanAnswer::Documents(vec![]));
     assert!(answer.documents().unwrap().is_empty());
@@ -175,7 +178,7 @@ fn typed_recording_refuses_foreign_and_closed_values() {
     second.count();
     assert_eq!(
         second.build(&package()).unwrap_err().code(),
-        Some("plan_context_missing")
+        "plan_context_missing"
     );
     first.count();
     first.build(&package()).unwrap();
@@ -185,7 +188,7 @@ fn typed_recording_refuses_foreign_and_closed_values() {
     third.count();
     assert_eq!(
         third.build(&package()).unwrap_err().code(),
-        Some("plan_context_missing")
+        "plan_context_missing"
     );
 }
 
@@ -218,14 +221,14 @@ fn closure_limits_and_foreign_selection_fail_during_build() {
         p.matching::<Item>(false, None);
         p.count()
     });
-    assert_eq!(result.unwrap_err().code(), Some("canonical_json_too_large"));
+    assert_eq!(result.unwrap_err().code(), "canonical_json_too_large");
     let other = super::recording::Recording::<Shop>::new(Default::default());
     let foreign = other.count();
     let result = Plan::<i64, Shop>::build(|p| {
         p.matching::<Item>(false, None);
         foreign
     });
-    assert_eq!(result.unwrap_err().code(), Some("plan_context_missing"));
+    assert_eq!(result.unwrap_err().code(), "plan_context_missing");
 }
 
 #[test]
@@ -239,7 +242,7 @@ fn foreign_players_are_rejected_by_link_unlink_and_create() {
         purchase.link(PurchaseType::buyer, &buyer, unlink);
         assert_eq!(
             recording.build(&package()).unwrap_err().code(),
-            Some("plan_context_missing")
+            "plan_context_missing"
         );
     }
     let recording = Recording::<Shop>::new(Default::default());
@@ -248,7 +251,7 @@ fn foreign_players_are_rejected_by_link_unlink_and_create() {
         .player(&recording, PurchaseType::buyer, &buyer);
     assert_eq!(
         recording.build(&package()).unwrap_err().code(),
-        Some("plan_context_missing")
+        "plan_context_missing"
     );
 }
 
@@ -297,14 +300,14 @@ fn held_results_allocate_only_when_the_closure_finishes() {
     let unbuilt = leaked.unwrap();
     assert_eq!(
         unbuilt.canonical_bytes().unwrap_err().code(),
-        Some("plan_context_missing")
+        "plan_context_missing"
     );
     let (db, _) = database();
     let mut tx = db.transaction(TransactionOptions::default());
-    assert!(matches!(
-        tx.stage(&unbuilt),
-        Err(PendingError::InvalidPlan(_))
-    ));
+    assert_eq!(
+        tx.stage(&unbuilt).unwrap_err().code(),
+        crate::ErrorCode::PLAN_CONTEXT_MISSING
+    );
 }
 
 #[test]
@@ -317,7 +320,7 @@ fn recording_uses_caller_query_limits() {
     plan.count();
     assert_eq!(
         plan.build(&package()).unwrap_err().code(),
-        Some("canonical_json_too_large")
+        "canonical_json_too_large"
     );
 }
 
@@ -349,7 +352,7 @@ fn builder_reports_invalid_calls_and_unbuildable_packages() {
     plan.input::<String>("item");
     plan.returning([item]);
     let error = plan.build(&package()).unwrap_err();
-    assert_eq!(error.code(), Some("query_plan_builder_duplicate_name"));
+    assert_eq!(error.code(), "query_plan_builder_duplicate_name");
 
     // A package without compiled schema authority cannot build plans.
     let full = package();
@@ -688,10 +691,7 @@ async fn typed_pending_decodes_count_and_keeps_commit_visibility() {
     assert!(Arc::ptr_eq(plan.shared_inner().unwrap(), &answer.plan));
     tx.commit().await.unwrap();
     assert_eq!(answer.result().unwrap(), 1_i64);
-    assert_eq!(
-        answer.documents().unwrap_err().code(),
-        Some("plan_result_shape")
-    );
+    assert_eq!(answer.documents().unwrap_err().code(), "plan_result_shape");
 }
 
 #[test]
@@ -702,7 +702,7 @@ fn typed_results_refuse_the_wrong_answer_without_values() {
         bool::decode(plan.inner().unwrap(), &PlanAnswer::Matched(99))
             .unwrap_err()
             .code(),
-        Some("plan_result_shape")
+        "plan_result_shape"
     );
     assert_eq!(
         super::Matched::decode(plan.inner().unwrap(), &PlanAnswer::Matched(99))
@@ -740,7 +740,7 @@ fn unbranded_staging_has_no_schema_preflight_and_validation_is_explicit() {
     tx.rollback().unwrap();
     assert_eq!(
         plan.brand::<Shop>().unwrap_err().code(),
-        Some("plan_schema_mismatch")
+        "plan_schema_mismatch"
     );
 }
 
@@ -750,14 +750,20 @@ async fn direct_transaction_stages_until_commit_and_rollback_keeps_it() {
     let mut tx = db.transaction(TransactionOptions::default());
     let discarded = tx.stage(&restock()).unwrap();
     tx.rollback().unwrap();
-    assert_eq!(discarded.get().unwrap_err(), PendingError::RolledBack);
+    assert_eq!(
+        discarded.get().unwrap_err().code(),
+        crate::ErrorCode::TRANSACTION_ROLLED_BACK
+    );
     assert!(
         log.lock().unwrap().0.is_empty(),
         "nothing opens before commit"
     );
 
     let answer = tx.stage(&restock()).unwrap();
-    assert_eq!(answer.get().unwrap_err(), PendingError::NotCommitted);
+    assert_eq!(
+        answer.get().unwrap_err().code(),
+        crate::ErrorCode::TRANSACTION_NOT_COMMITTED
+    );
     tx.commit().await.unwrap();
     assert_eq!(*answer.get().unwrap(), PlanAnswer::Matched(1));
     let events = log.lock().unwrap().0.clone();
@@ -765,14 +771,20 @@ async fn direct_transaction_stages_until_commit_and_rollback_keeps_it() {
     assert!(events.iter().any(|event| event == "commit"));
 
     tx.close().unwrap();
-    assert_eq!(tx.stage(&restock()).unwrap_err(), PendingError::Closed);
+    assert_eq!(
+        tx.stage(&restock()).unwrap_err().code(),
+        crate::ErrorCode::TRANSACTION_CLOSED
+    );
 }
 
 #[tokio::test]
 async fn transaction_kinds_refuse_plans_they_cannot_run() {
     let (db, _) = database();
     let mut read = db.transaction(TransactionOptions::default().with_kind(TransactionKind::Read));
-    assert_eq!(read.stage(&restock()).unwrap_err(), PendingError::ReadOnly);
+    assert_eq!(
+        read.stage(&restock()).unwrap_err().code(),
+        crate::ErrorCode::TRANSACTION_READ_ONLY
+    );
 
     let mut schema =
         db.transaction(TransactionOptions::default().with_kind(TransactionKind::Schema));
@@ -780,10 +792,10 @@ async fn transaction_kinds_refuse_plans_they_cannot_run() {
     let item = stock.exact::<Item>();
     stock.returning([item]).count();
     let stock = stock.build(&package()).unwrap();
-    assert!(matches!(
-        schema.stage(&stock).unwrap_err(),
-        PendingError::NotAllowedInKind(_)
-    ));
+    assert_eq!(
+        schema.stage(&stock).unwrap_err().category(),
+        crate::ErrorCategory::InvalidPlan
+    );
     assert!(
         read.stage(&stock).is_ok(),
         "a read transaction stages reads"
@@ -834,7 +846,7 @@ fn fetch_bytes_equal_the_core_builder_and_conflicts_surface() {
         }
         assert_eq!(
             plan.build(&package()).unwrap_err().code(),
-            Some("query_plan_builder_terminal_conflict")
+            "query_plan_builder_terminal_conflict"
         );
     }
     let mut plan = Plan::<PlanAnswer, Shop>::builder();
@@ -842,7 +854,7 @@ fn fetch_bytes_equal_the_core_builder_and_conflicts_surface() {
     plan.fetch(thing, []).fetch(thing, []);
     assert_eq!(
         plan.build(&package()).unwrap_err().code(),
-        Some("query_plan_builder_fetch_once")
+        "query_plan_builder_fetch_once"
     );
 }
 
@@ -880,9 +892,9 @@ fn bulk_introspection_uses_one_real_chunk_and_refuses_ambiguous_programs() {
         } else {
             assert_eq!(
                 plan.canonical_bytes().unwrap_err().code(),
-                Some("plan_batch_split")
+                "plan_batch_split"
             );
-            assert_eq!(plan.explain().unwrap_err().code(), Some("plan_batch_split"));
+            assert_eq!(plan.explain().unwrap_err().code(), "plan_batch_split");
         }
         // The program explains every staged plan, split or not.
         let program = plan.explain_program().unwrap();
@@ -967,9 +979,8 @@ async fn authored_iid_stack_binds_inside_one_transaction_and_keeps_commit_visibi
     let pending = transaction.stage_stack(&[source, target]).unwrap();
     assert!(log.lock().unwrap().0.is_empty());
     assert!(
-        pending
-            .iter()
-            .all(|answer| answer.get().unwrap_err() == PendingError::NotCommitted)
+        pending.iter().all(|answer| answer.get().unwrap_err().code()
+            == crate::ErrorCode::TRANSACTION_NOT_COMMITTED)
     );
     transaction.commit().await.unwrap();
     assert!(pending.iter().all(
@@ -1112,7 +1123,7 @@ fn downloaded_authority_verifies_and_is_the_purchase_package_authority() {
             crate::SchemaAuthority::from_bytes(&bytes, &fingerprint)
                 .unwrap_err()
                 .code(),
-            Some(code)
+            code
         );
     }
     // The purchase plan decodes under the downloaded authority to its exact
@@ -1173,7 +1184,7 @@ async fn plans_decoded_under_a_downloaded_authority_execute_like_package_plans()
         Plan::decode(&foreign.canonical_bytes().unwrap(), &authority)
             .unwrap_err()
             .code(),
-        Some("query_plan_managed_semantic_mismatch")
+        "query_plan_managed_semantic_mismatch"
     );
 }
 

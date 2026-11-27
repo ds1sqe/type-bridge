@@ -269,8 +269,8 @@ async fn buyer(target: Target, plan: Arc<Built>, ready: Arc<Barrier>) -> Result<
                 };
             }
             Err(error) => {
-                let conflict = error.failure.as_deref().is_some_and(|failure| {
-                    failure.retry_safe()
+                let conflict = error.failure().is_some_and(|failure| {
+                    error.retry_safe()
                         && matches!(
                             failure,
                             Failure::Rejected {

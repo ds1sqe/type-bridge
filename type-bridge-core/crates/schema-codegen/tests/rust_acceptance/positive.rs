@@ -299,10 +299,11 @@ impl type_bridge::ProxyExchange for RemoteTransport {
         Box<dyn std::future::Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>,
     > {
         Box::pin(async {
-            Err(type_bridge::Error::Other {
-                message: "compile-only transport".into(),
-                source: None,
-            })
+            Err(type_bridge::Error::remote(
+                "compile_only_transport",
+                "compile-only transport",
+                None,
+            ))
         })
     }
 
@@ -313,10 +314,11 @@ impl type_bridge::ProxyExchange for RemoteTransport {
         Box<dyn std::future::Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>,
     > {
         Box::pin(async {
-            Err(type_bridge::Error::Other {
-                message: "compile-only transport".into(),
-                source: None,
-            })
+            Err(type_bridge::Error::remote(
+                "compile_only_transport",
+                "compile-only transport",
+                None,
+            ))
         })
     }
 }

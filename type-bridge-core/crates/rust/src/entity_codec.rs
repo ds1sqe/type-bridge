@@ -1,5 +1,6 @@
 //! Projection-authoritative entity conversion at the generated/client boundary.
 
+use crate::ErrorCode;
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 
@@ -30,7 +31,7 @@ pub(crate) fn resolve_entity_authority(
     let id = from_canonical_json::<TypeId>(identity_json.as_bytes()).map_err(|e| {
         sourced_validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not canonical",
             e,
@@ -40,7 +41,7 @@ pub(crate) fn resolve_entity_authority(
     if canonical.as_slice() != identity_json.as_bytes() {
         return Err(validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not byte-for-byte canonical",
         ));
@@ -51,7 +52,7 @@ pub(crate) fn resolve_entity_authority(
     {
         return Err(validation(
             phase,
-            "model_not_constructible",
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             vec!["type".into()],
             "the selected entity is not constructible",
         ));
@@ -61,7 +62,7 @@ pub(crate) fn resolve_entity_authority(
         .map_err(|e| {
             sourced_validation(
                 phase,
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 vec!["type".into()],
                 "the selected entity descriptor is not installed",
                 e,
@@ -78,7 +79,7 @@ pub(crate) fn resolve_discovered_entity(
     let id = TypeId::new(TypeKind::Entity, type_name).map_err(|e| {
         sourced_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered entity type label is invalid",
             e,
@@ -87,7 +88,7 @@ pub(crate) fn resolve_discovered_entity(
     let rendered = to_canonical_json(&id).map_err(|e| {
         sourced_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered entity type cannot be rendered canonically",
             e,
@@ -96,7 +97,7 @@ pub(crate) fn resolve_discovered_entity(
     let rendered = std::str::from_utf8(&rendered).map_err(|e| {
         sourced_validation(
             ModelValidationPhase::Hydration,
-            "invalid_discovered_type",
+            ErrorCode::INVALID_DISCOVERED_TYPE,
             vec!["type".into()],
             "discovered entity identity is not UTF-8",
             e,
@@ -108,13 +109,10 @@ pub(crate) fn resolve_discovered_entity(
 }
 
 pub(crate) fn map_validation_error(error: ValidationError, phase: ModelValidationPhase) -> Error {
-    Error::model_validation(
-        phase,
-        error.code().to_owned(),
-        split_path(error.field()),
-        error.to_string(),
-        Some(Box::new(error)),
-    )
+    let code = error.code().to_owned();
+    let path = split_path(error.field());
+    let message = error.to_string();
+    Error::model_validation_named(phase, &code, path, message, Some(Box::new(error)))
 }
 
 pub(crate) fn hydrate_entity(
@@ -133,7 +131,7 @@ pub(crate) fn hydrate_entity(
     if !model.declaration().is_constructible() {
         return Err(validation(
             ModelValidationPhase::Hydration,
-            "model_not_constructible",
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             Vec::new(),
             "the requested entity cannot be a concrete hydration result",
         ));
@@ -143,7 +141,7 @@ pub(crate) fn hydrate_entity(
         .map_err(|source| {
             sourced_validation(
                 ModelValidationPhase::Hydration,
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 Vec::new(),
                 "the requested entity descriptor is not installed",
                 source,
@@ -153,7 +151,7 @@ pub(crate) fn hydrate_entity(
     let iid = row.iid.ok_or_else(|| {
         validation(
             ModelValidationPhase::Hydration,
-            "missing_iid",
+            ErrorCode::MISSING_IID,
             vec!["iid".into()],
             "provider entity row omitted its IID",
         )
@@ -161,7 +159,7 @@ pub(crate) fn hydrate_entity(
     if !is_canonical_thing_iid(&iid) {
         return Err(validation(
             ModelValidationPhase::Hydration,
-            "noncanonical_iid",
+            ErrorCode::NONCANONICAL_IID,
             vec!["iid".into()],
             "provider entity row contains a noncanonical IID",
         ));
@@ -169,7 +167,7 @@ pub(crate) fn hydrate_entity(
     let type_name = row.type_name.ok_or_else(|| {
         validation(
             ModelValidationPhase::Hydration,
-            "missing_concrete_type",
+            ErrorCode::MISSING_CONCRETE_TYPE,
             vec!["type".into()],
             "provider entity row omitted its concrete type",
         )
@@ -177,7 +175,7 @@ pub(crate) fn hydrate_entity(
     if type_name != descriptor.type_name || type_name != requested_id.label().as_str() {
         return Err(validation(
             ModelValidationPhase::Hydration,
-            "wrong_concrete_type",
+            ErrorCode::WRONG_CONCRETE_TYPE,
             vec!["type".into()],
             "provider entity row has the wrong exact concrete type",
         ));
@@ -259,7 +257,7 @@ fn require_unambiguous_provider_attribute(
     if candidate_count == 0 {
         return Err(validation(
             ModelValidationPhase::Hydration,
-            "unexpected_provider_attribute",
+            ErrorCode::UNEXPECTED_PROVIDER_ATTRIBUTE,
             vec![format!("attributes[{index}]")],
             format!("provider row contains unprojected attribute '{attribute}'"),
         ));
@@ -267,7 +265,7 @@ fn require_unambiguous_provider_attribute(
     if candidate_count != 1 {
         return Err(validation(
             ModelValidationPhase::Hydration,
-            "ambiguous_provider_attribute",
+            ErrorCode::AMBIGUOUS_PROVIDER_ATTRIBUTE,
             vec![format!("attributes[{index}]")],
             format!("provider attribute '{attribute}' has ambiguous projected ownership"),
         ));
@@ -284,7 +282,7 @@ fn selected_entity_model<'a>(
     if installed.projection().target() != BindingTarget::Rust {
         return Err(validation(
             phase,
-            "model_not_projected",
+            ErrorCode::MODEL_NOT_PROJECTED,
             vec!["type".into()],
             "the installed projection is not a Rust projection",
         ));
@@ -292,7 +290,7 @@ fn selected_entity_model<'a>(
     let decoded = from_canonical_json::<TypeId>(identity_json.as_bytes()).map_err(|source| {
         sourced_validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not one canonical TypeId",
             source,
@@ -302,7 +300,7 @@ fn selected_entity_model<'a>(
     if rendered != identity_json.as_bytes() {
         return Err(validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not byte-for-byte canonical",
         ));
@@ -310,7 +308,7 @@ fn selected_entity_model<'a>(
     if &decoded != requested_id {
         return Err(validation(
             phase,
-            "wrong_model_identity",
+            ErrorCode::WRONG_MODEL_IDENTITY,
             vec!["type".into()],
             "generated and requested model identities differ",
         ));
@@ -318,7 +316,7 @@ fn selected_entity_model<'a>(
     if decoded.kind() != TypeKind::Entity {
         return Err(validation(
             phase,
-            "wrong_model_kind",
+            ErrorCode::WRONG_MODEL_KIND,
             vec!["type".into()],
             "the selected model is not an entity",
         ));
@@ -330,7 +328,7 @@ fn selected_entity_model<'a>(
         .ok_or_else(|| {
             validation(
                 phase,
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 vec!["type".into()],
                 "the selected entity is absent from the installed Rust projection",
             )
@@ -345,7 +343,7 @@ fn query_field<'a>(
     model.query_tokens().fields().get(id).ok_or_else(|| {
         validation(
             phase,
-            "invalid_installed_projection",
+            ErrorCode::INVALID_INSTALLED_PROJECTION,
             Vec::new(),
             "selected model facet refers to an absent ownership token",
         )
@@ -375,7 +373,7 @@ pub(crate) fn projected_domain(
         }
         ProjectedTypeRef::Model(_) | ProjectedTypeRef::Struct(_) => Err(validation(
             phase,
-            "invalid_installed_projection",
+            ErrorCode::INVALID_INSTALLED_PROJECTION,
             Vec::new(),
             "entity ownership does not resolve to a scalar attribute domain",
         )),
@@ -391,7 +389,7 @@ fn enforce_cardinality(
     let count = u64::try_from(count).map_err(|source| {
         sourced_validation(
             phase,
-            "cardinality_overflow",
+            ErrorCode::CARDINALITY_OVERFLOW,
             path.clone(),
             "field evidence length exceeds the supported cardinality domain",
             source,
@@ -401,7 +399,7 @@ fn enforce_cardinality(
     if count == 0 && cardinality.min() > 0 {
         return Err(validation(
             phase,
-            "missing_field_evidence",
+            ErrorCode::MISSING_FIELD_EVIDENCE,
             path,
             "required field evidence is absent",
         ));
@@ -409,7 +407,7 @@ fn enforce_cardinality(
     if cardinality.max() == Some(1) && count > 1 {
         return Err(validation(
             phase,
-            "duplicate_scalar_evidence",
+            ErrorCode::DUPLICATE_SCALAR_EVIDENCE,
             path,
             "scalar field contains duplicate evidence",
         ));
@@ -417,7 +415,7 @@ fn enforce_cardinality(
     if count < cardinality.min() || cardinality.max().is_some_and(|max| count > max) {
         return Err(validation(
             phase,
-            "cardinality_violation",
+            ErrorCode::CARDINALITY_VIOLATION,
             path,
             "field evidence violates its exact projected cardinality",
         ));
@@ -436,7 +434,7 @@ pub(crate) fn hydrate_scalar(
             CanonicalString::new(value).map_err(|source| {
                 sourced_validation(
                     phase,
-                    "string_limit_exceeded",
+                    ErrorCode::STRING_LIMIT_EXCEEDED,
                     path.clone(),
                     "provider string is outside the canonical scalar envelope",
                     source,
@@ -468,7 +466,7 @@ pub(crate) fn hydrate_scalar(
             .map_err(|source| map_scalar_validation(source, path)),
         _ => Err(validation(
             phase,
-            "wrong_scalar_domain",
+            ErrorCode::WRONG_SCALAR_DOMAIN,
             path,
             "provider scalar variant does not match the projected attribute domain",
         )),
@@ -478,9 +476,9 @@ pub(crate) fn hydrate_scalar(
 fn map_scalar_validation(source: ValidationError, path: Vec<String>) -> Error {
     let code = source.code().to_owned();
     let message = source.to_string();
-    Error::model_validation(
+    Error::model_validation_named(
         ModelValidationPhase::Hydration,
-        code,
+        &code,
         path,
         message,
         Some(Box::new(source)),
@@ -495,7 +493,7 @@ pub(crate) fn canonical_type_identity(
     to_canonical_json(value).map_err(|source| {
         sourced_validation(
             phase,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             path,
             "projection identity cannot be rendered canonically",
             source,
@@ -511,7 +509,7 @@ pub(crate) fn canonical_owns_identity(
     to_canonical_json(value).map_err(|source| {
         sourced_validation(
             phase,
-            "invalid_field_identity",
+            ErrorCode::INVALID_FIELD_IDENTITY,
             path,
             "projection ownership identity cannot be rendered canonically",
             source,
@@ -539,7 +537,7 @@ fn split_path(path: &str) -> Vec<String> {
 
 fn validation(
     phase: ModelValidationPhase,
-    code: &'static str,
+    code: ErrorCode,
     path: Vec<String>,
     message: impl Into<String>,
 ) -> Error {
@@ -548,7 +546,7 @@ fn validation(
 
 fn sourced_validation(
     phase: ModelValidationPhase,
-    code: &'static str,
+    code: ErrorCode,
     path: Vec<String>,
     message: impl Into<String>,
     source: impl StdError + Send + Sync + 'static,

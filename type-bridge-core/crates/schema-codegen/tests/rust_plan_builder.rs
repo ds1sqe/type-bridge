@@ -235,7 +235,7 @@ fn main() {
         Item::matching_by(p).stock(1_i64).stock(2_i64).handle();
         p.count()
     }).unwrap_err();
-    assert_eq!(duplicate.code(), Some("plan_duplicate_match_field"));
+    assert_eq!(duplicate.code(), "plan_duplicate_match_field");
     let updated: Plan<Vec<Item>> = Plan::build(|p| {
         let item = Item::matching(p, "I1");
         let updated: Plan<Vec<Item>> = item.set().stock(1_i64).into();
@@ -255,11 +255,11 @@ fn main() {
         Item::new("I2", 4).stock(2),
     ])).unwrap();
     assert!(bulk.writes());
-    assert_eq!(bulk.canonical_bytes().unwrap_err().code(), Some("plan_batch_split"));
-    assert_eq!(bulk.explain().unwrap_err().code(), Some("plan_batch_split"));
+    assert_eq!(bulk.canonical_bytes().unwrap_err().code(), "plan_batch_split");
+    assert_eq!(bulk.explain().unwrap_err().code(), "plan_batch_split");
     let empty: Plan<Vec<Item>> = Plan::build(|p| Item::put_many(p, [])).unwrap();
     assert!(empty.writes());
-    assert_eq!(empty.canonical_bytes().unwrap_err().code(), Some("plan_batch_split"));
+    assert_eq!(empty.canonical_bytes().unwrap_err().code(), "plan_batch_split");
     assert!(plan.writes());
     assert!(!plan.canonical_bytes().unwrap().is_empty());
 }

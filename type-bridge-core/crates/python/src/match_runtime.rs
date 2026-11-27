@@ -837,7 +837,7 @@ impl PyMatchSessionHandle {
 /// non-`int` value raises `not_int` (`ValueError` for a window, `TypeError`
 /// for a depth). Query rules on the converted value (a zero limit, a window
 /// overflow, a depth ceiling) belong to the core and surface as
-/// `MatchRequestError`.
+/// `TypeBridgeError`.
 fn exact_unsigned<T: TryFrom<i128>>(
     value: &Bound<'_, PyAny>,
     name: &str,

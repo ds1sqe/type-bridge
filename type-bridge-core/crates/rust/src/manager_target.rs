@@ -1,5 +1,6 @@
 //! Connection-selected execution context shared by generated CRUD managers.
 
+use crate::ErrorCode;
 use type_bridge_orm::{InstalledRuntimeProjection, QueryTarget};
 
 use crate::__codegen::CompleteModel;
@@ -25,7 +26,7 @@ impl ManagerTarget<'_> {
             if kind == ModelKind::Relation {
                 type_bridge_orm::ProjectedCrudExecutor::new(self.installed)
                     .preflight_relation_create_for_database_with_compatibility(database, &create)
-                    .map_err(|error| Error::from_projected_crud(error, kind, Some(operation)))?;
+                    .map_err(Error::from_projected_crud)?;
             }
             let tx = database
                 .transaction_context(type_bridge_orm::session::backend::TxType::Write)
@@ -37,7 +38,6 @@ impl ManagerTarget<'_> {
                 create,
                 operation,
                 iid,
-                kind,
             )
             .await
             {
@@ -77,7 +77,7 @@ impl ManagerTarget<'_> {
         {
             type_bridge_orm::ProjectedCrudExecutor::new(self.installed)
                 .preflight_relation_create_for_database_with_compatibility(database, &create)
-                .map_err(|error| Error::from_projected_crud(error, kind, Some(operation)))?;
+                .map_err(Error::from_projected_crud)?;
         }
         crate::projected_batch::explain_target_single(
             self.target,
@@ -155,7 +155,7 @@ pub struct FilterExplain<'f, Filter>(pub(crate) &'f Filter);
 pub(crate) fn schema_not_bound() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "schema_not_bound",
+        ErrorCode::SCHEMA_NOT_BOUND,
         vec![],
         "database is not schema-bound",
         None,
@@ -200,9 +200,7 @@ macro_rules! exact_manager_explain {
             ) -> Result<$crate::plan::ExecutionProgramExplanation> {
                 let (context, id) = self.explain_context()?;
                 let create = project_create(input, &id, context.installed)?;
-                create.validate_native_write().map_err(|error| {
-                    Error::from_sdk_execution(error, ModelValidationPhase::Input)
-                })?;
+                create.validate_native_write().map_err(Error::from_sdk)?;
                 context.explain_write(create, operation, None, $kind)
             }
 

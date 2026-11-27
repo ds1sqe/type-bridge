@@ -32,7 +32,7 @@ async fn main() -> Result<()> {
             3 => value.le(value), 4 => value.gt(value), _ => value.ge(value),
         };
         unsafe_plan.where_(condition).count();
-        assert_eq!(unsafe_plan.build(&SCHEMA).unwrap_err().code(), Some("query_plan_attribute_self_comparison"));
+        assert_eq!(unsafe_plan.build(&SCHEMA).unwrap_err().code(), "query_plan_attribute_self_comparison");
     }
     let db = Database::connect(
         ConnectionOptions::new(
@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
     exact_abstract.exact::<Party>();
     exact_abstract.count();
     let error = exact_abstract.build(&SCHEMA).unwrap_err();
-    assert_eq!(error.code(), Some("query_plan_abstract_exact_read"));
+    assert_eq!(error.code(), "query_plan_abstract_exact_read");
     let mut abstract_subtypes = type_bridge::plan::PlanBuilder::new();
     abstract_subtypes.subtypes::<Party>();
     abstract_subtypes.count();

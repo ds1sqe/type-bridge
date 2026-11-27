@@ -57,18 +57,19 @@ impl<S: Schema> MigrationTransaction<S> {
     }
 
     /// Execute raw TypeQL and return the same JSON answer as `Database::execute_query`.
-    pub async fn execute_query(
-        &self,
-        query: &str,
-    ) -> std::result::Result<serde_json::Value, crate::raw::RawQueryError> {
-        let bytes = self.tx.execute_query(query).await?;
-        serde_json::from_slice(&bytes).map_err(|_| crate::raw::RawQueryError {
-            code: "raw_answer_encoding".into(),
-            message: "raw query returned invalid JSON".into(),
-            status: 502,
-            details: None,
-            provider_code: None,
-            commit_outcome: None,
+    pub async fn execute_query(&self, query: &str) -> crate::Result<serde_json::Value> {
+        let bytes = self
+            .tx
+            .execute_query(query)
+            .await
+            .map_err(crate::Error::from_raw)?;
+        serde_json::from_slice(&bytes).map_err(|_| {
+            crate::Error::coded(
+                crate::ErrorCode::RAW_ANSWER_ENCODING,
+                Vec::new(),
+                "raw query returned invalid JSON",
+                None,
+            )
         })
     }
 }

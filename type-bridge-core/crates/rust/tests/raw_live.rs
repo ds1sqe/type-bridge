@@ -233,12 +233,12 @@ async fn raw_pair_matches_driver_answers_and_retains_atomicity() {
             .execute_query("insert $x isa raw-atomic;")
             .await
             .unwrap_err()
-            .code,
+            .code(),
         "raw_transaction_single_query"
     );
     transaction.commit().await.unwrap();
     assert_eq!(
-        transaction.rollback().await.unwrap_err().code,
+        transaction.rollback().await.unwrap_err().code(),
         "raw_transaction_already_committed"
     );
     assert_eq!(enabled.requests.load(Ordering::SeqCst), before + 1);
@@ -273,7 +273,7 @@ async fn raw_pair_matches_driver_answers_and_retains_atomicity() {
                 .execute_query("unchecked text", kind)
                 .await
                 .unwrap_err()
-                .code,
+                .code(),
             "raw_disabled"
         );
         let mut transaction = refused.raw_transaction(kind).await.unwrap();
@@ -282,11 +282,15 @@ async fn raw_pair_matches_driver_answers_and_retains_atomicity() {
                 .execute_query("unchecked text")
                 .await
                 .unwrap_err()
-                .code,
+                .code(),
             "raw_disabled"
         );
         assert_eq!(
-            transaction.execute_query("second").await.unwrap_err().code,
+            transaction
+                .execute_query("second")
+                .await
+                .unwrap_err()
+                .code(),
             "raw_transaction_single_query"
         );
     }

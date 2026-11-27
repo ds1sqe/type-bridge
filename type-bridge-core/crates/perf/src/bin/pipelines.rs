@@ -98,18 +98,6 @@ impl From<type_bridge::Error> for Failure {
     }
 }
 
-impl From<type_bridge::staged::PendingError> for Failure {
-    fn from(error: type_bridge::staged::PendingError) -> Self {
-        Self::Sdk(error.into())
-    }
-}
-
-impl From<type_bridge::staged::CommitError> for Failure {
-    fn from(error: type_bridge::staged::CommitError) -> Self {
-        Self::Sdk(error.into())
-    }
-}
-
 impl From<type_bridge_orm::OrmError> for Failure {
     fn from(error: type_bridge_orm::OrmError) -> Self {
         Self::Orm(error)

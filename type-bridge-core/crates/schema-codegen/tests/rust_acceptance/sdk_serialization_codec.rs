@@ -83,7 +83,7 @@ fn expect_code<T>(result: type_bridge::Result<T>, expected: &str) -> Error {
     let Err(error) = result else {
         panic!("controlled canonical operation must fail");
     };
-    assert_eq!(error.code(), Some(expected));
+    assert_eq!(error.code(), expected);
     error
 }
 
@@ -268,12 +268,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         SCHEMA.encode_archive([foreign_record.as_slice()]),
         "projected_record_schema_mismatch",
     );
-    assert_eq!(foreign_error.sdk_category(), Some("invalid_input"));
+    assert_eq!(foreign_error.category().as_str(), "invalid_input");
     assert_eq!(
         foreign_error.path(),
-        Some(["declared_schema_identity".to_owned()].as_slice())
+        [type_bridge::ErrorPathSegment::ContractField(
+            "declared_schema_identity".to_owned()
+        )]
+        .as_slice()
     );
-    assert!(foreign_error.details().is_none());
+    assert!(foreign_error.details().is_empty());
 
     let sibling_archive = SCHEMA.encode_archive(records.iter().map(Vec::as_slice))?;
     let sibling_records = SCHEMA.decode_archive(&sibling_archive)?;
@@ -292,14 +295,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "\"resource_limits\":{{\"depth_code\":\"{}\",\"input_code\":\"{}\",\"member_code\":\"{}\",\"output_code\":\"{}\",\"partial_output\":false}},",
             "\"test_id\":\"rust_acceptance::sdk_serialization_canonical_codec\"}}"
         ),
-        cancellation_error.code().unwrap(),
-        deadline_error.code().unwrap(),
-        foreign_error.sdk_category().unwrap(),
-        foreign_error.code().unwrap(),
-        depth_error.code().unwrap(),
-        input_error.code().unwrap(),
-        member_error.code().unwrap(),
-        output_error.code().unwrap(),
+        cancellation_error.code().as_str(),
+        deadline_error.code().as_str(),
+        foreign_error.category().as_str(),
+        foreign_error.code().as_str(),
+        depth_error.code().as_str(),
+        input_error.code().as_str(),
+        member_error.code().as_str(),
+        output_error.code().as_str(),
     );
     publish_provider_free_corpus(&records, &archive)?;
     publish_operational_evidence(&operational)?;

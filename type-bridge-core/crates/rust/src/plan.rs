@@ -36,6 +36,7 @@
 //! let plan = plan.build(&models::SCHEMA)?;
 //! ```
 
+use crate::ErrorCode;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -73,7 +74,7 @@ use type_bridge_orm::{
     InstalledRuntimeProjection, ProjectedQueryOrigin, ProjectedQuerySlotValue, ProjectedQueryValue,
 };
 
-fn identity_error(code: &'static str) -> Error {
+fn identity_error(code: ErrorCode) -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
         code,
@@ -86,7 +87,7 @@ fn identity_error(code: &'static str) -> Error {
 fn literal_error(error: ValidationError) -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "plan_literal_invalid",
+        ErrorCode::PLAN_LITERAL_INVALID,
         vec![],
         "a plan literal is not a canonical value",
         Some(Box::new(error)),
@@ -95,11 +96,11 @@ fn literal_error(error: ValidationError) -> Error {
 
 fn type_id<M: Model>() -> Result<TypeId> {
     from_canonical_json(M::TYPE_ID_JSON.as_bytes())
-        .map_err(|_| identity_error("invalid_model_identity"))
+        .map_err(|_| identity_error(ErrorCode::INVALID_MODEL_IDENTITY))
 }
 
 fn owns_id(owns_id_json: &str) -> Result<OwnsFactId> {
-    let invalid = || identity_error("invalid_field_identity");
+    let invalid = || identity_error(ErrorCode::INVALID_FIELD_IDENTITY);
     let value: serde_json::Value = serde_json::from_str(owns_id_json).map_err(|_| invalid())?;
     let owner: TypeId = value
         .get("owner")
@@ -116,7 +117,7 @@ fn owns_id(owns_id_json: &str) -> Result<OwnsFactId> {
 
 fn role_id(role_id_json: &str) -> Result<RoleId> {
     from_canonical_json(role_id_json.as_bytes())
-        .map_err(|_| identity_error("invalid_role_identity"))
+        .map_err(|_| identity_error(ErrorCode::INVALID_ROLE_IDENTITY))
 }
 
 fn canonical<T: QueryValued>(value: &T) -> std::result::Result<CanonicalValue, ValidationError> {
@@ -533,9 +534,8 @@ pub struct Matched {
 }
 
 fn result_shape() -> Error {
-    Error::model_validation(
-        ModelValidationPhase::Hydration,
-        "plan_result_shape",
+    Error::coded(
+        ErrorCode::PLAN_RESULT_SHAPE,
         vec![],
         "the committed answer does not match the selected result",
         None,
@@ -743,9 +743,9 @@ impl<R: PlanResult> Pending<R> {
                     )
                     .map(|(value, _)| value)
             });
-            let companion = companion.as_ref().map_err(|error| {
-                Error::from_sdk_execution(error.clone(), ModelValidationPhase::Hydration)
-            })?;
+            let companion = companion
+                .as_ref()
+                .map_err(|error| Error::from_sdk(error.clone()))?;
             return R::decode_models(&proof, companion, installed);
         }
         R::decode(
@@ -759,8 +759,10 @@ impl Pending<PlanAnswer> {
     ///
     /// # Errors
     /// Returns the pending transaction's unresolved or failed state.
-    pub fn get(&self) -> std::result::Result<Arc<PlanAnswer>, PendingError> {
-        self.answer.get(&self.plan)
+    pub fn get(&self) -> crate::Result<Arc<PlanAnswer>> {
+        self.answer
+            .get(&self.plan)
+            .map_err(crate::Error::from_pending)
     }
 }
 
@@ -858,7 +860,7 @@ impl Plan<PlanAnswer> {
         if plan.managed_semantics() != verified.managed_state().managed_semantic_schema() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "query_plan_managed_semantic_mismatch",
+                ErrorCode::QUERY_PLAN_MANAGED_SEMANTIC_MISMATCH,
                 vec![],
                 "the plan belongs to another semantic schema",
                 None,
@@ -1003,7 +1005,7 @@ impl<R, S: Schema> Plan<R, S> {
             PlanState::Built(inner) => Ok(inner),
             PlanState::Held(_) => Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "plan_context_missing",
+                ErrorCode::PLAN_CONTEXT_MISSING,
                 vec![],
                 "finish the recording before using its held result",
                 None,
@@ -1037,7 +1039,7 @@ impl<R, S: Schema> Plan<R, S> {
         if source.managed_semantics() != authority.managed_state().managed_semantic_schema() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "plan_schema_mismatch",
+                ErrorCode::PLAN_SCHEMA_MISMATCH,
                 vec![],
                 "the plan belongs to another semantic schema",
                 None,
@@ -1075,7 +1077,7 @@ impl<R, S: Schema> Plan<R, S> {
             [plan] => Ok(plan),
             _ => Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "plan_batch_split",
+                ErrorCode::PLAN_BATCH_SPLIT,
                 vec![],
                 "a split or empty bulk has no single wire plan",
                 None,
@@ -1525,7 +1527,7 @@ impl<S: Schema> PlanBuilder<S> {
             if !seen.insert(index) {
                 self.check::<()>(Err(Error::model_validation(
                     ModelValidationPhase::Input,
-                    "plan_input_duplicate",
+                    ErrorCode::PLAN_INPUT_DUPLICATE,
                     vec![],
                     "an input row gives one column twice",
                     None,
@@ -1610,10 +1612,10 @@ impl<S: Schema> PlanBuilder<S> {
             for cell in row {
                 let index = usize::from(cell.column.get());
                 let Some(value) = values.get_mut(index) else {
-                    return Err(identity_error("plan_builder_handle_unknown"));
+                    return Err(identity_error(ErrorCode::PLAN_BUILDER_HANDLE_UNKNOWN));
                 };
                 if !seen.insert(index) {
-                    return Err(identity_error("plan_input_duplicate"));
+                    return Err(identity_error(ErrorCode::PLAN_INPUT_DUPLICATE));
                 }
                 *value = cell.value.map_err(literal_error)?;
             }

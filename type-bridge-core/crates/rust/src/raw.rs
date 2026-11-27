@@ -1,8 +1,9 @@
 //! Unchecked TypeQL at database and explicit raw-transaction scope.
 
-pub use type_bridge_orm::CommitFailureCertainty;
-pub use type_bridge_orm::session::raw::RawQueryError;
+use type_bridge_orm::session::raw::RawQueryError;
 pub use type_bridge_orm::session::staged::TransactionKind;
+
+use crate::{Error, Result};
 
 /// A real eager direct transaction or one single-query proxy context.
 pub struct RawTransaction {
@@ -26,32 +27,47 @@ impl RawTransaction {
     ///
     /// On a proxy connection a raw transaction holds one query, because
     /// `/v3/raw` runs each request as its own transaction.
-    pub async fn execute_query(&mut self, query: &str) -> Result<serde_json::Value, RawQueryError> {
+    ///
+    /// # Errors
+    ///
+    /// A failed query is a `RawQueryError`-coded [`Error`] whose message is
+    /// TypeDB's text, verbatim, with TypeDB's code in detail
+    /// `provider_code`.
+    pub async fn execute_query(&mut self, query: &str) -> Result<serde_json::Value> {
+        self.execute(query).await.map_err(Error::from_raw)
+    }
+
+    async fn execute(
+        &mut self,
+        query: &str,
+    ) -> std::result::Result<serde_json::Value, RawQueryError> {
         let answer = self.inner.execute_query(query).await?;
         self.inner.decode_answer(&answer)
     }
 
     /// Commit direct writes; after a successful proxy write this is a no-op.
-    pub async fn commit(&mut self) -> Result<(), RawQueryError> {
-        self.inner.commit().await
+    ///
+    /// # Errors
+    ///
+    /// A failed commit names its outcome in
+    /// [`Error::commit_failure`](crate::Error::commit_failure).
+    pub async fn commit(&mut self) -> Result<()> {
+        self.inner.commit().await.map_err(Error::from_raw)
     }
 
     /// Roll back pending direct writes. Committed proxy writes return
     /// `raw_transaction_already_committed`.
-    pub async fn rollback(&mut self) -> Result<(), RawQueryError> {
-        self.inner.rollback().await
+    pub async fn rollback(&mut self) -> Result<()> {
+        self.inner.rollback().await.map_err(Error::from_raw)
     }
 
     /// Release the context without committing pending direct writes.
-    pub async fn close(&mut self) -> Result<(), RawQueryError> {
-        self.inner.close().await
+    pub async fn close(&mut self) -> Result<()> {
+        self.inner.close().await.map_err(Error::from_raw)
     }
 
-    pub(crate) async fn execute_one(
-        mut self,
-        query: &str,
-    ) -> Result<serde_json::Value, RawQueryError> {
-        let result: Result<_, RawQueryError> = async {
+    pub(crate) async fn execute_one(mut self, query: &str) -> Result<serde_json::Value> {
+        let result: Result<_> = async {
             let answer = self.execute_query(query).await?;
             self.commit().await?;
             Ok(answer)

@@ -30,10 +30,11 @@ async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> 
             .await?;
     }
     if FAIL.load(Ordering::SeqCst) {
-        return Err(type_bridge::Error::SchemaVerification {
-            message: "private failure detail".into(),
-            source: None,
-        });
+        return Err(type_bridge::Error::remote(
+            "user_step_failed",
+            "private failure detail",
+            None,
+        ));
     }
     let cancellation = CANCEL.lock().unwrap().clone();
     if let Some(cancellation) = cancellation {

@@ -236,7 +236,7 @@ async fn sdk_plan_builder_purchase_race_never_oversells() {
         match outcome {
             Ok(PlanAnswer::Matched(_)) => {}
             Err(error) => assert!(
-                error.failure.is_some(),
+                error.failure().is_some(),
                 "the loser carries a typed failure: {error}"
             ),
             other => panic!("unexpected answer {other:?}"),

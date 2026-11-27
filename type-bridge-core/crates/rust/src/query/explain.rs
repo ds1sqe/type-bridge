@@ -59,9 +59,8 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         let deadline = self.session.begin_invocation()?;
         let request = request()?;
         if !Target::STAGED {
-            self.ensure_open(ModelValidationPhase::Input)?;
-            self.session
-                .check_invocation(deadline, ModelValidationPhase::Input)?;
+            self.ensure_open()?;
+            self.session.check_invocation(deadline)?;
         }
         self.session.explain_validated(&request)
     }

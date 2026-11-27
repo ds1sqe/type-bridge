@@ -4215,7 +4215,7 @@ fn sdk_models_generated_package_integrity() {
     assert!(schema_runtime.contains("projection_evidence_mismatch"));
     assert!(projected_model.contains("duplicate_field_token"));
     assert!(projected_model.contains("duplicate_role_token"));
-    assert!(relation_codec.contains("duplicate_role_evidence"));
+    assert!(relation_codec.contains("ErrorCode::DUPLICATE_ROLE_EVIDENCE"));
 
     let rejection_families = [
         "abstract_constructibility",

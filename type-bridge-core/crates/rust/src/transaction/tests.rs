@@ -432,19 +432,9 @@ fn assert_model_error(
     code: &str,
     path: &[&str],
 ) {
-    let crate::Error::ModelValidation {
-        phase: actual_phase,
-        code: actual,
-        path: actual_path,
-        ..
-    } = error
-    else {
-        panic!("expected model validation error")
-    };
-    assert_eq!(actual_phase, phase);
-    assert_eq!(actual, code);
+    assert!(error.is_model_refusal(phase, code), "{error:?}");
     assert_eq!(
-        actual_path,
+        error.flat_path(),
         path.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>()
     );
 }
@@ -714,7 +704,7 @@ async fn write_transaction_error_leaves_terminal_control_with_caller() {
         })
         .await
         .unwrap_err();
-    assert!(matches!(error, crate::Error::QueryExecution { .. }));
+    assert_eq!(error.category(), crate::ErrorCategory::Provider);
     {
         let guard = state.lock().unwrap();
         assert!(

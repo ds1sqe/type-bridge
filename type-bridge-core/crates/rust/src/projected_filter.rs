@@ -832,24 +832,19 @@ mod tests {
         for (provider, category) in [
             (
                 type_bridge_orm::OrmError::Connection("offline".into()),
-                crate::ErrorCategory::Connection,
+                crate::ErrorCategory::Provider,
             ),
             (
                 type_bridge_orm::OrmError::QueryExecution("rejected".into()),
-                crate::ErrorCategory::QueryExecution,
+                crate::ErrorCategory::Provider,
             ),
             (
                 type_bridge_orm::OrmError::Transaction("closed".into()),
                 crate::ErrorCategory::Transaction,
             ),
         ] {
-            let source = provider.to_string();
             let error = filter_target_error(QueryTargetError::Direct(provider));
             assert_eq!(error.category(), category);
-            assert_eq!(
-                std::error::Error::source(&error).unwrap().to_string(),
-                source
-            );
         }
     }
 
@@ -869,15 +864,7 @@ mod tests {
             } else {
                 QueryTargetError::Prepare(error)
             });
-            assert_eq!(error.code(), Some("invalid_provider_evidence"));
-            assert_eq!(
-                error.model_validation_phase(),
-                Some(if hydration {
-                    ModelValidationPhase::Hydration
-                } else {
-                    ModelValidationPhase::Input
-                })
-            );
+            assert_eq!(error.code(), "invalid_provider_evidence");
         }
     }
 
@@ -888,8 +875,8 @@ mod tests {
             "application transport failed",
             Some(Box::new(std::io::Error::other("application cause"))),
         ))));
-        assert_eq!(error.category(), crate::ErrorCategory::Remote);
-        assert_eq!(error.code(), Some("application_transport_down"));
+        assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(error.reported_code(), "application_transport_down");
         assert_eq!(
             std::error::Error::source(&error).unwrap().to_string(),
             "application cause"

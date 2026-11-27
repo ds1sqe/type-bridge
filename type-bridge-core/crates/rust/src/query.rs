@@ -2,6 +2,7 @@
 //! Owner-branded query sessions, bindings, predicates, and the one query
 //! facade (Flight 3: F3-01 foundation, F3-02 algebra, F3-03 singular shapes).
 
+use crate::ErrorCode;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -64,7 +65,7 @@ static QUERY_SESSION_NONCE: AtomicU64 = AtomicU64::new(1);
 fn schema_not_bound() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "schema_not_bound",
+        ErrorCode::SCHEMA_NOT_BOUND,
         vec![],
         "database is not schema-bound",
         None,
@@ -74,7 +75,7 @@ fn schema_not_bound() -> Error {
 fn cross_session_handle() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
-        "cross_session_handle",
+        ErrorCode::CROSS_SESSION_HANDLE,
         vec![],
         "binding belongs to a different query session",
         None,
@@ -85,7 +86,7 @@ fn model_label(type_id_json: &'static str) -> Result<String> {
     let id = from_canonical_json::<TypeId>(type_id_json.as_bytes()).map_err(|source| {
         Error::model_validation(
             ModelValidationPhase::Input,
-            "invalid_model_identity",
+            ErrorCode::INVALID_MODEL_IDENTITY,
             vec!["type".into()],
             "generated model identity is not canonical",
             Some(Box::new(source)),
@@ -98,7 +99,7 @@ fn parse_owns_identity(owns_id_json: &'static str) -> Result<(String, String)> {
     let invalid = || {
         Error::model_validation(
             ModelValidationPhase::Input,
-            "invalid_field_identity",
+            ErrorCode::INVALID_FIELD_IDENTITY,
             vec!["type".into()],
             "generated field identity is not canonical",
             None,
@@ -122,7 +123,7 @@ fn parse_role_identity(role_id_json: &'static str) -> Result<type_bridge_contrac
         |source| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "invalid_role_identity",
+                ErrorCode::INVALID_ROLE_IDENTITY,
                 vec!["type".into()],
                 "generated role identity is not canonical",
                 Some(Box::new(source)),
@@ -651,29 +652,22 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     fn begin_invocation(&self) -> Result<QueryExecutionDeadline> {
-        self.ensure_open(ModelValidationPhase::Input)?;
+        self.ensure_open()?;
         let deadline = QueryExecutionDeadline::for_limits(self.resources);
-        self.check_invocation(deadline, ModelValidationPhase::Input)?;
+        self.check_invocation(deadline)?;
         Ok(deadline)
     }
 
-    fn check_invocation(
-        &self,
-        deadline: QueryExecutionDeadline,
-        phase: ModelValidationPhase,
-    ) -> Result<()> {
-        self.ensure_open(phase)?;
-        deadline
-            .check(&self.cancellation)
-            .map_err(|error| Error::from_sdk_execution(error, phase))
+    fn check_invocation(&self, deadline: QueryExecutionDeadline) -> Result<()> {
+        self.ensure_open()?;
+        deadline.check(&self.cancellation).map_err(Error::from_sdk)
     }
 
-    fn ensure_open(&self, phase: ModelValidationPhase) -> Result<()> {
+    fn ensure_open(&self) -> Result<()> {
         self.installed()?;
         if self.closed.load(Ordering::Acquire) {
-            Err(Error::from_sdk_execution(
+            Err(Error::from_sdk(
                 type_bridge_orm::query_resource_closed_diagnostic(),
-                phase,
             ))
         } else {
             Ok(())
@@ -692,9 +686,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                 Ok(ProjectedQueryOrigin::for_database(database.inner_orm()))
             }
             QueryExecution::Borrowed(transaction) => {
-                ProjectedQueryOrigin::for_transaction(transaction).map_err(|error| {
-                    Error::from_sdk_execution(error, ModelValidationPhase::Hydration)
-                })
+                ProjectedQueryOrigin::for_transaction(transaction).map_err(Error::from_sdk)
             }
             QueryExecution::Remote(_) => Ok(ProjectedQueryOrigin::remote_unbound()),
             QueryExecution::Staged { origin, .. } | QueryExecution::Decode(origin) => {
@@ -709,7 +701,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         result: &ValidatedMatchResult,
         deadline: QueryExecutionDeadline,
     ) -> Result<ProjectedQueryValue> {
-        self.check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        self.check_invocation(deadline)?;
         self.projected_query_origin()?
             .materialize_borrowed_with_budget(
                 self.installed()?,
@@ -721,7 +713,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                 Some(deadline),
             )
             .map(|(value, _measure)| value)
-            .map_err(|error| Error::from_sdk_execution(error, ModelValidationPhase::Hydration))
+            .map_err(Error::from_sdk)
     }
 }
 
@@ -750,7 +742,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         if !self.bindings.is_empty() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "query_limits_after_binding",
+                ErrorCode::QUERY_LIMITS_AFTER_BINDING,
                 vec![],
                 "query limits must be set before the session creates a binding",
                 None,
@@ -759,7 +751,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         let limits = limits.validate().map_err(|error| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "query_limits_invalid",
+                ErrorCode::QUERY_LIMITS_INVALID,
                 vec![],
                 error.to_string(),
                 None,
@@ -805,14 +797,14 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     }
 
     pub(crate) fn handle_by_key(&self, key: BindingKey) -> Result<&OrmBindingHandle> {
-        self.ensure_open(ModelValidationPhase::Input)?;
+        self.ensure_open()?;
         if self.nonce != key.nonce {
             return Err(cross_session_handle());
         }
         u32::try_from(key.index).map_err(|source| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "too_many_bindings",
+                ErrorCode::TOO_MANY_BINDINGS,
                 vec![],
                 "query session binding capacity exceeded",
                 Some(Box::new(source)),
@@ -841,12 +833,12 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
     where
         Value: Model<Schema = S> + QueryValued,
     {
-        self.ensure_open(ModelValidationPhase::Input)?;
+        self.ensure_open()?;
         let attribute_type = from_canonical_json::<TypeId>(Value::TYPE_ID_JSON.as_bytes())
             .map_err(|source| {
                 Error::model_validation(
                     ModelValidationPhase::Input,
-                    "invalid_function_attribute_identity",
+                    ErrorCode::INVALID_FUNCTION_ATTRIBUTE_IDENTITY,
                     vec!["function".into()],
                     "generated function input attribute identity is not canonical",
                     Some(Box::new(source)),
@@ -855,7 +847,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         if attribute_type.kind() != TypeKind::Attribute {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "function_input_not_attribute",
+                ErrorCode::FUNCTION_INPUT_NOT_ATTRIBUTE,
                 vec!["function".into()],
                 "generated scalar function input must be a projected attribute wrapper",
                 None,
@@ -881,7 +873,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         function: FunctionToken<S, Arguments, Output>,
         arguments: impl IntoIterator<Item = FunctionArgument<S>>,
     ) -> Result<FunctionCall<S, Output>> {
-        self.ensure_open(ModelValidationPhase::Input)?;
+        self.ensure_open()?;
         let arguments = arguments.into_iter().collect::<Vec<_>>();
         if arguments
             .iter()
@@ -913,7 +905,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
             input.attribute_type.clone(),
             &input.value,
         )
-        .map_err(|error| Error::from_sdk_execution(error, ModelValidationPhase::Input))?;
+        .map_err(Error::from_sdk)?;
         self.session
             .function_value(&projected)
             .map_err(Error::from_orm)
@@ -940,7 +932,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         let id = FunctionId::new(call.function_id.clone()).map_err(|source| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "invalid_function_identity",
+                ErrorCode::INVALID_FUNCTION_IDENTITY,
                 vec!["function".into()],
                 "generated function identity is not canonical",
                 Some(Box::new(source)),
@@ -962,7 +954,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                 QueryExecution::Remote(_) => crate::remote::remote_not_bound(),
                 QueryExecution::Staged { .. } => Error::model_validation(
                     ModelValidationPhase::Input,
-                    "schema_not_bound",
+                    ErrorCode::SCHEMA_NOT_BOUND,
                     vec![],
                     "transaction is not schema-bound",
                     None,
@@ -975,7 +967,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         let descriptor = self.registry.get(owner_label).ok_or_else(|| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "unknown_field_owner",
+                ErrorCode::UNKNOWN_FIELD_OWNER,
                 vec!["type".into()],
                 format!("field owner '{owner_label}' is not registered in this session"),
                 None,
@@ -996,7 +988,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         found.ok_or_else(|| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "unknown_field",
+                ErrorCode::UNKNOWN_FIELD,
                 vec!["type".into()],
                 format!("owner '{owner_label}' has no field for attribute '{attribute_label}'"),
                 None,
@@ -1139,7 +1131,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
         let mut combined = lowered.next().ok_or_else(|| {
             Error::model_validation(
                 ModelValidationPhase::Input,
-                "empty_predicate",
+                ErrorCode::EMPTY_PREDICATE,
                 vec![],
                 "boolean composition requires at least one predicate",
                 None,
@@ -1160,7 +1152,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
             .ok_or_else(|| {
                 Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "invalid_installed_projection",
+                    ErrorCode::INVALID_INSTALLED_PROJECTION,
                     vec!["type".into()],
                     "selected concrete descriptor is absent from the installed registry",
                     None,
@@ -1174,7 +1166,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                 .ok_or_else(|| {
                     Error::model_validation(
                         ModelValidationPhase::Hydration,
-                        "invalid_installed_projection",
+                        ErrorCode::INVALID_INSTALLED_PROJECTION,
                         vec![],
                         "selected field identity has no provider attribute name",
                         None,
@@ -1193,7 +1185,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                     .map_err(|source| {
                         Error::model_validation(
                             ModelValidationPhase::Hydration,
-                            "invalid_discovered_type",
+                            ErrorCode::INVALID_DISCOVERED_TYPE,
                             vec!["type".into()],
                             "selected entity type label is invalid",
                             Some(Box::new(source)),
@@ -1214,7 +1206,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                     .map_err(|source| {
                         Error::model_validation(
                             ModelValidationPhase::Hydration,
-                            "invalid_discovered_type",
+                            ErrorCode::INVALID_DISCOVERED_TYPE,
                             vec!["type".into()],
                             "selected relation type label is invalid",
                             Some(Box::new(source)),
@@ -1231,7 +1223,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                                 .ok_or_else(|| {
                                     Error::model_validation(
                                         ModelValidationPhase::Hydration,
-                                        "invalid_installed_projection",
+                                        ErrorCode::INVALID_INSTALLED_PROJECTION,
                                         vec![],
                                         "player field identity has no provider attribute name",
                                         None,
@@ -1250,7 +1242,7 @@ impl<'db, S: Schema, Target: QueryTarget> QuerySession<'db, S, Target> {
                             .ok_or_else(|| {
                                 Error::model_validation(
                                     ModelValidationPhase::Hydration,
-                                    "invalid_installed_projection",
+                                    ErrorCode::INVALID_INSTALLED_PROJECTION,
                                     vec!["roles".into(), role.role().name.clone()],
                                     "selected role-player descriptor is absent from the installed registry",
                                     None,
@@ -1287,7 +1279,7 @@ fn canonicalize_selected_value(value: AttributeValue) -> Result<AttributeValue> 
     let malformed = || {
         Error::model_validation(
             ModelValidationPhase::Hydration,
-            "hydrated_attribute_value_type",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_TYPE,
             vec![],
             "selected attribute value is outside its canonical scalar domain",
             None,
@@ -2117,7 +2109,7 @@ impl<S: Schema, B: Selectable<S>> Collected<S, B> {
         if order.key != self.selection.binding_key() {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "collection_order_binding_mismatch",
+                ErrorCode::COLLECTION_ORDER_BINDING_MISMATCH,
                 vec![],
                 "collection ordering must reference the collected binding",
                 None,
@@ -2204,7 +2196,7 @@ pub trait Selectable<S: Schema>: selectable_sealed::Sealed + Copy + 'static {
         let SlotValue::One(thing) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a collection slot for a singular selection",
                 None,
@@ -2343,7 +2335,7 @@ impl<S: Schema, B: Selectable<S>> SelectedSlot<S> for B {
         let ProjectedQuerySlotValue::One(thing) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a collection slot for a singular selection",
                 None,
@@ -2403,7 +2395,7 @@ impl<S: Schema, B: Selectable<S>> SelectedSlot<S> for Collected<S, B> {
         let SlotValue::Many(things) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a singular slot for a collection selection",
                 None,
@@ -2429,7 +2421,7 @@ impl<S: Schema, B: Selectable<S>> SelectedSlot<S> for Collected<S, B> {
         let ProjectedQuerySlotValue::Many(things) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a singular slot for a collection selection",
                 None,
@@ -2450,7 +2442,7 @@ impl<S: Schema, B: Selectable<S>> SelectedSlot<S> for Collected<S, B> {
         let SlotValue::Many(things) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a singular slot for a collection selection",
                 None,
@@ -2480,7 +2472,7 @@ impl<S: Schema, B: Selectable<S>> SelectedSlot<S> for Collected<S, B> {
         let ProjectedQuerySlotValue::Many(things) = slot else {
             return Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a singular slot for a collection selection",
                 None,
@@ -3117,7 +3109,7 @@ impl<S: Schema, Row, Slots: SelectedTuple<S>> NamedSelection<S, Row, Slots> {
         if names.len() != Slots::ARITY {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "invalid_selected_shape",
+                ErrorCode::INVALID_SELECTED_SHAPE,
                 vec![],
                 format!(
                     "named selected shape has {} names for {} slots",
@@ -3230,7 +3222,7 @@ where
 fn selected_shape_arity_error(expected: usize, actual: usize) -> Error {
     Error::model_validation(
         ModelValidationPhase::Hydration,
-        "wrong_result_shape",
+        ErrorCode::WRONG_RESULT_SHAPE,
         vec![],
         format!("selected row has {actual} slots; expected {expected}"),
         None,
@@ -3430,12 +3422,11 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         self.closed.load(Ordering::Acquire)
     }
 
-    fn ensure_open(&self, phase: ModelValidationPhase) -> Result<()> {
-        self.session.ensure_open(phase)?;
+    fn ensure_open(&self) -> Result<()> {
+        self.session.ensure_open()?;
         if self.closed.load(Ordering::Acquire) {
-            Err(Error::from_sdk_execution(
+            Err(Error::from_sdk(
                 type_bridge_orm::query_resource_closed_diagnostic(),
-                phase,
             ))
         } else {
             Ok(())
@@ -3496,7 +3487,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
     }
 
     fn lineage_with_hidden(&self, hidden: &[BindingKey]) -> Result<OrmQueryHandle> {
-        self.ensure_open(ModelValidationPhase::Input)?;
+        self.ensure_open()?;
         let shape = self.selection.__shape_handle(self.session)?;
         let mut query = self.session.session.query(shape).map_err(Error::from_orm)?;
         let mut hidden_keys = Vec::new();
@@ -3521,7 +3512,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
                     if left == right {
                         return Err(Error::model_validation(
                             ModelValidationPhase::Input,
-                            "self_cross_join",
+                            ErrorCode::SELF_CROSS_JOIN,
                             vec![],
                             "cross-join permission requires two distinct generated bindings",
                             None,
@@ -3555,7 +3546,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         if options.limit == 0 {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "zero_limit",
+                ErrorCode::ZERO_LIMIT,
                 vec![],
                 "row fetches require a nonzero limit",
                 None,
@@ -3588,7 +3579,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         if options.limit == 0 {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "zero_limit",
+                ErrorCode::ZERO_LIMIT,
                 vec![],
                 "page fetches require a nonzero limit",
                 None,
@@ -3675,10 +3666,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         rows: &[MatchRow],
         deadline: QueryExecutionDeadline,
     ) -> Result<Vec<Shape::Output>> {
-        let checkpoint = || {
-            self.session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)
-        };
+        let checkpoint = || self.session.check_invocation(deadline);
         checkpoint()?;
         let mut outputs = Vec::with_capacity(rows.len());
         for row in rows {
@@ -3698,10 +3686,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         rows: &[ProjectedQueryRow],
         deadline: QueryExecutionDeadline,
     ) -> Result<Vec<Shape::Output>> {
-        let checkpoint = || {
-            self.session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)
-        };
+        let checkpoint = || self.session.check_invocation(deadline);
         checkpoint()?;
         let mut outputs = Vec::with_capacity(rows.len());
         for row in rows {
@@ -3722,8 +3707,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         result: &ValidatedMatchResult,
         deadline: QueryExecutionDeadline,
     ) -> Result<Vec<Shape::Output>> {
-        self.session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        self.session.check_invocation(deadline)?;
         if self.session.uses_successor_projected_materialization() {
             let projected = self
                 .session
@@ -3731,7 +3715,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
             let ProjectedQueryValue::Rows { rows } = projected else {
                 return Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-row result for a row fetch",
                     None,
@@ -3741,13 +3725,13 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         }
         let rows = match result
             .for_request(validated)
-            .map_err(|error| Error::from_orm_hydration(error.into()))?
+            .map_err(|error| Error::from_orm(error.into()))?
         {
             MatchResult::Rows { rows } => rows,
             _ => {
                 return Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-row result for a row fetch",
                     None,
@@ -3763,8 +3747,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         result: &ValidatedMatchResult,
         deadline: QueryExecutionDeadline,
     ) -> Result<Page<Shape::Output>> {
-        self.session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        self.session.check_invocation(deadline)?;
         if self.session.uses_successor_projected_materialization() {
             let projected = self
                 .session
@@ -3778,7 +3761,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
             else {
                 return Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-page result for a page fetch",
                     None,
@@ -3793,7 +3776,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         }
         let (entries, window, total) = match result
             .for_request(validated)
-            .map_err(|error| Error::from_orm_hydration(error.into()))?
+            .map_err(|error| Error::from_orm(error.into()))?
         {
             MatchResult::Page {
                 entries,
@@ -3804,7 +3787,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
             _ => {
                 return Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-page result for a page fetch",
                     None,
@@ -3835,7 +3818,7 @@ where
             match outputs.len() {
                 0 => Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "no_result",
+                    ErrorCode::NO_RESULT,
                     vec![],
                     "query selected no distinct identity",
                     None,
@@ -3843,7 +3826,7 @@ where
                 1 => Ok(outputs.remove(0)),
                 _ => Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "not_unique",
+                    ErrorCode::NOT_UNIQUE,
                     vec![],
                     "query selected more than one distinct identity",
                     None,
@@ -3901,17 +3884,15 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         let deadline = self.session.begin_invocation()?;
         let validated = self.validated_count_by(root)?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             match result
                 .for_request(validated)
-                .map_err(|error| Error::from_orm_hydration(error.into()))?
+                .map_err(|error| Error::from_orm(error.into()))?
             {
                 MatchResult::Count { value, .. } => Ok(*value),
                 _ => Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-count result for a count",
                     None,
@@ -3927,17 +3908,15 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
         let deadline = self.session.begin_invocation()?;
         let validated = self.validated_exists_by(root)?;
         self.invoke(validated, deadline, |query, validated, result, deadline| {
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             match result
                 .for_request(validated)
-                .map_err(|error| Error::from_orm_hydration(error.into()))?
+                .map_err(|error| Error::from_orm(error.into()))?
             {
                 MatchResult::Exists { value, .. } => Ok(*value),
                 _ => Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "provider returned a non-existence result for an existence test",
                     None,
@@ -3976,7 +3955,7 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
         if count_roots.iter().any(|key| *key != root) {
             return Err(Error::model_validation(
                 ModelValidationPhase::Input,
-                "reduce_count_binding_mismatch",
+                ErrorCode::REDUCE_COUNT_BINDING_MISMATCH,
                 vec![],
                 "count must name the query's selected root binding",
                 None,
@@ -4081,18 +4060,17 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
         result: &'result ValidatedMatchResult,
         deadline: QueryExecutionDeadline,
     ) -> Result<&'result [type_bridge_orm::match_request::ReductionRow]> {
-        self.session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        self.session.check_invocation(deadline)?;
         match result
             .for_request(validated)
-            .map_err(|error| Error::from_orm_hydration(error.into()))?
+            .map_err(|error| Error::from_orm(error.into()))?
         {
             MatchResult::Reduction { rows, .. }
             | MatchResult::FieldReduction { rows, .. }
             | MatchResult::FieldTupleReduction { rows, .. } => Ok(rows),
             _ => Err(Error::model_validation(
                 ModelValidationPhase::Hydration,
-                "wrong_result_shape",
+                ErrorCode::WRONG_RESULT_SHAPE,
                 vec![],
                 "provider returned a non-reduction result for an aggregate",
                 None,
@@ -4114,19 +4092,15 @@ impl<'s, 'db, S: Schema, B: Selectable<S>, Target: QueryTarget> Query<'s, 'db, S
             let [row] = rows else {
                 return Err(Error::model_validation(
                     ModelValidationPhase::Hydration,
-                    "wrong_result_shape",
+                    ErrorCode::WRONG_RESULT_SHAPE,
                     vec![],
                     "ungrouped aggregates require exactly one reduction row",
                     None,
                 ));
             };
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             let output = T::decode(row.values())?;
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             Ok(output)
         })
         .await
@@ -4157,7 +4131,7 @@ pub type ReduceInput = (
 fn grouped_row_error(message: &'static str) -> Error {
     Error::model_validation(
         ModelValidationPhase::Hydration,
-        "wrong_result_shape",
+        ErrorCode::WRONG_RESULT_SHAPE,
         vec![],
         message,
         None,
@@ -4216,9 +4190,7 @@ where
         };
         let mut outputs = Vec::with_capacity(rows.len());
         for row in rows {
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             let Some(ProjectedReductionGroup::Thing(thing)) = row.group() else {
                 return Err(grouped_row_error(
                     "grouped aggregates require group evidence per row",
@@ -4228,17 +4200,13 @@ where
             let values = decoded_projected_reduction_values(row.values());
             outputs.push((key, T::decode(&values)?));
         }
-        query
-            .session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        query.session.check_invocation(deadline)?;
         return Ok(outputs);
     }
     let rows = query.decoded_reduction_rows(validated, result, deadline)?;
     let mut outputs = Vec::with_capacity(rows.len());
     for row in rows {
-        query
-            .session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        query.session.check_invocation(deadline)?;
         let thing = row.group().ok_or_else(|| {
             grouped_row_error("grouped aggregates require group evidence per row")
         })?;
@@ -4248,9 +4216,7 @@ where
         })?;
         outputs.push((key, T::decode(row.values())?));
     }
-    query
-        .session
-        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+    query.session.check_invocation(deadline)?;
     Ok(outputs)
 }
 
@@ -4328,9 +4294,7 @@ where
         let rows = query.decoded_reduction_rows(validated, result, deadline)?;
         let mut outputs = Vec::with_capacity(rows.len());
         for row in rows {
-            query
-                .session
-                .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+            query.session.check_invocation(deadline)?;
             let value = row.field_group().ok_or_else(|| {
                 grouped_row_error("field-grouped aggregates require scalar group evidence per row")
             })?;
@@ -4338,9 +4302,7 @@ where
                 .map_err(|error| map_validation_error(error, ModelValidationPhase::Hydration))?;
             outputs.push((key, T::decode(row.values())?));
         }
-        query
-            .session
-            .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+        query.session.check_invocation(deadline)?;
         Ok(outputs)
     }
 }
@@ -4389,7 +4351,7 @@ macro_rules! field_tuple_group_key {
                 for row in rows {
                     query
                         .session
-                        .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+                        .check_invocation(deadline)?;
                     let values = row.field_groups().ok_or_else(|| {
                         grouped_row_error(
                             "tuple-field-grouped aggregates require tuple group evidence per row",
@@ -4410,7 +4372,7 @@ macro_rules! field_tuple_group_key {
                 }
                 query
                     .session
-                    .check_invocation(deadline, ModelValidationPhase::Hydration)?;
+                    .check_invocation(deadline)?;
                 Ok(outputs)
             }
         }

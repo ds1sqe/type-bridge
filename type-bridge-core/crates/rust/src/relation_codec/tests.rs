@@ -1,5 +1,6 @@
 use super::*;
 use crate::__codegen::EncodedScalar;
+use crate::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
@@ -129,18 +130,12 @@ fn relation_authority_returns_exact_relation_identity_and_descriptor() {
 fn assert_model_error(
     result: crate::Result<(TypeId, type_bridge_orm::_descriptor::RelationDescriptor)>,
     phase: ModelValidationPhase,
-    code: &str,
+    code: crate::ErrorCode,
 ) {
     match result {
-        Err(crate::Error::ModelValidation {
-            phase: got,
-            code: actual,
-            path,
-            ..
-        }) => {
-            assert_eq!(got, phase);
-            assert_eq!(actual, code);
-            assert_eq!(path, vec!["type"]);
+        Err(error) => {
+            assert!(error.is_model_refusal(phase, code.as_str()), "{error:?}");
+            assert_eq!(error.flat_path(), vec!["type"]);
         }
         other => panic!("unexpected result: {other:?}"),
     }
@@ -153,7 +148,7 @@ fn relation_authority_rejects_canonical_kind_projection_and_constructibility_fai
     assert_model_error(
         resolve_relation_authority("bad", &installed, ModelValidationPhase::Input, false),
         ModelValidationPhase::Input,
-        "invalid_model_identity",
+        ErrorCode::INVALID_MODEL_IDENTITY,
     );
     assert_model_error(
         resolve_relation_authority(
@@ -163,13 +158,13 @@ fn relation_authority_rejects_canonical_kind_projection_and_constructibility_fai
             false,
         ),
         ModelValidationPhase::Hydration,
-        "invalid_model_identity",
+        ErrorCode::INVALID_MODEL_IDENTITY,
     );
     let entity = canonical(&TypeId::new(TypeKind::Entity, "person").unwrap());
     assert_model_error(
         resolve_relation_authority(&entity, &installed, ModelValidationPhase::Input, false),
         ModelValidationPhase::Input,
-        "wrong_model_kind",
+        ErrorCode::WRONG_MODEL_KIND,
     );
     let python = fixture(BindingTarget::Python);
     assert_model_error(
@@ -180,19 +175,19 @@ fn relation_authority_rejects_canonical_kind_projection_and_constructibility_fai
             false,
         ),
         ModelValidationPhase::Hydration,
-        "model_not_projected",
+        ErrorCode::MODEL_NOT_PROJECTED,
     );
     let missing = canonical(&TypeId::new(TypeKind::Relation, "missing").unwrap());
     assert_model_error(
         resolve_relation_authority(&missing, &installed, ModelValidationPhase::Input, false),
         ModelValidationPhase::Input,
-        "model_not_projected",
+        ErrorCode::MODEL_NOT_PROJECTED,
     );
     let root = canonical(&TypeId::new(TypeKind::Relation, "association").unwrap());
     assert_model_error(
         resolve_relation_authority(&root, &installed, ModelValidationPhase::Hydration, true),
         ModelValidationPhase::Hydration,
-        "model_not_constructible",
+        ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
     );
 }
 
@@ -208,17 +203,17 @@ fn discovered_relation_labels_use_the_same_authority_path() {
     assert_model_error(
         resolve_discovered_relation("", &installed),
         ModelValidationPhase::Hydration,
-        "invalid_discovered_type",
+        ErrorCode::INVALID_DISCOVERED_TYPE,
     );
     assert_model_error(
         resolve_discovered_relation("missing", &installed),
         ModelValidationPhase::Hydration,
-        "model_not_projected",
+        ErrorCode::MODEL_NOT_PROJECTED,
     );
     assert_model_error(
         resolve_discovered_relation("association", &installed),
         ModelValidationPhase::Hydration,
-        "model_not_constructible",
+        ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
     );
 }
 
@@ -399,12 +394,12 @@ fn relation_row_hydration_rejects_exact_row_and_player_failures() {
     let with_watcher = |watcher: DynamicRolePlayer| base_row(vec![member_player(), watcher]);
     let association = TypeId::new(TypeKind::Relation, "association").unwrap();
     match hydrate_relation(base_row(vec![member_player()]), &association, &installed) {
-        Err(crate::Error::ModelValidation {
-            phase, code, path, ..
-        }) => {
-            assert_eq!(phase, ModelValidationPhase::Hydration);
-            assert_eq!(code, "model_not_constructible");
-            assert!(path.is_empty());
+        Err(error) => {
+            assert!(
+                error.is_model_refusal(ModelValidationPhase::Hydration, "model_not_constructible"),
+                "{error:?}"
+            );
+            assert!(error.flat_path().is_empty());
         }
         other => panic!("unexpected result: {other:?}"),
     }
@@ -529,15 +524,13 @@ fn relation_row_hydration_rejects_exact_row_and_player_failures() {
     assert_eq!(cases.len(), 15);
     for (row, code, path) in cases {
         match hydrate_relation(row, &membership, &installed) {
-            Err(crate::Error::ModelValidation {
-                phase,
-                code: actual,
-                path: actual_path,
-                ..
-            }) => {
-                assert_eq!(phase, ModelValidationPhase::Hydration);
-                assert_eq!(actual, code, "path {actual_path:?}");
-                assert_eq!(actual_path, path);
+            Err(error) => {
+                assert!(
+                    error.is_model_refusal(ModelValidationPhase::Hydration, code),
+                    "path {:?}: {error:?}",
+                    error.flat_path()
+                );
+                assert_eq!(error.flat_path(), path);
             }
             other => panic!("unexpected result: {other:?} (expected {code})"),
         }

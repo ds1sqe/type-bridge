@@ -41,7 +41,7 @@ use crate::__codegen::{
 };
 use crate::hooks::{HookContext, HookError, HookFuture, LifecycleHook, PreHookResult};
 use crate::schema::{Schema, sealed};
-use crate::{ErrorCategory, ErrorDetail, ErrorPathSegment};
+use crate::{ErrorDetail, ErrorPathSegment};
 
 const PERSON_JSON: &str = r#"{"kind":"entity","label":"person"}"#;
 const ASSIGNMENT_JSON: &str = r#"{"kind":"relation","label":"assignment"}"#;
@@ -1064,7 +1064,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             >::new())
             .await
             .unwrap_err();
-        assert_eq!(authority.code(), Some("wrong_model_kind"));
+        assert_eq!(authority.code(), "wrong_model_kind");
         {
             let state = state.lock().unwrap();
             assert!(state.opens.is_empty());
@@ -1119,7 +1119,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             >::new())
             .await
             .unwrap_err();
-        assert_eq!(authority.code(), Some("wrong_model_kind"));
+        assert_eq!(authority.code(), "wrong_model_kind");
         {
             let state = state.lock().unwrap();
             assert_eq!(state.opens, [TxType::Write]);
@@ -1150,10 +1150,7 @@ async fn nonempty_ordered_batch_refuses_before_provider_io_without_post_hooks() 
         .insert_many(vec![PersonCreate::named("person")])
         .await
         .unwrap_err();
-    assert_eq!(
-        error.code(),
-        Some("query_plan_ordered_collection_unsupported")
-    );
+    assert_eq!(error.code(), "query_plan_ordered_collection_unsupported");
     assert_eq!(hook.before.load(Ordering::SeqCst), 1);
     assert_eq!(hook.after.load(Ordering::SeqCst), 0);
     let state = state.lock().unwrap();
@@ -1196,12 +1193,12 @@ async fn owned_entity_results_preserve_row_and_materialized_collection_order() {
 
 fn assert_row_prefix(error: &crate::Error, ordinal: u64) {
     assert!(matches!(
-        error.diagnostic_path(),
-        Some([
+        error.path(),
+        [
             ErrorPathSegment::Argument(argument),
             ErrorPathSegment::Index(index),
             ..
-        ]) if argument == "rows" && *index == ordinal
+        ] if argument == "rows" && *index == ordinal
     ));
 }
 
@@ -1224,25 +1221,18 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
             ])
             .await
             .unwrap_err();
-        assert_eq!(key.category(), ErrorCategory::ModelValidation);
-        assert_eq!(key.code(), Some("duplicate_batch_key"));
+        assert_eq!(key.category(), crate::ErrorCategory::InvalidInput);
+        assert_eq!(key.code(), "duplicate_batch_key");
         assert_eq!(
-            key.model_validation_phase(),
-            Some(ModelValidationPhase::Input)
+            key.path(),
+            &[
+                ErrorPathSegment::Argument("rows".to_owned()),
+                ErrorPathSegment::Index(1),
+                ErrorPathSegment::Identifier("person:name".to_owned()),
+            ][..]
         );
         assert_eq!(
-            key.diagnostic_path(),
-            Some(
-                &[
-                    ErrorPathSegment::Argument("rows".to_owned()),
-                    ErrorPathSegment::Index(1),
-                    ErrorPathSegment::Identifier("person:name".to_owned()),
-                ][..]
-            )
-        );
-        assert_eq!(
-            key.details()
-                .and_then(|details| details.get("first_conflicting_index")),
+            key.details().get("first_conflicting_index"),
             Some(&ErrorDetail::Long(0))
         );
         assert_eq!(hook.before.load(Ordering::SeqCst), 0);
@@ -1256,22 +1246,18 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
             ]))
             .await
             .unwrap_err();
-        assert_eq!(target.category(), ErrorCategory::ModelValidation);
-        assert_eq!(target.code(), Some("duplicate_batch_target"));
+        assert_eq!(target.category(), crate::ErrorCategory::InvalidInput);
+        assert_eq!(target.code(), "duplicate_batch_target");
         assert_eq!(
-            target.diagnostic_path(),
-            Some(
-                &[
-                    ErrorPathSegment::Argument("rows".to_owned()),
-                    ErrorPathSegment::Index(1),
-                    ErrorPathSegment::Argument("iid".to_owned()),
-                ][..]
-            )
+            target.path(),
+            &[
+                ErrorPathSegment::Argument("rows".to_owned()),
+                ErrorPathSegment::Index(1),
+                ErrorPathSegment::Argument("iid".to_owned()),
+            ][..]
         );
         assert_eq!(
-            target
-                .details()
-                .and_then(|details| details.get("first_conflicting_index")),
+            target.details().get("first_conflicting_index"),
             Some(&ErrorDetail::Long(0))
         );
         let repeated_put = manager
@@ -1281,12 +1267,12 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
             ])
             .await
             .unwrap_err();
-        assert_eq!(repeated_put.code(), Some("duplicate_batch_key"));
+        assert_eq!(repeated_put.code(), "duplicate_batch_key");
         let repeated_delete = manager
             .delete_many(&typed_iids(&["0xAb".into(), "0xab".into()]))
             .await
             .unwrap_err();
-        assert_eq!(repeated_delete.code(), Some("duplicate_batch_target"));
+        assert_eq!(repeated_delete.code(), "duplicate_batch_target");
         assert_eq!(hook.before.load(Ordering::SeqCst), 0);
         assert_eq!(hook.after.load(Ordering::SeqCst), 0);
         {
@@ -1305,7 +1291,7 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
                 .await
                 .unwrap_err()
                 .code(),
-            Some("duplicate_batch_key")
+            "duplicate_batch_key"
         );
         assert_eq!(
             borrowed
@@ -1316,7 +1302,7 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
                 .await
                 .unwrap_err()
                 .code(),
-            Some("duplicate_batch_target")
+            "duplicate_batch_target"
         );
         assert_eq!(
             borrowed
@@ -1324,7 +1310,7 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
                 .await
                 .unwrap_err()
                 .code(),
-            Some("duplicate_batch_target")
+            "duplicate_batch_target"
         );
         {
             let observed = state.lock().unwrap();
@@ -1347,20 +1333,14 @@ async fn generated_input_failures_keep_rows_index_and_field_suffix() {
         ])
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("rejected_create"));
+    assert_eq!(error.reported_code(), "rejected_create");
     assert_eq!(
         error.path(),
-        Some(&["rows".to_owned(), "[1]".to_owned(), "name".to_owned()][..])
-    );
-    assert_eq!(
-        error.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(1),
-                ErrorPathSegment::Field("name".to_owned()),
-            ][..]
-        )
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(1),
+            ErrorPathSegment::Field("name".to_owned()),
+        ][..]
     );
 
     let nested = database
@@ -1368,18 +1348,16 @@ async fn generated_input_failures_keep_rows_index_and_field_suffix() {
         .insert_many(vec![PersonCreate::named("reject-nested")])
         .await
         .unwrap_err();
-    assert_eq!(nested.code(), Some("rejected_nested_create"));
+    assert_eq!(nested.reported_code(), "rejected_nested_create");
     assert_eq!(
-        nested.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(0),
-                ErrorPathSegment::Field("children".to_owned()),
-                ErrorPathSegment::Index(2),
-                ErrorPathSegment::Field("name".to_owned()),
-            ][..]
-        )
+        nested.path(),
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(0),
+            ErrorPathSegment::Field("children".to_owned()),
+            ErrorPathSegment::Index(2),
+            ErrorPathSegment::Field("name".to_owned()),
+        ][..]
     );
     let state = state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -1397,7 +1375,7 @@ async fn typed_batch_model_authority_is_refused_before_io() {
         )]))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("wrong_model_kind"));
+    assert_eq!(error.code(), "wrong_model_kind");
     let state = state.lock().unwrap();
     assert!(state.opens.is_empty());
     assert!(state.calls.is_empty());
@@ -1449,16 +1427,14 @@ async fn materialization_failure_rolls_back_owned_and_makes_borrowed_commit_unav
         .insert_many(inputs())
         .await
         .unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::Integrity);
-    assert_eq!(error.code(), Some("generated_model_materialization_failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Integrity);
+    assert_eq!(error.code(), "generated_model_materialization_failed");
     assert_eq!(
-        error.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(1),
-            ][..]
-        )
+        error.path(),
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(1),
+        ][..]
     );
     {
         let state = state.lock().unwrap();
@@ -1473,12 +1449,12 @@ async fn materialization_failure_rolls_back_owned_and_makes_borrowed_commit_unav
         .insert_many(inputs())
         .await
         .unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::Integrity);
-    assert_eq!(error.code(), Some("generated_model_materialization_failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Integrity);
+    assert_eq!(error.code(), "generated_model_materialization_failed");
     assert_row_prefix(&error, 1);
     let commit = transaction.commit().await.unwrap_err();
-    assert_eq!(commit.category(), ErrorCategory::Transaction);
-    assert_eq!(commit.code(), Some("transaction_rollback_only"));
+    assert_eq!(commit.category(), crate::ErrorCategory::Transaction);
+    assert_eq!(commit.code(), "transaction_rollback_only");
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 0);
     assert_eq!(state.rollbacks, 0);
@@ -1492,16 +1468,14 @@ async fn owned_provider_and_commit_failures_have_certain_terminal_behavior() {
         .insert_many(vec![PersonCreate::named("person")])
         .await
         .unwrap_err();
-    assert_eq!(provider.category(), ErrorCategory::QueryExecution);
-    assert_eq!(provider.code(), Some("provider_operation_failed"));
+    assert_eq!(provider.category(), crate::ErrorCategory::Provider);
+    assert_eq!(provider.code(), "provider_operation_failed");
     assert_eq!(
-        provider.diagnostic_path(),
-        Some(&[ErrorPathSegment::Identifier("entity:person".to_owned())][..])
+        provider.path(),
+        &[ErrorPathSegment::Identifier("entity:person".to_owned())][..]
     );
     assert_eq!(
-        provider
-            .details()
-            .and_then(|details| details.get("operation")),
+        provider.details().get("operation"),
         Some(&ErrorDetail::Text("write".to_owned()))
     );
     {
@@ -1519,17 +1493,15 @@ async fn owned_provider_and_commit_failures_have_certain_terminal_behavior() {
         .insert_many(vec![PersonCreate::named("person")])
         .await
         .unwrap_err();
-    assert_eq!(commit.category(), ErrorCategory::Transaction);
-    assert_eq!(commit.code(), Some("commit_definitely_aborted"));
+    assert_eq!(commit.category(), crate::ErrorCategory::Transaction);
+    assert_eq!(commit.code(), "commit_definitely_aborted");
     assert_eq!(
-        commit.diagnostic_path(),
-        Some(&[ErrorPathSegment::Identifier("entity:person".to_owned())][..])
+        commit.path(),
+        &[ErrorPathSegment::Identifier("entity:person".to_owned())][..]
     );
     assert_eq!(
-        commit
-            .details()
-            .and_then(|details| details.get("commit_outcome")),
-        Some(&ErrorDetail::Text("definitely_aborted".to_owned()))
+        commit.commit_failure(),
+        Some(crate::CommitFailure::Rejected)
     );
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 1);
@@ -1699,16 +1671,14 @@ async fn hooks_run_before_common_work_and_only_after_owned_commit() {
         ])
         .await
         .unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::Lifecycle);
-    assert_eq!(error.code(), Some("lifecycle_hook_rejected"));
+    assert_eq!(error.category(), crate::ErrorCategory::InvalidInput);
+    assert_eq!(error.code(), "lifecycle_hook_rejected");
     assert_eq!(
-        error.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(1),
-            ][..]
-        )
+        error.path(),
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(1),
+        ][..]
     );
     assert_eq!(hook.before.load(Ordering::SeqCst), 2);
     assert_eq!(hook.after.load(Ordering::SeqCst), 0);
@@ -1747,7 +1717,7 @@ async fn foreign_origin_package_and_model_fences_precede_provider_io() {
         }])
         .await
         .unwrap_err();
-    assert_eq!(origin.code(), Some("reference_database_mismatch"));
+    assert_eq!(origin.code(), "reference_database_mismatch");
 
     let foreign = installed_from(FOREIGN_SCHEMA, true);
     let target_installed = target.installed_schema().unwrap();
@@ -1765,14 +1735,14 @@ async fn foreign_origin_package_and_model_fences_precede_provider_io() {
         vec![ProjectedBatchRow::Create(foreign_create)],
     )
     .unwrap_err();
-    assert_eq!(package.code(), Some("generated_token_package_mismatch"));
+    assert_eq!(package.code(), "generated_token_package_mismatch");
 
     let model = target
         .entities::<Person>()
         .insert_many(vec![PersonCreate::named("foreign-field")])
         .await
         .unwrap_err();
-    assert_eq!(model.code(), Some("unexpected_field_evidence"));
+    assert_eq!(model.code(), "unexpected_field_evidence");
     assert_row_prefix(&model, 0);
     let state = state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -1783,7 +1753,7 @@ async fn foreign_origin_package_and_model_fences_precede_provider_io() {
 async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
     let limit = usize::try_from(DEFAULT_DIRECT_QUERY_ITEMS).unwrap();
     let allocation = reserved_binding_vec_inner::<()>(limit + 1, true).unwrap_err();
-    assert_eq!(allocation.code(), Some("batch_item_limit"));
+    assert_eq!(allocation.code(), "batch_item_limit");
 
     let (database, state) = fixture(vec![], CommitBehavior::Success);
     let projections = Arc::new(AtomicUsize::new(0));
@@ -1796,24 +1766,22 @@ async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
     let mut entities = database.entities::<ProbePerson>();
     entities.add_hook(hook.clone());
     let error = entities.insert_many(inputs()).await.unwrap_err();
-    assert_eq!(error.code(), Some("batch_item_limit"));
+    assert_eq!(error.code(), "batch_item_limit");
     assert_eq!(
-        error.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("limits".to_owned()),
-                ErrorPathSegment::Argument("items".to_owned()),
-            ][..]
-        )
+        error.path(),
+        &[
+            ErrorPathSegment::Argument("limits".to_owned()),
+            ErrorPathSegment::Argument("items".to_owned()),
+        ][..]
     );
     assert_eq!(
-        error.details().and_then(|details| details.get("actual")),
+        error.details().get("actual"),
         Some(&ErrorDetail::Long(
             i64::try_from(DEFAULT_DIRECT_QUERY_ITEMS + 1).unwrap()
         ))
     );
     assert_eq!(
-        error.details().and_then(|details| details.get("maximum")),
+        error.details().get("maximum"),
         Some(&ErrorDetail::Long(
             i64::try_from(DEFAULT_DIRECT_QUERY_ITEMS).unwrap()
         ))
@@ -1821,7 +1789,7 @@ async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
     let mut relations = database.relations::<ProbeAssignment>();
     relations.add_hook(hook.clone());
     let error = relations.insert_many(inputs()).await.unwrap_err();
-    assert_eq!(error.code(), Some("batch_item_limit"));
+    assert_eq!(error.code(), "batch_item_limit");
     assert_eq!(hook.before.load(Ordering::SeqCst), 0);
 
     let transaction = database.write().await.unwrap();
@@ -1830,13 +1798,13 @@ async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
         .insert_many(inputs())
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("batch_item_limit"));
+    assert_eq!(error.code(), "batch_item_limit");
     let error = transaction
         .relations::<ProbeAssignment>()
         .insert_many(inputs())
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("batch_item_limit"));
+    assert_eq!(error.code(), "batch_item_limit");
     assert_eq!(projections.load(Ordering::SeqCst), 0);
     {
         let state = state.lock().unwrap();
@@ -1849,11 +1817,11 @@ async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
 #[test]
 fn adapter_allocation_failures_are_shared_rows_resource_diagnostics() {
     let error = reserved_binding_vec_inner::<()>(1, true).unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::ResourceLimit);
-    assert_eq!(error.code(), Some("projected_batch_allocation_exhausted"));
+    assert_eq!(error.category(), crate::ErrorCategory::ResourceLimit);
+    assert_eq!(error.code(), "projected_batch_allocation_exhausted");
     assert_eq!(
-        error.diagnostic_path(),
-        Some(&[ErrorPathSegment::Argument("rows".to_owned())][..])
+        error.path(),
+        &[ErrorPathSegment::Argument("rows".to_owned())][..]
     );
 
     let installed = successor_installed();
@@ -1917,94 +1885,64 @@ fn projected_batch_error_conversion_preserves_closed_category_code_path_and_deta
         ],
     )
     .unwrap_err();
-    let invalid = Error::from_projected_batch(invalid, ModelValidationPhase::Input);
-    assert_eq!(invalid.category(), ErrorCategory::ModelValidation);
-    assert_eq!(invalid.code(), Some("duplicate_batch_key"));
+    let invalid = Error::from_projected_batch(invalid);
+    assert_eq!(invalid.category(), crate::ErrorCategory::InvalidInput);
+    assert_eq!(invalid.code(), "duplicate_batch_key");
     assert_eq!(
-        invalid.model_validation_phase(),
-        Some(ModelValidationPhase::Input)
+        invalid.path(),
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(1),
+            ErrorPathSegment::Identifier("person:name".to_owned()),
+        ][..]
     );
     assert_eq!(
-        invalid.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(1),
-                ErrorPathSegment::Identifier("person:name".to_owned()),
-            ][..]
-        )
-    );
-    assert_eq!(
-        invalid
-            .details()
-            .and_then(|details| details.get("first_conflicting_index")),
+        invalid.details().get("first_conflicting_index"),
         Some(&ErrorDetail::Long(0))
     );
 
-    let integrity = Error::from_projected_batch(
-        ProjectedBatchExecutor::binding_materialization_failure(3),
-        ModelValidationPhase::Hydration,
-    );
-    assert_eq!(integrity.category(), ErrorCategory::Integrity);
+    let integrity =
+        Error::from_projected_batch(ProjectedBatchExecutor::binding_materialization_failure(3));
+    assert_eq!(integrity.category(), crate::ErrorCategory::Integrity);
+    assert_eq!(integrity.code(), "generated_model_materialization_failed");
     assert_eq!(
-        integrity.code(),
-        Some("generated_model_materialization_failed")
-    );
-    assert_eq!(
-        integrity.diagnostic_path(),
-        Some(
-            &[
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(3),
-            ][..]
-        )
+        integrity.path(),
+        &[
+            ErrorPathSegment::Argument("rows".to_owned()),
+            ErrorPathSegment::Index(3),
+        ][..]
     );
 
-    let provider = Error::from_projected_batch(
-        SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write),
-        ModelValidationPhase::Input,
-    );
-    assert_eq!(provider.category(), ErrorCategory::QueryExecution);
-    assert_eq!(provider.code(), Some("provider_operation_failed"));
+    let provider = Error::from_projected_batch(SdkExecutionDiagnostic::provider_failure(
+        SdkProviderOperation::Write,
+    ));
+    assert_eq!(provider.category(), crate::ErrorCategory::Provider);
+    assert_eq!(provider.code(), "provider_operation_failed");
     assert_eq!(
-        provider
-            .details()
-            .and_then(|details| details.get("operation")),
+        provider.details().get("operation"),
         Some(&ErrorDetail::Text("write".to_owned()))
     );
 
-    let transaction = Error::from_projected_batch(
-        SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::DefinitelyAborted),
-        ModelValidationPhase::Input,
-    );
-    assert_eq!(transaction.category(), ErrorCategory::Transaction);
-    assert_eq!(transaction.code(), Some("commit_definitely_aborted"));
+    let transaction = Error::from_projected_batch(SdkExecutionDiagnostic::commit_failure(
+        SdkCommitFailureOutcome::DefinitelyAborted,
+    ));
+    assert_eq!(transaction.category(), crate::ErrorCategory::Transaction);
+    assert_eq!(transaction.code(), "commit_definitely_aborted");
     assert_eq!(
-        transaction
-            .details()
-            .and_then(|details| details.get("commit_outcome")),
-        Some(&ErrorDetail::Text("definitely_aborted".to_owned()))
+        transaction.commit_failure(),
+        Some(crate::CommitFailure::Rejected)
     );
 
-    let cancelled = Error::from_projected_batch(
-        SdkExecutionDiagnostic::data_operation_cancelled(),
-        ModelValidationPhase::Input,
-    );
-    assert_eq!(cancelled.category(), ErrorCategory::Cancelled);
-    assert_eq!(cancelled.code(), Some("provider_cancelled"));
+    let cancelled = Error::from_projected_batch(SdkExecutionDiagnostic::data_operation_cancelled());
+    assert_eq!(cancelled.category(), crate::ErrorCategory::Cancelled);
+    assert_eq!(cancelled.code(), "provider_cancelled");
 
-    let resource = Error::from_projected_batch(
-        ProjectedBatch::binding_allocation_failure(),
-        ModelValidationPhase::Input,
-    );
-    assert_eq!(resource.category(), ErrorCategory::ResourceLimit);
+    let resource = Error::from_projected_batch(ProjectedBatch::binding_allocation_failure());
+    assert_eq!(resource.category(), crate::ErrorCategory::ResourceLimit);
+    assert_eq!(resource.code(), "projected_batch_allocation_exhausted");
     assert_eq!(
-        resource.code(),
-        Some("projected_batch_allocation_exhausted")
-    );
-    assert_eq!(
-        resource.diagnostic_path(),
-        Some(&[ErrorPathSegment::Argument("rows".to_owned())][..])
+        resource.path(),
+        &[ErrorPathSegment::Argument("rows".to_owned())][..]
     );
 }
 
@@ -2237,7 +2175,7 @@ async fn missing_inputs_do_not_shift_later_model_materialization_failures() {
                 .unwrap_err();
             assert_eq!(
                 transaction.commit().await.unwrap_err().code(),
-                Some("transaction_rollback_only")
+                "transaction_rollback_only"
             );
             error
         } else {
@@ -2247,7 +2185,7 @@ async fn missing_inputs_do_not_shift_later_model_materialization_failures() {
                 .await
                 .unwrap_err()
         };
-        assert_eq!(error.code(), Some("generated_model_materialization_failed"));
+        assert_eq!(error.code(), "generated_model_materialization_failed");
         assert_row_prefix(&error, 2);
         let state = state.lock().unwrap();
         assert_eq!(state.calls.len(), 1);
@@ -2273,7 +2211,7 @@ async fn pure_iid_lists_keep_batch_admission_and_refuse_oversized_boolean_plans_
             .await
             .unwrap_err(),
     ] {
-        assert_eq!(error.code(), Some("manager_filter_predicate_limit"));
+        assert_eq!(error.code(), "manager_filter_predicate_limit");
     }
     assert!(state.lock().unwrap().opens.is_empty());
     assert!(state.lock().unwrap().calls.is_empty());
@@ -2293,10 +2231,10 @@ async fn pure_iid_lists_keep_batch_admission_and_refuse_oversized_boolean_plans_
         ))
         .await
         .unwrap_err();
-    assert_eq!(filtered.code(), Some("batch_item_limit"));
+    assert_eq!(filtered.code(), "batch_item_limit");
     assert_eq!(filtered.code(), original.code());
     assert_eq!(filtered.category(), original.category());
-    assert_eq!(filtered.diagnostic_path(), original.diagnostic_path());
+    assert_eq!(filtered.path(), original.path());
     assert!(state.lock().unwrap().opens.is_empty());
 }
 
@@ -2328,7 +2266,7 @@ async fn filter_delete_list_admission_and_hook_failures_match_batch_delete() {
                 .await
                 .unwrap_err()
         };
-        assert_eq!(error.code(), Some("duplicate_batch_target"));
+        assert_eq!(error.code(), "duplicate_batch_target");
         assert_row_prefix(&error, 1);
         assert_eq!(hook.before.load(Ordering::SeqCst), 0);
         assert_eq!(hook.after.load(Ordering::SeqCst), 0);
@@ -2359,7 +2297,7 @@ async fn filter_delete_list_admission_and_hook_failures_match_batch_delete() {
                 .await
                 .unwrap_err()
         };
-        assert_eq!(error.code(), Some("lifecycle_hook_rejected"));
+        assert_eq!(error.code(), "lifecycle_hook_rejected");
         assert_row_prefix(&error, 1);
         assert_eq!(hook.before.load(Ordering::SeqCst), 2);
         assert_eq!(hook.after.load(Ordering::SeqCst), 0);
@@ -2590,7 +2528,7 @@ async fn filter_materialization_failure_prevents_owned_and_borrowed_commit() {
         .update(PersonCreate::named("reject-materialize"))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("rejected_materialization"));
+    assert_eq!(error.reported_code(), "rejected_materialization");
     assert_eq!(state.lock().unwrap().commits, 0);
     assert_eq!(state.lock().unwrap().rollbacks, 1);
 
@@ -2605,10 +2543,10 @@ async fn filter_materialization_failure_prevents_owned_and_borrowed_commit() {
         .update(PersonCreate::named("reject-materialize"))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("rejected_materialization"));
+    assert_eq!(error.reported_code(), "rejected_materialization");
     assert_eq!(
         transaction.commit().await.unwrap_err().code(),
-        Some("transaction_rollback_only")
+        "transaction_rollback_only"
     );
     assert_eq!(state.lock().unwrap().commits, 0);
 }
@@ -2643,7 +2581,7 @@ async fn invalid_filter_updates_never_invoke_hooks_or_provider() {
         .update(PersonCreate::named("unused"))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("manager_filter_predicate_limit"));
+    assert_eq!(error.code(), "manager_filter_predicate_limit");
     for scalar in [false, true] {
         let iid = crate::Iid::new("0x10").unwrap();
         let filter = manager.filter().unwrap();
@@ -2676,10 +2614,10 @@ async fn provider_commit_conflict_reaches_the_rust_sdk_failure_accessor() {
         .insert_many(vec![PersonCreate::named("person")])
         .await
         .unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::Transaction);
+    assert_eq!(error.category(), crate::ErrorCategory::Transaction);
     assert_eq!(
         error.failure(),
-        Some(Failure::Rejected {
+        Some(&Failure::Rejected {
             phase: Phase::Commit,
             reason: Reason::Conflict {
                 lock: LockKind::Exclusive

@@ -10,9 +10,8 @@
 use std::marker::PhantomData;
 
 pub use crate::plan::Pending;
-pub use type_bridge_orm::session::staged::{
-    CommitError, PendingError, PlanAnswer, TransactionKind, TransactionOptions,
-};
+pub(crate) use type_bridge_orm::session::staged::PendingError;
+pub use type_bridge_orm::session::staged::{PlanAnswer, TransactionKind, TransactionOptions};
 
 use crate::plan::{Plan, PlanResult, StageSchema};
 use crate::schema::Schema;
@@ -102,10 +101,10 @@ impl<S: Schema> Transaction<S> {
     ///
     /// # Errors
     ///
-    /// Returns [`PendingError::ReadOnly`] for a write plan in a `Read`
-    /// transaction, [`PendingError::NotAllowedInKind`] in a `Schema`
-    /// transaction, [`PendingError::InvalidPlan`] when the plan cannot run
-    /// on this backend, and [`PendingError::Closed`] after [`Self::close`].
+    /// Returns `transaction_read_only` for a write plan in a `Read`
+    /// transaction, a contract refusal in a `Schema` transaction or when
+    /// the plan cannot run on this backend, and `transaction_closed` after
+    /// [`Self::close`].
     ///
     /// A branded plan cannot cross generated schema packages:
     ///
@@ -128,16 +127,19 @@ impl<S: Schema> Transaction<S> {
     pub fn stage<R: PlanResult, P: StageSchema<S>>(
         &mut self,
         plan: &Plan<R, P>,
-    ) -> Result<Pending<R>, PendingError> {
+    ) -> crate::Result<Pending<R>> {
         plan.inner().map_err(|_| {
-            PendingError::InvalidPlan(Box::new(type_bridge_contract::diagnostic::Diagnostic::new(
-                type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                type_bridge_contract::diagnostic::DiagnosticCode::new("plan_context_missing")
-                    .expect("static plan diagnostic code"),
-                "finish the recording before staging its held result",
+            crate::Error::from_pending(PendingError::InvalidPlan(Box::new(
+                type_bridge_contract::diagnostic::Diagnostic::new(
+                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
+                    type_bridge_contract::diagnostic::DiagnosticCode::new("plan_context_missing")
+                        .expect("static plan diagnostic code"),
+                    "finish the recording before staging its held result",
+                ),
             )))
         })?;
         plan.stage(&mut self.inner, self.origin.clone())
+            .map_err(crate::Error::from_pending)
     }
 
     /// Queue an authored stack whose later inputs reference earlier IID answers.
@@ -147,8 +149,9 @@ impl<S: Schema> Transaction<S> {
     pub fn stage_stack(
         &mut self,
         plans: &[crate::plan::StagedPlan<S>],
-    ) -> Result<Vec<Pending<PlanAnswer>>, PendingError> {
+    ) -> crate::Result<Vec<Pending<PlanAnswer>>> {
         crate::plan::StagedPlan::stage_stack(plans, &mut self.inner)
+            .map_err(crate::Error::from_pending)
     }
 
     /// Run every staged plan in order as one provider transaction and
@@ -159,61 +162,29 @@ impl<S: Schema> Transaction<S> {
     /// Returns the failing plan's index and its typed failure; nothing was
     /// stored unless the failure says the outcome is unknown, as with a
     /// lost proxy reply; then the caller reads the database to find out.
-    pub async fn commit(&mut self) -> Result<(), CommitError> {
-        self.inner.commit().await
+    /// [`Error::commit_failure`](crate::Error::commit_failure) says how a
+    /// failed commit ended.
+    pub async fn commit(&mut self) -> crate::Result<()> {
+        self.inner.commit().await.map_err(crate::Error::from_commit)
     }
 
     /// Discard the staged plans and keep the transaction usable. Their
-    /// pending answers read [`PendingError::RolledBack`].
+    /// pending answers read `transaction_rolled_back`.
     ///
     /// # Errors
     ///
-    /// Returns [`PendingError::Closed`] after [`Self::close`].
-    pub fn rollback(&mut self) -> Result<(), PendingError> {
-        self.inner.rollback()
+    /// Returns `transaction_closed` after [`Self::close`].
+    pub fn rollback(&mut self) -> crate::Result<()> {
+        self.inner.rollback().map_err(crate::Error::from_pending)
     }
 
     /// Discard the staged plans and end the transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`PendingError::Closed`] when already closed.
-    pub fn close(&mut self) -> Result<(), PendingError> {
-        self.inner.close()
-    }
-}
-
-/// A commit failure as an SDK [`Error`](crate::Error), keeping its canonical
-/// diagnostic code, the failing plan index and the typed
-/// [`failure`](crate::Error::failure).
-impl From<CommitError> for crate::Error {
-    fn from(error: CommitError) -> Self {
-        Self::from_sdk_execution_with_source(
-            error.diagnostic(),
-            crate::ModelValidationPhase::Input,
-            Some(Box::new(error)),
-        )
-    }
-}
-
-/// A staging or pending-answer failure as an SDK [`Error`](crate::Error).
-impl From<PendingError> for crate::Error {
-    fn from(error: PendingError) -> Self {
-        match error {
-            PendingError::Failed { diagnostic, .. } => {
-                Self::from_sdk_execution(*diagnostic, crate::ModelValidationPhase::Input)
-            }
-            PendingError::Refused { diagnostic, .. } => {
-                Self::from_sdk_execution(*diagnostic, crate::ModelValidationPhase::Input)
-            }
-            PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
-                Self::from_contract_diagnostic(*diagnostic)
-            }
-            error => Self::Other {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-        }
+    /// Returns `transaction_closed` when already closed.
+    pub fn close(&mut self) -> crate::Result<()> {
+        self.inner.close().map_err(crate::Error::from_pending)
     }
 }
 

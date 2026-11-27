@@ -520,19 +520,9 @@ fn assert_model_error(
     code: &str,
     path: &[&str],
 ) {
-    let crate::Error::ModelValidation {
-        phase: actual_phase,
-        code: actual,
-        path: actual_path,
-        ..
-    } = error
-    else {
-        panic!("expected model validation error")
-    };
-    assert_eq!(actual_phase, phase);
-    assert_eq!(actual, code);
+    assert!(error.is_model_refusal(phase, code), "{error:?}");
     assert_eq!(
-        actual_path,
+        error.flat_path(),
         path.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>()
     );
 }
@@ -553,17 +543,8 @@ async fn public_relation_preflight_failures_are_zero_io() {
         .insert_many(vec![create("ok", "0x9"), create("reject-input", "0x9")])
         .await
         .unwrap_err();
-    assert!(matches!(&error, crate::Error::Classified { .. }));
-    assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-    assert_eq!(
-        error.model_validation_phase(),
-        Some(crate::error::ModelValidationPhase::Input)
-    );
-    assert_eq!(error.code(), Some("rejected_create"));
-    assert_eq!(
-        error.path(),
-        Some(&["rows".into(), "[1]".into(), "position".into()][..])
-    );
+    assert_eq!(error.reported_code(), "rejected_create");
+    assert_eq!(error.flat_path(), ["rows", "[1]", "position"]);
     assert_model_error(
         db.relations::<Assignment>()
             .insert(create("p", "not-an-iid"))
@@ -721,7 +702,7 @@ async fn hydrated_generated_reference_preserves_database_origin_before_relation_
         .insert(create_from_person("captain", &person))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("reference_database_mismatch"));
+    assert_eq!(error.code(), "reference_database_mismatch");
     assert!(
         foreign_state.lock().unwrap().events.is_empty(),
         "foreign-origin rejection must occur before opening a transaction"
@@ -735,7 +716,7 @@ async fn hydrated_generated_reference_preserves_database_origin_before_relation_
         .insert(create_from_person("captain", &person))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some("reference_database_mismatch"));
+    assert_eq!(error.code(), "reference_database_mismatch");
     assert_eq!(hook.before.load(Ordering::SeqCst), 1);
     assert_eq!(hook.after.load(Ordering::SeqCst), 0);
     assert!(
@@ -784,7 +765,7 @@ async fn detached_snapshot_reference_rejects_mutation_before_provider_io() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.code(), Some("projected_snapshot_detached"));
+    assert_eq!(error.code(), "projected_snapshot_detached");
     assert!(
         state.lock().unwrap().events.is_empty(),
         "detached snapshot rejection must occur before provider I/O"
@@ -799,8 +780,8 @@ async fn public_relation_insert_provider_error_rolls_back() {
         .insert(create("p", "0x9"))
         .await
         .unwrap_err();
-    assert!(matches!(error, crate::Error::QueryExecution { .. }));
-    assert!(error.to_string().contains("Provider query failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Provider);
+    assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
     assert!(!error.to_string().contains("insert failed"));
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Write), Event::Query(_), Event::Rollback] = guard.events.as_slice()
@@ -845,7 +826,7 @@ async fn public_relation_document_validation_failure_rolls_back() {
         .await
         .unwrap_err();
     // The shared plan decoder rejects an undeclared player attribute before hydration.
-    assert_eq!(error.code(), Some("query_remote_answer_kind"));
+    assert_eq!(error.code(), "query_remote_answer_kind");
     let guard = state.lock().unwrap();
     assert!(matches!(
         guard.events.as_slice(),
@@ -907,9 +888,8 @@ async fn public_relation_batch_provider_error_rolls_back_whole_call() {
         .insert_many(vec![create("first", "0x9"), create("second", "0x9")])
         .await
         .unwrap_err();
-    assert!(matches!(&error, crate::Error::Classified { .. }));
-    assert_eq!(error.category(), crate::ErrorCategory::QueryExecution);
-    assert_eq!(error.code(), Some("provider_operation_failed"));
+    assert_eq!(error.category(), crate::ErrorCategory::Provider);
+    assert_eq!(error.code(), "provider_operation_failed");
     assert!(!error.to_string().contains("batch insert failed"));
     let guard = state.lock().unwrap();
     assert!(matches!(guard.events.last(), Some(Event::Rollback)));
@@ -1260,9 +1240,7 @@ async fn public_relation_subtypes_reject_invalid_evidence_before_materialization
             .all()
             .await
             .unwrap_err();
-        assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-        assert_eq!(error.sdk_category(), Some("integrity"));
-        assert_eq!(error.code(), Some(code));
+        assert_eq!(error.code(), code);
         let guard = state.lock().unwrap();
         let [Event::Open(TxType::Read), Event::Query(query), Event::Close] =
             guard.events.as_slice()
