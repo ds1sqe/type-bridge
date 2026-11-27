@@ -19,7 +19,7 @@ test("the Node package root has an exact generated-only runtime surface", () => 
     "PlanBuilder", "PlanCondition", "PlanError", "PlanExpr", "PlanInput", "PlanInputValue", "PlanNewThing",
     "PlanRecording", "PlanTemplate", "PlanThing", "PlanValue", "RawQueryError", "RawTransaction",
     "StagedTransaction", "TransactionContext", "Value", "boolean", "date", "datetime", "datetimetz",
-    "decimal", "double64", "duration", "ensureDatabase", "integer64", "integer64FromNumberUnsafe", "openMigrationCatalog",
+    "debug", "decimal", "double64", "duration", "ensureDatabase", "integer64", "integer64FromNumberUnsafe", "openMigrationCatalog",
     "planFieldToken", "planInsert", "planInsertMany", "planMatch", "setDebugListener", "string",
   ]);
 });

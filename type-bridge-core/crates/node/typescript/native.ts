@@ -511,7 +511,8 @@ export interface NativePlanBuilder {
 
 interface NativePlanBuilderModule {
   planAnswerValue(json: string): unknown;
-  setDebugListener(callback: ((json: string) => void) | null): void;
+  setDebugListener(callback: ((json: string | null) => void) | null): void;
+  flushDebug(): Promise<void>;
   NodePlanBuilder: new (queryLimits?: NativeQueryLimits) => NativePlanBuilder;
 }
 

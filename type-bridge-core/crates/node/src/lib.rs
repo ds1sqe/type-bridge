@@ -10,7 +10,7 @@
 #[cfg(feature = "contract-test-adapter")]
 mod contract_test_adapter;
 mod debug;
-pub use debug::set_debug_listener;
+pub use debug::{flush_debug, set_debug_listener};
 mod iid;
 pub use iid::validate_iid;
 pub mod limits;

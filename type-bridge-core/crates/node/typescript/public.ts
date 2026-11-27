@@ -7,6 +7,7 @@ export {
   RawQueryError,
   type RawValue,
   setDebugListener,
+  debug,
   type DebugEvent,
   MigrationApprovalBuilder,
   MigrationApprovalSet,

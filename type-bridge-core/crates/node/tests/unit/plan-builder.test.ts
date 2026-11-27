@@ -5,6 +5,7 @@ import path = require("node:path");
 import test = require("node:test");
 
 import {
+  debug,
   setDebugListener,
   type DebugEvent,
   Iid,
@@ -256,15 +257,41 @@ test("plan build forwards debug metadata to the host listener", async () => {
   const events: DebugEvent[] = [];
   setDebugListener((event) => events.push(event));
   try {
-    purchase("LOG_SECRET", "I1", "A1").canonicalBytes();
-    for (let attempt = 0; attempt < 100 && !events.some((event) => event.name === "type_bridge.plan.build"); attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.ok(events.some((event) => event.name === "type_bridge.plan.build"));
+    for (let index = 0; index < 100; index++) purchase("LOG_SECRET", `I${index}`, "A1").canonicalBytes();
+    // Records are queued for the JS thread; the flush waits for every one.
+    await debug.flush();
+    assert.equal(events.filter((event) => event.name === "type_bridge.plan.build").length, 100);
     assert.ok(!JSON.stringify(events).includes("LOG_SECRET"));
   } finally {
     setDebugListener(null);
   }
+});
+
+test("debug.flush resolves at once without a listener", { timeout: 5_000 }, async () => {
+  setDebugListener(null);
+  purchase("UNHEARD", "I1", "A1").canonicalBytes();
+  await debug.flush();
+});
+
+test("a pending debug.flush keeps Node running until the records arrive", () => {
+  // The record queue does not keep Node alive; the flush's own promise must.
+  const script = `
+    const sdk = require('./dist/public.js');
+    const fixture = require('./tests/fixtures/plan-builder-purchase.json');
+    const authority = new sdk.PlanAuthority(Buffer.from(fixture.declared_hex, 'hex'), fixture.scope, fixture.profile);
+    let builds = 0;
+    sdk.setDebugListener((event) => { if (event.name === 'type_bridge.plan.build') builds++; });
+    for (let index = 0; index < 10; index++) {
+      const builder = sdk.Plan.builder();
+      builder.exact({typeKey: JSON.stringify({kind: 'entity', label: 'item'})});
+      builder.count();
+      builder.build(authority);
+    }
+    sdk.debug.flush().then(() => console.log('builds=' + builds));
+  `;
+  const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 30_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "builds=10");
 });
 
 

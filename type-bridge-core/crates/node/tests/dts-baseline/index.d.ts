@@ -399,5 +399,18 @@ export interface DebugEvent {
 }
 /** Forward Rust debug records to the host logger; null disables forwarding. */
 export declare function setDebugListener(listener: ((event: DebugEvent) => void) | null): void;
+/** Delivery control for the records {@link setDebugListener} receives. */
+export declare const debug: {
+    /**
+     * Resolve once every debug record emitted before the call has reached the
+     * current listener, in emission order; at once without a listener.
+     *
+     * Records reach the listener only when the event loop turns, so they can
+     * arrive after the operation that emitted them settles. Records queued for a
+     * listener that has since been replaced or cleared are not awaited: flush
+     * before replacing it.
+     */
+    flush(): Promise<void>;
+};
 export { Expr, Value } from "./plan-values.js";
 export type { BatchWriteResult, WriteResult } from "./runtime-projection.js";
