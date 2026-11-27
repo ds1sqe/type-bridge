@@ -283,10 +283,15 @@ not keep Node running, but a pending flush does. A Node flush waits only for the
 current listener's records.
 
 Python's flush blocks and releases the GIL while it waits, so it works the same
-in synchronous code and in coroutines. It raises `RuntimeError` when called from
-a handler that is receiving a TypeBridge record, because that wait could never
-finish. It cannot recover records that a full queue dropped. Node's flush is
-asynchronous only: listeners run when the event loop turns.
+in synchronous code and in coroutines; Ctrl-C interrupts the wait. Handlers run
+on TypeBridge's logging thread and must not wait on the thread that is flushing,
+for example with `asyncio.run_coroutine_threadsafe(...).result()` onto a loop
+blocked in `flush()`. The flush raises `RuntimeError` when called from a handler
+that is receiving a TypeBridge record, because that wait could never finish. It
+cannot recover records that a full queue dropped, and under sustained overload
+it can wait a long time for room in that queue. A forked child starts its own
+logging thread; records still queued in the parent at the fork stay there. Node's
+flush is asynchronous only: listeners run when the event loop turns.
 
 Rust and C have no flush. A Rust subscriber's layers and a C database callback
 run before the call that emitted the record returns.

@@ -18,11 +18,19 @@ def flush() -> None:
     whose result the caller already holds. It releases the GIL while it waits
     and returns at once when nothing is queued.
 
-    Call it from synchronous code or from a coroutine. Records that arrived while
-    the queue was full were dropped and are not recovered.
+    Call it from synchronous code or from a coroutine. Handlers run on the
+    background thread, so a handler must not wait on the thread that is
+    flushing, for example with ``asyncio.run_coroutine_threadsafe(...).result()``
+    onto a loop that is blocked in ``flush``. Records that arrived while the
+    queue was full were dropped and are not recovered; under sustained overload
+    the flush can wait a long time for room in that queue. A signal such as
+    Ctrl-C interrupts the wait. A forked child starts its own background thread;
+    records still queued in the parent at the fork stay the parent's.
 
     Raises:
         RuntimeError: When called from a handler that is receiving a TypeBridge
             debug record; that wait could never finish.
+        KeyboardInterrupt: When Ctrl-C arrives during the wait (or whatever
+            exception another signal handler raises).
     """
     _debug_flush()
