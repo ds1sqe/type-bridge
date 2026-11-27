@@ -8,7 +8,9 @@ Every reader replays and re-encodes every manifest; nothing is trusted from
 bytes alone. This document specifies the manifest formats, the history rules,
 the three-way merge, merge and rebase of divergent histories, the journal and
 the semantics of the `type-bridge migration` commands, precisely enough for
-another implementation to read and write compatible histories.
+another implementation to read and write compatible manifests, histories,
+bundles and journals. [Interoperability](#interoperability) lists what only
+the reference engine defines.
 
 Canonical JSON, fingerprints and the type, attribute and role spellings are
 those of the [query-plan wire format](query-plan.md#canonicalization-and-fingerprint).
@@ -105,17 +107,78 @@ even when empty.
 
 ### Fingerprints and states
 
-`fingerprints.source` and `fingerprints.target` each hold three fingerprints:
+Every fingerprint is `{"algorithm":"sha256","canonicalization":C,"digest":H,"domain":D}`,
+plus `"semantic_profile":P` exactly when a profile is bound; `H` is 64
+lowercase hex digits of
 
-| Member | Domain | Canonicalization |
-| --- | --- | --- |
-| `declared_identity` | `typebridge.schema.managed-declared-identity` | `typebridge.managed-declared/v1` |
-| `resolution_identity` | `typebridge.schema.declared-identity` | `typebridge.schema-canonical-json/v1` |
-| `semantics` | `typebridge.schema.managed-semantic` | `typebridge.managed-semantic/v1`, with `semantic_profile` |
+```text
+SHA-256( UTF8("typebridge.fingerprint/v1") || 0x00
+       || frame(UTF8(D)) || frame(UTF8(C))
+       || (0x01 || frame(UTF8(P)))   when a profile is bound, else 0x00
+       || frame(BYTES) )
+frame(x) = u64be(byte length of x) || x
+```
 
-`fingerprints.plan` has domain `typebridge.migration.plan` and
-canonicalization `typebridge.migration-plan/v1` over the canonical bytes of
-`{"steps":[...]}`; step order is part of it.
+where `BYTES` is the canonical JSON of the object below.
+
+| Fingerprint | `D` | `C` | `P` | `BYTES` |
+| --- | --- | --- | --- | --- |
+| `declared_identity` = STATE `managed_declared_identity` | `typebridge.schema.managed-declared-identity` | `typebridge.managed-declared/v1` | none | `{"facts":[FACT…],"format_version":1,"managed_scope":SCOPE,"required_capabilities":CAPS}` |
+| `resolution_identity` = STATE `declared_identity` | `typebridge.schema.declared-identity` | `typebridge.schema-canonical-json/v1` | none | `{"facts":[FACT…],"format_version":1,"required_capabilities":CAPS}` |
+| `semantics` = STATE `managed_semantic_schema` = step `source_semantics`/`target_semantics` | `typebridge.schema.managed-semantic` | `typebridge.managed-semantic/v1` | the semantic profile | the semantic view below |
+| `fingerprints.plan` | `typebridge.migration.plan` | `typebridge.migration-plan/v1` | none | `{"steps":STEPS}`, exactly the manifest's `steps` |
+| step `delta_fingerprint` | `typebridge.migration.schema-delta` | `typebridge.schema-delta/v1` | none | the step's `delta` |
+| assertion `plan_fingerprint` | `typebridge.query.migration-assertion` | `typebridge.migration-assertion/v1` | none | the step's `plan` |
+| backfill `plan_fingerprint` | `typebridge.migration.backfill` | `typebridge.migration-backfill/v1` | the plan's `managed_semantics` profile | the step's `plan` |
+| `contract.semantic_profile.fingerprint` | `typebridge.schema.semantic-profile` | `typebridge.semantic-profile/v1` | none | `{"id":P,"key_owns_default":CARD(1,1),"owns_default":CARD(0,1),"plays_default":CARD(0,unbounded),"relates_default":CARD(0,1)}` |
+| `contract.lowering_profile.fingerprint` | `typebridge.schema.lowering-profile` | `typebridge.schema-lowering-profile/v1` | the lowering profile id | the frozen lowering-registry document |
+| `managed_scope.profile.fingerprint` | `typebridge.schema.managed-scope-profile` | `typebridge.managed-scope-profile/v1` | none | `{"internal_facts":"excluded","non_internal_facts":"managed","profile_id":"typebridge.managed-scope/exclusive/v1"}` |
+
+`FACT…` is every fact of the declared schema in [fact-identity
+order](#facts); the exclusive scope manages every declared fact. `CAPS` is
+the declared schema's `required_capabilities`, `SCOPE` the manifest's
+`managed_scope`, and `CARD(n,m)` is `{"kind":"cardinality","max":"m","min":"n"}`
+with `"unbounded"` for no maximum.
+
+The **semantic view** is
+
+```json
+{"facts":[{"id":FACT_ID,"value":SV}…],"format_version":1,"managed_scope":SCOPE,"required_capabilities":CAPS,"semantic_profile":P,"semantic_profile_fingerprint":F,"timezone_policy":"typedb-iana-2024a/v1"}
+```
+
+with `F` the semantic-profile binding fingerprint and entries in `FACT_ID`
+order. Each declared fact gives one entry:
+
+- a `card` annotation on owns, relates or plays equal to the subject's
+  effective default (owns `0..1`, owns with `key` `1..1`, relates `0..1`,
+  plays `0..unbounded`) is `{"kind":"materialized_cardinality","value":{"cardinality":CARD,"subject":SUBJ}}`;
+- a `range` with `datetime_tz` bounds is `{"kind":"time_zone_range","value":{"lower_utc_nanoseconds":K|null,"subject":SUBJ,"upper_utc_nanoseconds":K|null}}`,
+  and `values` of `datetime_tz` is `{"kind":"time_zone_values","value":{"subject":SUBJ,"utc_nanoseconds":[K…]}}`
+  (`K` sorted numerically, duplicates kept);
+- any other fact is `{"kind":"direct","value":FACT}`.
+
+Every owns, relates or plays fact with no `card` annotation adds an entry
+with id `{"kind":"annotation","value":{"kind":{"kind":"card"},"subject":SUBJ}}`
+and a `materialized_cardinality` value holding the effective default. `K` is
+a decimal `i128` string of nanoseconds since 0000-03-01T00:00:00Z: the
+proleptic day count of the local date (1970-01-01 is day 719468) times
+86,400×10⁹, plus the local time of day in nanoseconds, minus
+`effective_offset_seconds`×10⁹.
+
+The binding fingerprints are constants per profile:
+
+| Binding | Digest |
+| --- | --- |
+| managed scope `typebridge.managed-scope/exclusive/v1` | `833c78025a775fdad6803a4f399a9edc4c7dd6b79fdb2efd3f48b6e1f751cf74` |
+| semantic `typedb-3.13.6/v1` | `4c6420b8f04f41f45e0f22157037ebdc1fbff65400e6e8294fb25da0780d1ec6` |
+| semantic `typedb-3.12.1/v1` | `ac7e4d41e9123690a302ca8d25ae20dd6fb44a6cde078d2ac155d2b2056d7308` |
+| lowering `typedb-3.13.6-schema-lowering/v1` | `ca44485552f75206a9acb6ea8620dd2c3e0b93a3ade797a5557f0f94076906e7` |
+| lowering `typedb-3.12.1-schema-lowering/v1` | `ef069661a00d66d3804d7440fa867d8d8c08f6c2f9bbc1bdd7a0505684e249d2` |
+
+The lowering-registry document itself is pinned, for 3.12.1, in
+`type-bridge-core/crates/schema-migration/tests/fixtures/typedb-3.12.1-schema-lowering-v1.json`;
+the 3.13.6 document differs only in `id`, `semantic_profile` and
+`provider_version`. A writer may treat the lowering digests as constants.
 
 A parentless manifest starts at the genesis state; any other at its first
 parent's target state. The target is the state after every step. Declared
@@ -148,28 +211,18 @@ with `STATE` = `{"declared_identity":F,"format":1,"managed_declared_identity":F,
 | redefine | `{"expected":FACT,"kind":"redefine","replacement":FACT}`, same identity, different payload | redefine back |
 | undefine | `{"fact":FACT,"kind":"undefine"}` | define the fact |
 
-A `FACT` is `{"kind":K,"value":{...}}`. Its identity is the kind and the
-identity members. Facts order by kind, in this table's order, then identity.
-
-| `K` | Identity | Payload |
-| --- | --- | --- |
-| `type` | `{"kind":"entity"/"relation"/"attribute","label":L}` | none |
-| `sub` | subtype and supertype (same kind) | none |
-| `value` | attribute label | value type (`string`, `long`, `double`, `boolean`, `date`, `datetime`, `datetime_tz`, `decimal`, `duration`) |
-| `owns` | owner (entity or relation), attribute | collection mode (unordered or ordered list) |
-| `relates` | relation, role `{"declaring_relation":R,"label":L}` | specialized role (optional), collection mode |
-| `plays` | player, role | none |
-| `annotation` | subject (a type, sub, value, owns, relates, plays or function fact) and kind (`abstract`, `independent`, `key`, `unique`, `distinct`, `card`, `regex`, `range`, `values`, `doc`, or `meta` with its key) | value |
-| `function` | function name | signature and verbatim TypeQL body |
-| `struct` | struct name | fields |
+A `FACT` is `{"kind":K,"value":P}`; its exact members are in [Facts](#facts).
 
 Only `value`, `owns`, `relates`, `annotation`, `function` and `struct` facts
 can be redefined. A delta cannot express struct changes, a function
 redefinition (remove it in one migration and add it in the next), function
 metadata changes, or undefining and redefining one identity at once. The
-operations of every schema step must equal the canonical dependency plan the
-reader computes from the step's source and target
-(`migration_manifest_dependency_plan_mismatch`).
+operations of every schema step must equal the [canonical dependency
+plan](#dependency-plan) the reader computes from the step's source and
+target (`migration_manifest_dependency_plan_mismatch`). A STATE's
+`selection` lists the identities (`FACT_ID`) of every fact of the declared
+schema at that state, in fact-identity order; the exclusive scope selects
+every declared fact, so the empty schema selects `[]`.
 
 **assertion** is `{"contract":{...,"plan_fingerprint":F},"expected":"no_rows","kind":"assertion","plan":ASSERTION_PLAN}`.
 Assertions guard conditional schema work and immediately precede the schema
@@ -179,7 +232,7 @@ step they cover (`migration_manifest_orphan_assertion`,
 the verifier-derived requirement exactly (`migration_manifest_missing_assertion`,
 `migration_manifest_extra_assertion`, `migration_manifest_assertion_plan_mismatch`).
 The contract adds capability `migration.conditional-resolution`; source and
-target semantics are equal.
+target semantics are equal. See [Assertion derivation](#assertion-derivation).
 
 **backfill** is `{"contract":{...,"plan_fingerprint":F,"reverse":R?},"kind":"backfill","plan":BACKFILL_PLAN}`.
 The plan is a closed copy-attribute program (owner, source, destination,
@@ -200,6 +253,182 @@ checksum; a user program names a registration and its code is not covered.
 Backfill and data steps never change the schema. Each schema step chains from
 the previous step's target (`migration_manifest_step_chain_mismatch`).
 
+### Facts
+
+Shared shapes: `T` = `{"kind":"entity"|"relation"|"attribute","label":L}`,
+`R` = `{"declaring_relation":L,"label":L}`, `A` (attribute) and `NAME`
+(function or struct) are bare label strings, and `VT` is one of `string`,
+`long`, `double`, `boolean`, `date`, `datetime`, `datetime_tz`, `decimal`,
+`duration`.
+
+| `K` | `P` |
+| --- | --- |
+| `type` | `{"id":T}` |
+| `sub` | `{"id":{"subtype":T,"supertype":T}}` |
+| `value` | `{"id":A,"value_type":VT}` |
+| `owns` | `{"collection_mode":"ordered_list","id":{"attribute":A,"owner":T}}`; `collection_mode` is omitted when unordered |
+| `relates` | `{"collection_mode":"ordered_list","id":{"relation":T,"role":R},"specializes":R}`; `specializes` always present, `null` when the role specializes none; `collection_mode` as for owns |
+| `plays` | `{"id":{"player":T,"role":R}}` |
+| `annotation` | `{"id":{"kind":AK,"subject":SUBJ},"value":AV}` |
+| `function` | `{"body":S,"id":NAME,"signature":{"parameters":[{"name":L,"type_ref":TR}…],"returns":RET}}` |
+| `struct` | `{"fields":[{"name":L,"optional":B,"value_type":VT}…],"id":NAME}` |
+
+`TR` is `{"kind":"value","value":VT}` or `{"kind":"schema","value":L}` (a
+`VT` spelling is always the value form). `RET` is `{"elements":EL,"kind":"scalar"}`
+(one element object), `{"elements":[EL,EL,…],"kind":"tuple"}` (two or more) or
+`{"elements":[EL,…],"kind":"stream"}`, with `EL` = `{"optional":B,"type_ref":TR}`.
+Parameters, return elements and struct fields keep declaration order; `body`
+is the function's TypeQL body verbatim (non-empty, not trimmed). `SUBJ` is
+`{"kind":"type"|"sub"|"value"|"owns"|"relates"|"plays"|"function","value":ID}`
+with `ID` that fact's identity.
+
+| Annotation | `AK` | `AV` | Subjects |
+| --- | --- | --- | --- |
+| abstract | `{"kind":"abstract"}` | `{"kind":"presence"}` | type, relates |
+| independent | `{"kind":"independent"}` | presence | attribute type |
+| key, unique | `{"kind":"key"}`, `{"kind":"unique"}` | presence | owns |
+| distinct | `{"kind":"distinct"}` | presence | owns, relates |
+| card | `{"kind":"card"}` | `{"kind":"cardinality","value":{"kind":"cardinality","max":M,"min":N}}` | owns, relates, plays |
+| regex | `{"kind":"regex"}` | `{"kind":"regex","value":S}` | value, owns |
+| range | `{"kind":"range"}` | `{"kind":"range","value":{"lower":CV,"upper":CV}}`, an absent bound `null` | value, owns |
+| values | `{"kind":"values"}` | `{"kind":"values","value":[CV…]}` | value, owns |
+| doc | `{"kind":"doc"}` | `{"kind":"doc","value":S}` | type, sub, owns, relates, plays, function |
+| meta | `{"key":L,"kind":"meta"}` | `{"kind":"meta","value":{"kind":"string","value":S}}` | as doc |
+
+`N` and `M` are canonical decimal `u64` strings, `M` `"unbounded"` without a
+maximum, `M ≥ N` and `M ≠ 0`. `CV` is a query-plan scalar. A range has at
+least one bound, one domain other than `duration`, and lower < upper;
+`values` is non-empty, single-domain and duplicate-free; regex, doc and meta
+strings are non-empty. `values` members are ordered by value: strings and
+decimals (canonical text) bytewise; longs numerically; doubles by the
+unsigned 64-bit pattern; `false < true`; dates by (year, month, day);
+datetimes by (date, hour, minute, second, nanosecond); `datetime_tz` by
+(local, zone with `utc` < offsets by seconds < named zones bytewise,
+effective offset); durations by (negative, months, days, seconds,
+nanoseconds).
+
+**Fact-identity order** (`define`, `selection` and every fingerprint view):
+first the kind (`type < sub < value < owns < relates < plays < annotation <
+function < struct`), then a key tuple compared left to right (not the JSON
+member order):
+
+| Kind | Key |
+| --- | --- |
+| type | (type kind `entity < relation < attribute`, label) |
+| sub | (subtype, supertype) |
+| value | (attribute label) |
+| owns | (owner, attribute) |
+| relates | (relation, role) |
+| plays | (player, role) |
+| annotation | (subject, annotation kind) |
+| function, struct | (name) |
+
+A type compares as (kind, label), a role as (declaring relation, label),
+labels bytewise, a subject by kind (`type < sub < value < owns < relates <
+plays < function`) then key, and an annotation kind by `abstract <
+independent < key < unique < distinct < card < regex < range < values < doc <
+meta` (meta by key). A `FACT_ID` is `{"kind":K,"value":ID}`.
+
+### Dependency plan
+
+From the step's source `S` and target `G`, refusing differing struct facts
+(`unsupported_struct_migration`), a changed annotation on a function present
+on both sides (`unsupported_function_metadata_migration`) and a changed
+function (`unsupported_function_migration`):
+
+1. `added` = ids(`G`) − ids(`S`), `removed` = ids(`S`) − ids(`G`),
+   `redefined` = ids in both whose facts differ.
+2. In one schema, fact F requires: sub, its two types; value, its attribute
+   type; owns, its owner and attribute types and the attribute's value fact,
+   or, when the attribute declares none, every sub fact up to the nearest
+   ancestor with a value fact and that value fact; relates, its relation
+   type and, when it specializes `R′`, the relates fact of `R′` and every sub
+   fact from the relation up to `R′`'s declaring relation; plays, its player
+   type and the role's relates fact; an annotation, its subject; a function,
+   the type or struct of every schema label in its signature and its body
+   references.
+3. `order(graph, N)`: restrict to `N` (edges leaving `N` are ignored), take
+   strongly connected components each sorted by identity, key a component
+   by its smallest member, and emit prerequisite-first, choosing the ready
+   component with the smallest key each time.
+4. Emit: for each component of `order(graph(G), added)` one `define` of its
+   facts, folding into a component holding a function every added annotation
+   whose subject is that function (an emptied component emits nothing); then
+   for each component of `order(graph(G), redefined)`, each member ascending,
+   a `redefine` (`expected` from `S`, `replacement` from `G`); then, over the
+   reversed `order(graph(S), removed)`, each member descending, an `undefine`
+   of the fact from `S`.
+
+### Assertion derivation
+
+For one schema step (source `S`, target `G`), conditions are derived per
+operation `i` in delta order; every condition of a `conditional` operation
+is one assertion, in derivation order, and all of a step's assertions
+immediately precede it. A conditional `unresolvable` condition refuses
+(`migration_manifest_unresolvable_conditional_assertion`). The verifier also
+accepts that set interleaved with the resolvable conditions of `destructive`
+operations; `make` writes the first. Ids are `<prefix>assert-<i>-<n>`, `n`
+counting from 0 within operation `i`: `make` uses no prefix, merge and rebase
+the authored delta's id and `-` (`t2-schema-delta-assert-0-0`).
+
+Conditions, by operation:
+
+- define: an annotation whose anchor (the type; the subtype of a sub; the
+  attribute of a value; the owner of owns; the relation of relates; the
+  player of plays) cannot have source instances (it is neither a source type
+  nor a target supertype of one; for `@abstract`, not a source type) yields
+  none, any other follows the transitions below; a `sub` whose subtype
+  exists in `S` is `unresolvable(subtype_transition_requires_backfill)`; a
+  specializing `relates` whose relation exists in both is
+  `no_instances(relation, subtypes)`.
+- redefine: an annotation follows the transitions; a `value` whose type
+  changed is `unresolvable(value_type_conversion_requires_backfill)`; a
+  `relates` is `no_instances(old relation, subtypes)`.
+- undefine: an annotation whose subject is gone from `G` yields none; a
+  `type` is `no_instances(type, subtypes)`; a specializing `relates` as for
+  define.
+- Transitions: `abstract` added is `no_instances(type, exact)`;
+  `independent` removed is `no_orphan_attributes(attribute)`; `key` or
+  `unique` added is `unresolvable(key_requires_distinct_owners)` or
+  `unresolvable(unique_requires_distinct_owners)`; `card` compares the
+  effective cardinalities: on owns a higher minimum is `owns_minimum(1)` when
+  it becomes 1, else `unresolvable(owns_minimum_requires_distinct_attributes)`,
+  then a lower maximum is `owns_maximum(new max)`; on relates or plays it is
+  one `unresolvable(...requires_distinct_...)`; `range` with a new side gives
+  `range_lower(subject, lower)` when the lower bound narrows, then
+  `range_upper(subject, upper)`; `values` with a new side gives
+  `values_narrowed(subject, new set)` when a member was removed or there was
+  no set; `regex` with a new side is
+  `unresolvable(regex_narrowing_requires_value_regex)`. A conditional
+  operation with no condition that is not proven condition-free is
+  `unresolvable(conditional_transition_requires_backfill)`.
+
+Each plan is `{"bindings":[{"id":k,"variable":V}…],"expectation":"no_rows","format":1,"managed_semantics":SRC,"outputs":[…],"patterns":[…],"required_capabilities":[…],"witnesses":[…]}`
+with `SRC` the step source's managed semantics and sorted outputs and
+witnesses. Patterns are `{"binding":k,"include_subtypes":B,"kind":"isa","type_id":T}`,
+`{"attribute":k,"attribute_id":A,"kind":"has","owner":k}`,
+`{"comparator":C,"kind":"value","left":OP,"right":OP}` (`OP` is
+`{"binding":k,"kind":"binding"}` or `{"kind":"literal","value":CV}`) and
+`{"kind":"not","patterns":[…]}`.
+
+| Condition | Bindings | Patterns | Outputs / witnesses |
+| --- | --- | --- | --- |
+| `no_instances(T, s)` | 0 `instance` | isa(0, s, T) | [0] / [] |
+| `owns_minimum(O, 1)` | 0 `owner`, 1 `attribute` | isa(0, subtypes, owner); not[has(1, A, 0)] | [0] / [1] |
+| `owns_maximum(O, m)` | 0 `owner`, `attribute_0`…`attribute_m` as 1…m+1 | isa(0, subtypes, owner); has(j, A, 0) each j; value(not_equal, i, j) each i < j | [0] / [1…m+1] |
+| `no_orphan_attributes(A)` | 0 `attribute`, 1 `owner` | isa(0, subtypes, A); not[has(0, A, 1)] | [0] / [1] |
+
+The scalar conditions start from a value subject (binding 0 `attribute`,
+isa(0, subtypes, A); outputs [0]; compared value binding 0) or an owns
+subject (0 `owner`, 1 `attribute`, isa then has(1, A, 0); outputs [0],
+witnesses [1]; compared value binding 1) and append `less(v, lower)`
+(`range_lower`), `greater(v, upper)` (`range_upper`) or one
+`not_equal(v, a)` per allowed `a` (`values_narrowed`). A plan's
+`required_capabilities` are `query.migration-assertion` and, per pattern
+(recursing into `not`), `query.pattern.isa` (and `query.pattern.isa-subtypes`
+when including subtypes), `query.pattern.has`, `query.pattern.value` and
+`query.pattern.negation`.
+
 ### Safety and reversibility
 
 `safety.classification` is one of, in order: `formal_only < schema_metadata <
@@ -210,6 +439,48 @@ class (verified conditional or empty-domain backfill work contributes
 `conditional`; unresolved `backfill_required`, `opaque` or `unsupported`
 schema work is `migration_manifest_unresolved_safety`), a backfill
 `backfill_required`, a data step `opaque`.
+
+A schema operation's class: a `define` takes the maximum over its facts; a
+`redefine` or `undefine` its fact's; undefining an annotation whose subject
+is a function absent from the target is `schema_metadata`.
+
+| Fact | define | redefine | undefine |
+| --- | --- | --- | --- |
+| type | additive | unsupported | destructive |
+| sub | conditional | conditional | destructive |
+| value | additive | destructive | destructive |
+| owns, plays | additive | unsupported | destructive |
+| relates without `specializes` | additive | see below | destructive |
+| relates with `specializes` | conditional | see below | conditional |
+| function | additive | opaque | destructive |
+| struct | unsupported | unsupported | unsupported |
+
+A relates redefinition is unsupported when its collection mode changed,
+otherwise conditional when `specializes` changed (any other is unsupported).
+An annotation is unsupported outside these subject/kind pairs: type —
+abstract, independent, doc, meta; sub — doc, meta; value — regex, range,
+values, doc, meta; owns — key, unique, distinct, card, regex, range, values,
+doc, meta; relates — abstract, distinct, card, doc, meta; plays — card, doc,
+meta; function — only doc and meta defined with their function, which are
+`schema_metadata`. Otherwise an annotation on a `sub` subject, and any `doc`
+or `meta`, is `schema_metadata`, and the rest are:
+
+| Kind | add | change | remove |
+| --- | --- | --- | --- |
+| abstract | conditional | unsupported | additive |
+| independent | additive | unsupported | destructive |
+| key, unique | backfill_required | unsupported | additive |
+| distinct | unsupported | unsupported | unsupported |
+| regex, range, values | conditional | conditional | additive |
+| card | card rule | card rule | card rule |
+
+The card rule compares `from` with `to` (add: default to new; change: old
+to new; remove: old to default; the default is `0..1` for owns and relates
+and `0..unbounded` for plays, regardless of `@key`): equal is `formal_only`,
+`to ⊇ from` is `additive`, `to ⊆ from` with a higher minimum is
+`backfill_required`, anything else `conditional`. A conditional operation
+with its assertions, or a conditional or `backfill_required` one proven
+condition-free, counts as `conditional`.
 
 `safety.reversible` is true when every schema step carries `reverse`, every
 backfill and data step carries a reverse program, and the manifest is not a
@@ -314,7 +585,8 @@ Checksum: `16e2f655babc60867b6c35f4f4fc6fa48226038c19d388daf61e156537663789`
 ## Previews
 
 `<name>.typeql` is a review-only rendering of a verified manifest, written
-beside it and never read by discovery. Schema steps lower to provider TypeQL
+beside it and never read by discovery. Previews are derived files of the
+reference engine and not part of interoperability. Schema steps lower to provider TypeQL
 statements, blank-line separated. A backfill renders as two comment lines
 naming the migration and embedding the canonical plan. A data step renders
 `-- atomic data step <id> (reverse declared | IRREVERSIBLE: no reverse declared)`
@@ -337,7 +609,8 @@ merged head. The `base`, `ours` and `theirs` lines appear with two merged
 heads (ours the smaller identity); the parent lines follow in the join's
 parent order. A preview ends with one newline. The join preview reads only
 what history records and never re-runs the merge classification: the merge
-report is printed by `migration merge`, not stored. `migration plan` and `migration regenerate-previews` re-render
+report is printed by `migration merge`, not stored. `migration plan` and
+`migration regenerate-previews` re-render
 every preview and refuse a missing, stale or edited one
 (`workspace_migration_preview_mismatch`).
 
@@ -471,7 +744,11 @@ Generated packages embed the verified history as
 {"content":{"entries":[{"manifest":MANIFEST,"manifest_digest":H,"source_schema":DECLARED,"target_schema":DECLARED}],"heads":[ID]},"fingerprint":F,"format":"typebridge.migration-history-bundle/v1"}
 ```
 
-Entries are in topological order, heads in identity order. The fingerprint
+`MANIFEST` is the manifest's canonical JSON, `H` its checksum, `ID`
+`{"app_label":S,"name":S}`, and `DECLARED` a declared schema
+`{"declared_identity":F,"facts":[FACT…],"format_version":1,"required_capabilities":CAPS}`
+(`F` the resolution identity). Entries are in topological order, heads in
+identity order. The fingerprint
 has domain `typebridge.migration.history-bundle` and canonicalization
 `typebridge.migration-history-bundle/v1` over the canonical `content` bytes.
 Ceiling 16 MiB. Decoding checks the format
@@ -1115,6 +1392,39 @@ Generated packages embed the history bundle and run the same planner,
 coordinator and journal through `MigrationCatalog`: the caller supplies the
 applied set, the policy is always the default policy, `verify` takes no
 desired schema, and an empty plan is `migration_execution_empty_plan`.
+
+## Interoperability
+
+Manifests, joins, history bundles and journal records are defined above to
+the byte. Previews (`.typeql` files) are derived files of the reference
+engine, for review only: no reader trusts them, they are not part of
+interoperability, and another implementation may render its own. These are
+defined only by the reference engine (paths under `type-bridge-core/crates/`):
+
+- reverse acceptance: a `reverse` is recorded only when the manifest
+  verifies with it, the inverse replays to the exact source and needs no
+  assertion (`schema-migration/src/manifest.rs` `rebuild_verified_manifest`,
+  `generate.rs` `REVERSE_REJECTION_CODES`);
+- function-body references, which are dependency edges
+  (`schema-migration/src/function_dependencies.rs` `references`);
+- schema validation and resolution, which decide whether a state exists
+  (`contract/src/schema.rs` `DeclaredSchema::from_facts`,
+  `schema/src/resolve.rs`);
+- Split-YAML compilation, the source of `make`'s target schema
+  (`schema/src/normalize.rs`, `schema/src/assembler.rs`);
+- semantic value comparison for range narrowing
+  (`contract/src/value.rs` `semantic_cmp_same_domain`) and named time-zone
+  validation against `typedb-iana-2024a/v1` (`schema/src/timezone.rs`);
+- the backfill plan members and their checks
+  (`contract/src/migration_backfill.rs` `AttributeBackfillPlan`) and
+  data-step capabilities (`contract/src/migration_data.rs` `DataStep::new`);
+- journal records other than `applied` (plans, events, backfill events,
+  rollback plans and events, `rolled_back`;
+  `schema-migration-typedb/src/wire.rs`);
+- the lowering-registry document beyond the pinned fixture, and provider
+  TypeQL lowering (`schema-migration/src/lowering.rs`);
+- legacy-bridge inputs: the `python-source-sha256/16` checksum and the
+  adopted-genesis parser (`schema-migration/src/legacy.rs`).
 
 ## Compatibility
 
