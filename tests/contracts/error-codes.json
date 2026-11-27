@@ -211,6 +211,11 @@
       "message": "value annotation subject has no attribute domain"
     },
     {
+      "category": "invalid_contract",
+      "code": "anonymous_typeql_function_parameter",
+      "message": "function parameters must use named variables"
+    },
+    {
       "category": "resource_limit",
       "code": "answer_byte_counter_overflow",
       "message": "Answer byte counter overflow"
@@ -422,6 +427,56 @@
     },
     {
       "category": "invalid_contract",
+      "code": "c_emitter_attribute_domain_missing",
+      "message": "projected C attribute model has no scalar domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_complete_field_missing",
+      "message": "projected C complete field is absent from query fields"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_complete_role_missing",
+      "message": "projected C complete role is absent from query role tokens"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_duplicate_nominal_identifier",
+      "message": "C projection repeats one nominal identifier"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_attribute_missing",
+      "message": "projected C entity field references an absent attribute model"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_create_has_roles",
+      "message": "projected C entity construction cannot contain relation roles"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_field_missing",
+      "message": "projected C entity field is absent from query fields"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_field_not_attribute",
+      "message": "projected C entity fields must reference attribute models"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_field_not_nominal",
+      "message": "projected C entity fields must use nominal attribute models"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_entity_reference_missing",
+      "message": "projected C entity must expose a nominal reference"
+    },
+    {
+      "category": "invalid_contract",
       "code": "c_emitter_evidence_mismatch",
       "message": "projection target, config, handler, or resource evidence does not match this emitter"
     },
@@ -432,8 +487,118 @@
     },
     {
       "category": "invalid_contract",
+      "code": "c_emitter_invalid_cmake_package_config_template",
+      "message": "C emitter invalid cmake package config template"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_invalid_cmake_template",
+      "message": "C emitter invalid cmake template"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_invalid_member_identifier",
+      "message": "projected C member name is outside the configured symbol prefix"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_invalid_pkg_config_template",
+      "message": "C emitter invalid pkg config template"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_attribute_token",
+      "message": "projected C attribute has no deterministic attribute-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_field_token",
+      "message": "projected C field has no deterministic field-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_function_token",
+      "message": "projected C function has no deterministic function-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_model_token",
+      "message": "projected C model has no deterministic model-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_role_token",
+      "message": "projected C relation role has no deterministic role-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_struct_token",
+      "message": "projected C struct has no deterministic struct-token ordinal"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_missing_symbol_prefix",
+      "message": "C projection has no symbol prefix"
+    },
+    {
+      "category": "invalid_contract",
       "code": "c_emitter_projection_mismatch",
       "message": "C projection is not the exact shipped projection of the verified schema authority"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_projection_rejected",
+      "message": "verified schema authority could not be projected through the shipped C policy"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_query_field_attribute_missing",
+      "message": "projected query field attribute is absent"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_query_field_domain_missing",
+      "message": "projected query field has no scalar domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_query_function_inventory_drift",
+      "message": "generated C query function inventory differs from the emitted static-inline facade"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_reference_key_missing",
+      "message": "projected C reference key is absent from query fields"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_relation_reference_missing",
+      "message": "projected C relation must expose a nominal reference"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_relation_role_missing",
+      "message": "projected C relation role is absent from query role tokens"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_relation_role_union_missing",
+      "message": "projected C relation role is missing its nominal player union"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_role_player_missing",
+      "message": "projected C relation role references an absent player model"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_role_player_reference_missing",
+      "message": "projected C role players must expose nominal reference models"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_role_union_missing",
+      "message": "projected C relation role has no nominal player-union name"
     },
     {
       "category": "invalid_contract",
@@ -444,6 +609,11 @@
       "category": "invalid_contract",
       "code": "c_emitter_translation_unit_identifier_limit_exceeded",
       "message": "generated C file-scope identifiers exceed the 4095-identifier translation ceiling"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "c_emitter_unsupported_token_kind",
+      "message": "unknown projected token identity"
     },
     {
       "category": "invalid_input",
@@ -1451,6 +1621,16 @@
       "message": "canonical JSON objects cannot contain duplicate keys"
     },
     {
+      "category": "invalid_contract",
+      "code": "duplicate_create_role",
+      "message": "canonical projection wire contains a duplicate create role"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_declared_role",
+      "message": "canonical projection wire contains a duplicate declared role"
+    },
+    {
       "category": "invalid_plan",
       "code": "duplicate_field_group",
       "message": "tuple-field reductions require distinct group fields"
@@ -1469,6 +1649,11 @@
       "category": "invalid_contract",
       "code": "duplicate_generated_migration_history_resource",
       "message": "an emitter attempted to replace the canonical migration-history resource"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_generated_package_path",
+      "message": "a generated package path may be emitted only once"
     },
     {
       "category": "result_decode",
@@ -1521,6 +1706,21 @@
       "message": "provider solution assigns one binding more than once"
     },
     {
+      "category": "invalid_contract",
+      "code": "duplicate_query_field",
+      "message": "canonical projection wire contains a duplicate query field"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_query_role",
+      "message": "canonical projection wire contains a duplicate query role"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_read_role",
+      "message": "canonical projection wire contains a duplicate read role"
+    },
+    {
       "category": "invalid_input",
       "code": "duplicate_reference_key",
       "message": "Duplicate reference key"
@@ -1544,6 +1744,31 @@
       "category": "invalid_input",
       "code": "duplicate_role_token",
       "message": "The same projected role token appears more than once"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_role_upcast",
+      "message": "canonical projection wire contains a duplicate role upcast"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_runtime_projection_function",
+      "message": "canonical projection wire contains a duplicate function"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_runtime_projection_model",
+      "message": "canonical projection wire contains a duplicate model"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_runtime_projection_playing",
+      "message": "canonical projection wire contains a duplicate playing"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "duplicate_runtime_projection_struct",
+      "message": "canonical projection wire contains a duplicate struct"
     },
     {
       "category": "invalid_input",
@@ -2151,6 +2376,11 @@
       "message": "a direct ownership redeclaration must preserve the inherited collection mode"
     },
     {
+      "category": "invalid_contract",
+      "code": "injected_data_commit_failure",
+      "message": "Injected data commit failure"
+    },
+    {
       "category": "internal",
       "code": "interceptor_internal",
       "message": "Interceptor internal"
@@ -2304,6 +2534,11 @@
       "category": "invalid_contract",
       "code": "invalid_function_tuple_return",
       "message": "tuple function returns require between two and the collection limit elements"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_generated_package_path",
+      "message": "generated package paths must be normalized relative paths"
     },
     {
       "category": "invalid_plan",
@@ -2697,8 +2932,33 @@
     },
     {
       "category": "invalid_contract",
+      "code": "invalid_typeql_boolean",
+      "message": "A TypeQL boolean literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
       "code": "invalid_typeql_cardinality",
       "message": "TypeQL cardinality is outside the portable unsigned 64-bit domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_date",
+      "message": "A TypeQL date literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_datetime",
+      "message": "A TypeQL datetime literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_datetime_tz",
+      "message": "A TypeQL datetime-tz literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_decimal",
+      "message": "A TypeQL decimal literal is outside its canonical domain"
     },
     {
       "category": "invalid_contract",
@@ -2707,8 +2967,28 @@
     },
     {
       "category": "invalid_contract",
+      "code": "invalid_typeql_double",
+      "message": "A TypeQL double literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_duration",
+      "message": "A TypeQL duration literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
       "code": "invalid_typeql_function_body_span",
       "message": "TypeQL function body span is outside the original source"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_integer",
+      "message": "A TypeQL integer literal is outside its canonical domain"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_literal",
+      "message": "A TypeQL literal is outside its canonical domain"
     },
     {
       "category": "invalid_contract",
@@ -2739,6 +3019,11 @@
       "category": "invalid_contract",
       "code": "invalid_typeql_source_span",
       "message": "TypeQL parser returned a source span outside the original input"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_typeql_string",
+      "message": "A TypeQL string literal is outside its canonical domain"
     },
     {
       "category": "invalid_contract",
@@ -3257,6 +3542,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "migration_assertion_empty_negated_domain",
+      "message": "negated pattern has an impossible schema domain"
+    },
+    {
+      "category": "invalid_contract",
       "code": "migration_assertion_invalid_variable",
       "message": "query variable must be a bounded lowercase identifier"
     },
@@ -3284,6 +3574,11 @@
       "category": "invalid_contract",
       "code": "migration_assertion_no_outputs",
       "message": "provider execution requires at least one selected evidence binding"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_assertion_nonuniform_value_domain",
+      "message": "binding domain mixes incompatible scalar domains"
     },
     {
       "category": "resource_limit",
@@ -3387,6 +3682,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "migration_assertion_unknown_attribute",
+      "message": "has pattern references an attribute outside the resolved schema"
+    },
+    {
+      "category": "invalid_contract",
       "code": "migration_assertion_unknown_binding",
       "message": "assertion pattern references an undeclared binding"
     },
@@ -3394,6 +3694,21 @@
       "category": "invalid_contract",
       "code": "migration_assertion_unknown_expectation",
       "message": "assertion expectation is not supported"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_assertion_unknown_relation",
+      "message": "links pattern relation is absent or not relation-kind"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_assertion_unknown_role",
+      "message": "links pattern references a role outside the resolved schema"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_assertion_unknown_type",
+      "message": "isa pattern references a type outside the resolved schema"
     },
     {
       "category": "invalid_contract",
@@ -3439,6 +3754,11 @@
       "category": "invalid_contract",
       "code": "migration_backfill_format_unsupported",
       "message": "backfill plan format is not supported"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_backfill_generation_schema_drift",
+      "message": "backfill authoring requires current Split-YAML to equal the committed head"
     },
     {
       "category": "invalid_contract",
@@ -3519,6 +3839,11 @@
       "category": "integrity",
       "code": "migration_data_event_mismatch",
       "message": "Migration data event mismatch"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_data_generation_schema_drift",
+      "message": "data authoring requires current Split-YAML to equal the committed head"
     },
     {
       "category": "unsupported_capability",
@@ -6762,6 +7087,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "python_emitter_facet_mismatch",
+      "message": "Python emitter facet mismatch"
+    },
+    {
+      "category": "invalid_contract",
       "code": "python_emitter_name_collision",
       "message": "Python emitter name collision"
     },
@@ -8117,6 +8447,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "query_remote_diagnostic_category_invalid",
+      "message": "V2 diagnostic category is not its code's table category"
+    },
+    {
+      "category": "invalid_contract",
       "code": "query_remote_diagnostic_detail_key_invalid",
       "message": "V2 diagnostic detail keys must be canonical snake-case identifiers"
     },
@@ -9052,8 +9387,23 @@
     },
     {
       "category": "invalid_contract",
+      "code": "rust_emitter_facet_mismatch",
+      "message": "Rust emitter facet mismatch"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "rust_emitter_internal_helper_inventory",
+      "message": "A generated helper is not owned by the __tb_ prefix"
+    },
+    {
+      "category": "invalid_contract",
       "code": "rust_emitter_name_collision",
       "message": "Rust emitter name collision"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "rust_emitter_non_utf8_canonical_json",
+      "message": "canonical JSON must be UTF-8"
     },
     {
       "category": "invalid_contract",
@@ -9366,9 +9716,24 @@
       "message": "Schema lowering capability mismatch"
     },
     {
+      "category": "unsupported_capability",
+      "code": "schema_lowering_destructive",
+      "message": "The schema transition destroys data the TypeDB lowering profile cannot preserve"
+    },
+    {
       "category": "integrity",
       "code": "schema_lowering_fact_context_mismatch",
       "message": "Schema lowering fact context mismatch"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "schema_lowering_invalid_transition",
+      "message": "The schema transition is not valid for the lowering profile"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "schema_lowering_opaque",
+      "message": "The schema transition touches opaque TypeQL the lowering profile cannot render"
     },
     {
       "category": "invalid_contract",
@@ -9384,6 +9749,16 @@
       "category": "invalid_contract",
       "code": "schema_lowering_render_context_missing",
       "message": "Schema lowering render context missing"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "schema_lowering_requires_assertion",
+      "message": "The schema transition requires a migration assertion"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "schema_lowering_requires_backfill",
+      "message": "The schema transition requires a data backfill"
     },
     {
       "category": "unsupported_capability",
@@ -9554,6 +9929,11 @@
       "category": "invalid_contract",
       "code": "schema_source_symlink_escape",
       "message": "Schema source symlink escape"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "schema_source_unavailable",
+      "message": "schema discovery path metadata cannot be read"
     },
     {
       "category": "invalid_contract",
@@ -9762,6 +10142,51 @@
     },
     {
       "category": "resource_limit",
+      "code": "too_many_projected_annotations",
+      "message": "projection annotations exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_create_fields",
+      "message": "projection create fields exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_create_roles",
+      "message": "projection create roles exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_field_tokens",
+      "message": "projection field tokens exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_function_parameters",
+      "message": "projection function parameters exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_reference_keys",
+      "message": "projection reference keys exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_role_players",
+      "message": "projection role players exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_role_tokens",
+      "message": "projection role tokens exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_projected_struct_fields",
+      "message": "projection struct fields exceed the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
       "code": "too_many_schema_define_facts",
       "message": "schema define operation exceeds the canonical collection limit"
     },
@@ -9774,6 +10199,11 @@
       "category": "resource_limit",
       "code": "too_many_struct_fields",
       "message": "struct field count exceeds the canonical collection limit"
+    },
+    {
+      "category": "resource_limit",
+      "code": "too_many_type_name_overrides",
+      "message": "projection type-name overrides exceed the canonical collection limit"
     },
     {
       "category": "invalid_contract",
@@ -9859,6 +10289,11 @@
       "category": "invalid_contract",
       "code": "typescript_emitter_evidence_mismatch",
       "message": "projection target, handler, or resource evidence does not match this emitter"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "typescript_emitter_facet_mismatch",
+      "message": "Typescript emitter facet mismatch"
     },
     {
       "category": "invalid_contract",
@@ -10052,6 +10487,16 @@
     },
     {
       "category": "invalid_contract",
+      "code": "unknown_typeql_attribute",
+      "message": "An owned attribute names no declared TypeQL attribute"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unknown_typeql_parent",
+      "message": "A TypeQL parent names no declared type"
+    },
+    {
+      "category": "invalid_contract",
       "code": "unknown_typeql_type",
       "message": "TypeQL declaration has no inferred type identity"
     },
@@ -10122,13 +10567,33 @@
     },
     {
       "category": "unsupported_capability",
+      "code": "unsupported_generated_descriptor_annotation",
+      "message": "generated descriptor snapshots cannot encode this direct annotation subject or value"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "unsupported_generated_descriptor_collection_mode",
+      "message": "generated descriptor v1 cannot encode ordered ownerships"
+    },
+    {
+      "category": "unsupported_capability",
       "code": "unsupported_generated_descriptor_construct",
       "message": "generated descriptor input contains a construct outside the overlap grammar"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "unsupported_generated_descriptor_fact",
+      "message": "generated descriptor snapshots do not encode functions or structs"
     },
     {
       "category": "invalid_contract",
       "code": "unsupported_generated_descriptor_format",
       "message": "generated descriptor input uses an unsupported format"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "unsupported_generated_descriptor_multiple_inheritance",
+      "message": "generated descriptor snapshots require one direct parent per type"
     },
     {
       "category": "unsupported_capability",
@@ -10187,6 +10652,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "unsupported_root_sub_annotation",
+      "message": "annotations on built-in root sub declarations have no portable subject identity"
+    },
+    {
+      "category": "invalid_contract",
       "code": "unsupported_rust_create_policy",
       "message": "Rust projection does not recognize the configured create policy"
     },
@@ -10216,9 +10686,24 @@
       "message": "Unsupported struct migration"
     },
     {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_alias",
+      "message": "TypeQL aliases require an explicit capability contract"
+    },
+    {
       "category": "unsupported_capability",
       "code": "unsupported_typeql_annotation",
       "message": "TypeQL annotation has no portable V2 annotation identity"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_function_parameter",
+      "message": "A TypeQL function parameter is outside the portable fact contract"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_function_return",
+      "message": "A TypeQL function return is outside the portable fact contract"
     },
     {
       "category": "invalid_contract",
@@ -10227,13 +10712,43 @@
     },
     {
       "category": "invalid_contract",
+      "code": "unsupported_typeql_owns",
+      "message": "A TypeQL owns declaration is outside the portable fact contract"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_relates",
+      "message": "A TypeQL relates declaration is outside the portable fact contract"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_role_specialization",
+      "message": "A TypeQL role specialization is outside the portable fact contract"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_struct_annotation",
+      "message": "struct annotations are not part of the portable V2 fact contract"
+    },
+    {
+      "category": "invalid_contract",
       "code": "unsupported_typeql_struct_field",
       "message": "Unsupported typeql struct field"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_struct_field_annotation",
+      "message": "struct field annotations are not live-pinned for the portable contract"
     },
     {
       "category": "unsupported_capability",
       "code": "unsupported_typeql_struct_literal",
       "message": "Struct literals are not canonical scalar values"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "unsupported_typeql_value_type",
+      "message": "A TypeQL value type is outside the portable fact contract"
     },
     {
       "category": "invalid_contract",
@@ -10509,6 +11024,11 @@
       "category": "invalid_contract",
       "code": "workspace_migration_unbundle_directory_not_empty",
       "message": "migration unbundle writes only into an empty migration directory"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "workspace_migration_unbundle_directory_unreadable",
+      "message": "The migration directory cannot be listed"
     },
     {
       "category": "invalid_contract",

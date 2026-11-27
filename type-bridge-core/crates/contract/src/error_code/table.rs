@@ -47,6 +47,7 @@ codes! {
     AMBIGUOUS_ROLE_SPECIALIZATION_PROJECTION = "ambiguous_role_specialization_projection", InvalidContract, "more than one replaced role is nearest to the specializing relation";
     AMBIGUOUS_TYPEQL_KIND = "ambiguous_typeql_kind", InvalidContract, "Ambiguous typeql kind";
     ANNOTATION_VALUE_DOMAIN_UNAVAILABLE = "annotation_value_domain_unavailable", InvalidContract, "value annotation subject has no attribute domain";
+    ANONYMOUS_TYPEQL_FUNCTION_PARAMETER = "anonymous_typeql_function_parameter", InvalidContract, "function parameters must use named variables";
     // Several sites use this code with different texts.
     ANSWER_BYTE_COUNTER_OVERFLOW = "answer_byte_counter_overflow", ResourceLimit, "Answer byte counter overflow";
     ATTRIBUTE_MATERIALIZATION_FAILED = "attribute_materialization_failed", ResultDecode, "validated attribute values could not be encoded";
@@ -94,11 +95,44 @@ codes! {
     C_DATABASE_SEMANTIC_PROFILE_UNSUPPORTED = "c_database_semantic_profile_unsupported", UnsupportedCapability, "The verified schema package targets a semantic profile unsupported by C database configuration version 2";
     C_DATABASE_SERVER_VERSION_NOT_EXACT = "c_database_server_version_not_exact", UnsupportedCapability, "The C database ABI requires a detected TypeDB version admitted by the package semantic profile";
     C_DIAGNOSTIC_ENCODING_FAILED = "c_diagnostic_encoding_failed", Internal, "structured C diagnostic encoding failed";
+    C_EMITTER_ATTRIBUTE_DOMAIN_MISSING = "c_emitter_attribute_domain_missing", InvalidContract, "projected C attribute model has no scalar domain";
+    C_EMITTER_COMPLETE_FIELD_MISSING = "c_emitter_complete_field_missing", InvalidContract, "projected C complete field is absent from query fields";
+    C_EMITTER_COMPLETE_ROLE_MISSING = "c_emitter_complete_role_missing", InvalidContract, "projected C complete role is absent from query role tokens";
+    C_EMITTER_DUPLICATE_NOMINAL_IDENTIFIER = "c_emitter_duplicate_nominal_identifier", InvalidContract, "C projection repeats one nominal identifier";
+    C_EMITTER_ENTITY_ATTRIBUTE_MISSING = "c_emitter_entity_attribute_missing", InvalidContract, "projected C entity field references an absent attribute model";
+    C_EMITTER_ENTITY_CREATE_HAS_ROLES = "c_emitter_entity_create_has_roles", InvalidContract, "projected C entity construction cannot contain relation roles";
+    C_EMITTER_ENTITY_FIELD_MISSING = "c_emitter_entity_field_missing", InvalidContract, "projected C entity field is absent from query fields";
+    C_EMITTER_ENTITY_FIELD_NOT_ATTRIBUTE = "c_emitter_entity_field_not_attribute", InvalidContract, "projected C entity fields must reference attribute models";
+    C_EMITTER_ENTITY_FIELD_NOT_NOMINAL = "c_emitter_entity_field_not_nominal", InvalidContract, "projected C entity fields must use nominal attribute models";
+    C_EMITTER_ENTITY_REFERENCE_MISSING = "c_emitter_entity_reference_missing", InvalidContract, "projected C entity must expose a nominal reference";
     C_EMITTER_EVIDENCE_MISMATCH = "c_emitter_evidence_mismatch", InvalidContract, "projection target, config, handler, or resource evidence does not match this emitter";
     C_EMITTER_GENERATED_SYMBOL_COLLISION = "c_emitter_generated_symbol_collision", InvalidContract, "C emitter generated symbol collision";
+    C_EMITTER_INVALID_CMAKE_PACKAGE_CONFIG_TEMPLATE = "c_emitter_invalid_cmake_package_config_template", InvalidContract, "C emitter invalid cmake package config template";
+    C_EMITTER_INVALID_CMAKE_TEMPLATE = "c_emitter_invalid_cmake_template", InvalidContract, "C emitter invalid cmake template";
+    C_EMITTER_INVALID_MEMBER_IDENTIFIER = "c_emitter_invalid_member_identifier", InvalidContract, "projected C member name is outside the configured symbol prefix";
+    C_EMITTER_INVALID_PKG_CONFIG_TEMPLATE = "c_emitter_invalid_pkg_config_template", InvalidContract, "C emitter invalid pkg config template";
+    C_EMITTER_MISSING_ATTRIBUTE_TOKEN = "c_emitter_missing_attribute_token", InvalidContract, "projected C attribute has no deterministic attribute-token ordinal";
+    C_EMITTER_MISSING_FIELD_TOKEN = "c_emitter_missing_field_token", InvalidContract, "projected C field has no deterministic field-token ordinal";
+    C_EMITTER_MISSING_FUNCTION_TOKEN = "c_emitter_missing_function_token", InvalidContract, "projected C function has no deterministic function-token ordinal";
+    C_EMITTER_MISSING_MODEL_TOKEN = "c_emitter_missing_model_token", InvalidContract, "projected C model has no deterministic model-token ordinal";
+    C_EMITTER_MISSING_ROLE_TOKEN = "c_emitter_missing_role_token", InvalidContract, "projected C relation role has no deterministic role-token ordinal";
+    C_EMITTER_MISSING_STRUCT_TOKEN = "c_emitter_missing_struct_token", InvalidContract, "projected C struct has no deterministic struct-token ordinal";
+    C_EMITTER_MISSING_SYMBOL_PREFIX = "c_emitter_missing_symbol_prefix", InvalidContract, "C projection has no symbol prefix";
     C_EMITTER_PROJECTION_MISMATCH = "c_emitter_projection_mismatch", InvalidContract, "C projection is not the exact shipped projection of the verified schema authority";
+    C_EMITTER_PROJECTION_REJECTED = "c_emitter_projection_rejected", InvalidContract, "verified schema authority could not be projected through the shipped C policy";
+    C_EMITTER_QUERY_FIELD_ATTRIBUTE_MISSING = "c_emitter_query_field_attribute_missing", InvalidContract, "projected query field attribute is absent";
+    C_EMITTER_QUERY_FIELD_DOMAIN_MISSING = "c_emitter_query_field_domain_missing", InvalidContract, "projected query field has no scalar domain";
+    C_EMITTER_QUERY_FUNCTION_INVENTORY_DRIFT = "c_emitter_query_function_inventory_drift", InvalidContract, "generated C query function inventory differs from the emitted static-inline facade";
+    C_EMITTER_REFERENCE_KEY_MISSING = "c_emitter_reference_key_missing", InvalidContract, "projected C reference key is absent from query fields";
+    C_EMITTER_RELATION_REFERENCE_MISSING = "c_emitter_relation_reference_missing", InvalidContract, "projected C relation must expose a nominal reference";
+    C_EMITTER_RELATION_ROLE_MISSING = "c_emitter_relation_role_missing", InvalidContract, "projected C relation role is absent from query role tokens";
+    C_EMITTER_RELATION_ROLE_UNION_MISSING = "c_emitter_relation_role_union_missing", InvalidContract, "projected C relation role is missing its nominal player union";
+    C_EMITTER_ROLE_PLAYER_MISSING = "c_emitter_role_player_missing", InvalidContract, "projected C relation role references an absent player model";
+    C_EMITTER_ROLE_PLAYER_REFERENCE_MISSING = "c_emitter_role_player_reference_missing", InvalidContract, "projected C role players must expose nominal reference models";
+    C_EMITTER_ROLE_UNION_MISSING = "c_emitter_role_union_missing", InvalidContract, "projected C relation role has no nominal player-union name";
     C_EMITTER_SIMULTANEOUS_MACRO_LIMIT_EXCEEDED = "c_emitter_simultaneous_macro_limit_exceeded", InvalidContract, "generated C macros exceed the 4095-identifier translation ceiling";
     C_EMITTER_TRANSLATION_UNIT_IDENTIFIER_LIMIT_EXCEEDED = "c_emitter_translation_unit_identifier_limit_exceeded", InvalidContract, "generated C file-scope identifiers exceed the 4095-identifier translation ceiling";
+    C_EMITTER_UNSUPPORTED_TOKEN_KIND = "c_emitter_unsupported_token_kind", InvalidContract, "unknown projected token identity";
     C_ENTITY_CREATE_MODEL_MISMATCH = "c_entity_create_model_mismatch", InvalidInput, "The projected create value does not match the generated entity model token";
     C_ENTITY_IID_INVALID = "c_entity_iid_invalid", InvalidInput, "The entity IID is not canonical TypeDB identity text";
     C_ENTITY_MODEL_KIND_INVALID = "c_entity_model_kind_invalid", InvalidInput, "The generated model token does not identify an entity";
@@ -309,11 +343,14 @@ codes! {
     DUPLICATE_BATCH_TARGET = "duplicate_batch_target", InvalidInput, "The same exact IID appears more than once in the batch";
     DUPLICATE_BINDING = "duplicate_binding", InvalidPlan, "one binding handle cannot be declared more than once";
     DUPLICATE_CANONICAL_JSON_KEY = "duplicate_canonical_json_key", InvalidContract, "canonical JSON objects cannot contain duplicate keys";
+    DUPLICATE_CREATE_ROLE = "duplicate_create_role", InvalidContract, "canonical projection wire contains a duplicate create role";
+    DUPLICATE_DECLARED_ROLE = "duplicate_declared_role", InvalidContract, "canonical projection wire contains a duplicate declared role";
     DUPLICATE_FIELD_GROUP = "duplicate_field_group", InvalidPlan, "tuple-field reductions require distinct group fields";
     DUPLICATE_FIELD_TOKEN = "duplicate_field_token", InvalidInput, "The same projected ownership token appears more than once";
     // Several sites use this code with different texts.
     DUPLICATE_FUNCTION_PARAMETER = "duplicate_function_parameter", InvalidContract, "Duplicate function parameter";
     DUPLICATE_GENERATED_MIGRATION_HISTORY_RESOURCE = "duplicate_generated_migration_history_resource", InvalidContract, "an emitter attempted to replace the canonical migration-history resource";
+    DUPLICATE_GENERATED_PACKAGE_PATH = "duplicate_generated_package_path", InvalidContract, "a generated package path may be emitted only once";
     DUPLICATE_HYDRATED_CONCEPT = "duplicate_hydrated_concept", ResultDecode, "batched hydration returned contradictory evidence for one provider concept";
     DUPLICATE_MANAGED_FACT_ID = "duplicate_managed_fact_id", InvalidContract, "managed fact selection contains a duplicate identity";
     DUPLICATE_OBSERVED_FACT = "duplicate_observed_fact", InvalidContract, "provider introspection returned one fact identity more than once";
@@ -325,6 +362,9 @@ codes! {
     DUPLICATE_PROJECTION_HANDLER_ID = "duplicate_projection_handler_id", InvalidContract, "a projection handler identity may appear only once";
     DUPLICATE_PROJECTION_RESOURCE_ID = "duplicate_projection_resource_id", InvalidContract, "a referenced code-resource identity may appear only once";
     DUPLICATE_PROVIDER_BINDING = "duplicate_provider_binding", ResultDecode, "provider solution assigns one binding more than once";
+    DUPLICATE_QUERY_FIELD = "duplicate_query_field", InvalidContract, "canonical projection wire contains a duplicate query field";
+    DUPLICATE_QUERY_ROLE = "duplicate_query_role", InvalidContract, "canonical projection wire contains a duplicate query role";
+    DUPLICATE_READ_ROLE = "duplicate_read_role", InvalidContract, "canonical projection wire contains a duplicate read role";
     // Several sites use this code with different texts.
     DUPLICATE_REFERENCE_KEY = "duplicate_reference_key", InvalidInput, "Duplicate reference key";
     // Several sites use this code with different texts.
@@ -332,6 +372,11 @@ codes! {
     DUPLICATE_ROLE_EDGE_ID = "duplicate_role_edge_id", InvalidPlan, "role-edge IDs must be unique";
     DUPLICATE_ROLE_EVIDENCE = "duplicate_role_evidence", InvalidInput, "Duplicate role evidence";
     DUPLICATE_ROLE_TOKEN = "duplicate_role_token", InvalidInput, "The same projected role token appears more than once";
+    DUPLICATE_ROLE_UPCAST = "duplicate_role_upcast", InvalidContract, "canonical projection wire contains a duplicate role upcast";
+    DUPLICATE_RUNTIME_PROJECTION_FUNCTION = "duplicate_runtime_projection_function", InvalidContract, "canonical projection wire contains a duplicate function";
+    DUPLICATE_RUNTIME_PROJECTION_MODEL = "duplicate_runtime_projection_model", InvalidContract, "canonical projection wire contains a duplicate model";
+    DUPLICATE_RUNTIME_PROJECTION_PLAYING = "duplicate_runtime_projection_playing", InvalidContract, "canonical projection wire contains a duplicate playing";
+    DUPLICATE_RUNTIME_PROJECTION_STRUCT = "duplicate_runtime_projection_struct", InvalidContract, "canonical projection wire contains a duplicate struct";
     DUPLICATE_SCALAR_EVIDENCE = "duplicate_scalar_evidence", InvalidInput, "Duplicate scalar evidence";
     DUPLICATE_SCHEMA_DELTA_FACT_ID = "duplicate_schema_delta_fact_id", InvalidContract, "schema delta operations affect one fact identity more than once";
     DUPLICATE_SCHEMA_DOCUMENT = "duplicate_schema_document", InvalidContract, "schema document identifier is duplicated";
@@ -474,6 +519,7 @@ codes! {
     INCOMPATIBLE_ROLE_PLAYER = "incompatible_role_player", InvalidPlan, "player binding is not compatible with the relation role";
     INCOMPATIBLE_SPECIALIZATION_CARDINALITY = "incompatible_specialization_cardinality", InvalidContract, "specializing and parent role cardinality constraints have no common interval";
     INHERITED_OWNS_COLLECTION_MODE_CONFLICT = "inherited_owns_collection_mode_conflict", InvalidContract, "a direct ownership redeclaration must preserve the inherited collection mode";
+    INJECTED_DATA_COMMIT_FAILURE = "injected_data_commit_failure", InvalidContract, "Injected data commit failure";
     INTERCEPTOR_INTERNAL = "interceptor_internal", Internal, "Interceptor internal";
     INTERNAL_FAILURE = "internal_failure", Internal, "The operation failed inside the TypeBridge runtime";
     INVALID_ANNOTATION_PAYLOAD = "invalid_annotation_payload", InvalidContract, "annotation kind and payload do not agree";
@@ -511,6 +557,7 @@ codes! {
     INVALID_FUNCTION_RETURN_SHAPE = "invalid_function_return_shape", InvalidContract, "function returns require exactly one scalar, tuple, or stream shape";
     INVALID_FUNCTION_STREAM_RETURN = "invalid_function_stream_return", InvalidContract, "stream function returns require a non-empty bounded element list";
     INVALID_FUNCTION_TUPLE_RETURN = "invalid_function_tuple_return", InvalidContract, "tuple function returns require between two and the collection limit elements";
+    INVALID_GENERATED_PACKAGE_PATH = "invalid_generated_package_path", InvalidContract, "generated package paths must be normalized relative paths";
     // Several sites use this code with different texts.
     INVALID_IID = "invalid_iid", InvalidPlan, "Invalid iid";
     INVALID_INPUT = "invalid_input", InvalidInput, "Invalid input";
@@ -609,15 +656,25 @@ codes! {
     INVALID_SUB_FACT = "invalid_sub_fact", InvalidContract, "subtype edges require distinct types of the same non-struct kind";
     INVALID_TYPE_FACT_KIND = "invalid_type_fact_kind", InvalidContract, "struct existence uses StructFact";
     INVALID_TYPE_PARENT_KIND = "invalid_type_parent_kind", InvalidContract, "schema subtype and supertype must have the same kind";
+    INVALID_TYPEQL_BOOLEAN = "invalid_typeql_boolean", InvalidContract, "A TypeQL boolean literal is outside its canonical domain";
     INVALID_TYPEQL_CARDINALITY = "invalid_typeql_cardinality", InvalidContract, "TypeQL cardinality is outside the portable unsigned 64-bit domain";
+    INVALID_TYPEQL_DATE = "invalid_typeql_date", InvalidContract, "A TypeQL date literal is outside its canonical domain";
+    INVALID_TYPEQL_DATETIME = "invalid_typeql_datetime", InvalidContract, "A TypeQL datetime literal is outside its canonical domain";
+    INVALID_TYPEQL_DATETIME_TZ = "invalid_typeql_datetime_tz", InvalidContract, "A TypeQL datetime-tz literal is outside its canonical domain";
+    INVALID_TYPEQL_DECIMAL = "invalid_typeql_decimal", InvalidContract, "A TypeQL decimal literal is outside its canonical domain";
     INVALID_TYPEQL_DOC = "invalid_typeql_doc", InvalidContract, "TypeQL documentation decoding failed";
+    INVALID_TYPEQL_DOUBLE = "invalid_typeql_double", InvalidContract, "A TypeQL double literal is outside its canonical domain";
+    INVALID_TYPEQL_DURATION = "invalid_typeql_duration", InvalidContract, "A TypeQL duration literal is outside its canonical domain";
     INVALID_TYPEQL_FUNCTION_BODY_SPAN = "invalid_typeql_function_body_span", InvalidContract, "TypeQL function body span is outside the original source";
+    INVALID_TYPEQL_INTEGER = "invalid_typeql_integer", InvalidContract, "A TypeQL integer literal is outside its canonical domain";
+    INVALID_TYPEQL_LITERAL = "invalid_typeql_literal", InvalidContract, "A TypeQL literal is outside its canonical domain";
     INVALID_TYPEQL_META_KEY = "invalid_typeql_meta_key", InvalidContract, "TypeQL metadata key decoding failed";
     INVALID_TYPEQL_META_VALUE = "invalid_typeql_meta_value", InvalidContract, "TypeQL metadata value decoding failed";
     INVALID_TYPEQL_OWNED_KIND = "invalid_typeql_owned_kind", InvalidContract, "TypeQL owns targets must be attribute types";
     INVALID_TYPEQL_REGEX = "invalid_typeql_regex", InvalidContract, "TypeQL regex decoding failed";
     INVALID_TYPEQL_SCHEMA = "invalid_typeql_schema", InvalidContract, "TypeQL schema parsing failed";
     INVALID_TYPEQL_SOURCE_SPAN = "invalid_typeql_source_span", InvalidContract, "TypeQL parser returned a source span outside the original input";
+    INVALID_TYPEQL_STRING = "invalid_typeql_string", InvalidContract, "A TypeQL string literal is outside its canonical domain";
     INVALID_TYPESCRIPT_PROJECTION_IDENTIFIER = "invalid_typescript_projection_identifier", InvalidContract, "projected TypeScript name is not a bounded non-keyword identifier";
     INVALID_UNSIGNED_INTEGER = "invalid_unsigned_integer", InvalidContract, "value must be an unsigned integer";
     KEY_ANNOTATION_CONFLICT = "key_annotation_conflict", InvalidContract, "key cannot be combined with unique or cardinality";
@@ -739,6 +796,7 @@ codes! {
     MIGRATION_ASSERTION_DUPLICATE_BINDING_SET_MEMBER = "migration_assertion_duplicate_binding_set_member", InvalidContract, "A migration assertion binding set repeats a member";
     MIGRATION_ASSERTION_DUPLICATE_VARIABLE = "migration_assertion_duplicate_variable", InvalidContract, "assertion query variables must be unique";
     MIGRATION_ASSERTION_EMPTY_DOMAIN = "migration_assertion_empty_domain", InvalidContract, "schema validation reduced a binding to an empty runtime domain";
+    MIGRATION_ASSERTION_EMPTY_NEGATED_DOMAIN = "migration_assertion_empty_negated_domain", InvalidContract, "negated pattern has an impossible schema domain";
     MIGRATION_ASSERTION_INVALID_VARIABLE = "migration_assertion_invalid_variable", InvalidContract, "query variable must be a bounded lowercase identifier";
     // Several sites use this code with different texts.
     MIGRATION_ASSERTION_INVALID_WITNESS = "migration_assertion_invalid_witness", InvalidContract, "Migration assertion invalid witness";
@@ -746,6 +804,7 @@ codes! {
     MIGRATION_ASSERTION_NEGATION_TERM_LIMIT = "migration_assertion_negation_term_limit", ResourceLimit, "negation is empty or exceeds the boolean-term ceiling";
     MIGRATION_ASSERTION_NEGATION_UNBOUND_BINDING = "migration_assertion_negation_unbound_binding", InvalidContract, "negation-local reference is not positively established in its body";
     MIGRATION_ASSERTION_NO_OUTPUTS = "migration_assertion_no_outputs", InvalidContract, "provider execution requires at least one selected evidence binding";
+    MIGRATION_ASSERTION_NONUNIFORM_VALUE_DOMAIN = "migration_assertion_nonuniform_value_domain", InvalidContract, "binding domain mixes incompatible scalar domains";
     MIGRATION_ASSERTION_OUTPUT_LIMIT = "migration_assertion_output_limit", ResourceLimit, "assertion output count exceeds the structural ceiling";
     MIGRATION_ASSERTION_PATTERN_DEPTH_LIMIT = "migration_assertion_pattern_depth_limit", ResourceLimit, "assertion pattern depth exceeds the structural ceiling";
     MIGRATION_ASSERTION_PATTERN_LIMIT = "migration_assertion_pattern_limit", ResourceLimit, "assertion root conjunction is empty or exceeds the term ceiling";
@@ -768,8 +827,12 @@ codes! {
     MIGRATION_ASSERTION_STRUCTURAL_LIMITS_MISMATCH = "migration_assertion_structural_limits_mismatch", ResourceLimit, "execution must use the exact structural policy used during validation";
     MIGRATION_ASSERTION_TYPEQL_SHAPE = "migration_assertion_typeql_shape", InvalidContract, "validated assertion cannot be lowered to TypeQL";
     MIGRATION_ASSERTION_UNCLASSIFIED_BINDING = "migration_assertion_unclassified_binding", InvalidContract, "every binding must be an output or a hidden witness";
+    MIGRATION_ASSERTION_UNKNOWN_ATTRIBUTE = "migration_assertion_unknown_attribute", InvalidContract, "has pattern references an attribute outside the resolved schema";
     MIGRATION_ASSERTION_UNKNOWN_BINDING = "migration_assertion_unknown_binding", InvalidContract, "assertion pattern references an undeclared binding";
     MIGRATION_ASSERTION_UNKNOWN_EXPECTATION = "migration_assertion_unknown_expectation", InvalidContract, "assertion expectation is not supported";
+    MIGRATION_ASSERTION_UNKNOWN_RELATION = "migration_assertion_unknown_relation", InvalidContract, "links pattern relation is absent or not relation-kind";
+    MIGRATION_ASSERTION_UNKNOWN_ROLE = "migration_assertion_unknown_role", InvalidContract, "links pattern references a role outside the resolved schema";
+    MIGRATION_ASSERTION_UNKNOWN_TYPE = "migration_assertion_unknown_type", InvalidContract, "isa pattern references a type outside the resolved schema";
     // Several sites use this code with different texts.
     MIGRATION_ASSERTION_VALIDATION_LIMIT = "migration_assertion_validation_limit", InvalidContract, "Migration assertion validation limit";
     MIGRATION_ASSERTION_VALUE_COMPARATOR_UNSUPPORTED = "migration_assertion_value_comparator_unsupported", InvalidContract, "ordered comparisons require a provider-orderable scalar domain";
@@ -780,6 +843,7 @@ codes! {
     MIGRATION_BACKFILL_CONTRACT_MISMATCH = "migration_backfill_contract_mismatch", Integrity, "backfill plan claims differ from constructor-derived canonical claims";
     MIGRATION_BACKFILL_COUNT_MISMATCH = "migration_backfill_count_mismatch", InvalidContract, "backfill matched count must equal changed plus skipped counts";
     MIGRATION_BACKFILL_FORMAT_UNSUPPORTED = "migration_backfill_format_unsupported", InvalidContract, "backfill plan format is not supported";
+    MIGRATION_BACKFILL_GENERATION_SCHEMA_DRIFT = "migration_backfill_generation_schema_drift", InvalidContract, "backfill authoring requires current Split-YAML to equal the committed head";
     MIGRATION_BACKFILL_HISTORICAL_AUTHORING = "migration_backfill_historical_authoring", InvalidContract, "format 1 is historical only; regenerate with explicit isa or isa! mode (format 2)";
     MIGRATION_BACKFILL_HISTORICAL_EXECUTION_REQUIRES_OPEN_PLAN = "migration_backfill_historical_execution_requires_open_plan", InvalidContract, "format-1 backfill execution requires an exact interrupted open plan; regenerate new work with explicit isa or isa! mode (format 2)";
     MIGRATION_BACKFILL_OWNER_KIND_INVALID = "migration_backfill_owner_kind_invalid", InvalidContract, "backfill owner must be an entity or relation type";
@@ -797,6 +861,7 @@ codes! {
     MIGRATION_DATA_EVENT_IDENTITY = "migration_data_event_identity", Integrity, "data event is not bound to a reversible verified step, direction and scope";
     // Several sites use this code with different texts.
     MIGRATION_DATA_EVENT_MISMATCH = "migration_data_event_mismatch", Integrity, "Migration data event mismatch";
+    MIGRATION_DATA_GENERATION_SCHEMA_DRIFT = "migration_data_generation_schema_drift", InvalidContract, "data authoring requires current Split-YAML to equal the committed head";
     MIGRATION_DATA_JOURNAL_REQUIRED = "migration_data_journal_required", UnsupportedCapability, "data steps require a journal with atomic data-event support";
     MIGRATION_DATA_KIND_MISMATCH = "migration_data_kind_mismatch", InvalidContract, "data step has the wrong kind";
     MIGRATION_DATA_MARKER_ANSWER = "migration_data_marker_answer", Integrity, "data marker program must return one matched-count answer";
@@ -1537,6 +1602,7 @@ codes! {
     PROXY_TRANSPORT_FAILURE = "proxy_transport_failure", Provider, "The caller-owned proxy transport failed";
     PUT_AMBIGUOUS_MATCH = "put_ambiguous_match", InvalidInput, "the put pattern matched more than one existing instance";
     PYTHON_EMITTER_EVIDENCE_MISMATCH = "python_emitter_evidence_mismatch", InvalidContract, "projection target, handler, or resource evidence does not match this emitter";
+    PYTHON_EMITTER_FACET_MISMATCH = "python_emitter_facet_mismatch", InvalidContract, "Python emitter facet mismatch";
     PYTHON_EMITTER_NAME_COLLISION = "python_emitter_name_collision", InvalidContract, "Python emitter name collision";
     PYTHON_NAMING_POLICY_REQUIRES_REGENERATION = "python_naming_policy_requires_regeneration", InvalidContract, "this Python package uses naming policy v1; regenerate it with the current generator";
     QUERY_ADAPTER_COLLECTION_ORDER_PROOF = "query_adapter_collection_order_proof", Integrity, "validated collection output lacks its stable-order proof";
@@ -1863,6 +1929,7 @@ codes! {
     QUERY_REMOTE_CLOCK = "query_remote_clock", Integrity, "remote request clock is unavailable";
     QUERY_REMOTE_DEADLINE_LIMIT = "query_remote_deadline_limit", ResourceLimit, "remote deadline exceeds the maximum supported duration";
     QUERY_REMOTE_DIAGNOSTIC = "query_remote_diagnostic", InvalidContract, "staged reply has an invalid SDK diagnostic projection";
+    QUERY_REMOTE_DIAGNOSTIC_CATEGORY_INVALID = "query_remote_diagnostic_category_invalid", InvalidContract, "V2 diagnostic category is not its code's table category";
     QUERY_REMOTE_DIAGNOSTIC_DETAIL_KEY_INVALID = "query_remote_diagnostic_detail_key_invalid", InvalidContract, "V2 diagnostic detail keys must be canonical snake-case identifiers";
     QUERY_REMOTE_DIAGNOSTIC_LIMIT = "query_remote_diagnostic_limit", ResourceLimit, "SDK diagnostic exceeds its byte ceiling";
     // Several sites use this code with different texts.
@@ -2084,7 +2151,10 @@ codes! {
     RUNTIME_PROJECTION_SEMANTIC_FINGERPRINT_MISMATCH = "runtime_projection_semantic_fingerprint_mismatch", Integrity, "runtime projection and detached semantic fingerprints differ";
     RUST_CREATE_POLICY_REQUIRES_REGENERATION = "rust_create_policy_requires_regeneration", InvalidContract, "this Rust package uses create policy v1; regenerate it with the current generator";
     RUST_EMITTER_EVIDENCE_MISMATCH = "rust_emitter_evidence_mismatch", InvalidContract, "projection target, config, handler, or resource evidence does not match this emitter";
+    RUST_EMITTER_FACET_MISMATCH = "rust_emitter_facet_mismatch", InvalidContract, "Rust emitter facet mismatch";
+    RUST_EMITTER_INTERNAL_HELPER_INVENTORY = "rust_emitter_internal_helper_inventory", InvalidContract, "A generated helper is not owned by the __tb_ prefix";
     RUST_EMITTER_NAME_COLLISION = "rust_emitter_name_collision", InvalidContract, "Rust emitter name collision";
+    RUST_EMITTER_NON_UTF8_CANONICAL_JSON = "rust_emitter_non_utf8_canonical_json", InvalidContract, "canonical JSON must be UTF-8";
     RUST_NAMING_POLICY_REQUIRES_REGENERATION = "rust_naming_policy_requires_regeneration", InvalidContract, "this Rust package uses naming policy v1; regenerate it with the current generator";
     // Several sites use this code with different texts.
     SAFETY_CONDITION_BINDING_LIMIT = "safety_condition_binding_limit", ResourceLimit, "Safety condition binding limit";
@@ -2154,10 +2224,15 @@ codes! {
     SCHEMA_FUNCTION_GIVEN_ROWS_UNSUPPORTED = "schema_function_given_rows_unsupported", UnsupportedCapability, "schema-function execution requires native canonical given-row transport";
     SCHEMA_INHERITANCE_CYCLE = "schema_inheritance_cycle", InvalidContract, "relation inheritance contains a cycle";
     SCHEMA_LOWERING_CAPABILITY_MISMATCH = "schema_lowering_capability_mismatch", Integrity, "Schema lowering capability mismatch";
+    SCHEMA_LOWERING_DESTRUCTIVE = "schema_lowering_destructive", UnsupportedCapability, "The schema transition destroys data the TypeDB lowering profile cannot preserve";
     SCHEMA_LOWERING_FACT_CONTEXT_MISMATCH = "schema_lowering_fact_context_mismatch", Integrity, "Schema lowering fact context mismatch";
+    SCHEMA_LOWERING_INVALID_TRANSITION = "schema_lowering_invalid_transition", InvalidContract, "The schema transition is not valid for the lowering profile";
+    SCHEMA_LOWERING_OPAQUE = "schema_lowering_opaque", UnsupportedCapability, "The schema transition touches opaque TypeQL the lowering profile cannot render";
     SCHEMA_LOWERING_PROFILE_ID_MISMATCH = "schema_lowering_profile_id_mismatch", InvalidContract, "canonical schema-lowering profile bytes do not carry a frozen profile id";
     SCHEMA_LOWERING_PROFILE_MISMATCH = "schema_lowering_profile_mismatch", Integrity, "Schema lowering profile mismatch";
     SCHEMA_LOWERING_RENDER_CONTEXT_MISSING = "schema_lowering_render_context_missing", InvalidContract, "Schema lowering render context missing";
+    SCHEMA_LOWERING_REQUIRES_ASSERTION = "schema_lowering_requires_assertion", UnsupportedCapability, "The schema transition requires a migration assertion";
+    SCHEMA_LOWERING_REQUIRES_BACKFILL = "schema_lowering_requires_backfill", UnsupportedCapability, "The schema transition requires a data backfill";
     SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED = "schema_lowering_semantic_profile_unsupported", UnsupportedCapability, "no schema-transition registry exists for the semantic profile";
     SCHEMA_LOWERING_UNSUPPORTED = "schema_lowering_unsupported", UnsupportedCapability, "Schema lowering unsupported";
     SCHEMA_MANIFEST_HAS_NO_ROOT = "schema_manifest_has_no_root", InvalidContract, "schema-set manifest must have a containing directory";
@@ -2193,6 +2268,7 @@ codes! {
     SCHEMA_SOURCE_SYMLINK_CYCLE = "schema_source_symlink_cycle", InvalidContract, "schema source directory symlink forms a cycle";
     // Several sites use this code with different texts.
     SCHEMA_SOURCE_SYMLINK_ESCAPE = "schema_source_symlink_escape", InvalidContract, "Schema source symlink escape";
+    SCHEMA_SOURCE_UNAVAILABLE = "schema_source_unavailable", InvalidContract, "schema discovery path metadata cannot be read";
     SCHEMA_VALUE_DOMAIN_MISSING = "schema_value_domain_missing", InvalidContract, "attribute has no direct or inherited value domain";
     SCHEMA_VALUE_INHERITANCE_CYCLE = "schema_value_inheritance_cycle", InvalidContract, "attribute value inheritance contains a cycle";
     SCHEMA_YAML_DEPTH_LIMIT = "schema_yaml_depth_limit", ResourceLimit, "YAML nesting exceeds the limit of";
@@ -2235,9 +2311,19 @@ codes! {
     TOO_MANY_BINDINGS = "too_many_bindings", ResourceLimit, "binding ordinal exceeds the canonical ID range";
     TOO_MANY_FUNCTION_PARAMETERS = "too_many_function_parameters", ResourceLimit, "function parameter count exceeds the canonical collection limit";
     TOO_MANY_MANAGED_FACT_IDS = "too_many_managed_fact_ids", ResourceLimit, "managed fact selection exceeds the canonical collection limit";
+    TOO_MANY_PROJECTED_ANNOTATIONS = "too_many_projected_annotations", ResourceLimit, "projection annotations exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_CREATE_FIELDS = "too_many_projected_create_fields", ResourceLimit, "projection create fields exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_CREATE_ROLES = "too_many_projected_create_roles", ResourceLimit, "projection create roles exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_FIELD_TOKENS = "too_many_projected_field_tokens", ResourceLimit, "projection field tokens exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_FUNCTION_PARAMETERS = "too_many_projected_function_parameters", ResourceLimit, "projection function parameters exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_REFERENCE_KEYS = "too_many_projected_reference_keys", ResourceLimit, "projection reference keys exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_ROLE_PLAYERS = "too_many_projected_role_players", ResourceLimit, "projection role players exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_ROLE_TOKENS = "too_many_projected_role_tokens", ResourceLimit, "projection role tokens exceed the canonical collection limit";
+    TOO_MANY_PROJECTED_STRUCT_FIELDS = "too_many_projected_struct_fields", ResourceLimit, "projection struct fields exceed the canonical collection limit";
     TOO_MANY_SCHEMA_DEFINE_FACTS = "too_many_schema_define_facts", ResourceLimit, "schema define operation exceeds the canonical collection limit";
     TOO_MANY_SCHEMA_OPERATIONS = "too_many_schema_operations", ResourceLimit, "schema delta exceeds the canonical operation limit";
     TOO_MANY_STRUCT_FIELDS = "too_many_struct_fields", ResourceLimit, "struct field count exceeds the canonical collection limit";
+    TOO_MANY_TYPE_NAME_OVERRIDES = "too_many_type_name_overrides", ResourceLimit, "projection type-name overrides exceed the canonical collection limit";
     TRAILING_YAML_CONTENT = "trailing_yaml_content", InvalidContract, "unexpected structural content follows the root YAML node";
     TRANSACTION_BUSY = "transaction_busy", Transaction, "A commit on this transaction is still running";
     TRANSACTION_CLOSE_FAILED = "transaction_close_failed", Provider, "Transaction close failed";
@@ -2257,6 +2343,7 @@ codes! {
     // Several sites use this code with different texts.
     TYPEQL_SOURCE_POSITION_OVERFLOW = "typeql_source_position_overflow", InvalidContract, "Typeql source position overflow";
     TYPESCRIPT_EMITTER_EVIDENCE_MISMATCH = "typescript_emitter_evidence_mismatch", InvalidContract, "projection target, handler, or resource evidence does not match this emitter";
+    TYPESCRIPT_EMITTER_FACET_MISMATCH = "typescript_emitter_facet_mismatch", InvalidContract, "Typescript emitter facet mismatch";
     TYPESCRIPT_EMITTER_NAME_COLLISION = "typescript_emitter_name_collision", InvalidContract, "Typescript emitter name collision";
     TYPESCRIPT_NAMING_POLICY_REQUIRES_REGENERATION = "typescript_naming_policy_requires_regeneration", InvalidContract, "this TypeScript package uses naming policy v1; regenerate it with the current generator";
     // Several sites use this code with different texts.
@@ -2304,6 +2391,8 @@ codes! {
     UNKNOWN_SCHEMA_SET_KEY = "unknown_schema_set_key", InvalidContract, "schema-set manifest key is not supported in V1";
     UNKNOWN_SCHEMA_VALUE_TYPE = "unknown_schema_value_type", InvalidContract, "value type must use a canonical TypeQL value-type token";
     UNKNOWN_TYPE_NAME_OVERRIDE = "unknown_type_name_override", InvalidContract, "type-name override refers to unknown type";
+    UNKNOWN_TYPEQL_ATTRIBUTE = "unknown_typeql_attribute", InvalidContract, "An owned attribute names no declared TypeQL attribute";
+    UNKNOWN_TYPEQL_PARENT = "unknown_typeql_parent", InvalidContract, "A TypeQL parent names no declared type";
     UNKNOWN_TYPEQL_TYPE = "unknown_typeql_type", InvalidContract, "TypeQL declaration has no inferred type identity";
     UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC = "unmapped_model_execution_diagnostic", ResultDecode, "model execution emitted a diagnostic without a released compatibility mapping";
     UNORDERED_TYPE_NAME_OVERRIDES = "unordered_type_name_overrides", InvalidContract, "type-name overrides must be sorted by canonical type identity";
@@ -2319,8 +2408,12 @@ codes! {
     UNSUPPORTED_FORMAT_VERSION = "unsupported_format_version", InvalidContract, "contract format version is not supported";
     UNSUPPORTED_FUNCTION_METADATA_MIGRATION = "unsupported_function_metadata_migration", InvalidContract, "standalone function metadata changes are unsupported; remove the function in one migration and add it in the next";
     UNSUPPORTED_FUNCTION_MIGRATION = "unsupported_function_migration", Integrity, "function body replacement is unsupported; remove the function in one migration and add it in the next";
+    UNSUPPORTED_GENERATED_DESCRIPTOR_ANNOTATION = "unsupported_generated_descriptor_annotation", UnsupportedCapability, "generated descriptor snapshots cannot encode this direct annotation subject or value";
+    UNSUPPORTED_GENERATED_DESCRIPTOR_COLLECTION_MODE = "unsupported_generated_descriptor_collection_mode", UnsupportedCapability, "generated descriptor v1 cannot encode ordered ownerships";
     UNSUPPORTED_GENERATED_DESCRIPTOR_CONSTRUCT = "unsupported_generated_descriptor_construct", UnsupportedCapability, "generated descriptor input contains a construct outside the overlap grammar";
+    UNSUPPORTED_GENERATED_DESCRIPTOR_FACT = "unsupported_generated_descriptor_fact", UnsupportedCapability, "generated descriptor snapshots do not encode functions or structs";
     UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT = "unsupported_generated_descriptor_format", InvalidContract, "generated descriptor input uses an unsupported format";
+    UNSUPPORTED_GENERATED_DESCRIPTOR_MULTIPLE_INHERITANCE = "unsupported_generated_descriptor_multiple_inheritance", UnsupportedCapability, "generated descriptor snapshots require one direct parent per type";
     UNSUPPORTED_MANAGED_SCOPE_PROFILE = "unsupported_managed_scope_profile", UnsupportedCapability, "managed scope profile is not present in the frozen registry";
     // Several sites use this code with different texts.
     UNSUPPORTED_MANAGER_FILTER = "unsupported_manager_filter", InvalidInput, "Unsupported manager filter";
@@ -2335,6 +2428,7 @@ codes! {
     UNSUPPORTED_REQUEST_VERSION = "unsupported_request_version", InvalidPlan, "Unsupported request version";
     // Several sites use this code with different texts.
     UNSUPPORTED_REQUIRED_CAPABILITY = "unsupported_required_capability", UnsupportedCapability, "Unsupported required capability";
+    UNSUPPORTED_ROOT_SUB_ANNOTATION = "unsupported_root_sub_annotation", InvalidContract, "annotations on built-in root sub declarations have no portable subject identity";
     UNSUPPORTED_RUST_CREATE_POLICY = "unsupported_rust_create_policy", InvalidContract, "Rust projection does not recognize the configured create policy";
     UNSUPPORTED_SCHEMA_DOCUMENT_FORMAT = "unsupported_schema_document_format", InvalidContract, "schema document format must be exactly";
     UNSUPPORTED_SCHEMA_GLOB_SYNTAX = "unsupported_schema_glob_syntax", InvalidContract, "schema source pattern uses syntax outside the portable glob grammar";
@@ -2344,10 +2438,19 @@ codes! {
     UNSUPPORTED_SEMANTIC_PROFILE = "unsupported_semantic_profile", UnsupportedCapability, "Unsupported semantic profile";
     // Several sites use this code with different texts.
     UNSUPPORTED_STRUCT_MIGRATION = "unsupported_struct_migration", UnsupportedCapability, "Unsupported struct migration";
+    UNSUPPORTED_TYPEQL_ALIAS = "unsupported_typeql_alias", InvalidContract, "TypeQL aliases require an explicit capability contract";
     UNSUPPORTED_TYPEQL_ANNOTATION = "unsupported_typeql_annotation", UnsupportedCapability, "TypeQL annotation has no portable V2 annotation identity";
+    UNSUPPORTED_TYPEQL_FUNCTION_PARAMETER = "unsupported_typeql_function_parameter", InvalidContract, "A TypeQL function parameter is outside the portable fact contract";
+    UNSUPPORTED_TYPEQL_FUNCTION_RETURN = "unsupported_typeql_function_return", InvalidContract, "A TypeQL function return is outside the portable fact contract";
     UNSUPPORTED_TYPEQL_KIND = "unsupported_typeql_kind", InvalidContract, "Unsupported typeql kind";
+    UNSUPPORTED_TYPEQL_OWNS = "unsupported_typeql_owns", InvalidContract, "A TypeQL owns declaration is outside the portable fact contract";
+    UNSUPPORTED_TYPEQL_RELATES = "unsupported_typeql_relates", InvalidContract, "A TypeQL relates declaration is outside the portable fact contract";
+    UNSUPPORTED_TYPEQL_ROLE_SPECIALIZATION = "unsupported_typeql_role_specialization", InvalidContract, "A TypeQL role specialization is outside the portable fact contract";
+    UNSUPPORTED_TYPEQL_STRUCT_ANNOTATION = "unsupported_typeql_struct_annotation", InvalidContract, "struct annotations are not part of the portable V2 fact contract";
     UNSUPPORTED_TYPEQL_STRUCT_FIELD = "unsupported_typeql_struct_field", InvalidContract, "Unsupported typeql struct field";
+    UNSUPPORTED_TYPEQL_STRUCT_FIELD_ANNOTATION = "unsupported_typeql_struct_field_annotation", InvalidContract, "struct field annotations are not live-pinned for the portable contract";
     UNSUPPORTED_TYPEQL_STRUCT_LITERAL = "unsupported_typeql_struct_literal", UnsupportedCapability, "Struct literals are not canonical scalar values";
+    UNSUPPORTED_TYPEQL_VALUE_TYPE = "unsupported_typeql_value_type", InvalidContract, "A TypeQL value type is outside the portable fact contract";
     UNSUPPORTED_VALUES_BACKSLASH = "unsupported_values_backslash", InvalidContract, "TypeDB cannot losslessly export a string @values entry containing a backslash";
     UNTERMINATED_YAML_MAPPING = "unterminated_yaml_mapping", InvalidContract, "YAML mapping has no closing event";
     UNTERMINATED_YAML_SEQUENCE = "unterminated_yaml_sequence", InvalidContract, "YAML sequence has no closing event";
@@ -2406,6 +2509,7 @@ codes! {
     WORKSPACE_MIGRATION_REBASE_REMOVE_FAILED = "workspace_migration_rebase_remove_failed", InvalidContract, "a rebased branch file could not be removed";
     WORKSPACE_MIGRATION_UNBUNDLE_ADOPTED_HISTORY = "workspace_migration_unbundle_adopted_history", InvalidContract, "the bundled history starts at a legacy-frontier bridge; its adopted genesis cannot be recovered from a bundle";
     WORKSPACE_MIGRATION_UNBUNDLE_DIRECTORY_NOT_EMPTY = "workspace_migration_unbundle_directory_not_empty", InvalidContract, "migration unbundle writes only into an empty migration directory";
+    WORKSPACE_MIGRATION_UNBUNDLE_DIRECTORY_UNREADABLE = "workspace_migration_unbundle_directory_unreadable", InvalidContract, "The migration directory cannot be listed";
     WORKSPACE_PATH_CANONICALIZATION_UNAVAILABLE = "workspace_path_canonicalization_unavailable", InvalidContract, "Workspace path canonicalization unavailable";
     WORKSPACE_PATH_CANONICALIZE_FAILED = "workspace_path_canonicalize_failed", InvalidContract, "Workspace path canonicalize failed";
     WORKSPACE_PATH_IS_NOT_A_FILE = "workspace_path_is_not_a_file", InvalidInput, "Workspace path is not a file";
