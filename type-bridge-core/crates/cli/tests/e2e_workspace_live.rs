@@ -1300,6 +1300,23 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
         );
     }
 
+    // On A the copied TypeQL step cleared the person's name only: the
+    // company keeps its name and no one else has one.
+    let read = |query: &'static str| {
+        let database = &databases[0];
+        async move {
+            let rows = database
+                .execute_raw(query, TxType::Read)
+                .await
+                .expect("names read");
+            format!("{rows:?}")
+        }
+    };
+    let company = read("match $c isa company, has name \"acme\"; fetch { \"c\": { $c.* } };").await;
+    assert!(company.contains("acme"), "{company}");
+    let names = read("match $x has name $n; fetch { \"n\": $n };").await;
+    assert!(names.contains("acme") && !names.contains("ada"), "{names}");
+
     // Both databases hold the merged data: ada's name was copied on A too.
     for database in &databases {
         let rows = database
