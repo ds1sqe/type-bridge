@@ -609,6 +609,111 @@ impl ReadPlan {
         things
     }
 
+    /// Refuse created bindings of the leading match that no positive
+    /// pattern connects, unless the caller declared their cross join.
+    fn connected(&self, crosses: &BTreeSet<(BindingId, BindingId)>) -> Result<(), Diagnostic> {
+        let things = self.root_things();
+        if things.len() < 2 {
+            return Ok(());
+        }
+        let mut lets = BTreeMap::new();
+        let mut calls = BTreeMap::new();
+        for pattern in &self.patterns {
+            match pattern {
+                Pattern::Let { binding, expr } => {
+                    lets.insert(*binding, expr);
+                }
+                Pattern::Read(read) => walk(std::slice::from_ref(read), &mut |pattern| {
+                    if let QueryPattern::FunctionCall {
+                        arguments,
+                        assigned,
+                        ..
+                    } = pattern
+                    {
+                        calls.insert(*assigned, arguments);
+                    }
+                }),
+                Pattern::Iid { .. } => {}
+            }
+        }
+        // The created bindings a binding's value depends on.
+        let anchors = |binding: BindingId| {
+            let mut found = BTreeSet::new();
+            let mut pending = vec![binding];
+            let mut seen = BTreeSet::new();
+            while let Some(next) = pending.pop() {
+                if !seen.insert(next) {
+                    continue;
+                }
+                match self.origins.get(usize::from(next.get())) {
+                    Some(Origin::Thing(_)) => {
+                        found.insert(next);
+                    }
+                    Some(Origin::Field { owner, .. }) => pending.push(*owner),
+                    Some(Origin::Site { .. } | Origin::Named) => {
+                        if let Some(expr) = lets.get(&next) {
+                            expr_bindings(&mut (*expr).clone(), &mut |read| pending.push(*read));
+                        }
+                    }
+                    Some(Origin::Function(_)) => {
+                        for argument in calls.get(&next).into_iter().flat_map(|a| a.iter()) {
+                            if let QueryOperand::Binding { binding } = argument {
+                                pending.push(*binding);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            found
+        };
+        let mut parent: BTreeMap<BindingId, BindingId> =
+            things.iter().map(|thing| (*thing, *thing)).collect();
+        fn root(parent: &mut BTreeMap<BindingId, BindingId>, binding: BindingId) -> BindingId {
+            let next = parent.get(&binding).copied().unwrap_or(binding);
+            if next == binding {
+                return binding;
+            }
+            let top = root(parent, next);
+            parent.insert(binding, top);
+            top
+        }
+        fn join(parent: &mut BTreeMap<BindingId, BindingId>, group: BTreeSet<BindingId>) {
+            let group: Vec<_> = group
+                .into_iter()
+                .filter(|thing| parent.contains_key(thing))
+                .collect();
+            for other in group.iter().skip(1) {
+                let (left, right) = (root(parent, group[0]), root(parent, *other));
+                parent.insert(left, right);
+            }
+        }
+        for pattern in &self.patterns {
+            if let Pattern::Read(read) = pattern {
+                for group in positive_groups(read, &anchors) {
+                    join(&mut parent, group);
+                }
+            }
+        }
+        for (left, right) in crosses {
+            let mut group = anchors(*left);
+            group.extend(anchors(*right));
+            join(&mut parent, group);
+        }
+        let first = root(&mut parent, things[0]);
+        if things
+            .iter()
+            .all(|thing| root(&mut parent, *thing) == first)
+        {
+            Ok(())
+        } else {
+            Err(invalid(
+                "query_plan_disconnected",
+                "created bindings that no pattern connects need an explicit cross join",
+            ))
+        }
+    }
+
     /// A count or exists answers over its distinct selection.
     fn select_terminal(&mut self) {
         if !matches!(self.operation, Operation::Count | Operation::Exists) {
@@ -1024,7 +1129,11 @@ impl ReadPlan {
     }
 
     /// Put the plan in its canonical form.
-    pub(super) fn canonical(mut self) -> Result<Self, Diagnostic> {
+    pub(super) fn canonical(
+        mut self,
+        crosses: &BTreeSet<(BindingId, BindingId)>,
+    ) -> Result<Self, Diagnostic> {
+        self.connected(crosses)?;
         self.select_terminal();
         self.order_window();
         self.implicit_literals();
@@ -1033,6 +1142,72 @@ impl ReadPlan {
         let parameters = self.parameters();
         self.names(&parameters)?;
         Ok(self)
+    }
+}
+
+/// The groups of created bindings a positive pattern definitely connects:
+/// a disjunction connects what every branch connects; `not` and `try`
+/// connect nothing.
+fn positive_groups(
+    pattern: &QueryPattern,
+    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
+) -> Vec<BTreeSet<BindingId>> {
+    let operand = |operand: &QueryOperand| match operand {
+        QueryOperand::Binding { binding } => anchors(*binding),
+        _ => BTreeSet::new(),
+    };
+    match pattern {
+        QueryPattern::Links {
+            players, relation, ..
+        } => {
+            let mut group = anchors(*relation);
+            for player in players {
+                group.extend(anchors(player.player()));
+            }
+            vec![group]
+        }
+        QueryPattern::Value { left, right, .. } => {
+            let mut group = operand(left);
+            group.extend(operand(right));
+            vec![group]
+        }
+        QueryPattern::Reachable { source, target, .. } => {
+            let mut group = anchors(*source);
+            group.extend(anchors(*target));
+            vec![group]
+        }
+        QueryPattern::FunctionCall { arguments, .. } => {
+            vec![arguments.iter().flat_map(operand).collect()]
+        }
+        QueryPattern::Or { branches } => {
+            let pairs = |branch: &Vec<QueryPattern>| {
+                let mut pairs = BTreeSet::new();
+                for group in branch
+                    .iter()
+                    .flat_map(|pattern| positive_groups(pattern, anchors))
+                {
+                    let group: Vec<_> = group.into_iter().collect();
+                    for (index, left) in group.iter().enumerate() {
+                        for right in &group[index + 1..] {
+                            pairs.insert((*left, *right));
+                        }
+                    }
+                }
+                pairs
+            };
+            let mut branches = branches.iter();
+            let Some(first) = branches.next() else {
+                return vec![];
+            };
+            branches
+                .fold(pairs(first), |common, branch| {
+                    common.intersection(&pairs(branch)).copied().collect()
+                })
+                .into_iter()
+                .map(|(left, right)| BTreeSet::from([left, right]))
+                .collect()
+        }
+        _ => vec![],
     }
 }
 

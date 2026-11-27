@@ -61,6 +61,12 @@ impl<'a> Draft<'a> {
                 ));
             }
         }
+        for pair in &request.request().plan.allowed_cross_joins {
+            draft.plan.cross(
+                BindingId::new(pair.left.get())?,
+                BindingId::new(pair.right.get())?,
+            );
+        }
         if let Some(predicate) = &request.request().plan.predicate {
             draft.expression(predicate)?;
         }

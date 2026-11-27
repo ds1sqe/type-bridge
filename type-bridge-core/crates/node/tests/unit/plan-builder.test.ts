@@ -137,7 +137,11 @@ test("derived names follow labels and take a suffix on collision", () => {
   const plan = new PlanBuilder();
   const left = plan.exact(Item);
   const right = plan.exact(Item);
-  plan.returning([plan.field(left, ItemFields.stock), plan.field(right, ItemFields.stock)]);
+  const leftStock = plan.field(left, ItemFields.stock);
+  const rightStock = plan.field(right, ItemFields.stock);
+  // A read must connect its things.
+  plan.where(leftStock.ge(rightStock));
+  plan.returning([leftStock, rightStock]);
   const json = JSON.parse(Buffer.from(plan.build(authority()).canonicalBytes()).toString("utf8")) as {
     bindings: { variable: string }[];
   };

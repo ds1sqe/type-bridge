@@ -104,6 +104,7 @@ pub struct PlanBuilder {
     bulk_inputs: bool,
     bulk_model: Option<(BindingId, Arc<Vec<BulkRows>>)>,
     patterns: Vec<Pattern>,
+    crosses: BTreeSet<(BindingId, BindingId)>,
     scopes: Vec<Scope>,
     stages: Vec<Stage>,
     output: Vec<BindingId>,
@@ -428,6 +429,23 @@ impl PlanBuilder {
             source,
             target,
         });
+        self
+    }
+
+    /// Allow a read to pair `left` and `right` although no pattern relates
+    /// them: every combination of their matches is a row. A read whose
+    /// created bindings no pattern connects is otherwise refused with
+    /// `query_plan_disconnected`.
+    pub fn cross(&mut self, left: BindingId, right: BindingId) -> &mut Self {
+        let known = |binding: BindingId| usize::from(binding.get()) < self.bindings.len();
+        if known(left) && known(right) {
+            self.crosses.insert((left.min(right), left.max(right)));
+        } else {
+            self.fail(builder_error(
+                "plan_builder_unknown_site",
+                "a cross join must name existing bindings",
+            ));
+        }
         self
     }
 
@@ -1265,7 +1283,7 @@ impl PlanBuilder {
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,
             }
-            .canonical()?;
+            .canonical(&self.crosses)?;
             let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
             if !read.patterns.is_empty() {
                 pipeline.push(Stage::Match {

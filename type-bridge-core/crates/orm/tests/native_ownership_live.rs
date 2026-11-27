@@ -1,4 +1,5 @@
-//! Opt-in ownership plan semantics against a live TypeDB server.
+//! Opt-in ownership and optional-pattern plan semantics against a live
+//! TypeDB server.
 #![cfg(feature = "typedb")]
 use std::sync::Arc;
 use type_bridge_contract::fingerprint::SemanticProfileId;
@@ -152,6 +153,72 @@ async fn explicit_isa_matches_abstract_attributes_owned_only_by_an_owner_subtype
             assert_eq!(direct.len(), rows.len());
         }
     }}).await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn optional_bindings_answer_absent_when_their_pattern_does_not_match() {
+    use type_bridge_contract::id::RoleId;
+    let db = database("_optional").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute name, value string; entity account, owns name @key, plays membership:member; relation membership, relates member;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa account, has name \"a\"; $b isa account, has name \"b\"; (member: $a) isa membership;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let schema = typeql_to_declared(
+                DocumentId::new("optional-live.typeql").unwrap(),
+                schema_text,
+            )
+            .unwrap();
+            let mut builder = PlanBuilder::new();
+            let account = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+            let name = builder.field(account, AttributeId::new("name").unwrap());
+            builder.optional();
+            let membership = builder.exact(TypeId::new(TypeKind::Relation, "membership").unwrap());
+            builder
+                .links(membership, RoleId::new("membership", "member").unwrap(), account)
+                .end()
+                .returning(vec![name, membership]);
+            let plan = builder
+                .build(
+                    &schema,
+                    ManagedSemanticSchemaFingerprint::compute(
+                        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                        b"optional-live",
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let mut tx = db.transaction(TransactionOptions::default());
+            let answer = tx.stage_plan(&plan).unwrap();
+            tx.commit().await.unwrap();
+            let PlanAnswer::Rows(rows) = &*answer.get().unwrap() else {
+                panic!("rows");
+            };
+            // An absent optional binding is an explicit null column.
+            let mut present: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    let name = row["account_name"]["value"].as_str().unwrap().to_owned();
+                    (name, row.get("membership").map(|cell| !cell.is_null()))
+                })
+                .collect();
+            present.sort();
+            assert_eq!(
+                present,
+                [("a".to_owned(), Some(true)), ("b".to_owned(), Some(false))]
+            );
+        }
+    })
+    .await;
     db.delete_database().await.unwrap();
     result.unwrap();
 }

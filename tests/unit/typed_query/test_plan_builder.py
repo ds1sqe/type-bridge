@@ -122,7 +122,11 @@ def test_derived_names_follow_labels_and_take_a_suffix_on_collision() -> None:
     plan = PlanBuilder()
     left = plan.exact(Item)
     right = plan.exact(Item)
-    plan.returning([plan.field(left, STOCK), plan.field(right, STOCK)])
+    left_stock = plan.field(left, STOCK)
+    right_stock = plan.field(right, STOCK)
+    # A read must connect its things.
+    plan.where(left_stock.ge(right_stock))
+    plan.returning([left_stock, right_stock])
     assert _variables(plan.build(_authority())) == ["item", "item_2", "item_stock", "item_2_stock"]
 
 

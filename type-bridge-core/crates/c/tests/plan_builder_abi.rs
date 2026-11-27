@@ -1360,7 +1360,10 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
         for mode in 0..5 {
             let mut core = CoreBuilder::new();
             let account = core.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
-            let item = core.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+            // Mode 4 compares the account with itself; an unrelated item
+            // would be a cross join nothing declares.
+            let item =
+                (mode != 4).then(|| core.exact(TypeId::new(TypeKind::Entity, "item").unwrap()));
             let balance = core.field_value(account, AttributeId::new("balance").unwrap());
             let mut left = operation(
                 &mut core,
@@ -1388,6 +1391,7 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
             let right = if mode == 4 {
                 left
             } else {
+                let item = item.unwrap();
                 let stock = core.field_value(item, AttributeId::new("stock").unwrap());
                 operation(&mut core, Site::new(item, "stock"), stock, ArithOp::Sub, 2)
             };
@@ -1424,7 +1428,8 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
                 let price = p
                     .id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text("price"), out));
                 let account = p.id(|b, out| type_bridge_plan_builder_exact(b, account_type, out));
-                let item = p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out));
+                let item = (mode != 4)
+                    .then(|| p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out)));
                 let left = || {
                     let mut expression = type_bridge_plan_integer_64_sub(
                         type_bridge_plan_integer_64_field(p.0, account, balance),
@@ -1444,7 +1449,7 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
                 };
                 let right = || {
                     type_bridge_plan_integer_64_sub(
-                        type_bridge_plan_integer_64_field(p.0, item, stock),
+                        type_bridge_plan_integer_64_field(p.0, item.unwrap(), stock),
                         type_bridge_plan_integer_64_literal(2),
                     )
                 };
@@ -1453,7 +1458,7 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
                     1 | 3 => {
                         if mode == 3 {
                             let _unused = type_bridge_plan_integer_64_sub(
-                                type_bridge_plan_integer_64_field(p.0, item, price),
+                                type_bridge_plan_integer_64_field(p.0, item.unwrap(), price),
                                 type_bridge_plan_integer_64_literal(999),
                             );
                         }

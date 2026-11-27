@@ -321,7 +321,8 @@ The read tail is an ordered subsequence of this list, each stage at most once:
 | offset, limit | `rows:unsigned_integer` |
 
 Sort directions are `ascending`/`descending`. Select restricts scope; require
-makes visible optional bindings mandatory. Reduce exposes grouping bindings
+names bindings that must be present and is reserved to mandatory ones (an
+optional binding fails with `query_plan_require_optional_reserved`). Reduce exposes grouping bindings
 and fresh reduction results. A reduce without groups answers one row even
 over no rows; there `max`, `min`, `mean`, `median` and `std` are absent, so
 their results are optional bindings (`count` and `sum` stay present). Output and ordering must respect the resulting
@@ -525,6 +526,18 @@ order of conditions does not change them:
   literals. `let` literals stay literals. A template (explicit columns, no
   rows) keeps its literals.
 - Names are assigned last, from labels, created bindings first.
+
+A read refuses bindings created in its leading match (outside `not`,
+`optional` and `or`) that no positive pattern connects:
+`query_plan_disconnected`. `links`, `reachable`, a function call, and a
+value comparison connect the things whose fields, IIDs or lets they read; an
+`or` connects what each of its branches connects; `not`, `optional` and a
+`let` alone connect nothing. `cross(left, right)` declares a cross join and
+is not part of the plan bytes. Writes keep their own rules.
+
+`optional` is the public form of TypeQL `try`: bindings created inside it
+are optional columns, `null` in a row where the block does not match. They
+can be selected and returned.
 - An `offset` or `limit` without a `sort` is ordered by the IIDs of the
   selected created bindings (`let $item_iid = iid($item); sort $item_iid`).
 

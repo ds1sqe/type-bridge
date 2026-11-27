@@ -1449,8 +1449,10 @@ fn configured_binding_policy_owns_wide_authoring_and_wire_revalidation() {
     limits.structural.bindings = 512;
     limits.structural.boolean_terms = 512;
     let mut builder = PlanBuilder::with_limits(limits);
-    for _ in 0..300 {
-        builder.exact(entity("account"));
+    let first = builder.exact(entity("account"));
+    for _ in 1..300 {
+        let next = builder.exact(entity("account"));
+        builder.cross(first, next);
     }
     builder.count();
     let wide = builder.build(&schema(), semantics()).unwrap();
@@ -1826,7 +1828,8 @@ fn read_terminals_project_their_selection_and_windows_are_ordered() {
     let count = |select: bool| {
         let mut plan = PlanBuilder::new();
         let account = plan.exact(entity("account"));
-        plan.exact(entity("item"));
+        let item = plan.exact(entity("item"));
+        plan.cross(account, item);
         if select {
             plan.select(vec![account]);
         }
@@ -1897,5 +1900,137 @@ fn global_statistics_need_no_group_and_may_be_absent() {
     assert_eq!(
         reduce(false, true).unwrap_err().code().as_str(),
         "query_plan_stage_unknown_binding"
+    );
+}
+
+#[test]
+fn read_plans_refuse_unconnected_bindings_unless_cross_joined() {
+    let code = |plan: &PlanBuilder| {
+        plan.build(&schema(), semantics())
+            .err()
+            .map(|error| error.code().as_str().to_owned())
+    };
+    let pair = |connect: &dyn Fn(
+        &mut PlanBuilder,
+        type_bridge_contract::migration_assertion::BindingId,
+        type_bridge_contract::migration_assertion::BindingId,
+    )| {
+        let mut plan = PlanBuilder::new();
+        let left = plan.exact(entity("account"));
+        let right = plan.exact(entity("account"));
+        connect(&mut plan, left, right);
+        plan.returning(vec![left, right]);
+        plan
+    };
+    let disconnected = Some("query_plan_disconnected".to_owned());
+    assert_eq!(code(&pair(&|_, _, _| {})), disconnected);
+    assert_eq!(
+        code(&pair(&|plan, left, right| {
+            plan.cross(left, right);
+        })),
+        None
+    );
+    // A value comparison of their fields connects them.
+    assert_eq!(
+        code(&pair(&|plan, left, right| {
+            let a = plan.field(left, attribute("score"));
+            let b = plan.field(right, attribute("score"));
+            plan.compare(
+                binding_operand(a.get()),
+                ValueComparator::Less,
+                binding_operand(b.get()),
+            );
+        })),
+        None
+    );
+    // A relation linking both connects them; a negated one does not.
+    let linked = |negated: bool| {
+        pair(&move |plan, left, right| {
+            if negated {
+                plan.not();
+            }
+            let member = plan.exact(relation());
+            plan.links(member, role(), left)
+                .links(member, role(), right);
+            if negated {
+                plan.end();
+            }
+        })
+    };
+    assert_eq!(code(&linked(false)), None);
+    assert_eq!(code(&linked(true)), disconnected);
+    // A disjunction connects what every branch connects.
+    let either = |both: bool| {
+        pair(&move |plan, left, right| {
+            let a = plan.field(left, attribute("score"));
+            let b = plan.field(right, attribute("score"));
+            plan.or()
+                .compare(
+                    binding_operand(a.get()),
+                    ValueComparator::Less,
+                    binding_operand(b.get()),
+                )
+                .or_branch();
+            if both {
+                plan.compare(
+                    binding_operand(a.get()),
+                    ValueComparator::Greater,
+                    binding_operand(b.get()),
+                );
+            } else {
+                plan.compare(
+                    binding_operand(a.get()),
+                    ValueComparator::Greater,
+                    literal(0),
+                );
+            }
+            plan.end();
+        })
+    };
+    assert_eq!(code(&either(true)), None);
+    assert_eq!(code(&either(false)), disconnected);
+    // Writes keep their rules; 12.2 decides theirs.
+    let mut write = PlanBuilder::new();
+    let left = write.exact(entity("account"));
+    let right = write.exact(entity("account"));
+    write
+        .update(left, field("score"), literal(1))
+        .update(right, field("score"), literal(2));
+    assert_eq!(code(&write), None);
+}
+
+#[test]
+fn optional_bindings_are_read_and_selected_like_others() {
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    plan.optional();
+    let membership = plan.exact(relation());
+    plan.links(membership, role(), account).end();
+    plan.select(vec![account, membership])
+        .distinct()
+        .returning(vec![account, membership]);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let Stage::Match { patterns } = &built.pipeline()[0] else {
+        panic!("leading match")
+    };
+    assert!(patterns.iter().any(|pattern| matches!(pattern,
+        Pattern::Read(QueryPattern::Try { patterns }) if patterns.len() == 2)));
+    // An optional binding cannot be required in this vocabulary.
+    let mut required = PlanBuilder::new();
+    let account = required.exact(entity("account"));
+    required.optional();
+    let membership = required.exact(relation());
+    required.links(membership, role(), account).end();
+    required
+        .select(vec![account, membership])
+        .require(vec![membership])
+        .returning(vec![account]);
+    assert_eq!(
+        required
+            .build(&schema(), semantics())
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "query_plan_require_optional_reserved"
     );
 }
