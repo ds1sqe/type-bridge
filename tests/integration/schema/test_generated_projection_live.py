@@ -920,24 +920,10 @@ def _sdk_queries_hydrated_result(generated: ModuleType, membership: object) -> d
     }
 
 
-def _sdk_queries_error_category(error: BaseException) -> tuple[str, str, str]:
-    category = getattr(error, "sdk_category")
-    query_category = getattr(error, "query_category")
-    code = getattr(error, "code")
-    assert isinstance(category, str)
-    assert isinstance(query_category, str)
-    assert isinstance(code, str)
-    return category, query_category, code
-
-
-def _sdk_queries_cardinality_diagnostic(error: BaseException) -> dict[str, object]:
-    category, query_category, code = _sdk_queries_error_category(error)
-    message = getattr(error, "message")
-    path = getattr(error, "path")
-    details = getattr(error, "details")
-    assert isinstance(message, str)
-    assert isinstance(path, list)
-    assert isinstance(details, dict)
+def _sdk_queries_cardinality_diagnostic(error: TypeBridgeError) -> dict[str, object]:
+    message = error.message
+    path = error.path
+    details = error.details
     actual = details.get("actual")
     assert isinstance(actual, dict)
     assert actual.get("kind") == "count"
@@ -948,9 +934,8 @@ def _sdk_queries_cardinality_diagnostic(error: BaseException) -> dict[str, objec
         sort_keys=True,
     )
     return {
-        "category": category,
-        "query_category": query_category,
-        "code": code,
+        "category": error.category,
+        "code": error.code,
         "message": message,
         "path": path,
         "details": {"actual": {"kind": "count", "value": str(actual_value)}},
@@ -1003,7 +988,7 @@ def _sdk_queries_resource_limits(
         )
         return generated.QuerySession(connection, resources=limits)
 
-    errors: list[tuple[str, str, str]] = []
+    errors: list[tuple[str, str]] = []
     for remote in (False, True):
         session = limited_session(remote=remote)
         relation = session.exact(generated.Membership)
@@ -1011,13 +996,13 @@ def _sdk_queries_resource_limits(
         try:
             asyncio.run(query.one())
         except TypeBridgeError as error:
-            errors.append(_sdk_queries_error_category(error))
+            errors.append((error.category, error.code))
         else:
             raise AssertionError("zero role-player budget accepted a hydrated relation")
         finally:
             session.close()
     assert errors[0] == errors[1]
-    category, _, code = errors[0]
+    category, code = errors[0]
     return {
         "defaults": defaults,
         "plus_one_kept_all": plus_one_kept_all,

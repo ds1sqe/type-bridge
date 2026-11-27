@@ -283,19 +283,17 @@
       }
     },
     "structured_query_diagnostic": {
-      "category": "invalid_input",
-      "query_category": "cardinality",
+      "category": "cardinality",
       "code": "not_unique",
-      "message": "The typed query result does not satisfy the requested cardinality",
+      "message": "The query selected more than one distinct result where exactly one was required",
       "path": [{"kind": "result"}],
       "details": {"actual": {"kind": "count", "value": "2"}},
       "redacted": true
     },
     "remote_structured_diagnostic": {
-      "category": "integrity",
-      "query_category": "result_decode",
+      "category": "provider",
       "code": "remote_application_failure",
-      "message": "Typed query evidence does not match the validated request invocation",
+      "message": "The application's remote transport failed",
       "path": [
         {"kind": "contract_field", "value": "plan"},
         {"kind": "index", "value": 2},

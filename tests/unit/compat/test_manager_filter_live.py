@@ -122,7 +122,7 @@ def test_contract_freezes_strict_first_rejections_and_borrowed_reuse() -> None:
         },
         {
             "kind": "boolean_ordering",
-            "category": "invalid_input",
+            "category": "invalid_plan",
             "code": "invalid_operator_for_type",
             "rejected_before_provider_io": True,
         },

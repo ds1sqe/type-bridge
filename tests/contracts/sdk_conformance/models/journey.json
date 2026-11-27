@@ -1161,7 +1161,7 @@
         },
         {
           "kind": "boolean_ordering",
-          "category": "invalid_input",
+          "category": "invalid_plan",
           "code": "invalid_operator_for_type",
           "rejected_before_provider_io": true
         }
