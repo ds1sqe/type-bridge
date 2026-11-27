@@ -447,15 +447,32 @@ impl TypeBridgeWorkspace {
                 write_generated_migration_under_lock(&authoring_lock, generated, preview)
             {
                 // Arms without their join would be merged again on a rerun,
-                // transplanting their data steps twice: withdraw them.
+                // transplanting their data steps twice: withdraw them, and
+                // name any file that stays.
+                let mut leftover = Vec::new();
                 for generated in published {
                     for name in [generated.file_name(), generated.preview_file_name()] {
-                        let _ = directory
+                        if let Err(removal) = directory
                             .directory()
-                            .remove_file(std::ffi::OsStr::new(&name));
+                            .remove_file(std::ffi::OsStr::new(&name))
+                            && removal.kind() != std::io::ErrorKind::NotFound
+                        {
+                            leftover
+                                .push(directory.display_path().join(name).display().to_string());
+                        }
                     }
                 }
-                return Err(error.into());
+                if leftover.is_empty() {
+                    return Err(error.into());
+                }
+                return Err(error
+                    .with_detail("leftover", leftover)
+                    .with_detail(
+                        "hint",
+                        "delete the leftover files before rerunning; a rerun would replay their \
+                         steps again",
+                    )
+                    .into());
             }
             published.push(generated);
         }
