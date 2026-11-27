@@ -1205,13 +1205,40 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `VerifiedLegacyHead::{source_migration, schema_typeql}`. Adopt with 2.3.x
   first, then use canonical workspace histories.
 
-- TypeDB admission now requires 3.12.0 or newer. The removed semantic profile
-  `typedb-3.11.5/v1` and Rust `TYPEDB_3_11_SEMANTIC_PROFILE_ID` are replaced
-  by `typedb-3.12.1/v1` and `TYPEDB_3_12_SEMANTIC_PROFILE_ID`; generated
-  packages keep their measured profile patch floors. Newer lines retain the
-  existing warning without an upper admission ceiling.
-- The Python `typedb-driver` extra now requires `>=3.12.3,<3.15`;
+- TypeDB admission now requires 3.13.0 or newer; 3.11 and 3.12 servers are
+  refused with the existing version diagnostic. The semantic profiles
+  `typedb-3.11.5/v1` and `typedb-3.12.1/v1` and the Rust constants
+  `TYPEDB_3_11_SEMANTIC_PROFILE_ID` and `TYPEDB_3_12_SEMANTIC_PROFILE_ID` are
+  removed; `typedb-3.13.6/v1` (`TYPEDB_3_13_SEMANTIC_PROFILE_ID`) is the only
+  profile, and a workspace or generated package that names another is
+  refused. Plan authorities (Python `PlanAuthority`, Node, Rust
+  `RemoteBuilder::authority`, C) refuse such a profile with
+  `unsupported_semantic_profile`; an unknown profile used to give
+  `query_prepared_schema_rejected`. Generated packages keep their measured
+  profile patch floors (3.13.6+, 3.14.0+). Newer lines retain the existing
+  warning without an upper admission ceiling.
+- A deployment on the 3.12.1 profile upgrades in 2.3.x first: move the
+  database and its journal to TypeDB 3.13.6 or newer, set
+  `compatibility.semantic-profile: typedb-3.13.6/v1`, and run the latest
+  2.3.x `migration upgrade-profile --environment <env> --to
+  typedb-3.13.6/v1` once per environment; then install 3.0. 3.0 verifies,
+  replays and records bridges that 2.3.x authored, but refuses to author
+  one with `migration_upgrade_profile_retired_history`. Refusals of a
+  3.12.1 history or workspace carry a hint with that command.
+- The Python `typedb-driver` extra now requires `>=3.13.6,<3.15`;
   upgrade older driver installations before using the extra.
+- Removed Rust names: `typedb_3_12_1_profile`, `canonical_profile_bytes`,
+  `profile_fingerprint` and `schema_lowering_profile_binding` (use
+  `MigrationProfile::Typedb3_13_6` and its `profile`, `canonical_bytes`,
+  `fingerprint` and `binding` methods), `SemanticProfileBinding::typedb_3_12_1`
+  (use `SemanticProfileBinding::resolve`) and
+  `SchemaLoweringProfileId::typedb_3_12_1` (use
+  `SchemaLoweringProfileId::typedb_3_13_6`). `MIN_SUPPORTED` and
+  `min_supported_version()` are now 3.13.0, and
+  `TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_IDS` lists `typedb-3.13.6/v1` only.
+  Added: `MigrationProfile::is_retired`,
+  `MigrationProfile::retired_upgrade_hint` and `WorkspaceConfigError::hint`.
+  `type-bridge --version` lists one semantic profile.
 - The `band8` Cargo feature is removed from `type-bridge-typedb-runtime`,
   `type-bridge-orm`, `type-bridge-server`, and `type-bridge`; use `band9`.
   The removed `type-bridge-typedb-driver-b8` and
@@ -2145,10 +2172,6 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Polymorphic relation `delete_returning` and `delete_many_returning` now
   capture complete subtype snapshots in one plan, preserving optional roles
   instead of refusing with `plan_returning_models_given_window`.
-- Refuse nonliteral IID predicates under negation on the TypeDB 3.12 profile
-  before dispatch (`query_plan_negated_given_iid_unsupported`), avoiding a
-  provider connection failure. Positive, optional, and literal IID filters
-  retain their existing lowering.
 - Preserve nullable `given` columns in native plan lowering so sparse batch cells
   bind as absent instead of failing at the provider.
 - Refuse playerless projected relation creates with `relation_requires_player`
