@@ -551,6 +551,11 @@
       "message": "The generated bulk row layout or extent is invalid"
     },
     {
+      "category": "invalid_plan",
+      "code": "c_plan_column_requires_binding",
+      "message": "A scalar result column requires a binding"
+    },
+    {
       "category": "invalid_input",
       "code": "c_plan_constructor_missing_builder",
       "message": "C plan constructor missing builder"
@@ -559,6 +564,11 @@
       "category": "unsupported_capability",
       "code": "c_plan_view_abi_unsupported",
       "message": "Generated model views require the supported Linux x86_64 C ABI"
+    },
+    {
+      "category": "invalid_input",
+      "code": "c_plan_view_embedded_nul",
+      "message": "A C model-view string contains an embedded NUL"
     },
     {
       "category": "invalid_contract",
@@ -1296,6 +1306,11 @@
       "message": "Descriptor kind mismatch"
     },
     {
+      "category": "invalid_input",
+      "code": "descriptor_not_found",
+      "message": "No descriptor is registered under the type name"
+    },
+    {
       "category": "invalid_plan",
       "code": "diagnostic_encode_failed",
       "message": "match-request diagnostic could not be encoded"
@@ -2017,6 +2032,11 @@
     },
     {
       "category": "integrity",
+      "code": "hydrated_member_unknown",
+      "message": "The hydrated member is not a field or role of the projected model"
+    },
+    {
+      "category": "integrity",
       "code": "hydrated_player_iid_invalid",
       "message": "A provider role player returned a noncanonical IID"
     },
@@ -2199,6 +2219,11 @@
       "category": "invalid_contract",
       "code": "invalid_declared_schema",
       "message": "declared schema reconstruction failed without a diagnostic"
+    },
+    {
+      "category": "invalid_input",
+      "code": "invalid_descriptor",
+      "message": "The descriptor is invalid or conflicts with a registered one"
     },
     {
       "category": "invalid_input",
@@ -2491,6 +2516,11 @@
       "message": "projected Python name is not a bounded non-keyword identifier"
     },
     {
+      "category": "internal",
+      "code": "invalid_query_diagnostic_code",
+      "message": "A typed-query diagnostic code is not canonical"
+    },
+    {
       "category": "invalid_contract",
       "code": "invalid_range_annotation_bounds",
       "message": "range lower bounds must be strictly less than upper bounds"
@@ -2624,6 +2654,11 @@
       "category": "integrity",
       "code": "invalid_semantic_schema_fingerprint",
       "message": "semantic schema fingerprint wire metadata is inconsistent"
+    },
+    {
+      "category": "invalid_input",
+      "code": "invalid_server_version",
+      "message": "The server version argument is not a TypeDB version"
     },
     {
       "category": "invalid_input",
@@ -2906,6 +2941,11 @@
       "message": "Manager first requires identity"
     },
     {
+      "category": "integrity",
+      "code": "manager_hydration_layout",
+      "message": "The manager result does not have one root"
+    },
+    {
       "category": "invalid_plan",
       "code": "manager_identity_missing",
       "message": "Manager identity missing"
@@ -2936,6 +2976,11 @@
       "message": "The effective proxy query limits require an unsupported write dependency graph"
     },
     {
+      "category": "invalid_input",
+      "code": "manager_query_input",
+      "message": "The deletion input size cannot be accounted"
+    },
+    {
       "category": "invalid_plan",
       "code": "manager_reducer_input_missing",
       "message": "This manager reduction requires a field"
@@ -2946,7 +2991,7 @@
       "message": "The manager aggregate has an unknown reduction"
     },
     {
-      "category": "invalid_plan",
+      "category": "result_decode",
       "code": "manager_result_shape",
       "message": "Manager result shape"
     },
@@ -4826,7 +4871,7 @@
       "message": "migration lease belongs to a different TypeDB execution binding"
     },
     {
-      "category": "invalid_contract",
+      "category": "integrity",
       "code": "migration_typedb_export_invalid",
       "message": "Migration typedb export invalid"
     },
@@ -5641,6 +5686,21 @@
       "message": "a split or empty bulk has no single wire plan"
     },
     {
+      "category": "invalid_plan",
+      "code": "plan_builder_bulk_projection",
+      "message": "Model bulk writes answer matched counts or fetched documents"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "plan_builder_bulk_scalar_ownerships",
+      "message": "Generated bulk writes require scalar ownerships"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "plan_builder_bulk_split_required",
+      "message": "Finalize model bulk writes with build_plans"
+    },
+    {
       "category": "invalid_contract",
       "code": "plan_builder_duplicate_bulk_field",
       "message": "a bulk row assigns one field twice"
@@ -5659,6 +5719,11 @@
       "category": "invalid_contract",
       "code": "plan_builder_mixed_inputs",
       "message": "Plan builder mixed inputs"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "plan_builder_model_projection",
+      "message": "A model result requires fetched documents"
     },
     {
       "category": "invalid_contract",
@@ -5746,7 +5811,7 @@
       "message": "the result selection is unknown"
     },
     {
-      "category": "invalid_input",
+      "category": "result_decode",
       "code": "plan_result_shape",
       "message": "the committed answer does not match the selected result"
     },
@@ -5764,6 +5829,21 @@
       "category": "integrity",
       "code": "plan_returning_models_binding_limit",
       "message": "partition IID grouping exceeds the native binding ceiling"
+    },
+    {
+      "category": "integrity",
+      "code": "plan_returning_models_descriptor",
+      "message": "Model descriptors cannot be fingerprinted"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "plan_returning_models_given_window",
+      "message": "Splitting distinct model selections across several given rows is unsupported"
+    },
+    {
+      "category": "unsupported_capability",
+      "code": "plan_returning_models_optional_input",
+      "message": "Splitting a model selection with optional given columns is unsupported"
     },
     {
       "category": "integrity",
@@ -6516,6 +6596,11 @@
       "message": "Proxy transport failed"
     },
     {
+      "category": "provider",
+      "code": "proxy_transport_failure",
+      "message": "The caller-owned proxy transport failed"
+    },
+    {
       "category": "invalid_input",
       "code": "put_ambiguous_match",
       "message": "the put pattern matched more than one existing instance"
@@ -6967,6 +7052,31 @@
     },
     {
       "category": "integrity",
+      "code": "query_plan_adapter_binding",
+      "message": "Match bindings are not dense"
+    },
+    {
+      "category": "integrity",
+      "code": "query_plan_adapter_function",
+      "message": "A schema function is absent from the registry authority"
+    },
+    {
+      "category": "integrity",
+      "code": "query_plan_adapter_input",
+      "message": "Adapter inputs exceed the protocol range"
+    },
+    {
+      "category": "integrity",
+      "code": "query_plan_adapter_literal",
+      "message": "A validated literal cannot be canonicalized"
+    },
+    {
+      "category": "integrity",
+      "code": "query_plan_adapter_reduction",
+      "message": "Witness reduction evidence cannot be validated"
+    },
+    {
+      "category": "integrity",
       "code": "query_plan_adapter_role",
       "message": "effective role has no declared schema token"
     },
@@ -7366,7 +7476,7 @@
       "message": "Query plan lowered typeql byte limit"
     },
     {
-      "category": "integrity",
+      "category": "invalid_plan",
       "code": "query_plan_managed_semantic_mismatch",
       "message": "The plan was built under another schema authority"
     },
@@ -7506,7 +7616,7 @@
       "message": "Query plan result count"
     },
     {
-      "category": "integrity",
+      "category": "result_decode",
       "code": "query_plan_result_documents",
       "message": "Query plan result documents"
     },
@@ -7531,7 +7641,7 @@
       "message": "Query plan result rows"
     },
     {
-      "category": "integrity",
+      "category": "result_decode",
       "code": "query_plan_result_stack",
       "message": "Query plan result stack"
     },
@@ -8101,6 +8211,11 @@
       "message": "Query stage hydration answer"
     },
     {
+      "category": "invalid_plan",
+      "code": "query_stage_hydration_budget",
+      "message": "Partitions of one selection must share one provider byte budget"
+    },
+    {
       "category": "integrity",
       "code": "query_stage_hydration_column",
       "message": "expected a selected thing column"
@@ -8119,6 +8234,11 @@
       "category": "invalid_contract",
       "code": "query_stage_hydration_template",
       "message": "Query stage hydration template"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_stage_hydration_type",
+      "message": "Hydration requires a typed document root"
     },
     {
       "category": "invalid_contract",
@@ -8244,6 +8364,11 @@
       "category": "invalid_input",
       "code": "raw_request_invalid",
       "message": "The raw request is invalid"
+    },
+    {
+      "category": "provider",
+      "code": "raw_runtime_unavailable",
+      "message": "The TypeDB driver runtime could not run the raw query"
     },
     {
       "category": "transaction",
@@ -9921,6 +10046,11 @@
       "message": "Unsupported typeql struct field"
     },
     {
+      "category": "unsupported_capability",
+      "code": "unsupported_typeql_struct_literal",
+      "message": "Struct literals are not canonical scalar values"
+    },
+    {
       "category": "invalid_contract",
       "code": "unsupported_values_backslash",
       "message": "TypeDB cannot losslessly export a string @values entry containing a backslash"
@@ -10266,7 +10396,7 @@
       "message": "The selected player is not an entity or relation"
     },
     {
-      "category": "invalid_input",
+      "category": "result_decode",
       "code": "wrong_result_shape",
       "message": "provider reduction value does not fit its requested reducer"
     },

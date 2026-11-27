@@ -3871,8 +3871,10 @@ def test_generated_delete_returning_preserves_stored_values_and_players_live(
     assert people.delete_many_returning([person]).items == []
     with pytest.raises(TypeBridgeError, match="thing_deleted"):
         deleted_person.score = generated.Score(30)
-    with pytest.raises(TypeBridgeError, match="thing_deleted"):
+    with pytest.raises(TypeBridgeError, match="thing_deleted") as raised:
         people.delete(deleted_person)
+    # The same refusal reads the same in every SDK.
+    assert str(raised.value) == "thing_deleted: A deleted snapshot cannot be mutated"
     with pytest.raises(TypeBridgeError, match="thing_deleted"):
         memberships.delete(deleted_relation)
 

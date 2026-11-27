@@ -2285,4 +2285,27 @@ mod stored_value_tests {
             ))
         );
     }
+
+    #[test]
+    fn an_integrity_refusal_under_an_input_code_is_a_stored_value() {
+        let integrity = SdkExecutionDiagnostic::integrity(
+            SdkDiagnosticCode::new("duplicate_reference_key").unwrap(),
+            SdkDiagnosticMessage::new("two rows share a reference key").unwrap(),
+        );
+        let stored = integrity.stored_value();
+        assert_eq!(stored.code().as_str(), "stored_value_constraint_violation");
+        let form = serde_json::to_value(stored.error_json()).unwrap();
+        assert_eq!(
+            form["details"]["rule"],
+            serde_json::json!({"kind": "code", "value": "duplicate_reference_key"})
+        );
+        let other = SdkExecutionDiagnostic::integrity(
+            SdkDiagnosticCode::new("hydrated_member_unknown").unwrap(),
+            SdkDiagnosticMessage::new("unknown member").unwrap(),
+        );
+        assert_eq!(
+            other.stored_value().code().as_str(),
+            "hydrated_member_unknown"
+        );
+    }
 }

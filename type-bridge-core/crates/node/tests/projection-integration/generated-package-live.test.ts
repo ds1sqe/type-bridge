@@ -3612,7 +3612,14 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.equal(deletedNetwork?.identifier.value, insertedNetwork.identifier.value);
     assertIidsEqual(deletedNetwork?.origin.iid, insertedNetwork.origin.iid);
     assert.ok(deletedNetwork);
-    assert.throws(() => networkManager.delete(deletedNetwork), /thing_deleted/);
+    assert.throws(() => networkManager.delete(deletedNetwork), (error: unknown) => {
+      // The same refusal reads the same in every SDK.
+      assert.ok(error instanceof Error);
+      assert.equal(error.name, "TypeBridgeError");
+      assert.equal((error as TypeBridgeError).code, "thing_deleted");
+      assert.equal(error.message, "A deleted snapshot cannot be mutated");
+      return true;
+    });
     assertIidsEqual(networkManager.getByIid(insertedNetwork.iid), null);
     const deletedPerson = oneWritten(personManager.deleteReturning(transactionPersonIid));
     assertIidsEqual(deletedPerson?.iid, transactionPersonIid);

@@ -5822,6 +5822,7 @@ fn wrong_hydrated_scalar_domain_at(
         ),
         path,
     )
+    .stored_value()
 }
 
 fn malformed_projected_hydration_at(

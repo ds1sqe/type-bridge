@@ -1002,13 +1002,16 @@ impl SdkExecutionDiagnostic {
         )
     }
 
-    /// The same refusal for a value read from the database. An input refusal
-    /// becomes `stored_value_constraint_violation` (`integrity`) with the
-    /// input code as detail `rule`, keeping its path and details: the
-    /// caller did not supply the value, so it is not their mistake.
+    /// The same refusal for a value read from the database. An input refusal,
+    /// or a refusal under a code the table files as input, becomes
+    /// `stored_value_constraint_violation` (`integrity`) with the input code
+    /// as detail `rule`, keeping its path and details: the caller did not
+    /// supply the value, so it is not their mistake.
     #[must_use]
     pub fn stored_value(self) -> Self {
-        if self.category != SdkDiagnosticCategory::InvalidInput {
+        let input_code = ErrorCode::find(self.code.as_str())
+            .is_some_and(|code| code.category() == ErrorCategory::InvalidInput);
+        if self.category != SdkDiagnosticCategory::InvalidInput && !input_code {
             return self;
         }
         let code = ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION;
@@ -1295,11 +1298,12 @@ impl SdkExecutionDiagnostic {
         )
     }
 
-    /// The public message every SDK reports: the code's table message.
+    /// The public message every SDK reports: the diagnostic's own text.
+    /// A query refusal and a remote refusal already carry their code's
+    /// table text in place of the per-category or server text.
     #[must_use]
-    pub fn error_message(&self) -> &'static str {
-        self.error_code()
-            .map_or(self.message.as_str(), ErrorCode::message)
+    pub fn error_message(&self) -> &str {
+        self.message.as_str()
     }
 
     /// How a failed commit ended, when this diagnostic is about a commit.

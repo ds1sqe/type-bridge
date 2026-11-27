@@ -1883,5 +1883,9 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
     let unknown =
         validate_projected_hydrated_member_count(&constrained, &person, "no_such_member", 1)
             .unwrap_err();
-    assert_stored(&unknown, "projected_member_unknown");
+    assert_code(
+        &unknown,
+        SdkDiagnosticCategory::Integrity,
+        "hydrated_member_unknown",
+    );
 }

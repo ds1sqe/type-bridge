@@ -1193,12 +1193,20 @@ pub fn validate_projected_hydrated_member_count(
         })?;
         return enforce_role_cardinality(type_id, role_id, role.multiplicity(), count, origin);
     }
-    Err(origin_error(
-        origin,
-        "projected_member_unknown",
-        "The member is not a field or role of the projected model",
-        type_path(type_id),
-    ))
+    // A hydrated row naming an unknown member is a binding/projection
+    // mismatch, not a stored value breaking an input rule.
+    Err(match origin {
+        ValidationOrigin::Input => invalid_input(
+            "projected_member_unknown",
+            "The member is not a field or role of the projected model",
+            type_path(type_id),
+        ),
+        ValidationOrigin::Hydration => integrity(
+            "hydrated_member_unknown",
+            "The hydrated member is not a field or role of the projected model",
+            type_path(type_id),
+        ),
+    })
 }
 
 /// An immutable exact create payload for one projected entity or relation.
@@ -2785,7 +2793,7 @@ fn refuse_deleted(
     if origin.is_some_and(ProjectedReferenceOrigin::is_deleted) {
         return Err(invalid_input(
             "thing_deleted",
-            "A deleted snapshot cannot be used as a live reference",
+            "A deleted snapshot cannot be mutated",
             type_path(type_id),
         ));
     }
@@ -3492,13 +3500,13 @@ plays:
         )
         .unwrap();
         assert!(restored.is_deleted());
+        let deleted = restored.try_to_reference(&installed).unwrap_err();
+        assert_eq!(deleted.code().as_str(), "thing_deleted");
+        // Every SDK's error form reads the diagnostic's own text: the same
+        // refusal has the same message in Python, TypeScript, Rust and C.
         assert_eq!(
-            restored
-                .try_to_reference(&installed)
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "thing_deleted"
+            serde_json::to_value(deleted.error_json()).unwrap()["message"],
+            "A deleted snapshot cannot be mutated"
         );
         assert_eq!(
             ProjectedReference::try_new_with_origin_carrier(

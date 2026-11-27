@@ -120,8 +120,10 @@ codes! {
     C_PLAN_BUILDER_OPERAND_INVALID = "c_plan_builder_operand_invalid", InvalidInput, "a plain binding, input or value operand is required here";
     C_PLAN_BUILDER_VALUE_INVALID = "c_plan_builder_value_invalid", InvalidInput, "a value argument is not in its canonical form";
     C_PLAN_BULK_LAYOUT_INVALID = "c_plan_bulk_layout_invalid", InvalidInput, "The generated bulk row layout or extent is invalid";
+    C_PLAN_COLUMN_REQUIRES_BINDING = "c_plan_column_requires_binding", InvalidPlan, "A scalar result column requires a binding";
     C_PLAN_CONSTRUCTOR_MISSING_BUILDER = "c_plan_constructor_missing_builder", InvalidInput, "C plan constructor missing builder";
     C_PLAN_VIEW_ABI_UNSUPPORTED = "c_plan_view_abi_unsupported", UnsupportedCapability, "Generated model views require the supported Linux x86_64 C ABI";
+    C_PLAN_VIEW_EMBEDDED_NUL = "c_plan_view_embedded_nul", InvalidInput, "A C model-view string contains an embedded NUL";
     C_PLAN_VIEW_LAYOUT_INVALID = "c_plan_view_layout_invalid", InvalidContract, "The projected model cannot be represented by the pinned C view ABI";
     C_PLAN_VIEW_LAYOUT_MISMATCH = "c_plan_view_layout_mismatch", InvalidInput, "The generated header and native runtime disagree on model-view layouts";
     C_PROJECTED_BATCH_CREATE_MODEL_MISMATCH = "c_projected_batch_create_model_mismatch", InvalidInput, "The projected create value does not match the batch model";
@@ -277,6 +279,7 @@ codes! {
     DELETE_RETURNING_OPERATION = "delete_returning_operation", InvalidInput, "Deletion snapshots require a delete batch";
     // Several sites use this code with different texts.
     DESCRIPTOR_KIND_MISMATCH = "descriptor_kind_mismatch", InvalidPlan, "Descriptor kind mismatch";
+    DESCRIPTOR_NOT_FOUND = "descriptor_not_found", InvalidInput, "No descriptor is registered under the type name";
     DIAGNOSTIC_ENCODE_FAILED = "diagnostic_encode_failed", InvalidPlan, "match-request diagnostic could not be encoded";
     DIAGNOSTIC_TOO_LARGE = "diagnostic_too_large", ResourceLimit, "match-request diagnostic exceeds the canonical byte ceiling";
     DIRECT_CONNECTION_CREDENTIAL_NUL_INVALID = "direct_connection_credential_nul_invalid", InvalidInput, "A direct connection credential contains a NUL byte";
@@ -441,6 +444,7 @@ codes! {
     HYDRATED_FACADE_EVIDENCE_MISMATCH = "hydrated_facade_evidence_mismatch", Integrity, "The hydrated facade no longer matches its retained projection evidence";
     HYDRATED_IID_MISMATCH = "hydrated_iid_mismatch", Integrity, "The provider row returned a different or noncanonical IID";
     HYDRATED_IID_MISSING = "hydrated_iid_missing", Integrity, "The provider row omitted its canonical IID";
+    HYDRATED_MEMBER_UNKNOWN = "hydrated_member_unknown", Integrity, "The hydrated member is not a field or role of the projected model";
     HYDRATED_PLAYER_IID_INVALID = "hydrated_player_iid_invalid", Integrity, "A provider role player returned a noncanonical IID";
     // Several sites use this code with different texts.
     HYDRATED_PLAYER_IID_MISSING = "hydrated_player_iid_missing", Integrity, "Hydrated player iid missing";
@@ -487,6 +491,7 @@ codes! {
     INVALID_DECLARED_IDENTITY_FINGERPRINT = "invalid_declared_identity_fingerprint", Integrity, "declared identity fingerprint metadata is invalid";
     INVALID_DECLARED_SCHEMA = "invalid_declared_schema", InvalidContract, "declared schema reconstruction failed without a diagnostic";
     // Several sites use this code with different texts.
+    INVALID_DESCRIPTOR = "invalid_descriptor", InvalidInput, "The descriptor is invalid or conflicts with a registered one";
     INVALID_DISCOVERED_TYPE = "invalid_discovered_type", InvalidInput, "Invalid discovered type";
     INVALID_DOC_ANNOTATION = "invalid_doc_annotation", InvalidContract, "documentation text must be non-empty and bounded";
     INVALID_DOUBLE_VALUE = "invalid_double_value", InvalidContract, "double annotation value is not an f64";
@@ -557,6 +562,7 @@ codes! {
     INVALID_PROVIDER_DATETIME_TZ_EVIDENCE = "invalid_provider_datetime_tz_evidence", InvalidContract, "Invalid provider datetime tz evidence";
     INVALID_PROVIDER_EVIDENCE = "invalid_provider_evidence", Integrity, "Invalid model evidence";
     INVALID_PYTHON_PROJECTION_IDENTIFIER = "invalid_python_projection_identifier", InvalidContract, "projected Python name is not a bounded non-keyword identifier";
+    INVALID_QUERY_DIAGNOSTIC_CODE = "invalid_query_diagnostic_code", Internal, "A typed-query diagnostic code is not canonical";
     INVALID_RANGE_ANNOTATION_BOUNDS = "invalid_range_annotation_bounds", InvalidContract, "range lower bounds must be strictly less than upper bounds";
     INVALID_REFERENCE_CONSTRUCTION_POLICY = "invalid_reference_construction_policy", InvalidContract, "reference construction policy wire mismatch";
     // Several sites use this code with different texts.
@@ -595,6 +601,7 @@ codes! {
     INVALID_SEMANTIC_ID = "invalid_semantic_id", InvalidPlan, "Invalid semantic id";
     INVALID_SEMANTIC_SCHEMA_FINGERPRINT = "invalid_semantic_schema_fingerprint", Integrity, "semantic schema fingerprint wire metadata is inconsistent";
     // Several sites use this code with different texts.
+    INVALID_SERVER_VERSION = "invalid_server_version", InvalidInput, "The server version argument is not a TypeDB version";
     INVALID_STRUCT_IDENTITY = "invalid_struct_identity", InvalidInput, "Invalid struct identity";
     INVALID_SUB_FACT = "invalid_sub_fact", InvalidContract, "subtype edges require distinct types of the same non-struct kind";
     INVALID_TYPE_FACT_KIND = "invalid_type_fact_kind", InvalidContract, "struct existence uses StructFact";
@@ -663,6 +670,7 @@ codes! {
     // Several sites use this code with different texts.
     MANAGER_FIRST_REQUIRES_IDENTITY = "manager_first_requires_identity", InvalidInput, "Manager first requires identity";
     // Several sites use this code with different texts.
+    MANAGER_HYDRATION_LAYOUT = "manager_hydration_layout", Integrity, "The manager result does not have one root";
     MANAGER_IDENTITY_MISSING = "manager_identity_missing", InvalidPlan, "Manager identity missing";
     MANAGER_IID_CARDINALITY_INVALID = "manager_iid_cardinality_invalid", Integrity, "A manager IID lookup returned multiple roots";
     MANAGER_KEY_MISSING = "manager_key_missing", InvalidContract, "Every keyed put row requires each scalar key";
@@ -670,10 +678,11 @@ codes! {
     MANAGER_PLAN_AUTHORITY_UNAVAILABLE = "manager_plan_authority_unavailable", InvalidPlan, "Manager plan authority unavailable";
     MANAGER_PLAYER_IDENTITY_MISSING = "manager_player_identity_missing", InvalidPlan, "A role player requires an IID or key";
     MANAGER_PROXY_DYNAMIC_DEPENDENCIES = "manager_proxy_dynamic_dependencies", UnsupportedCapability, "The effective proxy query limits require an unsupported write dependency graph";
+    MANAGER_QUERY_INPUT = "manager_query_input", InvalidInput, "The deletion input size cannot be accounted";
     MANAGER_REDUCER_INPUT_MISSING = "manager_reducer_input_missing", InvalidPlan, "This manager reduction requires a field";
     MANAGER_REDUCER_UNKNOWN = "manager_reducer_unknown", InvalidPlan, "The manager aggregate has an unknown reduction";
     // Several sites use this code with different texts.
-    MANAGER_RESULT_SHAPE = "manager_result_shape", InvalidPlan, "Manager result shape";
+    MANAGER_RESULT_SHAPE = "manager_result_shape", ResultDecode, "Manager result shape";
     // Several sites use this code with different texts.
     MANAGER_ROLE_UNKNOWN = "manager_role_unknown", InvalidPlan, "Manager role unknown";
     // Several sites use this code with different texts.
@@ -1108,7 +1117,7 @@ codes! {
     MIGRATION_TYPEDB_EMPTY_PROJECTION_INVALID = "migration_typedb_empty_projection_invalid", Integrity, "empty writer-authority projection cannot form a declared schema";
     MIGRATION_TYPEDB_EXECUTION_BINDING_MISMATCH = "migration_typedb_execution_binding_mismatch", InvalidContract, "migration lease belongs to a different TypeDB execution binding";
     // Several sites use this code with different texts.
-    MIGRATION_TYPEDB_EXPORT_INVALID = "migration_typedb_export_invalid", InvalidContract, "Migration typedb export invalid";
+    MIGRATION_TYPEDB_EXPORT_INVALID = "migration_typedb_export_invalid", Integrity, "Migration typedb export invalid";
     MIGRATION_TYPEDB_EXPORT_INVALID_PROVENANCE = "migration_typedb_export_invalid_provenance", InvalidContract, "normalized TypeDB export provenance exceeds the host byte range";
     MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE = "migration_typedb_export_missing_provenance", Integrity, "normalized TypeDB export fact has no source provenance";
     MIGRATION_TYPEDB_EXPORT_UNREADABLE = "migration_typedb_export_unreadable", InvalidContract, "managed database schema export failed during verification";
@@ -1290,6 +1299,9 @@ codes! {
     PLAN_ALREADY_BUILT = "plan_already_built", InvalidPlan, "The plan was already built; build a new recording for each plan";
     PLAN_BATCH_REQUIRES_STAGING = "plan_batch_requires_staging", ResultDecode, "bulk model proofs require the staged group path";
     PLAN_BATCH_SPLIT = "plan_batch_split", InvalidContract, "a split or empty bulk has no single wire plan";
+    PLAN_BUILDER_BULK_PROJECTION = "plan_builder_bulk_projection", InvalidPlan, "Model bulk writes answer matched counts or fetched documents";
+    PLAN_BUILDER_BULK_SCALAR_OWNERSHIPS = "plan_builder_bulk_scalar_ownerships", InvalidPlan, "Generated bulk writes require scalar ownerships";
+    PLAN_BUILDER_BULK_SPLIT_REQUIRED = "plan_builder_bulk_split_required", InvalidPlan, "Finalize model bulk writes with build_plans";
     PLAN_BUILDER_DUPLICATE_BULK_FIELD = "plan_builder_duplicate_bulk_field", InvalidContract, "a bulk row assigns one field twice";
     // Several sites use this code with different texts.
     PLAN_BUILDER_EXPR_INVALID = "plan_builder_expr_invalid", InvalidContract, "Plan builder expr invalid";
@@ -1297,6 +1309,7 @@ codes! {
     // Several sites use this code with different texts.
     PLAN_BUILDER_MIXED_INPUTS = "plan_builder_mixed_inputs", InvalidContract, "Plan builder mixed inputs";
     // Several sites use this code with different texts.
+    PLAN_BUILDER_MODEL_PROJECTION = "plan_builder_model_projection", InvalidPlan, "A model result requires fetched documents";
     PLAN_BUILDER_ROW_ARITY = "plan_builder_row_arity", InvalidContract, "Plan builder row arity";
     PLAN_BUILDER_UNKNOWN_SITE = "plan_builder_unknown_site", InvalidContract, "an implicit input site must name an existing binding";
     PLAN_CELL_KIND_MISMATCH = "plan_cell_kind_mismatch", InvalidInput, "The selected cell does not have the requested model or scalar domain";
@@ -1314,10 +1327,13 @@ codes! {
     PLAN_RESULT_NOT_MODELS = "plan_result_not_models", InvalidInput, "This terminal does not select models";
     PLAN_RESULT_NOT_ROWS = "plan_result_not_rows", InvalidInput, "This terminal does not select tuple rows";
     PLAN_RESULT_SELECTION_UNKNOWN = "plan_result_selection_unknown", InvalidContract, "the result selection is unknown";
-    PLAN_RESULT_SHAPE = "plan_result_shape", InvalidInput, "the committed answer does not match the selected result";
+    PLAN_RESULT_SHAPE = "plan_result_shape", ResultDecode, "the committed answer does not match the selected result";
     PLAN_RETURNING_EMPTY = "plan_returning_empty", InvalidInput, "A rows plan requires at least one result column";
     PLAN_RETURNING_MODELS_AFTER_WRITE = "plan_returning_models_after_write", Integrity, "Plan returning models after write";
     PLAN_RETURNING_MODELS_BINDING_LIMIT = "plan_returning_models_binding_limit", Integrity, "partition IID grouping exceeds the native binding ceiling";
+    PLAN_RETURNING_MODELS_DESCRIPTOR = "plan_returning_models_descriptor", Integrity, "Model descriptors cannot be fingerprinted";
+    PLAN_RETURNING_MODELS_GIVEN_WINDOW = "plan_returning_models_given_window", UnsupportedCapability, "Splitting distinct model selections across several given rows is unsupported";
+    PLAN_RETURNING_MODELS_OPTIONAL_INPUT = "plan_returning_models_optional_input", UnsupportedCapability, "Splitting a model selection with optional given columns is unsupported";
     PLAN_RETURNING_MODELS_SHAPE = "plan_returning_models_shape", Integrity, "the authored plan cannot be split into a complete static model projection";
     PLAN_RETURNING_MODELS_SLOT_LIMIT = "plan_returning_models_slot_limit", Integrity, "model projection exceeds the supported model slot count";
     PLAN_ROW_OUT_OF_RANGE = "plan_row_out_of_range", InvalidInput, "The requested row is outside this result";
@@ -1488,6 +1504,7 @@ codes! {
     PROXY_HEADER_INVALID = "proxy_header_invalid", InvalidInput, "a header name is set by the client itself";
     PROXY_RESPONSE_TOO_LARGE = "proxy_response_too_large", ResourceLimit, "Proxy response too large";
     PROXY_TRANSPORT_FAILED = "proxy_transport_failed", Provider, "Proxy transport failed";
+    PROXY_TRANSPORT_FAILURE = "proxy_transport_failure", Provider, "The caller-owned proxy transport failed";
     PUT_AMBIGUOUS_MATCH = "put_ambiguous_match", InvalidInput, "the put pattern matched more than one existing instance";
     PYTHON_EMITTER_EVIDENCE_MISMATCH = "python_emitter_evidence_mismatch", InvalidContract, "projection target, handler, or resource evidence does not match this emitter";
     PYTHON_EMITTER_NAME_COLLISION = "python_emitter_name_collision", InvalidContract, "Python emitter name collision";
@@ -1595,6 +1612,11 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_ABSTRACT_EXACT_READ = "query_plan_abstract_exact_read", InvalidPlan, "Query plan abstract exact read";
     QUERY_PLAN_ABSTRACT_INSERT = "query_plan_abstract_insert", InvalidPlan, "insert and put require concrete types";
+    QUERY_PLAN_ADAPTER_BINDING = "query_plan_adapter_binding", Integrity, "Match bindings are not dense";
+    QUERY_PLAN_ADAPTER_FUNCTION = "query_plan_adapter_function", Integrity, "A schema function is absent from the registry authority";
+    QUERY_PLAN_ADAPTER_INPUT = "query_plan_adapter_input", Integrity, "Adapter inputs exceed the protocol range";
+    QUERY_PLAN_ADAPTER_LITERAL = "query_plan_adapter_literal", Integrity, "A validated literal cannot be canonicalized";
+    QUERY_PLAN_ADAPTER_REDUCTION = "query_plan_adapter_reduction", Integrity, "Witness reduction evidence cannot be validated";
     QUERY_PLAN_ADAPTER_ROLE = "query_plan_adapter_role", Integrity, "effective role has no declared schema token";
     QUERY_PLAN_ANSWER_SHAPE = "query_plan_answer_shape", Integrity, "a plan pipeline answered without a row stream";
     QUERY_PLAN_ATTACH_OPERAND_TYPE = "query_plan_attach_operand_type", InvalidPlan, "optional attachment requires a typed scalar";
@@ -1689,7 +1711,7 @@ codes! {
     QUERY_PLAN_LOCAL_FUNCTION_RETURN_TYPE = "query_plan_local_function_return_type", InvalidPlan, "declared return type does not fit the reducer";
     // Several sites use this code with different texts.
     QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT = "query_plan_lowered_typeql_byte_limit", ResourceLimit, "Query plan lowered typeql byte limit";
-    QUERY_PLAN_MANAGED_SEMANTIC_MISMATCH = "query_plan_managed_semantic_mismatch", Integrity, "The plan was built under another schema authority";
+    QUERY_PLAN_MANAGED_SEMANTIC_MISMATCH = "query_plan_managed_semantic_mismatch", InvalidPlan, "The plan was built under another schema authority";
     // Several sites use this code with different texts.
     QUERY_PLAN_MATCH_NOT_FIRST = "query_plan_match_not_first", InvalidPlan, "Query plan match not first";
     QUERY_PLAN_MATCHED_PROJECTION = "query_plan_matched_projection", InvalidPlan, "matched writes have no projected output";
@@ -1725,7 +1747,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_RESULT_COUNT = "query_plan_result_count", Integrity, "Query plan result count";
     // Several sites use this code with different texts.
-    QUERY_PLAN_RESULT_DOCUMENTS = "query_plan_result_documents", Integrity, "Query plan result documents";
+    QUERY_PLAN_RESULT_DOCUMENTS = "query_plan_result_documents", ResultDecode, "Query plan result documents";
     QUERY_PLAN_RESULT_EXISTS = "query_plan_result_exists", Integrity, "existence plan returned the wrong answer kind";
     QUERY_PLAN_RESULT_OPERATION = "query_plan_result_operation", Integrity, "hydrated rows answer a different match operation";
     // Several sites use this code with different texts.
@@ -1733,7 +1755,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_RESULT_ROWS = "query_plan_result_rows", Integrity, "Query plan result rows";
     // Several sites use this code with different texts.
-    QUERY_PLAN_RESULT_STACK = "query_plan_result_stack", Integrity, "Query plan result stack";
+    QUERY_PLAN_RESULT_STACK = "query_plan_result_stack", ResultDecode, "Query plan result stack";
     QUERY_PLAN_RESULT_STATE = "query_plan_result_state", Integrity, "pure plan result validation returned a provider failure";
     // Several sites use this code with different texts.
     QUERY_PLAN_RESULT_TYPE = "query_plan_result_type", Integrity, "Query plan result type";
@@ -1873,12 +1895,14 @@ codes! {
     QUERY_RESOURCE_CLOSED = "query_resource_closed", InvalidInput, "Query resource closed";
     // Several sites use this code with different texts.
     QUERY_STAGE_HYDRATION_ANSWER = "query_stage_hydration_answer", InvalidContract, "Query stage hydration answer";
+    QUERY_STAGE_HYDRATION_BUDGET = "query_stage_hydration_budget", InvalidPlan, "Partitions of one selection must share one provider byte budget";
     QUERY_STAGE_HYDRATION_COLUMN = "query_stage_hydration_column", Integrity, "expected a selected thing column";
     QUERY_STAGE_HYDRATION_EMPTY = "query_stage_hydration_empty", InvalidContract, "an empty selection has no hydration statement";
     // Several sites use this code with different texts.
     QUERY_STAGE_HYDRATION_SOURCE = "query_stage_hydration_source", InvalidPlan, "Query stage hydration source";
     // Several sites use this code with different texts.
     QUERY_STAGE_HYDRATION_TEMPLATE = "query_stage_hydration_template", InvalidContract, "Query stage hydration template";
+    QUERY_STAGE_HYDRATION_TYPE = "query_stage_hydration_type", InvalidPlan, "Hydration requires a typed document root";
     QUERY_STAGE_HYDRATION_UNRESOLVED = "query_stage_hydration_unresolved", InvalidContract, "hydration requires selected identities from the staged transaction";
     // Several sites use this code with different texts.
     QUERY_STAGE_RESULT_REF_ANSWER = "query_stage_result_ref_answer", Integrity, "Query stage result ref answer";
@@ -1906,6 +1930,7 @@ codes! {
     RAW_REQUEST_EXPIRED = "raw_request_expired", ResourceLimit, "The raw request expired before the server admitted it";
     RAW_REQUEST_EXPIRY = "raw_request_expiry", InvalidInput, "The raw request expiry cannot be represented";
     RAW_REQUEST_INVALID = "raw_request_invalid", InvalidInput, "The raw request is invalid";
+    RAW_RUNTIME_UNAVAILABLE = "raw_runtime_unavailable", Provider, "The TypeDB driver runtime could not run the raw query";
     RAW_TRANSACTION_ALREADY_COMMITTED = "raw_transaction_already_committed", Transaction, "The raw transaction has already committed";
     RAW_TRANSACTION_CLOSED = "raw_transaction_closed", Transaction, "The raw transaction is no longer open";
     RAW_TRANSACTION_FAILED = "raw_transaction_failed", Transaction, "A raw query failed; the transaction aborted without committing";
@@ -2285,6 +2310,7 @@ codes! {
     UNSUPPORTED_TYPEQL_ANNOTATION = "unsupported_typeql_annotation", UnsupportedCapability, "TypeQL annotation has no portable V2 annotation identity";
     UNSUPPORTED_TYPEQL_KIND = "unsupported_typeql_kind", InvalidContract, "Unsupported typeql kind";
     UNSUPPORTED_TYPEQL_STRUCT_FIELD = "unsupported_typeql_struct_field", InvalidContract, "Unsupported typeql struct field";
+    UNSUPPORTED_TYPEQL_STRUCT_LITERAL = "unsupported_typeql_struct_literal", UnsupportedCapability, "Struct literals are not canonical scalar values";
     UNSUPPORTED_VALUES_BACKSLASH = "unsupported_values_backslash", InvalidContract, "TypeDB cannot losslessly export a string @values entry containing a backslash";
     UNTERMINATED_YAML_MAPPING = "unterminated_yaml_mapping", InvalidContract, "YAML mapping has no closing event";
     UNTERMINATED_YAML_SEQUENCE = "unterminated_yaml_sequence", InvalidContract, "YAML sequence has no closing event";
@@ -2359,7 +2385,7 @@ codes! {
     WRONG_MODEL_IDENTITY = "wrong_model_identity", InvalidInput, "The generated and requested model identities differ";
     WRONG_MODEL_KIND = "wrong_model_kind", InvalidInput, "Wrong model kind";
     WRONG_PLAYER_KIND = "wrong_player_kind", InvalidInput, "The selected player is not an entity or relation";
-    WRONG_RESULT_SHAPE = "wrong_result_shape", InvalidInput, "provider reduction value does not fit its requested reducer";
+    WRONG_RESULT_SHAPE = "wrong_result_shape", ResultDecode, "provider reduction value does not fit its requested reducer";
     WRONG_SCALAR_DOMAIN = "wrong_scalar_domain", InvalidInput, "A value does not have the field's scalar domain";
     WRONG_THING_KIND = "wrong_thing_kind", InvalidInput, "Projected model values require an entity or relation type";
     YAML_ALIAS_NOT_SUPPORTED = "yaml_alias_not_supported", InvalidContract, "YAML aliases are not supported by schema documents";

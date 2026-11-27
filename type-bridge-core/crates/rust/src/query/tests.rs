@@ -2332,7 +2332,7 @@ async fn query_aggregates_build_reduce_requests_and_decode_typed_tuples() {
     .unwrap_err();
     assert_eq!(
         error.category(),
-        crate::ErrorCategory::Integrity,
+        crate::ErrorCategory::ResultDecode,
         "{error:?}"
     );
     let partial = <(
