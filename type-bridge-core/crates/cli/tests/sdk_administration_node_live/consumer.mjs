@@ -1,6 +1,7 @@
 import {
   MigrationCancellation,
   MigrationExecutionResources,
+  PlanError,
 } from "@type-bridge/node";
 import {
   DirectConnectionPolicy,
@@ -9,9 +10,8 @@ import {
 } from "./dist/index.js";
 
 function errorCode(error) {
-  const match = String(error).match(/\[([a-z0-9_]+)\]/);
-  if (match === null) throw new Error(`structured migration code absent: ${error}`);
-  return match[1];
+  if (!(error instanceof PlanError)) throw new Error(`structured migration code absent: ${error}`);
+  return error.code;
 }
 
 function identity(value) {
