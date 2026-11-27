@@ -354,3 +354,55 @@ async fn a_window_before_an_update_writes_only_its_rows_and_counts_them() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn step_comparisons_of_a_multi_valued_attribute_read_two_values() {
+    use type_bridge_contract::query_steps::{Thing, Value};
+    use type_bridge_contract::value::CanonicalString;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    let db = database("_steps_tags").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text =
+                "define attribute name, value string; attribute tag, value string; entity post, owns name @key, owns tag @card(0..);";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa post, has name \"both\", has tag \"red\", has tag \"sale\"; $b isa post, has name \"red\", has tag \"red\";",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let declared =
+                typeql_to_declared(DocumentId::new("steps-tags.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&declared).unwrap(),
+                "steps-tags",
+                "typedb-3.13.6/v1",
+            )
+            .unwrap();
+            let tag = |value: &str| {
+                Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()))
+            };
+            let post = Thing::exact(TypeId::new(TypeKind::Entity, "post").unwrap());
+            let tags = post.field(AttributeId::new("tag").unwrap());
+            let both = post
+                .and(tags.compare(ValueComparator::Equal, &tag("red")))
+                .and(tags.compare(ValueComparator::Equal, &tag("sale")));
+            let program =
+                StepProgram::without_models(&authority, both.step().count().record().unwrap())
+                    .unwrap();
+            let outcome = db
+                .read_step(&program, Default::default())
+                .await
+                .unwrap();
+            // Only the post tagged both red and sale.
+            assert!(matches!(outcome, StepOutcome::Count(1)), "{outcome:?}");
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}
