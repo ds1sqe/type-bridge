@@ -2056,3 +2056,81 @@ fn staged_reads_run_on_their_own_literal_rows() {
     );
 }
 
+#[test]
+fn counts_over_several_input_rows_select_each_input_column() {
+    let count = |rows: i64| {
+        let mut plan = PlanBuilder::new();
+        let floor = plan.input("floor", ValueTypeTag::Long, false);
+        let account = plan.exact(entity("account"));
+        let score = plan.field(account, attribute("score"));
+        plan.compare(
+            binding_operand(score.get()),
+            ValueComparator::GreaterOrEqual,
+            QueryOperand::Input { column: floor },
+        );
+        for value in 0..rows {
+            plan.row(vec![Some(CanonicalValue::Long(value))]);
+        }
+        plan.count();
+        plan.build(&schema(), semantics()).unwrap()
+    };
+    // One row: the distinct things.
+    assert_eq!(
+        count(1).pipeline()[1..],
+        [
+            Stage::Select {
+                bindings: vec![id(0)]
+            },
+            Stage::Distinct
+        ]
+    );
+    // Several rows, or a template: each row still counts its own matches.
+    for rows in [0, 2] {
+        let built = count(rows);
+        let given = built
+            .bindings()
+            .iter()
+            .find(|binding| binding.variable().as_str() == "floor_given")
+            .expect("the input is forwarded")
+            .id();
+        assert_eq!(
+            built.pipeline()[1..],
+            [
+                Stage::Select {
+                    bindings: vec![id(0), given]
+                },
+                Stage::Distinct
+            ]
+        );
+        let Stage::Match { patterns } = &built.pipeline()[0] else {
+            panic!("leading match")
+        };
+        assert!(patterns.contains(&Pattern::Let {
+            binding: given,
+            expr: Expr::Operand(input_operand(0)),
+        }));
+    }
+}
+
+#[test]
+fn a_count_after_a_window_selects_what_the_sort_reads() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let score = plan.field(account, attribute("score"));
+    plan.sort(vec![OrderTerm::new(score, OrderDirection::Ascending)])
+        .limit(2)
+        .count();
+    let built = plan.build(&schema(), semantics()).unwrap();
+    assert!(
+        matches!(&built.pipeline()[1..], [
+            Stage::Select { bindings },
+            Stage::Distinct,
+            Stage::Sort { .. },
+            Stage::Limit { rows: 2 },
+        ] if bindings.len() == 2 && bindings.contains(&account)),
+        "{:?}",
+        built.pipeline()
+    );
+}
+

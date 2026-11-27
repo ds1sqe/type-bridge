@@ -15,8 +15,11 @@
 //!   order after the caller's own input columns.
 //! - Names come from labels and are assigned last, so collision suffixes
 //!   cannot follow recording order.
-//! - A count or exists projects its distinct selection, and a window
-//!   without a sort is ordered by the IIDs of its selected things.
+//! - A count or exists projects its distinct selection, which also carries
+//!   what a later sort reads. A count over several input rows (or a
+//!   template) also selects each input column, so it still counts once per
+//!   input row.
+//! - A window without a sort is ordered by the IIDs of its selected things.
 
 use super::*;
 use crate::id::FunctionId;
@@ -40,6 +43,8 @@ pub(super) enum Origin {
         reducer: Reducer,
         input: Option<BindingId>,
     },
+    /// `let $name_given = $name;` for the input column with this name.
+    Given(String),
 }
 
 /// The pieces of a read plan before and after canonicalization.
@@ -334,6 +339,7 @@ impl<'a> Keys<'a> {
                 reducer.spelling(),
                 input.map(|input| self.key(input)).unwrap_or_default()
             ),
+            Origin::Given(input) => format!("g({input})"),
         };
         self.memo[index] = Some(key.clone());
         key
@@ -714,29 +720,79 @@ impl ReadPlan {
         }
     }
 
-    /// A count or exists answers over its distinct selection.
+    /// A count or exists answers over its distinct selection: the
+    /// recorded one, or every created binding. Read stages keep one fixed
+    /// order (select before sort and window), so a selection the builder
+    /// adds also carries what a later sort reads.
     fn select_terminal(&mut self) {
         if !matches!(self.operation, Operation::Count | Operation::Exists) {
             return;
         }
+        let forwards = self.forward_inputs();
         match self
             .stages
             .iter()
             .position(|stage| matches!(stage, Stage::Select { .. }))
         {
             Some(index) => {
+                if let Stage::Select { bindings } = &mut self.stages[index] {
+                    bindings.extend(&forwards);
+                }
                 if !matches!(self.stages.get(index + 1), Some(Stage::Distinct)) {
                     self.stages.insert(index + 1, Stage::Distinct);
                 }
             }
+            // A reduce leaves no created binding in scope; its rows count.
+            None if self
+                .stages
+                .iter()
+                .any(|stage| matches!(stage, Stage::Reduce { .. })) => {}
             None => {
-                let things = self.root_things();
-                if !things.is_empty() {
+                let mut bindings = self.root_things();
+                bindings.extend(forwards);
+                for stage in &self.stages {
+                    if let Stage::Sort { terms } = stage {
+                        bindings.extend(terms.iter().map(OrderTerm::binding));
+                    }
+                }
+                bindings.sort();
+                bindings.dedup();
+                if !bindings.is_empty() {
                     self.stages
-                        .splice(0..0, [Stage::Select { bindings: things }, Stage::Distinct]);
+                        .splice(0..0, [Stage::Select { bindings }, Stage::Distinct]);
                 }
             }
         }
+    }
+
+    /// A count whose input rows are not exactly one (several, or a template
+    /// bound later) streamed one row per input row and match. Selecting
+    /// each input column as `let $name_given = $name;` keeps that count
+    /// after `distinct`.
+    fn forward_inputs(&mut self) -> Vec<BindingId> {
+        if self.operation != Operation::Count
+            || self.implicit
+            || self.inputs.is_empty()
+            || self.rows.len() == 1
+        {
+            return vec![];
+        }
+        let mut forwards = Vec::with_capacity(self.inputs.len());
+        for input in self.inputs.clone() {
+            let binding = id(self.bindings.len());
+            self.bindings.push(AssertionBinding::new(
+                binding,
+                QueryVariable::new("given").expect("static variable"),
+            ));
+            self.origins
+                .push(Origin::Given(input.public_name().as_str().to_owned()));
+            self.patterns.push(Pattern::Let {
+                binding,
+                expr: Expr::Operand(QueryOperand::Input { column: input.id() }),
+            });
+            forwards.push(binding);
+        }
+        forwards
     }
 
     /// Order a window without a sort by the IIDs of its selected things.
@@ -1257,6 +1313,7 @@ fn name(
             Some(input) => format!("{}_{}", reducer.spelling(), of(*input, names, used)),
             None => reducer.spelling().to_owned(),
         },
+        Origin::Given(input) => format!("{input}_given"),
         Origin::Named => unreachable!("named bindings are named first"),
     };
     let name = derive(&stem, used);

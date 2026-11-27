@@ -512,9 +512,14 @@ typed read and a recorded read of the same query give the same bytes, and the
 order of conditions does not change them:
 
 - A count or exists projects its distinct selection (`select` of the
-  recorded selection, or of every created binding of the match, then
-  `distinct`). A count keeps the `count` operation; its lowered TypeQL ends
-  in `reduce $PlanCount = count;`, so the server counts.
+  recorded selection, or of every created binding of the match and the
+  bindings a later `sort` reads, then `distinct`; read stages keep their one
+  order, select before sort and window). A count keeps the `count` operation; its
+  lowered TypeQL ends in `reduce $PlanCount = count;`, so the server counts.
+  A count whose input rows are not exactly one (several rows, or a template
+  bound when staged) also selects each input column
+  (`let $floor_given = $floor;`), so it counts once per input row and
+  match, as the row stream did; two identical input rows count once.
 - Patterns are sorted by a key built from labels, comparators, values and
   the IDs of bindings created by `exact`/`subtypes`; `let`s and function calls
   follow the definitions they read. Created bindings and explicit input

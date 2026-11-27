@@ -2181,7 +2181,9 @@ fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
     use type_bridge_contract::migration_assertion::ValueComparator;
     let mut dead = BTreeSet::new();
     let rows = plan.given_rows().unwrap_or(&[]);
-    if rows.len() > 1 || plan.writes() {
+    // A count's selected forwards make its distinct count per input row,
+    // and a template's rows are bound only when it is staged.
+    if rows.len() > 1 || plan.writes() || plan.operation() == Operation::Count {
         return dead;
     }
     let pipeline = plan.pipeline();

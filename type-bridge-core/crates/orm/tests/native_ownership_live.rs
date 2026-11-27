@@ -222,3 +222,59 @@ async fn optional_bindings_answer_absent_when_their_pattern_does_not_match() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn a_count_over_several_input_rows_counts_each_row() {
+    use type_bridge_contract::value::{CanonicalString, ValueTypeTag};
+    let db = database("_rows").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute name, value string; entity account, owns name;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa account, has name \"a\"; $b isa account, has name \"b\";",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let schema =
+                typeql_to_declared(DocumentId::new("rows-live.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let mut builder = PlanBuilder::new();
+            let floor = builder.input("floor", ValueTypeTag::String, false);
+            let account = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+            let name = builder.field(account, AttributeId::new("name").unwrap());
+            builder.compare(
+                QueryOperand::Binding { binding: name },
+                ValueComparator::GreaterOrEqual,
+                QueryOperand::Input { column: floor },
+            );
+            for floor in ["a", "b"] {
+                builder.row(vec![Some(CanonicalValue::String(
+                    CanonicalString::new(floor).unwrap(),
+                ))]);
+            }
+            builder.count();
+            let plan = builder
+                .build(
+                    &schema,
+                    ManagedSemanticSchemaFingerprint::compute(
+                        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                        b"rows-live",
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let mut tx = db.transaction(TransactionOptions::default());
+            let answer = tx.stage_plan(&plan).unwrap();
+            tx.commit().await.unwrap();
+            // "a" matches a and b, "b" matches b: three rows, as streamed.
+            assert_eq!(*answer.get().unwrap(), PlanAnswer::Count(3));
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}
