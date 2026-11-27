@@ -8,7 +8,6 @@ on the exception and decimal strings in the JSON form, and ``failure`` is a
 ``Failure`` instance.
 """
 
-import dataclasses
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -50,7 +49,7 @@ def _json_details(details: Mapping[str, Mapping[str, JsonValue]]) -> dict[str, o
 def _form(error: TypeBridgeError) -> dict[str, object]:
     form: dict[str, object] = {key: getattr(error, key) for key in ERROR_KEYS}
     form["details"] = _json_details(error.details)
-    form["failure"] = None if error.failure is None else dataclasses.asdict(error.failure)
+    form["failure"] = None if error.failure is None else error.failure._asdict()
     return form
 
 

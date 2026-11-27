@@ -8,8 +8,7 @@ types are wrong.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from .error_codes import ErrorCategory, ErrorCode
 from .json_types import JsonValue
@@ -25,12 +24,15 @@ __all__ = [
 ]
 
 
-@dataclass(frozen=True)
-class Failure:
+class Failure(NamedTuple):
     """A value-free provider outcome: a proven rejection or an indeterminate commit.
 
     Values and the conflicting winner are never included. Whether a repeat is
     safe is ``TypeBridgeError.retry_safe``.
+
+    A named tuple, so building an error imports nothing beyond ``typing``:
+    an embedded interpreter whose standard library lacks the modules
+    ``dataclasses`` pulls in can still raise one.
     """
 
     phase: Literal["query", "commit"]
