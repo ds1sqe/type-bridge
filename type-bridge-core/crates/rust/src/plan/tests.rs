@@ -104,6 +104,12 @@ fn recording_insert_roles_and_key_inputs_equal_the_raw_builder() {
         .matching::<Item>(false, None)
         .key(ItemType::item_id.owns_id_json(), "I1".to_owned());
     let buyer = recording.matching::<Account>(false, None);
+    // The buyer can pay for the item: an insert's players alone do not
+    // connect two matches.
+    recording.require(
+        item.value::<i64>(ItemType::price.owns_id_json())
+            .le(buyer.value::<i64>(AccountType::balance.owns_id_json())),
+    );
     let purchase = recording.create::<Purchase>(false);
     purchase.field::<String>(
         &recording,
@@ -131,6 +137,17 @@ fn recording_insert_roles_and_key_inputs_equal_the_raw_builder() {
         key_input,
     );
     let buyer = raw.exact::<Account>();
+    let price = raw.field(item, ItemType::price);
+    let balance = raw.field(buyer, AccountType::balance);
+    raw.core.compare(
+        super::QueryOperand::Binding {
+            binding: price.binding,
+        },
+        super::ValueComparator::LessOrEqual,
+        super::QueryOperand::Binding {
+            binding: balance.binding,
+        },
+    );
     let purchase = raw.insert::<Purchase>().thing();
     let order = raw.bind_value(purchase, PurchaseType::order_id, "O1".to_owned());
     raw.core.thing_field(
@@ -278,13 +295,18 @@ fn foreign_players_are_rejected_by_link_unlink_and_create() {
 
 #[test]
 fn nested_handle_writes_belong_to_the_originating_plan() {
-    // Each outer plan matches only what its write relates, so nothing is
-    // a cross join.
+    // Each outer plan matches only what its write relates; a link's pair
+    // is connected by a condition, since the link itself connects nothing.
     for operation in ["set", "unset", "delete", "link", "unlink"] {
         let outer: Plan<super::Matched, Shop> = Plan::build(|p| {
             let nested: Plan<i64, Shop> = if matches!(operation, "link" | "unlink") {
                 let buyer = p.matching::<Account>(false, None);
                 let purchase = p.matching::<Purchase>(false, None);
+                p.require(
+                    buyer
+                        .value::<String>(AccountType::account_id.owns_id_json())
+                        .eq(purchase.value::<String>(PurchaseType::order_id.owns_id_json())),
+                );
                 Plan::build(|nested| {
                     nested.matching::<Item>(false, None);
                     purchase.link(PurchaseType::buyer, &buyer, operation == "unlink");
