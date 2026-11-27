@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_schema::SafetyClass;
@@ -850,7 +850,15 @@ fn publish_all<'a>(
             published.push(generated);
             continue;
         };
-        let mut leftover = Vec::new();
+        // The failing write withdrew its own files and names any it could
+        // not remove.
+        let mut leftover = match error.details().get("leftover") {
+            Some(DiagnosticDetailValue::TextList(names)) => names
+                .iter()
+                .map(|name| directory.display_path().join(name).display().to_string())
+                .collect(),
+            _ => Vec::new(),
+        };
         for generated in published {
             for name in [generated.file_name(), generated.preview_file_name()] {
                 if let Err(removal) = directory

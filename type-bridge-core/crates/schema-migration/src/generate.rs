@@ -459,7 +459,9 @@ pub fn try_acquire_migration_authoring_lock(
 /// cannot accidentally validate one history and publish into another. An
 /// existing manifest is a conflict, never an overwrite. Both files are
 /// written completely to confined, flushed temporaries and published with
-/// no-replace links, preview first and authority manifest last.
+/// no-replace links, preview first and authority manifest last. When a
+/// directory sync after the links fails, both published files are withdrawn;
+/// one that cannot be removed is named in the error's `leftover` detail.
 pub fn write_generated_migration_under_lock(
     lock: &MigrationAuthoringLock<'_>,
     generated: &GeneratedMigration,
@@ -537,14 +539,30 @@ pub fn write_generated_migration_under_lock(
             write_failed("manifest publication link", &error)
         });
     }
-    if let Err(error) = sync_authoring_directory(directory) {
-        let _ = directory.remove_file(manifest_temp.as_ref());
-        let _ = directory.remove_file(preview_temp.as_ref());
-        return Err(error);
-    }
+    // A failed sync after the links withdraws what this call published, so
+    // an error never leaves a manifest behind unnamed.
+    let withdraw = |error: Diagnostic| {
+        let leftover = std::iter::once(&manifest_name)
+            .chain(published_preview.then_some(&preview_name))
+            .filter(|name| {
+                directory
+                    .remove_file(name.as_ref())
+                    .is_err_and(|removal| removal.kind() != std::io::ErrorKind::NotFound)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if leftover.is_empty() {
+            error
+        } else {
+            error.with_detail("leftover", leftover)
+        }
+    };
+    let synced = sync_authoring_directory(directory);
     let _ = directory.remove_file(manifest_temp.as_ref());
     let _ = directory.remove_file(preview_temp.as_ref());
-    sync_authoring_directory(directory)?;
+    synced
+        .and_then(|()| sync_authoring_directory(directory))
+        .map_err(withdraw)?;
     Ok(PathBuf::from(manifest_name))
 }
 
@@ -610,6 +628,17 @@ fn publish_no_replace(
 }
 
 fn sync_authoring_directory(directory: &MigrationDirectory) -> Result<(), Diagnostic> {
+    #[cfg(test)]
+    if tests::FAILING_SYNC.with(|countdown| {
+        let left = countdown.get();
+        countdown.set(left.saturating_sub(1));
+        left == 1
+    }) {
+        return Err(write_failed(
+            "directory sync",
+            &std::io::Error::other("injected"),
+        ));
+    }
     directory
         .sync_all()
         .map_err(|error| write_failed("directory sync", &error))
@@ -800,4 +829,76 @@ pub(crate) fn failure(
         DiagnosticCode::new(code).expect("static generation diagnostic code is canonical"),
         message,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use type_bridge_contract::capability::CapabilitySet;
+    use type_bridge_contract::codec::FormatVersion;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::managed_scope::ManagedScopeId;
+    use type_bridge_contract::schema::{DocumentId, SourcedSchemaFact};
+
+    use super::*;
+
+    thread_local! {
+        /// Fail the n-th directory sync of this thread (1-based); 0 never.
+        pub(super) static FAILING_SYNC: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn a_failed_sync_after_the_links_withdraws_both_files() {
+        let context = ManagedDeltaContext::new(
+            ManagedScopeId::new("example").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            crate::migration_runtime_capability_vocabulary().unwrap(),
+        );
+        let genesis = DeclaredSchema::from_facts(
+            FormatVersion::V1,
+            CapabilitySet::new(),
+            Vec::<SourcedSchemaFact>::new(),
+        )
+        .unwrap();
+        let desired = type_bridge_schema_compat::typeql_to_declared(
+            DocumentId::new("sync.tql").unwrap(),
+            "define entity person;",
+        )
+        .unwrap();
+        let graph = MigrationHistoryGraph::from_verified(Vec::new()).unwrap();
+        let MigrationGenerationOutcome::Generated(generated) = generate_next_migration(
+            &graph,
+            &MigrationGenerationRequest {
+                app_label: "example",
+                base_name: "person",
+                genesis_source: &genesis,
+                desired: &desired,
+                context: &context,
+            },
+        )
+        .unwrap() else {
+            panic!("the schema changes");
+        };
+        // The first sync follows the links; the second, the temporaries' removal.
+        for failing in [1, 2] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = MigrationDirectory::open_ambient(root.path()).unwrap();
+            let lock = try_acquire_migration_authoring_lock(&directory).unwrap();
+            FAILING_SYNC.with(|countdown| countdown.set(failing));
+            let error = write_generated_migration_under_lock(&lock, &generated, "-- preview\n")
+                .expect_err("the injected sync fails");
+            assert_eq!(error.code().as_str(), "migration_generation_write_failed");
+            assert!(!error.details().contains_key("leftover"), "{error}");
+            for name in [generated.file_name(), generated.preview_file_name()] {
+                assert!(!root.path().join(&name).exists(), "{failing}: {name}");
+            }
+            let temporaries = std::fs::read_dir(root.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".tmp"))
+                .collect::<Vec<_>>();
+            assert!(temporaries.is_empty(), "{temporaries:?}");
+        }
+    }
 }
