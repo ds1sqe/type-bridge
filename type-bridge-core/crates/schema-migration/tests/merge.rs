@@ -1,0 +1,799 @@
+//! Three-way merge of declared schemas: clean merges, one case per outcome,
+//! conflict kind and structural code, and merge-base selection.
+
+use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
+use type_bridge_contract::codec::FormatVersion;
+use type_bridge_contract::diagnostic::{DiagnosticCode, DiagnosticDetailValue};
+use type_bridge_contract::fingerprint::SemanticProfileId;
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::migration::{
+    MigrationAppLabel, MigrationId, MigrationName, MigrationStepId, SchemaDeltaStep,
+};
+use type_bridge_contract::schema::{
+    AnnotationSubjectId, DeclaredSchema, DocumentId, SchemaFact, SchemaFactId, SourceSpan,
+    SourcedSchemaFact, TypeFact,
+};
+use type_bridge_schema::{
+    BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, diff_managed, inverse_delta,
+};
+use type_bridge_schema_compat::typeql_to_declared;
+use type_bridge_schema_migration::{
+    MigrationHistoryGraph, MigrationMergeBase, MigrationMergeError, SchemaConflictKind,
+    SchemaMergeKey, SchemaMergeOutcome, SchemaMergeReport, SchemaMergeSide, SchemaMigrationDraft,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, merge_declared_schemas,
+};
+
+use SchemaConflictKind::{AddAdd, ModifyDelete, ModifyModify};
+use SchemaMergeOutcome::{Conflict, Dropped, Kept, Overridden, WorkspaceOnly};
+use SchemaMergeSide::{Both, Ours, Theirs};
+
+fn context() -> ManagedDeltaContext {
+    ManagedDeltaContext::new(
+        ManagedScopeId::new("example-schema").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+        BUILTIN_SCHEMA_CAPABILITY_IDS
+            .iter()
+            .map(|id| CapabilityId::new(*id).unwrap())
+            .collect(),
+    )
+}
+
+fn schema(text: &str) -> DeclaredSchema {
+    if text.is_empty() {
+        return DeclaredSchema::from_facts(
+            FormatVersion::V1,
+            CapabilitySet::new(),
+            Vec::<SourcedSchemaFact>::new(),
+        )
+        .unwrap();
+    }
+    typeql_to_declared(
+        DocumentId::new("merge.tql").unwrap(),
+        &format!("define {text}"),
+    )
+    .unwrap_or_else(|error| panic!("fixture schema `{text}`: {error}"))
+}
+
+fn merge(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    workspace: &str,
+) -> Result<SchemaMergeReport, MigrationMergeError> {
+    merge_declared_schemas(
+        &schema(base),
+        &schema(ours),
+        &schema(theirs),
+        &schema(workspace),
+        &context(),
+    )
+}
+
+fn clean(
+    result: Result<SchemaMergeReport, MigrationMergeError>,
+) -> Vec<(String, SchemaMergeOutcome)> {
+    outcomes(&result.unwrap_or_else(|error| panic!("expected a clean merge, got {error}")))
+}
+
+fn refused(
+    result: Result<SchemaMergeReport, MigrationMergeError>,
+) -> Vec<(String, SchemaMergeOutcome)> {
+    match result {
+        Err(MigrationMergeError::Refused(report)) => outcomes(&report),
+        other => panic!("expected migration_merge_dropped_change, got {other:?}"),
+    }
+}
+
+fn outcomes(report: &SchemaMergeReport) -> Vec<(String, SchemaMergeOutcome)> {
+    report
+        .entries()
+        .iter()
+        .map(|entry| (render(entry.key()), entry.outcome().clone()))
+        .collect()
+}
+
+fn structural(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
+    SchemaMergeOutcome::Structural {
+        side,
+        cause: DiagnosticCode::new(code).unwrap(),
+    }
+}
+
+fn entry(key: &str, outcome: SchemaMergeOutcome) -> (String, SchemaMergeOutcome) {
+    (key.to_owned(), outcome)
+}
+
+fn render(key: &SchemaMergeKey) -> String {
+    match key {
+        SchemaMergeKey::Type(label) => format!("type {label}"),
+        SchemaMergeKey::Sub(subtype) => format!("sub {}", subtype.label()),
+        SchemaMergeKey::Fact(id) => render_fact(id),
+        SchemaMergeKey::Capability(id) => format!("capability {}", id.as_str()),
+    }
+}
+
+fn render_fact(id: &SchemaFactId) -> String {
+    match id {
+        SchemaFactId::Type(id) => format!("type {}", id.label()),
+        SchemaFactId::Sub(id) => format!("sub {}", id.subtype().label()),
+        SchemaFactId::Value(id) => format!("value {}", id.attribute().label()),
+        SchemaFactId::Owns(id) => format!("owns {} {}", id.owner().label(), id.attribute().label()),
+        SchemaFactId::Relates(id) => {
+            format!("relates {} {}", id.relation().label(), id.role().label())
+        }
+        SchemaFactId::Plays(id) => format!(
+            "plays {} {}:{}",
+            id.player().label(),
+            id.role().declaring_relation(),
+            id.role().label()
+        ),
+        SchemaFactId::Annotation(id) => {
+            let subject = match id.subject() {
+                AnnotationSubjectId::Type(id) => SchemaFactId::Type(id.clone()),
+                AnnotationSubjectId::Sub(id) => SchemaFactId::Sub(id.clone()),
+                AnnotationSubjectId::Value(id) => SchemaFactId::Value(id.clone()),
+                AnnotationSubjectId::Owns(id) => SchemaFactId::Owns(id.clone()),
+                AnnotationSubjectId::Relates(id) => SchemaFactId::Relates(id.clone()),
+                AnnotationSubjectId::Plays(id) => SchemaFactId::Plays(id.clone()),
+                AnnotationSubjectId::Function(id) => SchemaFactId::Function(id.clone()),
+            };
+            let kind = format!("{:?}", id.kind()).to_lowercase();
+            format!("{} @{kind}", render_fact(&subject))
+        }
+        SchemaFactId::Function(id) => format!("function {}", id.label()),
+        SchemaFactId::Struct(id) => format!("struct {}", id.label()),
+    }
+}
+
+// Clean merges.
+
+#[test]
+fn disjoint_changes_of_both_heads_merge_cleanly() {
+    let base = "entity person;";
+    let ours = "entity person; entity company;";
+    let theirs = "entity person, owns name; attribute name, value string;";
+    let workspace = "entity person, owns name; attribute name, value string; entity company;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, workspace)),
+        [
+            entry("type company", Kept(Ours)),
+            entry("type name", Kept(Theirs)),
+            entry("value name", Kept(Theirs)),
+            entry("owns person name", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn the_same_change_on_both_heads_is_kept_once() {
+    let both = "entity person; entity company;";
+    assert_eq!(
+        clean(merge("entity person;", both, both, both)),
+        [entry("type company", Kept(Both))]
+    );
+}
+
+#[test]
+fn a_change_of_one_head_only_is_kept() {
+    let base = "entity person; entity company;";
+    let theirs = "entity person @abstract;";
+    assert_eq!(
+        clean(merge(base, base, theirs, theirs)),
+        [
+            entry("type company", Kept(Theirs)),
+            entry("type person @abstract", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn identical_heads_and_workspace_report_nothing() {
+    let all = "entity person;";
+    assert_eq!(clean(merge(all, all, all, all)), []);
+}
+
+// Outcomes other than kept.
+
+#[test]
+fn a_third_workspace_value_overrides_the_change() {
+    let schema = |card: &str| {
+        format!("attribute name, value string; entity person, owns name @card({card});")
+    };
+    assert_eq!(
+        clean(merge(
+            &schema("0..1"),
+            &schema("0..2"),
+            &schema("0..1"),
+            &schema("0..3")
+        )),
+        [entry("owns person name @card", Overridden(Ours))]
+    );
+}
+
+#[test]
+fn a_workspace_change_neither_head_made_is_reported() {
+    let head = "entity person;";
+    assert_eq!(
+        clean(merge(head, head, head, "entity person @abstract;")),
+        [entry("type person @abstract", WorkspaceOnly)]
+    );
+}
+
+#[test]
+fn conflicts_are_reported_by_kind_and_resolved_by_the_workspace() {
+    // One label added with two kinds is one key: an add/add conflict, not
+    // two clean additions. Theirs' value type cannot join ours' entity.
+    let base = "entity person;";
+    let ours = "entity person; entity thing;";
+    let theirs = "entity person; attribute thing, value string;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, ours)),
+        [
+            entry("type thing", Conflict(AddAdd)),
+            entry(
+                "value thing",
+                structural(Theirs, "unknown_schema_fact_reference")
+            ),
+        ]
+    );
+
+    // One type given two supertypes is one key.
+    let base = "entity a; entity b; entity c;";
+    let ours = "entity a sub b; entity b; entity c;";
+    let theirs = "entity a sub c; entity b; entity c;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [entry("sub a", Conflict(AddAdd))]
+    );
+
+    let card =
+        |card: &str| format!("attribute name, value string; entity person, owns name{card};");
+    assert_eq!(
+        clean(merge(
+            &card(" @card(0..1)"),
+            &card(" @card(0..2)"),
+            &card(" @card(0..3)"),
+            &card(" @card(0..3)")
+        )),
+        [entry("owns person name @card", Conflict(ModifyModify))]
+    );
+    assert_eq!(
+        clean(merge(
+            &card(" @card(0..1)"),
+            &card(" @card(0..2)"),
+            &card(""),
+            &card(" @card(0..2)")
+        )),
+        [entry("owns person name @card", Conflict(ModifyDelete))]
+    );
+}
+
+// Dropped non-conflicting changes.
+
+#[test]
+fn a_workspace_that_kept_one_head_is_refused_with_the_other_heads_changes() {
+    // The ownership is re-added together with the type and value it needs,
+    // so all three are dropped rather than structural.
+    let base = "entity person;";
+    let ours = "entity person; entity company;";
+    let theirs = "entity person, owns name; attribute name, value string;";
+    let result = merge(base, ours, theirs, ours);
+    let message = result.as_ref().unwrap_err().to_string();
+    assert!(
+        message.starts_with("migration_merge_dropped_change"),
+        "{message}"
+    );
+    assert_eq!(
+        refused(result),
+        [
+            entry("type company", Kept(Ours)),
+            entry("type name", Dropped(Theirs)),
+            entry("value name", Dropped(Theirs)),
+            entry("owns person name", Dropped(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_removal_the_workspace_reverted_is_dropped_with_its_dependents() {
+    let base = "entity person, owns name; attribute name, value string;";
+    let ours = "entity person;";
+    assert_eq!(
+        refused(merge(base, ours, base, base)),
+        [
+            entry("type name", Dropped(Ours)),
+            entry("value name", Dropped(Ours)),
+            entry("owns person name", Dropped(Ours)),
+        ]
+    );
+}
+
+#[test]
+fn a_redefinition_is_dropped_together_with_the_dependents_it_replaced() {
+    // Ours retypes the attribute and so removes its string-only regex; the
+    // workspace kept neither. Retyping alone would be invalid, but with the
+    // regex removal it is keepable, so both are dropped.
+    let base = "attribute code, value string @regex(\"^a\");";
+    let ours = "attribute code, value integer;";
+    assert_eq!(
+        refused(merge(base, ours, base, base)),
+        [
+            entry("value code", Dropped(Ours)),
+            entry("value code @regex", Dropped(Ours)),
+        ]
+    );
+}
+
+#[test]
+fn changes_of_the_other_head_are_not_re_added_together() {
+    // Ours removes the attribute, theirs starts owning it, and the workspace
+    // took neither. Each change is keepable on its own, so both are dropped;
+    // re-adding theirs with ours' removal would wrongly call it structural.
+    let base = "entity person; attribute name, value string;";
+    let ours = "entity person;";
+    let theirs = "entity person, owns name; attribute name, value string;";
+    assert_eq!(
+        refused(merge(base, ours, theirs, base)),
+        [
+            entry("type name", Dropped(Ours)),
+            entry("value name", Dropped(Ours)),
+            entry("owns person name", Dropped(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_change_both_heads_made_can_be_dropped() {
+    let both = "entity person; entity company;";
+    assert_eq!(
+        refused(merge("entity person;", both, both, "entity person;")),
+        [entry("type company", Dropped(Both))]
+    );
+}
+
+#[test]
+fn a_function_is_dropped_together_with_the_type_its_body_reads() {
+    let base = "entity person;";
+    let theirs = "entity person; entity company; \
+                  fun company_count() -> integer: match $c isa company; return count($c);";
+    assert_eq!(
+        refused(merge(base, base, theirs, base)),
+        [
+            entry("type company", Dropped(Theirs)),
+            entry("function company_count", Dropped(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_dropped_required_capability_is_refused() {
+    let base = "entity person;";
+    let ours = schema(base);
+    let mut capabilities = ours.required_capabilities().clone();
+    capabilities.insert(CapabilityId::new("schema.doc-meta").unwrap());
+    let sourced = ours
+        .facts()
+        .map(|fact| SourcedSchemaFact::new(fact.clone(), ours.source(&fact.id()).unwrap().clone()))
+        .collect::<Vec<_>>();
+    let ours = DeclaredSchema::from_facts(FormatVersion::V1, capabilities, sourced).unwrap();
+    let result = merge_declared_schemas(
+        &schema(base),
+        &ours,
+        &schema(base),
+        &schema(base),
+        &context(),
+    );
+    assert_eq!(
+        refused(result),
+        [entry("capability schema.doc-meta", Dropped(Ours))]
+    );
+}
+
+// Structural conflicts: one case per validator code.
+
+#[test]
+fn removed_type_used_by_the_other_heads_ownership_is_structural() {
+    let base = "entity person; entity company; attribute name, value string;";
+    let ours = "entity person; attribute name, value string;";
+    let theirs = "entity person; entity company, owns name; attribute name, value string;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "type company",
+                structural(Ours, "unknown_schema_fact_reference")
+            ),
+            entry("owns company name", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn removed_value_type_needed_by_the_other_heads_ownership_is_structural() {
+    let base = "attribute name, value string; entity person;";
+    let ours = "attribute name @abstract; entity person;";
+    let theirs = "attribute name, value string; entity person, owns name;";
+    let workspace = "attribute name @abstract, value string; entity person, owns name;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, workspace)),
+        [
+            entry(
+                "value name",
+                structural(Ours, "schema_delta_missing_dependency")
+            ),
+            entry("owns person name", Kept(Theirs)),
+            entry("type name @abstract", Kept(Ours)),
+        ]
+    );
+}
+
+#[test]
+fn opposite_subtype_edges_are_structural() {
+    let base = "entity a; entity b;";
+    let ours = "entity a sub b; entity b;";
+    let theirs = "entity a; entity b sub a;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, ours)),
+        [
+            entry("sub a", Kept(Ours)),
+            entry("sub b", structural(Theirs, "schema_inheritance_cycle")),
+        ]
+    );
+}
+
+#[test]
+fn a_removed_parent_relation_under_a_specialization_is_structural() {
+    let base = "relation base, relates source; relation child sub base;";
+    let ours = "relation base, relates source; relation child;";
+    let theirs =
+        "relation base, relates source; relation child sub base, relates origin as source;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry("sub child", structural(Ours, "invalid_role_specialization")),
+            entry("relates child origin", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn disjoint_specialization_cardinalities_are_structural() {
+    let schema = |parent: &str, child: &str| {
+        format!(
+            "relation base, relates source @card({parent}); \
+             relation child sub base, relates origin as source{child};"
+        )
+    };
+    assert_eq!(
+        clean(merge(
+            &schema("0..10", ""),
+            &schema("0..2", ""),
+            &schema("0..10", " @card(5..6)"),
+            &schema("0..10", " @card(5..6)"),
+        )),
+        [
+            entry(
+                "relates base source @card",
+                structural(Ours, "incompatible_specialization_cardinality")
+            ),
+            entry("relates child origin @card", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn an_ordered_parent_ownership_under_an_unordered_redeclaration_is_structural() {
+    let base = "attribute tag, value string; entity base, owns tag; entity child sub base;";
+    let ours = "attribute tag, value string; entity base, owns tag[]; entity child sub base;";
+    let theirs =
+        "attribute tag, value string; entity base, owns tag; entity child sub base, owns tag;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "owns base tag",
+                structural(Ours, "inherited_owns_collection_mode_conflict")
+            ),
+            entry("owns child tag", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn an_ordered_parent_role_under_an_unordered_specialization_is_structural() {
+    let base = "relation base, relates source; relation child sub base;";
+    let ours = "relation base, relates source[]; relation child sub base;";
+    let theirs =
+        "relation base, relates source; relation child sub base, relates origin as source;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "relates base source",
+                structural(Ours, "specialized_role_collection_mode_conflict")
+            ),
+            entry("relates child origin", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn distinct_on_an_ownership_the_other_head_made_unordered_is_structural() {
+    let base = "attribute tag, value string; entity person, owns tag[];";
+    let ours = "attribute tag, value string; entity person, owns tag[] @distinct;";
+    let theirs = "attribute tag, value string; entity person, owns tag;";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry("owns person tag", Kept(Theirs)),
+            entry(
+                "owns person tag @distinct",
+                structural(Ours, "distinct_requires_ordered_collection")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn key_beside_the_other_heads_cardinality_is_structural() {
+    let base = "attribute name, value string; entity person, owns name;";
+    let ours = "attribute name, value string; entity person, owns name @key;";
+    let theirs = "attribute name, value string; entity person, owns name @card(0..1);";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "owns person name @key",
+                structural(Ours, "key_annotation_conflict")
+            ),
+            entry("owns person name @card", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_value_type_change_under_the_other_heads_regex_is_structural() {
+    let base = "attribute code, value string;";
+    let ours = "attribute code, value integer;";
+    let theirs = "attribute code, value string @regex(\"^a\");";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "value code",
+                structural(Ours, "invalid_annotation_value_domain")
+            ),
+            entry("value code @regex", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_restructured_value_type_dropped_under_the_other_heads_regex_is_structural() {
+    // Ours moves the value type to a new abstract supertype; the workspace
+    // kept only theirs. Removing the direct value type alone would leave the
+    // regex without a domain; the supertype additions are plain drops.
+    let base = "attribute name, value string; entity person, owns name;";
+    let ours = "attribute label @abstract, value string; attribute name sub label; \
+                entity person, owns name;";
+    let theirs = "attribute name, value string; entity person, owns name @regex(\"^a\");";
+    assert_eq!(
+        refused(merge(base, ours, theirs, theirs)),
+        [
+            entry("type label", Dropped(Ours)),
+            entry("sub name", Dropped(Ours)),
+            entry("value label", Dropped(Ours)),
+            entry(
+                "value name",
+                structural(Ours, "unknown_annotation_value_domain")
+            ),
+            entry("type label @abstract", Dropped(Ours)),
+            entry("owns person name @regex", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn an_attribute_range_wider_than_the_other_heads_ownership_range_is_structural() {
+    let base = "attribute age, value integer; entity person, owns age;";
+    let ours = "attribute age, value integer @range(0..150); entity person, owns age;";
+    let theirs = "attribute age, value integer; entity person, owns age @range(0..200);";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "value age @range",
+                structural(Ours, "owns_constraint_not_narrowing")
+            ),
+            entry("owns person age @range", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn a_removed_type_read_by_the_other_heads_function_is_structural() {
+    let base = "entity person; entity company;";
+    let ours = "entity person;";
+    let theirs = "entity person; entity company; \
+                  fun company_count() -> integer: match $c isa company; return count($c);";
+    assert_eq!(
+        clean(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "type company",
+                structural(Ours, "schema_delta_missing_function_reference")
+            ),
+            entry("function company_count", Kept(Theirs)),
+        ]
+    );
+}
+
+#[test]
+fn an_invalid_workspace_is_a_contract_error() {
+    let head = "entity person;";
+    let invalid = "entity person; fun broken() -> integer: match $c isa company; return count($c);";
+    match merge(head, head, head, invalid) {
+        Err(MigrationMergeError::Contract(diagnostic)) => assert_eq!(
+            diagnostic.code().as_str(),
+            "schema_delta_missing_function_reference"
+        ),
+        other => panic!("expected a contract error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_schema_with_one_label_of_two_kinds_is_a_contract_error() {
+    // The workspace assembler refuses this, but replayed history states are
+    // built from facts directly, which accepts it.
+    let span = SourceSpan::new(DocumentId::new("merge.tql").unwrap(), 0, 1, 1, 1, 1, 2).unwrap();
+    let facts = [TypeKind::Entity, TypeKind::Attribute].map(|kind| {
+        let id = TypeId::new(kind, "thing").unwrap();
+        SourcedSchemaFact::new(SchemaFact::Type(TypeFact::new(id).unwrap()), span.clone())
+    });
+    let ambiguous =
+        DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), facts).unwrap();
+    let head = schema("entity person;");
+    match merge_declared_schemas(&ambiguous, &head, &head, &head, &context()) {
+        Err(MigrationMergeError::Contract(diagnostic)) => {
+            assert_eq!(diagnostic.code().as_str(), "migration_merge_ambiguous_key");
+        }
+        other => panic!("expected a contract error, got {other:?}"),
+    }
+}
+
+// Merge-base selection.
+
+fn id(name: &str) -> MigrationId {
+    MigrationId::from_components(
+        MigrationAppLabel::new("example").unwrap(),
+        MigrationName::new(name).unwrap(),
+    )
+}
+
+fn manifest(
+    name: &str,
+    parents: &[&str],
+    source: &str,
+    target: &str,
+) -> VerifiedSchemaMigrationManifest {
+    let (source, target, context) = (schema(source), schema(target), context());
+    let delta = diff_managed(&source, &target, &context).unwrap();
+    let reverse = inverse_delta(&delta).unwrap();
+    let step = SchemaDeltaStep::new(
+        MigrationStepId::new(format!("step-{name}")).unwrap(),
+        delta,
+        Some(reverse),
+    )
+    .unwrap();
+    let parents = parents.iter().map(|parent| id(parent)).collect();
+    let draft = SchemaMigrationDraft::new(id(name), parents, vec![step]).unwrap();
+    build_verified_manifest(draft, (&source, &context)).unwrap()
+}
+
+#[test]
+fn the_merge_base_is_the_latest_common_ancestor() {
+    let graph = MigrationHistoryGraph::from_verified([
+        manifest("0001_root", &[], "", "entity a;"),
+        manifest(
+            "0002_left",
+            &["0001_root"],
+            "entity a;",
+            "entity a; entity l;",
+        ),
+        manifest(
+            "0003_left",
+            &["0002_left"],
+            "entity a; entity l;",
+            "entity a; entity l; entity m;",
+        ),
+        manifest(
+            "0002_right",
+            &["0001_root"],
+            "entity a;",
+            "entity a; entity r;",
+        ),
+    ])
+    .unwrap();
+    let base = MigrationMergeBase::Migration(id("0001_root"));
+    assert_eq!(
+        graph
+            .merge_base(&id("0003_left"), &id("0002_right"))
+            .unwrap(),
+        base
+    );
+    assert_eq!(
+        graph
+            .merge_base(&id("0002_right"), &id("0003_left"))
+            .unwrap(),
+        base
+    );
+    // An ancestor is its own merge base with any descendant.
+    assert_eq!(
+        graph
+            .merge_base(&id("0003_left"), &id("0002_left"))
+            .unwrap(),
+        MigrationMergeBase::Migration(id("0002_left"))
+    );
+    let error = graph
+        .merge_base(&id("0003_left"), &id("9999_absent"))
+        .unwrap_err();
+    assert_eq!(error.code().as_str(), "migration_merge_unknown_head");
+}
+
+#[test]
+fn heads_without_a_common_ancestor_merge_from_genesis() {
+    let graph = MigrationHistoryGraph::from_verified([
+        manifest("0001_left", &[], "", "entity l;"),
+        manifest("0001_right", &[], "", "entity r;"),
+    ])
+    .unwrap();
+    assert_eq!(
+        graph
+            .merge_base(&id("0001_left"), &id("0001_right"))
+            .unwrap(),
+        MigrationMergeBase::Genesis
+    );
+}
+
+#[test]
+fn criss_cross_bases_must_reach_one_schema() {
+    // Both heads descend from both roots. The graph does not check that a
+    // merge's parents converge, so the roots may reach different schemas.
+    let history = |second_root: &str| {
+        MigrationHistoryGraph::from_verified([
+            manifest("0001_x", &[], "", "entity x;"),
+            manifest("0001_y", &[], "", second_root),
+            manifest(
+                "0002_left",
+                &["0001_x", "0001_y"],
+                "entity x;",
+                "entity x; entity l;",
+            ),
+            manifest(
+                "0002_right",
+                &["0001_x", "0001_y"],
+                "entity x;",
+                "entity x; entity r;",
+            ),
+        ])
+        .unwrap()
+    };
+    let error = history("entity y;")
+        .merge_base(&id("0002_left"), &id("0002_right"))
+        .unwrap_err();
+    assert_eq!(error.code().as_str(), "migration_merge_ambiguous_base");
+    assert_eq!(
+        error.details().get("candidates"),
+        Some(&DiagnosticDetailValue::TextList(vec![
+            "example/0001_x".to_owned(),
+            "example/0001_y".to_owned()
+        ]))
+    );
+    assert_eq!(
+        history("entity x;")
+            .merge_base(&id("0002_left"), &id("0002_right"))
+            .unwrap(),
+        MigrationMergeBase::Migration(id("0001_x"))
+    );
+}

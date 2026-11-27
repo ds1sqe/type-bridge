@@ -136,6 +136,15 @@ impl CanonicalMigrationHistoryEvidence {
     }
 }
 
+/// The base schema of a three-way merge, from [`MigrationHistoryGraph::merge_base`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MigrationMergeBase {
+    /// The heads share no ancestor: the base is the history's genesis schema.
+    Genesis,
+    /// The base is this manifest's verified target schema.
+    Migration(MigrationId),
+}
+
 /// A validated DAG whose only node authority is a verified canonical manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MigrationHistoryGraph {
@@ -363,6 +372,69 @@ impl MigrationHistoryGraph {
             return Ok(Vec::new());
         };
         self.plan_apply(applied, &BTreeSet::from([head.clone()]))
+    }
+
+    /// Return the base of a three-way merge of two history nodes.
+    ///
+    /// The common ancestors are the nodes that are, or are ancestors of, both
+    /// `left` and `right` over every parent edge. With none the base is
+    /// genesis. Otherwise their maximal elements must all reach one declared
+    /// schema identity, and the smallest of them names the base; maximal
+    /// elements with different declared schemas (a criss-cross history) are
+    /// refused with `migration_merge_ambiguous_base`, listing them as
+    /// `candidates`. An identity outside history is
+    /// `migration_merge_unknown_head`.
+    pub fn merge_base(
+        &self,
+        left: &MigrationId,
+        right: &MigrationId,
+    ) -> Result<MigrationMergeBase, Diagnostic> {
+        let lineage = |id: &MigrationId| {
+            if !self.manifests.contains_key(id) {
+                return Err(graph_failure(
+                    "migration_merge_unknown_head",
+                    "merge head is outside verified history",
+                ));
+            }
+            let mut lineage = reachable(id, &self.parents);
+            lineage.insert(id.clone());
+            Ok(lineage)
+        };
+        let (left, right) = (lineage(left)?, lineage(right)?);
+        let common = left.intersection(&right).collect::<BTreeSet<_>>();
+        // Ancestors of a common node are common, so a node is maximal exactly
+        // when none of its direct children is common.
+        let maximal = common
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.children[*id]
+                    .iter()
+                    .all(|child| !common.contains(child))
+            })
+            .collect::<Vec<_>>();
+        let Some(first) = maximal.first() else {
+            return Ok(MigrationMergeBase::Genesis);
+        };
+        let identity = |id: &MigrationId| {
+            self.manifests[id]
+                .target_schema()
+                .declared_identity_fingerprint()
+        };
+        if maximal.iter().any(|id| identity(id) != identity(first)) {
+            return Err(graph_failure(
+                "migration_merge_ambiguous_base",
+                "the merged heads have several latest common ancestors with different schemas",
+            )
+            .with_detail(
+                "candidates",
+                maximal
+                    .iter()
+                    .map(|id| format!("{}/{}", id.app_label().as_str(), id.name().as_str()))
+                    .collect::<Vec<_>>(),
+            ));
+        }
+        Ok(MigrationMergeBase::Migration((*first).clone()))
     }
 
     /// Reverse-topologically order an explicit rollback set.

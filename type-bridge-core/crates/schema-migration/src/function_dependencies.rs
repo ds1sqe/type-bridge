@@ -10,7 +10,9 @@ use type_bridge_schema_compat::{SchemaReference, is_legacy_ledger_label};
 
 type Dependencies = BTreeMap<FunctionId, BTreeSet<SchemaFactId>>;
 
-fn references<'a>(facts: impl Iterator<Item = &'a SchemaFact>) -> Result<Dependencies, DeltaError> {
+pub(crate) fn references<'a>(
+    facts: impl Iterator<Item = &'a SchemaFact>,
+) -> Result<Dependencies, DeltaError> {
     let facts: Vec<_> = facts.collect();
     let inventory: BTreeSet<_> = facts.iter().map(|fact| fact.id()).collect();
     let labels: BTreeMap<_, _> = facts

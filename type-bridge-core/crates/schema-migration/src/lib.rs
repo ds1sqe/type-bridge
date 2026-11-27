@@ -14,6 +14,7 @@ mod history_bundle;
 mod legacy;
 pub mod lowering;
 mod manifest;
+mod merge;
 mod policy;
 pub mod profile;
 mod rollback_plan;
@@ -59,11 +60,12 @@ pub use generate::{
     write_generated_migration_under_lock,
 };
 pub use history::{
-    CanonicalMigrationHistoryEvidence, MigrationHistoryGraph, MigrationProfileUpgrade,
-    canonical_history_declared_legacy_bridge_count_in, canonical_history_declares_legacy_bridge_in,
-    discover_history_for_profile_upgrade_in, discover_verified_migration_chain,
-    discover_verified_migration_chain_in, discover_verified_migration_chain_with_evidence_in,
-    discover_verified_migrations, discover_verified_migrations_in, require_adoption_authority_pair,
+    CanonicalMigrationHistoryEvidence, MigrationHistoryGraph, MigrationMergeBase,
+    MigrationProfileUpgrade, canonical_history_declared_legacy_bridge_count_in,
+    canonical_history_declares_legacy_bridge_in, discover_history_for_profile_upgrade_in,
+    discover_verified_migration_chain, discover_verified_migration_chain_in,
+    discover_verified_migration_chain_with_evidence_in, discover_verified_migrations,
+    discover_verified_migrations_in, require_adoption_authority_pair,
     require_adoption_authority_pair_state,
 };
 pub use history_bundle::{
@@ -85,6 +87,10 @@ pub use manifest::{
     MigrationProfileBridge, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
     build_verified_manifest, decode_verified_manifest, encode_verified_manifest,
     verified_manifest_digest,
+};
+pub use merge::{
+    MigrationMergeError, SchemaConflictKind, SchemaMergeEntry, SchemaMergeItem, SchemaMergeKey,
+    SchemaMergeOutcome, SchemaMergeReport, SchemaMergeSide, merge_declared_schemas,
 };
 pub use policy::{MigrationApplyApproval, MigrationSafetyPolicy, SafetyPolicyDecision};
 pub use rollback_plan::{
