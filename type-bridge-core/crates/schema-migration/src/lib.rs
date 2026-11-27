@@ -94,8 +94,9 @@ pub use merge::{
     SchemaMergeOutcome, SchemaMergeReport, SchemaMergeSide, merge_declared_schemas,
 };
 pub use merge_history::{
-    GeneratedMerge, MigrationMergeRequest, generate_merge_migration, render_join_preview,
-    select_merge_heads,
+    GeneratedMerge, GeneratedRebase, MigrationMergeRequest, MigrationRebaseRequest,
+    RebasedMigration, generate_merge_migration, generate_rebase, render_join_preview,
+    select_merge_heads, select_rebase_branch,
 };
 pub use policy::{MigrationApplyApproval, MigrationSafetyPolicy, SafetyPolicyDecision};
 pub use rollback_plan::{

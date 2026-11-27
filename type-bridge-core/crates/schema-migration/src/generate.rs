@@ -102,7 +102,8 @@ pub struct GeneratedMigration {
 }
 
 impl GeneratedMigration {
-    pub(crate) fn encode(manifest: VerifiedSchemaMigrationManifest) -> Result<Self, Diagnostic> {
+    /// Encode a verified manifest for publication, as generation does.
+    pub fn new(manifest: VerifiedSchemaMigrationManifest) -> Result<Self, Diagnostic> {
         let canonical_bytes = encode_verified_manifest(&manifest)?;
         Ok(Self {
             manifest,
@@ -640,13 +641,25 @@ fn write_failed(operation: &'static str, error: &std::io::Error) -> Diagnostic {
 /// order; names without a numeric prefix simply do not participate.
 #[must_use]
 pub fn allocate_migration_name(graph: &MigrationHistoryGraph, base_name: &str) -> String {
-    let next = graph
+    format!("{:04}_{base_name}", next_ordinal(graph))
+}
+
+/// Return one more than the largest leading ordinal in the history.
+pub(crate) fn next_ordinal(graph: &MigrationHistoryGraph) -> u64 {
+    graph
         .manifests()
         .filter_map(|(id, _)| leading_ordinal(id.name().as_str()))
         .max()
         .unwrap_or(0)
-        .saturating_add(1);
-    format!("{next:04}_{base_name}")
+        .saturating_add(1)
+}
+
+/// Return a migration name without its `digits_` ordinal prefix.
+pub(crate) fn unnumbered_name(name: &str) -> &str {
+    match name.split_once('_') {
+        Some((_, rest)) if leading_ordinal(name).is_some() && !rest.is_empty() => rest,
+        _ => name,
+    }
 }
 
 fn leading_ordinal(name: &str) -> Option<u64> {

@@ -24,13 +24,14 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact
 use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state};
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
-    BackfillMigrationGenerationRequest, GeneratedMerge, MigrationGenerationOutcome,
-    MigrationGenerationRequest, MigrationHistoryGraph, MigrationMergeBase, MigrationMergeError,
-    MigrationMergeRequest, SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide,
-    VerifiedSchemaMigrationManifest, discover_verified_migration_chain, encode_verified_manifest,
-    generate_backfill_migration, generate_data_migration, generate_merge_migration,
-    generate_next_migration, migration_runtime_capability_vocabulary, render_join_preview,
-    select_merge_heads,
+    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase,
+    MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
+    MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
+    SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide, VerifiedSchemaMigrationManifest,
+    discover_verified_migration_chain, encode_verified_manifest, generate_backfill_migration,
+    generate_data_migration, generate_merge_migration, generate_next_migration, generate_rebase,
+    migration_runtime_capability_vocabulary, render_join_preview, select_merge_heads,
+    select_rebase_branch,
 };
 
 fn context() -> ManagedDeltaContext {
@@ -111,6 +112,28 @@ impl History {
         let name = manifest.id().name().as_str().to_owned();
         self.0.push(manifest);
         name
+    }
+
+    fn rebase(
+        &self,
+        onto: &str,
+        workspace: &str,
+        environments: &[(&str, &BTreeSet<MigrationId>)],
+    ) -> Result<GeneratedRebase, MigrationMergeError> {
+        let graph = self.graph();
+        let branch = select_rebase_branch(&graph, &id(onto), None).unwrap();
+        generate_rebase(
+            &graph,
+            &MigrationRebaseRequest {
+                app_label: "example",
+                onto: &id(onto),
+                branch: &branch,
+                environments,
+                genesis_source: &schema(""),
+                desired: &schema(workspace),
+                context: &context(),
+            },
+        )
     }
 
     fn merge(&self, workspace: &str) -> Result<GeneratedMerge, MigrationMergeError> {
@@ -645,4 +668,211 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     assert!(!preview.contains("insert"), "{preview}");
     assert_eq!(step_ids(arm_c.manifest()), ["t0-schema-delta"]);
     assert!(second.opaque_transplants().is_empty());
+}
+
+#[test]
+fn a_rebase_replays_each_branch_migration_onto_the_other_head() {
+    let history = diverged();
+    let none = BTreeSet::new();
+    let rebase = history
+        .rebase("0002_company", MERGED, &[("local", &none)])
+        .expect("the merged workspace keeps both sides");
+    assert_eq!(rebase.branch(), &id("0004_drop-name"));
+    assert_eq!(
+        rebase.base(),
+        &MigrationMergeBase::Migration(id("0001_initial"))
+    );
+    assert_eq!(
+        rebase.removed(),
+        [
+            id("0002_full-name"),
+            id("0003_copy-name"),
+            id("0004_drop-name")
+        ]
+    );
+    // New ordinals after the whole history; base names and step ids kept.
+    let rebased = rebase
+        .migrations()
+        .iter()
+        .map(|rebased| {
+            let manifest = rebased.migration().manifest();
+            (
+                manifest.id().name().as_str().to_owned(),
+                manifest.parents()[0].name().as_str().to_owned(),
+                rebased.replaces().name().as_str().to_owned(),
+                step_ids(manifest).last().cloned().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let row = |name: &str, parent: &str, replaces: &str, last: &str| {
+        (
+            name.to_owned(),
+            parent.to_owned(),
+            replaces.to_owned(),
+            last.to_owned(),
+        )
+    };
+    assert_eq!(
+        rebased,
+        [
+            row(
+                "0005_full-name",
+                "0002_company",
+                "0002_full-name",
+                "schema-delta"
+            ),
+            row(
+                "0006_copy-name",
+                "0005_full-name",
+                "0003_copy-name",
+                "backfill"
+            ),
+            row(
+                "0007_drop-name",
+                "0006_copy-name",
+                "0004_drop-name",
+                "schema-delta"
+            ),
+        ]
+    );
+    assert!(rebase.skipped().is_empty());
+    assert!(rebase.reaches_workspace());
+    let workspace = managed_schema_state(&schema(MERGED), &context()).unwrap();
+    assert_eq!(
+        rebase.migrations()[2].migration().manifest().target_state(),
+        &workspace
+    );
+
+    // The rebased directory is discovered with one head.
+    let directory = tempfile::tempdir().unwrap();
+    for manifest in history
+        .0
+        .iter()
+        .filter(|manifest| !rebase.removed().contains(manifest.id()))
+        .chain(
+            rebase
+                .migrations()
+                .iter()
+                .map(|rebased| rebased.migration().manifest()),
+        )
+    {
+        fs::write(
+            directory.path().join(format!(
+                "{}.tbmigration.json",
+                manifest.id().name().as_str()
+            )),
+            encode_verified_manifest(manifest).unwrap(),
+        )
+        .unwrap();
+    }
+    let graph = discover_verified_migration_chain(directory.path(), &schema(""), &context())
+        .expect("the rebased history re-verifies");
+    assert_eq!(graph.heads(), [id("0007_drop-name")]);
+}
+
+#[test]
+fn a_rebase_is_refused_while_an_environment_holds_the_branch() {
+    let history = diverged();
+    let none = BTreeSet::new();
+    let local = BTreeSet::from([id("0001_initial"), id("0002_full-name")]);
+    let Err(MigrationMergeError::Contract(error)) =
+        history.rebase("0002_company", MERGED, &[("a", &none), ("local", &local)])
+    else {
+        panic!("the local database holds the branch");
+    };
+    assert_eq!(code(&error), "migration_rebase_branch_applied");
+    assert_eq!(
+        error.details().get("environment"),
+        Some(&DiagnosticDetailValue::Text("local".to_owned()))
+    );
+    assert_eq!(
+        error.details().get("migrations"),
+        Some(&DiagnosticDetailValue::TextList(vec![
+            "example/0002_full-name".to_owned()
+        ]))
+    );
+    // A workspace that kept only the other side drops the branch's changes.
+    assert!(matches!(
+        history.rebase("0002_company", OURS, &[("local", &none)]),
+        Err(MigrationMergeError::Refused(_))
+    ));
+}
+
+#[test]
+fn a_branch_migration_the_other_head_already_made_is_skipped() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    history.make(Some(&base), "a", "entity person; entity company;");
+    let b = history.make(Some(&base), "b", "entity person; entity company;");
+    history.make(Some(&b), "c", "entity person; entity company; entity team;");
+    let rebase = history
+        .rebase("0002_a", "entity person; entity company; entity team;", &[])
+        .unwrap();
+    assert_eq!(rebase.skipped(), [id("0002_b")]);
+    let [rebased] = rebase.migrations() else {
+        panic!("only c replays a change");
+    };
+    assert_eq!(rebased.migration().manifest().id(), &id("0004_c"));
+    assert_eq!(rebased.migration().manifest().parents(), [id("0002_a")]);
+}
+
+#[test]
+fn rebase_heads_are_selected_and_branches_must_be_linear() {
+    let history = diverged();
+    let graph = history.graph();
+    assert_eq!(
+        select_rebase_branch(&graph, &id("0002_company"), None).unwrap(),
+        id("0004_drop-name")
+    );
+    for (onto, branch, expected) in [
+        ("0001_initial", None, "migration_rebase_heads_required"),
+        ("0009_absent", None, "migration_rebase_unknown_migration"),
+        (
+            "0002_company",
+            Some("0002_company"),
+            "migration_rebase_heads_required",
+        ),
+        (
+            "0002_company",
+            Some("0003_copy-name"),
+            "migration_rebase_heads_required",
+        ),
+    ] {
+        let branch = branch.map(id);
+        assert_eq!(
+            code(&select_rebase_branch(&graph, &id(onto), branch.as_ref()).unwrap_err()),
+            expected
+        );
+    }
+
+    // A branch that holds a join is not a chain.
+    let merge = history.merge(MERGED).unwrap();
+    let mut joined = History(history.0.clone());
+    for arm in merge.arms() {
+        joined.push(arm.manifest().clone());
+    }
+    joined.push(merge.join().manifest().clone());
+    let tip = joined.make(Some("0005_sync"), "tip", &format!("{MERGED} entity tip;"));
+    let other = joined.make(
+        Some("0001_initial"),
+        "other",
+        &format!("{BASE} entity other;"),
+    );
+    let graph = joined.graph();
+    let error = generate_rebase(
+        &graph,
+        &MigrationRebaseRequest {
+            app_label: "example",
+            onto: &id(&other),
+            branch: &id(&tip),
+            environments: &[],
+            genesis_source: &schema(""),
+            desired: &schema(MERGED),
+            context: &context(),
+        },
+    );
+    let Err(MigrationMergeError::Contract(error)) = error else {
+        panic!("a joined branch is refused");
+    };
+    assert_eq!(code(&error), "migration_rebase_nonlinear_branch");
 }
