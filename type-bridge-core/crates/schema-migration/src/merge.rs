@@ -133,7 +133,8 @@ pub enum SchemaMergeOutcome {
         cause: DiagnosticCode,
     },
     /// A dropped or undecided change the developer accepted as dropped on
-    /// purpose ([`SchemaMergeReport::accept_drops`]); it no longer blocks.
+    /// purpose (the `accepted` keys of [`merge_declared_schemas`]); it no
+    /// longer blocks.
     Accepted(SchemaMergeSide),
     /// The workspace holds a value that is neither the base nor the change.
     Overridden(SchemaMergeSide),
