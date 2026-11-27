@@ -1148,7 +1148,9 @@
       "Replay a 2.3.x-bridged TypeDB 3.12 history from empty": "success",
       "Restore cargo build cache": "success",
       "Run CLI completed legacy history then evolve lifecycle": "success",
+      "Run CLI divergent-history merge lifecycle": "success",
       "Run CLI empty-workspace replay lifecycle": "success",
+      "Run CLI unpublished-branch rebase lifecycle": "success",
       "Run Rust ORM integration suite": "success",
       "Run compiled C runtime transaction live smoke": "success",
       "Run connected migration rollback and reapply lifecycle": "success",
@@ -1157,6 +1159,7 @@
       "Run generated C17 and C++17 ordered live smoke": "success",
       "Run generated Rust projection live smoke": "success",
       "Run interrupted-plan fenced recovery lifecycle": "success",
+      "Run joined-history apply and rollback from both heads": "success",
       "Run negated given role IID regression": "success",
       "Run production staged server live smoke": "success",
       "Run specialized relation manager role matching regression": "success",
@@ -1483,7 +1486,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "8494ed1c9b0f9a737e66fb0669d536803fb95835a80ae045f2c7b442dbef9c61",
+  "ci_workflow_sha256": "10854076ac1e0c207d2f30743034431dde41c68dfdca75fe3a8b248ca6d772eb",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
