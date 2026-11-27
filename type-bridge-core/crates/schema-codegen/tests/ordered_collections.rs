@@ -18,7 +18,7 @@ use type_bridge_schema_codegen::{
 };
 
 mod support;
-use support::{Stage, c_abi_version, c_descriptor_abi, write_package};
+use support::{Stage, c_abi_version, c_descriptor_abi, c_pkg_config_requires, write_package};
 
 const UNORDERED_SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
@@ -426,7 +426,7 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
         "find_dependency(TypeBridge {} EXACT CONFIG)",
         c_abi_version()
     )));
-    assert!(c_pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
+    assert!(c_pkg_config.contains(&c_pkg_config_requires()));
 }
 
 #[test]

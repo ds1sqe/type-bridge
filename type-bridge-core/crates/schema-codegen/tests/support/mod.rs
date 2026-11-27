@@ -40,6 +40,15 @@ pub fn c_abi_version() -> String {
     format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}.0")
 }
 
+/// The generated pkg-config requirement: the current ABI up to the next major.
+pub fn c_pkg_config_requires() -> String {
+    format!(
+        "Requires: type-bridge-abi >= {}, type-bridge-abi < {}.0.0\n",
+        c_abi_version(),
+        TYPE_BRIDGE_C_ABI_MAJOR + 1
+    )
+}
+
 /// The literal ABI fields of a generated chunked package descriptor.
 pub fn c_descriptor_abi() -> String {
     format!(

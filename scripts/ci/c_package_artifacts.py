@@ -81,11 +81,31 @@ def runtime_abi(header: Path = HEADER_PATH) -> tuple[int, int]:
 
 
 # Runtime archive names, installed package metadata and generated-package
-# fences all follow the ABI the runtime header declares.
+# fences all follow the ABI the runtime header declares. Generated packages
+# accept that runtime up to, not including, the next major.
 ABI_MAJOR, ABI_MINOR = runtime_abi()
 ABI_LINE = f"{ABI_MAJOR}.{ABI_MINOR}"
 ABI_VERSION = f"{ABI_LINE}.0"
+ABI_CEILING = f"{ABI_MAJOR + 1}.0.0"
 RUNTIME_ARCHIVE = f"{RUNTIME_NAME}-abi-{ABI_LINE}-{TARGET}.tar.gz"
+RUNTIME_CONFIG_VERSION_TEMPLATE = CORE / "crates/c/cmake/TypeBridgeConfigVersion.cmake.in"
+# A generated package accepts a newer minor of its runtime major, never another major.
+RUNTIME_VERSION_PROBES = {
+    f"{ABI_MAJOR - 1}.0.0": False,
+    f"{ABI_MAJOR}.{ABI_MINOR + 1}.0": True,
+    ABI_CEILING: False,
+}
+
+
+def runtime_config_version(template: str, version: str) -> str:
+    """Configure the runtime's version file as a runtime of ABI `version`."""
+    major = version.split(".")[0]
+    values = {
+        "TYPE_BRIDGE_C_ABI_VERSION": version,
+        "TYPE_BRIDGE_C_ABI_MAJOR": major,
+        "TYPE_BRIDGE_C_ABI_OLDEST": f"{major}.0.0",
+    }
+    return re.sub(r"@(\w+)@", lambda match: values[match[1]], template)
 
 
 def run(
@@ -459,7 +479,7 @@ generated_source=${{prefix}}/src/{PACKAGE_NAME}.c
 Name: {PACKAGE_NAME} schema
 Description: Generated TypeBridge C schema source package
 Version: {PACKAGE_VERSION}
-Requires: type-bridge-abi >= {ABI_VERSION}
+Requires: type-bridge-abi >= {ABI_VERSION}, type-bridge-abi < {ABI_CEILING}
 Cflags: -I${{includedir}}
 """.encode()
 
@@ -667,7 +687,7 @@ def validate_generated(archive: Path) -> dict[str, Any]:
     pc = files[PACKAGE_MEMBERS[4]].decode("utf-8")
     if f"find_dependency(TypeBridge {ABI_VERSION} EXACT CONFIG)" not in config:
         raise ArtifactError("generated CMake runtime ABI fence drifted")
-    if f"type-bridge-abi >= {ABI_VERSION}" not in pc:
+    if f"type-bridge-abi >= {ABI_VERSION}, type-bridge-abi < {ABI_CEILING}" not in pc:
         raise ArtifactError("generated pkg-config runtime ABI fence drifted")
     if manifest.get("publication-disposition") != PUBLICATION_DISPOSITION:
         raise ArtifactError(f"generated publication disposition must be {PUBLICATION_DISPOSITION}")
@@ -787,40 +807,42 @@ def smoke(runtime_archive: Path, generated_archive: Path) -> dict[str, object]:
         run(["cmake", "--build", str(build), "--parallel", "2"], env=environment)
         run([str(build / "consumer")], env=environment)
 
-        rejection_source = root / "rejection source"
-        rejection_source.mkdir()
-        (rejection_source / "CMakeLists.txt").write_text(
+        probe_source = root / "runtime probe source"
+        probe_source.mkdir()
+        (probe_source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.20)\n"
-            "project(type_bridge_runtime_rejection LANGUAGES C)\n"
+            "project(type_bridge_runtime_probe LANGUAGES C)\n"
             f"find_package({PACKAGE_NAME} 1.0.0 EXACT CONFIG REQUIRED)\n",
             encoding="utf-8",
         )
-        # The previous major and a newer minor of the current ABI line.
-        for incompatible in ("2.0.0", "3.1.0"):
-            fake_runtime = root / f"fake runtime {incompatible}"
+        template = read_regular(RUNTIME_CONFIG_VERSION_TEMPLATE).decode("utf-8")
+        for version, accepted in RUNTIME_VERSION_PROBES.items():
+            fake_runtime = root / f"fake runtime {version}"
             fake_runtime.mkdir()
             sentinel = fake_runtime / "provider-io-sentinel"
             (fake_runtime / "TypeBridgeConfig.cmake").write_text(
-                f'file(WRITE "{sentinel}" "loaded")\n', encoding="utf-8"
-            )
-            (fake_runtime / "TypeBridgeConfigVersion.cmake").write_text(
-                f'set(PACKAGE_VERSION "{incompatible}")\nset(PACKAGE_VERSION_COMPATIBLE FALSE)\n',
+                f'file(WRITE "{sentinel}" "loaded")\n'
+                "add_library(TypeBridge::C INTERFACE IMPORTED)\n",
                 encoding="utf-8",
             )
-            require_command_failure(
-                [
-                    "cmake",
-                    "-S",
-                    str(rejection_source),
-                    "-B",
-                    str(root / f"rejection build {incompatible}"),
-                    f"-DTypeBridge_DIR={fake_runtime}",
-                    f"-D{PACKAGE_NAME}_DIR={relocated_generated / f'lib/cmake/{PACKAGE_NAME}'}",
-                ],
-                env=environment,
+            (fake_runtime / "TypeBridgeConfigVersion.cmake").write_text(
+                runtime_config_version(template, version), encoding="utf-8"
             )
-            if sentinel.exists():
-                raise ArtifactError("incompatible runtime reached package/provider loading")
+            command = [
+                "cmake",
+                "-S",
+                str(probe_source),
+                "-B",
+                str(root / f"runtime probe build {version}"),
+                f"-DTypeBridge_DIR={fake_runtime}",
+                f"-D{PACKAGE_NAME}_DIR={relocated_generated / f'lib/cmake/{PACKAGE_NAME}'}",
+            ]
+            if accepted:
+                run(command, env=environment)
+            else:
+                require_command_failure(command, env=environment)
+            if sentinel.exists() != accepted:
+                raise ArtifactError(f"runtime {version} probe loaded the runtime package wrongly")
 
         pkg_environment = {
             **environment,
@@ -861,7 +883,10 @@ def smoke(runtime_archive: Path, generated_archive: Path) -> dict[str, object]:
         "generated-artifact-id": generated_manifest_value["artifact-id"],
         "pkg-config-c17": True,
         "relocation": True,
-        "runtime-range-rejection": ["2.0.0", "3.1.0"],
+        "runtime-version-probes": {
+            version: "accepted" if accepted else "refused"
+            for version, accepted in RUNTIME_VERSION_PROBES.items()
+        },
         "runtime-artifact-id": runtime_manifest_value["artifact-id"],
         "uninstall": "clean",
     }

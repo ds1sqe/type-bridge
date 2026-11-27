@@ -21,7 +21,7 @@ ABI = packages.ABI_VERSION
 TARGET = packages.TARGET
 CLI = f"type-bridge-cli-artifact-{TARGET}.tar.gz"
 RUNTIME = packages.RUNTIME_ARCHIVE
-GENERATED = "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz"
+GENERATED = "tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz"
 SECURITY_FILES = [
     "artifact-manifest.json",
     "cli.spdx.json",

@@ -2936,7 +2936,7 @@ jobs:
         run: >-
           python scripts/ci/c_package_artifacts.py smoke
           tmp/c-package-artifacts/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-package-artifacts/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          tmp/c-package-artifacts/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing C artifact evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -2944,7 +2944,7 @@ jobs:
           name: c-package-artifacts-linux-x86_64-gnu
           path: |
             tmp/c-package-artifacts/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-            tmp/c-package-artifacts/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+            tmp/c-package-artifacts/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -3013,7 +3013,7 @@ jobs:
           python scripts/ci/c_distribution_security.py assemble
           --cli tmp/c-distribution-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
           --runtime tmp/c-distribution-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          --generated tmp/c-distribution-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          --generated tmp/c-distribution-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           --audit-report tmp/c-distribution-input/rustsec-report.json
           --output tmp/c-distribution-evidence
 
@@ -3068,7 +3068,7 @@ jobs:
           python scripts/ci/c_artifact_journey.py provider-free
           tmp/c-artifact-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
           tmp/c-artifact-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          tmp/c-artifact-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           > tmp/c-artifact-clean-consumer.json
 
       - name: Independently revalidate the exact artifact-bound report
@@ -3077,7 +3077,7 @@ jobs:
           tmp/c-artifact-clean-consumer.json
           tmp/c-artifact-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
           tmp/c-artifact-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          tmp/c-artifact-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing clean-consumer evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -3179,7 +3179,7 @@ jobs:
           python scripts/ci/c_artifact_journey.py live
           tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
           tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           --database c_artifact_data_${{ github.run_id }}_${{ github.run_attempt }}
           --migration-database c_artifact_migration_${{ github.run_id }}_${{ github.run_attempt }}
           --migration-workspace ${{ runner.temp }}/sdk-administration-format2
@@ -3195,7 +3195,7 @@ jobs:
           tmp/c-artifact-live-journey.json
           tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
           tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+          tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Assemble and independently validate all 14 canonical steps
         run: |
@@ -3204,7 +3204,7 @@ jobs:
             tmp/c-artifact-live-journey.json \
             tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz \
             tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz \
+            tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz \
             > tmp/c-artifact-acceptance-report.json
           python scripts/ci/c_artifact_journey.py validate-acceptance \
             tmp/c-artifact-acceptance-report.json \
@@ -3212,7 +3212,7 @@ jobs:
             tmp/c-artifact-live-journey.json \
             tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz \
             tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz
+            tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing live artifact evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

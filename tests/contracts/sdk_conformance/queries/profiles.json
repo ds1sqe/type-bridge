@@ -8,7 +8,7 @@
           "c": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "3cdb0e04b7d24782f3b4e4cd60faefab00584efbb50493b552b21e846f8f2d1d",
+            "digest": "60e36272e69d781ce17db3f8424a59f2a9d26f0748d376e9d90265ccc42e235c",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           },

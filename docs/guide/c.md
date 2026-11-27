@@ -588,9 +588,13 @@ commit whose failure is a retry-safe `STC2` conflict with
 
 ABI 3.0 is a breaking target. Rebuild consumers and regenerate schema packages;
 1.x and 2.0 descriptors and binaries are not supported by this header/runtime
-pair. The runtime refuses such a package before I/O with
+pair. ABI minors are additive: a runtime serves packages of its own major up to
+its own minor, so a later 3.x runtime keeps serving 3.0 packages. The runtime
+refuses a package of another major or a newer minor before I/O with
 `c_schema_descriptor_abi_unsupported`, and its admission cause names both the
-package's ABI and the runtime's.
+package's ABI and the runtime's. Generated packages require the runtime the
+same way: CMake finds any 3.x runtime at least as new as the package, and
+pkg-config requires `type-bridge-abi >= 3.0.0, type-bridge-abi < 4.0.0`.
 
 ```cmake
 find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)

@@ -26,8 +26,8 @@ use type_bridge_schema_codegen::GeneratedPackage;
 
 mod support;
 use support::{
-    Stage as TempDirectory, c_abi_version, c_descriptor_abi, command_exists, runtime_include,
-    write_package,
+    Stage as TempDirectory, c_abi_version, c_descriptor_abi, c_pkg_config_requires, command_exists,
+    runtime_include, write_package,
 };
 
 // Mach-O records dead-strippable symbol atoms without ELF-style section splitting.
@@ -460,7 +460,7 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
         "find_dependency(TypeBridge {} EXACT CONFIG)",
         c_abi_version()
     )));
-    assert!(pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
+    assert!(pkg_config.contains(&c_pkg_config_requires()));
     assert!(!cmake.contains("TypeBridge 1.3"));
     assert!(!package_config.contains("TypeBridge 1.3"));
     assert!(!pkg_config.contains("type-bridge >= 1.3.0"));
@@ -982,7 +982,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     let pkg_config = std::str::from_utf8(first.get("acme.pc.in").unwrap()).unwrap();
     assert!(pkg_config.contains("prefix=${pcfiledir}/@TYPE_BRIDGE_PC_PREFIX_FROM_PCDIR@"));
     assert!(pkg_config.contains("includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@"));
-    assert!(pkg_config.contains(&format!("Requires: type-bridge-abi >= {}", c_abi_version())));
+    assert!(pkg_config.contains(&c_pkg_config_requires()));
     assert!(pkg_config.contains("Libs: -L${libdir} -lacme_schema"));
 
     let source = std::str::from_utf8(first.get("src/models.c").expect("C source is emitted"))
@@ -3246,8 +3246,18 @@ fn generated_header_source_and_frame_are_strict_msvc_c17() {
     );
 }
 
+/// The runtime's own version file, configured as a runtime of ABI `version`.
 #[cfg(unix)]
-fn assert_generated_runtime_floor(package: &GeneratedPackage, cases: &[(&str, bool)]) {
+fn runtime_config_version(version: &str) -> String {
+    let major = version.split('.').next().expect("version has a major");
+    include_str!("../../c/cmake/TypeBridgeConfigVersion.cmake.in")
+        .replace("@TYPE_BRIDGE_C_ABI_VERSION@", version)
+        .replace("@TYPE_BRIDGE_C_ABI_MAJOR@", major)
+        .replace("@TYPE_BRIDGE_C_ABI_OLDEST@", &format!("{major}.0.0"))
+}
+
+#[cfg(unix)]
+fn assert_generated_runtime_range(package: &GeneratedPackage, cases: &[(&str, bool)]) {
     let stage = TempDirectory::new();
     let generated = stage.path().join("generated");
     fs::create_dir(&generated).expect("generated package root is created");
@@ -3263,49 +3273,34 @@ fn assert_generated_runtime_floor(package: &GeneratedPackage, cases: &[(&str, bo
         .expect("fake runtime config is written");
         fs::write(
             runtime.join("TypeBridgeConfigVersion.cmake"),
-            format!(
-                "set(PACKAGE_VERSION \"{version}\")\n\
-                 if(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n\
-                   set(PACKAGE_VERSION_COMPATIBLE FALSE)\n\
-                   set(PACKAGE_VERSION_UNSUITABLE TRUE)\n\
-                 elseif(PACKAGE_FIND_VERSION_MAJOR STREQUAL \"3\")\n\
-                   set(PACKAGE_VERSION_COMPATIBLE TRUE)\n\
-                 if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n\
-                   set(PACKAGE_VERSION_EXACT TRUE)\n\
-                 endif()\n\
-                 else()\n\
-                   set(PACKAGE_VERSION_COMPATIBLE FALSE)\n\
-                 endif()\n"
-            ),
+            runtime_config_version(version),
         )
         .expect("fake runtime version config is written");
-        if ["2.0.0", "3.0.0"].contains(version) {
-            let (_, template) = package
-                .files()
-                .iter()
-                .find(|(name, _)| name.ends_with(".pc.in"))
-                .expect("generated pkg-config template");
-            fs::write(
-                runtime.join("generated.pc"),
-                String::from_utf8(template.clone())
-                    .unwrap()
-                    .replace("@PROJECT_VERSION@", "1.0.0"),
-            )
-            .unwrap();
-            fs::write(runtime.join("type-bridge.pc"), format!("Name: TypeBridge\nDescription: test runtime\nVersion: 1.6.0\nProvides: type-bridge-abi = {version}\n")).unwrap();
-            let output = Command::new("pkg-config")
-                .args(["--exists", "generated"])
-                .env("PKG_CONFIG_PATH", &runtime)
-                .env("PKG_CONFIG_LIBDIR", &runtime)
-                .output()
-                .expect("generated package's pkg-config requirement runs");
-            assert_eq!(
-                output.status.success(),
-                *should_succeed,
-                "generated package pkg-config runtime floor for {version}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        let (_, template) = package
+            .files()
+            .iter()
+            .find(|(name, _)| name.ends_with(".pc.in"))
+            .expect("generated pkg-config template");
+        fs::write(
+            runtime.join("generated.pc"),
+            String::from_utf8(template.clone())
+                .unwrap()
+                .replace("@PROJECT_VERSION@", "1.0.0"),
+        )
+        .unwrap();
+        fs::write(runtime.join("type-bridge.pc"), format!("Name: TypeBridge\nDescription: test runtime\nVersion: 1.6.0\nProvides: type-bridge-abi = {version}\n")).unwrap();
+        let output = Command::new("pkg-config")
+            .args(["--exists", "generated"])
+            .env("PKG_CONFIG_PATH", &runtime)
+            .env("PKG_CONFIG_LIBDIR", &runtime)
+            .output()
+            .expect("generated package's pkg-config requirement runs");
+        assert_eq!(
+            output.status.success(),
+            *should_succeed,
+            "generated package pkg-config runtime range for {version}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let build = stage.path().join(format!("build-{version}"));
         let output = Command::new("cmake")
             .arg("-S")
@@ -3338,7 +3333,7 @@ fn generated_cmake_requires_the_current_abi() {
     let package = emitter
         .emit(&projection, &authority)
         .expect("C package emits");
-    assert_generated_runtime_floor(
+    assert_generated_runtime_range(
         &package,
         &[
             ("1.6.0", false),
@@ -3348,6 +3343,8 @@ fn generated_cmake_requires_the_current_abi() {
             ("1.10.0", false),
             ("2.0.0", false),
             ("3.0.0", true),
+            ("3.1.0", true),
+            ("4.0.0", false),
             ("1.12.0", false),
         ],
     );
@@ -3365,7 +3362,7 @@ fn ordered_generated_cmake_requires_the_current_abi() {
     let package = emitter
         .emit(&projection, &authority)
         .expect("ordered C package emits");
-    assert_generated_runtime_floor(
+    assert_generated_runtime_range(
         &package,
         &[
             ("1.6.0", false),
@@ -3374,6 +3371,8 @@ fn ordered_generated_cmake_requires_the_current_abi() {
             ("1.10.0", false),
             ("2.0.0", false),
             ("3.0.0", true),
+            ("3.1.0", true),
+            ("4.0.0", false),
             ("1.12.0", false),
         ],
     );

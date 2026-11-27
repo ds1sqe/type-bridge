@@ -64,7 +64,7 @@ def test_frozen_archive_layouts_match_artifact_implementation() -> None:
 
 def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
     assert ARTIFACT.runtime_abi() == (ARTIFACT.ABI_MAJOR, ARTIFACT.ABI_MINOR) == (3, 0)
-    assert ARTIFACT.ABI_LINE == "3.0"
+    assert (ARTIFACT.ABI_LINE, ARTIFACT.ABI_CEILING) == ("3.0", "4.0.0")
     assert ARTIFACT.RUNTIME_ARCHIVE == f"type-bridge-c-runtime-abi-3.0-{ARTIFACT.TARGET}.tar.gz"
     header = tmp_path / "type_bridge.h"
     header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n#define TYPE_BRIDGE_C_ABI_MINOR 1u\n")
@@ -72,6 +72,16 @@ def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
     header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n")
     with pytest.raises(ARTIFACT.ArtifactError, match="declares no C ABI version"):
         ARTIFACT.runtime_abi(header)
+
+
+def test_runtime_probes_configure_the_real_version_file() -> None:
+    template = ARTIFACT.RUNTIME_CONFIG_VERSION_TEMPLATE.read_text(encoding="utf-8")
+    assert ARTIFACT.RUNTIME_VERSION_PROBES == {"2.0.0": False, "3.1.0": True, "4.0.0": False}
+    configured = ARTIFACT.runtime_config_version(template, "3.1.0")
+    assert 'set(PACKAGE_VERSION "3.1.0")' in configured
+    assert 'PACKAGE_FIND_VERSION_MAJOR EQUAL "3"' in configured
+    assert 'VERSION_GREATER_EQUAL "3.0.0"' in configured
+    assert "@" not in configured
 
 
 def test_archive_encoding_is_byte_deterministic_and_exact(tmp_path: Path) -> None:
@@ -109,7 +119,7 @@ def test_generated_metadata_has_exact_runtime_fences_and_source_discovery() -> N
 
     assert "find_dependency(TypeBridge 3.0.0 EXACT CONFIG)" in config
     assert f"src/{ARTIFACT.PACKAGE_NAME}.c" in config
-    assert "type-bridge-abi >= 3.0.0" in package_config
+    assert "type-bridge-abi >= 3.0.0, type-bridge-abi < 4.0.0" in package_config
     assert f"generated_source=${{prefix}}/src/{ARTIFACT.PACKAGE_NAME}.c" in package_config
 
 

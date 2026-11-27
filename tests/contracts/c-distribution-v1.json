@@ -605,7 +605,7 @@
     },
     {
       "path": "type-bridge-core/crates/c/CMakeLists.txt",
-      "sha256": "ef306c5ccb67b0939e9ef3323e0d25066d93a80e3641faa61dc866301e6cd2bc"
+      "sha256": "6ddaf4aaac2b4286430ed18497cbea8b8b4e9262c0ec1a584264c71b4e429a95"
     },
     {
       "path": "type-bridge-core/crates/c/cmake/TypeBridgeConfig.cmake.in",
@@ -633,7 +633,7 @@
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/schema.pc.in",
-      "sha256": "d5f7544603cb22b16db83a95aab6a2fc08435d486706ec31f2411d80df548c2b"
+      "sha256": "63bcedac8556362b551d19a3c003838bf1bf9de8c584bc4a0b115395319b453e"
     }
   ]
 }

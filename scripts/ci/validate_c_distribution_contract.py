@@ -251,7 +251,7 @@ def validate(contract_path: Path = DEFAULT_CONTRACT, root: Path = ROOT) -> dict[
         "generated CMake range drifted",
     )
     _require(
-        f"type-bridge-abi >= {version}" in generated_pc,
+        f"type-bridge-abi >= {version}, type-bridge-abi < {packages.ABI_CEILING}" in generated_pc,
         "generated pkg-config range drifted",
     )
 

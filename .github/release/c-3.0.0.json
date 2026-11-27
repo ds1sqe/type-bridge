@@ -706,7 +706,7 @@
     ],
     "c-package-artifacts-linux-x86_64-gnu": [
       "type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz",
-      "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz"
+      "tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz"
     ],
     "standalone-cli-artifact-linux-x86_64-gnu": [
       "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz"
@@ -1483,14 +1483,14 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "f1cf2b5ddd644e7f353dd9b785d18bc357c53c8204db43f19fe17e6f2351a006",
+  "ci_workflow_sha256": "8494ed1c9b0f9a737e66fb0669d536803fb95835a80ae045f2c7b442dbef9c61",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
   "linkage": "shared",
   "promotion_record": "type-bridge-c-promotion-3.0.0.json",
   "public_files": {
-    "tb_sdk-c-eb56a26732f597dedd71c4d78ccb897d744d54a91f7837e4c436d29868033ea8.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
+    "tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz": "type-bridge-c-sdk-example-3.0.0.tar.gz",
     "type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-c-runtime-3.0.0-abi-3.0-x86_64-unknown-linux-gnu.tar.gz",
     "type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz": "type-bridge-cli-3.0.0-x86_64-unknown-linux-gnu.tar.gz"
   },
