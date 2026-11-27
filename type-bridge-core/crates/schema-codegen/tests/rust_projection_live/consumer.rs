@@ -6316,7 +6316,7 @@ async fn sdk_serialization_live() {
 
     let evidence = json!({
         "binding": "rust",
-        "detached_mutation_code": detached_error.code(),
+        "detached_mutation_code": detached_error.code().as_str(),
         "direct_remote_equal": true,
         "entity_snapshot_b64": sdk_base64(&direct_person_bytes),
         "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
@@ -6584,12 +6584,12 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     let error = people.insert(person(true, "data-ada")).await.unwrap_err();
     assert_eq!(
         error.code(),
-        Some("query_plan_ordered_collection_unsupported")
+        "query_plan_ordered_collection_unsupported"
     );
     let error = links.insert(link_input(true)).await.unwrap_err();
     assert_eq!(
         error.code(),
-        Some("query_plan_ordered_collection_unsupported")
+        "query_plan_ordered_collection_unsupported"
     );
     model_plan_mark("");
     model_plan_mark("ordered_distinct_collections.role_delete");
@@ -7307,7 +7307,7 @@ async fn sdk_models_data_model_runtime_live() {
         .expect_err("duplicate membership target is rejected");
     assert_eq!(
         duplicate_membership_target.code(),
-        Some("duplicate_batch_target")
+        "duplicate_batch_target"
     );
     let membership_delete_failure = db
         .relations::<Membership>()
