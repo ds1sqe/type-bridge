@@ -777,6 +777,17 @@ old manifests from version control, roll the branch back there with
 `migration rollback`, delete the old manifests again, and apply the rebased
 history.
 
+Rebased migrations take ordinals after every removed one, so no later
+allocation returns a removed identity. When every branch migration is
+skipped, nothing is written and the history's largest ordinal can fall below
+the removed ones. `make` is offline and cannot know them: a later `make` with
+a rebased-away migration's base name can allocate that migration's identity
+again, and a journal that holds its retired pair then refuses
+(`migration_typedb_record_identity_mismatch`), since the identity is in
+history with another checksum. Do not reuse the base names of rebased-away
+migrations. If it happened and no environment has applied the new migration,
+delete its files and rerun `make` with another name.
+
 The JSON form, for `0002_team` rebased onto `0002_company`, checked against
 environment `staging`:
 

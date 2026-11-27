@@ -271,7 +271,7 @@ the Split-YAML schema, the report says so: author the rest with `migration
 make`. The local journal keeps reading its rolled-back records of the deleted
 migrations; `verify` lists them as `retired`.
 
-Two limits:
+Three limits:
 
 - The environment check is a read, not a lease. Do not apply the branch
   anywhere while you rebase.
@@ -279,6 +279,12 @@ Two limits:
   ledger afterwards (`migration_typedb_record_identity_mismatch`). Restore the
   old migration files from version control, roll the branch back there with
   `migration rollback`, delete the old files again, and apply.
+- Do not reuse the names of rebased-away migrations. When the rebase writes
+  nothing (no branch migration had a step left to replay), a later `make`
+  with an old base name can recreate an old identity, and a journal that
+  rolled the old migration back refuses it
+  (`migration_typedb_record_identity_mismatch`). If no environment applied
+  the new migration yet, delete it and make it again under another name.
 
 ## Recover a history from a generated package
 
