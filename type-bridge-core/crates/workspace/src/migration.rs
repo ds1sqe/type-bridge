@@ -18,14 +18,17 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_schema::SafetyClass;
 use type_bridge_schema_compat::{ADOPTED_GENESIS_FILE_NAME, parse_adopted_genesis};
 use type_bridge_schema_migration::{
-    BackfillMigrationGenerationRequest, GeneratedMigration, MigrationDirectory,
+    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedMigration, MigrationDirectory,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
-    MigrationPreviewError, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
+    MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationPreviewError,
+    SchemaMergeReport, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
     canonical_history_declared_legacy_bridge_count_in, discover_verified_migration_chain_in,
-    encode_verified_migration_history_bundle, generate_backfill_migration, generate_next_migration,
+    encode_verified_migration_history_bundle, generate_backfill_migration,
+    generate_merge_migration, generate_next_migration, render_join_preview,
     render_migration_preview, require_adoption_authority_pair,
-    require_adoption_authority_pair_state, try_acquire_migration_authoring_lock,
-    validate_portable_direct_child, write_generated_migration_under_lock,
+    require_adoption_authority_pair_state, select_merge_heads,
+    try_acquire_migration_authoring_lock, validate_portable_direct_child,
+    write_generated_migration_under_lock,
 };
 
 use crate::{
@@ -86,6 +89,7 @@ pub struct MigrationPlanEntry {
     id: MigrationId,
     safety: SafetyClass,
     reversible: bool,
+    join_parents: Vec<MigrationPlanEntry>,
 }
 
 impl MigrationPlanEntry {
@@ -103,6 +107,30 @@ impl MigrationPlanEntry {
     pub const fn reversible(&self) -> bool {
         self.reversible
     }
+
+    /// Return every parent of a join, in identity order, whether or not the
+    /// plan's path runs through it: a database applies one of them, then the
+    /// join. Empty for any other migration.
+    pub fn join_parents(&self) -> &[MigrationPlanEntry] {
+        &self.join_parents
+    }
+}
+
+/// Result of [`TypeBridgeWorkspace::migration_merge_in`].
+#[derive(Clone, Debug)]
+pub enum MigrationMergeOutcome {
+    /// The arms and the join were published.
+    Merged(Box<GeneratedMerge>),
+    /// `migration_merge_dropped_change`: the workspace schema drops a
+    /// non-conflicting change; nothing was written.
+    Refused {
+        /// The heads, "ours" then "theirs".
+        heads: [MigrationId; 2],
+        /// The three-way merge base.
+        base: MigrationMergeBase,
+        /// Every classified key, the dropped ones among them.
+        report: Box<SchemaMergeReport>,
+    },
 }
 
 impl TypeBridgeWorkspace {
@@ -363,6 +391,77 @@ impl TypeBridgeWorkspace {
         Ok(generated)
     }
 
+    /// Join two divergent history heads toward the compiled schema sources
+    /// and publish the result, under one history lock.
+    ///
+    /// `heads` defaults to the history's two heads. The workspace's declared
+    /// schema is the merged result; see
+    /// [`type_bridge_schema_migration::generate_merge_migration`]. Each arm is
+    /// published with its preview, then the join with its comment preview, so
+    /// an interruption leaves at most heads that a rerun joins.
+    pub fn migration_merge_in(
+        &self,
+        directory: &MigrationDirectoryAuthority,
+        base_name: &str,
+        heads: Option<&[MigrationId; 2]>,
+    ) -> Result<MigrationMergeOutcome, TypeBridgeWorkspaceError> {
+        self.require_migration_directory(directory)?;
+        let authoring_lock = try_acquire_migration_authoring_lock(directory.directory())?;
+        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
+        let heads = select_merge_heads(&graph, heads)?;
+        let request = MigrationMergeRequest {
+            app_label: self.config().app_label().as_str(),
+            base_name,
+            heads: &heads,
+            genesis_source: &genesis,
+            desired: self.declared_schema(),
+            context: self.delta_context(),
+        };
+        let merge = match generate_merge_migration(&graph, &request) {
+            Ok(merge) => merge,
+            Err(MigrationMergeError::Refused(report)) => {
+                let base = graph.merge_base(&heads[0], &heads[1])?;
+                return Ok(MigrationMergeOutcome::Refused {
+                    heads,
+                    base,
+                    report,
+                });
+            }
+            Err(MigrationMergeError::Contract(diagnostic)) => return Err(diagnostic.into()),
+        };
+        let mut previews = Vec::new();
+        for arm in merge.arms() {
+            previews.push(
+                render_migration_preview(arm.manifest(), self.delta_context())
+                    .map_err(preview_diagnostic)?,
+            );
+        }
+        let files = merge
+            .arms()
+            .iter()
+            .zip(previews.iter().map(String::as_str))
+            .chain([(merge.join(), merge.join_preview())]);
+        let mut published: Vec<&GeneratedMigration> = Vec::new();
+        for (generated, preview) in files {
+            if let Err(error) =
+                write_generated_migration_under_lock(&authoring_lock, generated, preview)
+            {
+                // Arms without their join would be merged again on a rerun,
+                // transplanting their data steps twice: withdraw them.
+                for generated in published {
+                    for name in [generated.file_name(), generated.preview_file_name()] {
+                        let _ = directory
+                            .directory()
+                            .remove_file(std::ffi::OsStr::new(&name));
+                    }
+                }
+                return Err(error.into());
+            }
+            published.push(generated);
+        }
+        Ok(MigrationMergeOutcome::Merged(Box::new(merge)))
+    }
+
     /// Persist one generated manifest and its review-only TypeQL preview.
     pub fn write_generated_migration(
         &self,
@@ -426,10 +525,10 @@ impl TypeBridgeWorkspace {
         } else {
             Some(try_acquire_migration_authoring_lock(directory.directory())?)
         };
-        let graph = self.discover_migrations_in(directory)?;
+        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
         let mut outputs = Vec::new();
         for (_, manifest) in graph.manifests() {
-            let expected = self.migration_preview(manifest)?;
+            let expected = self.migration_preview(&graph, &genesis, manifest)?;
             let name = format!("{}.typeql", manifest.id().name().as_str());
             if preview_matches(directory, &name, expected.as_bytes()) {
                 continue;
@@ -453,6 +552,8 @@ impl TypeBridgeWorkspace {
 
     fn migration_preview(
         &self,
+        graph: &MigrationHistoryGraph,
+        genesis: &DeclaredSchema,
         manifest: &VerifiedSchemaMigrationManifest,
     ) -> Result<String, TypeBridgeWorkspaceError> {
         let context = type_bridge_schema::ManagedDeltaContext::new(
@@ -460,6 +561,14 @@ impl TypeBridgeWorkspace {
             manifest.semantic_profile().id().clone(),
             self.delta_context().available_capabilities().clone(),
         );
+        if manifest.is_join() {
+            return Ok(render_join_preview(
+                graph,
+                manifest.id(),
+                genesis,
+                &context,
+            )?);
+        }
         render_migration_preview(manifest, &context).map_err(preview_diagnostic)
     }
 
@@ -482,33 +591,46 @@ impl TypeBridgeWorkspace {
         directory: &MigrationDirectoryAuthority,
         applied: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationPlanEntry>, TypeBridgeWorkspaceError> {
-        let graph = self.discover_migrations_in(directory)?;
+        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
         for (_, manifest) in graph.manifests() {
-            let expected = self.migration_preview(manifest)?;
+            let expected = self.migration_preview(&graph, &genesis, manifest)?;
             let name = format!("{}.typeql", manifest.id().name().as_str());
             if !preview_matches(directory, &name, expected.as_bytes()) {
                 return Err(preview_mismatch(manifest, &name));
             }
         }
+        let entry = |id: &MigrationId| {
+            let manifest = graph.manifest(id).ok_or_else(|| {
+                TypeBridgeWorkspaceError::Contract(Diagnostic::new(
+                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
+                    type_bridge_contract::diagnostic::DiagnosticCode::new(
+                        "workspace_migration_plan_missing_manifest",
+                    )
+                    .expect("static workspace diagnostic code"),
+                    "planned identity has no verified manifest",
+                ))
+            })?;
+            Ok::<_, TypeBridgeWorkspaceError>(MigrationPlanEntry {
+                id: id.clone(),
+                safety: manifest.safety(),
+                reversible: manifest.reversible(),
+                join_parents: Vec::new(),
+            })
+        };
         let order = graph.plan_apply_to_default_head(applied)?;
         order
-            .into_iter()
+            .iter()
             .map(|id| {
-                let manifest = graph.manifest(&id).ok_or_else(|| {
-                    TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-                        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                        type_bridge_contract::diagnostic::DiagnosticCode::new(
-                            "workspace_migration_plan_missing_manifest",
-                        )
-                        .expect("static workspace diagnostic code"),
-                        "planned identity has no verified manifest",
-                    ))
-                })?;
-                Ok(MigrationPlanEntry {
-                    id,
-                    safety: manifest.safety(),
-                    reversible: manifest.reversible(),
-                })
+                let mut planned = entry(id)?;
+                let manifest = graph.manifest(id).expect("a planned entry is in history");
+                if manifest.is_join() {
+                    planned.join_parents = manifest
+                        .parents()
+                        .iter()
+                        .map(entry)
+                        .collect::<Result<_, _>>()?;
+                }
+                Ok(planned)
             })
             .collect()
     }

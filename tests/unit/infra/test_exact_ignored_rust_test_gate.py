@@ -101,6 +101,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "completed_legacy_history_then_evolve_live",
         "documented_examples_initial_constraints_apply_and_verify_live",
         "verify_never_creates_databases_live",
+        "divergent_histories_merge_then_apply_and_verify_live",
     }
 
     migration_recovery_tests = {
@@ -230,6 +231,9 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
 
     for name, test_name in {
         "Run CLI empty-workspace replay lifecycle": "empty_workspace_to_replayed_history_live",
+        "Run CLI divergent-history merge lifecycle": (
+            "divergent_histories_merge_then_apply_and_verify_live"
+        ),
         "Run connected migration rollback and reapply lifecycle": (
             "runner_rolls_back_the_applied_head_and_reapplies"
         ),

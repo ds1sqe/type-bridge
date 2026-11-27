@@ -56,7 +56,7 @@ pub use lock::{
     MAX_WORKSPACE_LOCK_BYTES, TYPEBRIDGE_WORKSPACE_LOCK_V1, VerifiedWorkspaceLock, WorkspaceLock,
     WorkspaceLockError, WorkspaceLockErrorCode, generate_workspace_lock, verify_workspace_lock,
 };
-pub use migration::{MigrationDirectoryAuthority, MigrationPlanEntry};
+pub use migration::{MigrationDirectoryAuthority, MigrationMergeOutcome, MigrationPlanEntry};
 pub use workspace::{TypeBridgeWorkspace, TypeBridgeWorkspaceError, TypeBridgeWorkspaceServices};
 pub use workspace_yaml::{
     ConfigOrigin, LocatedConfigSpec, TYPEBRIDGE_WORKSPACE_V1_FORMAT, TypeBridgeConfigSpec,

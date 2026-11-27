@@ -1002,6 +1002,7 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
         "completed_legacy_history_then_evolve_live",
         "documented_examples_initial_constraints_apply_and_verify_live",
         "verify_never_creates_databases_live",
+        "divergent_histories_merge_then_apply_and_verify_live",
     )
     rust_integration = job_block(ci, "rust-integration")
     # The documented examples pin typedb-3.13.6/v1, so CI runs them on the

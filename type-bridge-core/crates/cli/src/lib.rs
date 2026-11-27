@@ -92,6 +92,18 @@ enum MigrationCommand {
         #[arg(long = "data-step", conflicts_with = "backfill_intent")]
         data_step: Vec<PathBuf>,
     },
+    /// Join two divergent history heads: one arm per head, then a join.
+    Merge {
+        /// Descriptive merge name; the ordinal prefix is allocated.
+        #[arg(long)]
+        name: String,
+        /// A head to join (app/name); give two, or none to join the only two heads.
+        #[arg(long = "head")]
+        heads: Vec<String>,
+        /// Select stable human or machine-readable output.
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
+    },
     /// Order the committed chain and report each manifest's safety class.
     Plan,
     /// Regenerate derived TypeQL previews from verified canonical manifests.
@@ -136,8 +148,8 @@ enum MigrationCommand {
         #[arg(long)]
         execute: bool,
         /// Select stable human or machine-readable output.
-        #[arg(long, value_enum, default_value_t = RollbackOutput::Text)]
-        output: RollbackOutput,
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
     },
     /// Move the history to the workspace's newer TypeDB line at a profile bridge.
     UpgradeProfile {
@@ -155,7 +167,7 @@ enum MigrationCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
-enum RollbackOutput {
+enum ReportOutput {
     Text,
     Json,
 }
@@ -368,6 +380,11 @@ fn run_with_escapes(
                     }
                     Ok(())
                 }
+                MigrationCommand::Merge {
+                    name,
+                    heads,
+                    output,
+                } => run_migration_merge(&workspace, name, heads, *output),
                 MigrationCommand::Apply {
                     environment,
                     approvals,
@@ -440,17 +457,170 @@ fn run_with_escapes(
                     }
                     for entry in plan {
                         println!(
-                            "{}/{}  safety={:?}  reversible={}",
-                            entry.id().app_label().as_str(),
-                            entry.id().name().as_str(),
+                            "{}  safety={:?}  reversible={}",
+                            migration_id_text(entry.id()),
                             entry.safety(),
                             entry.reversible(),
                         );
+                        // A database applies one join parent, then the join.
+                        for parent in entry.join_parents() {
+                            println!(
+                                "  join parent {}  safety={:?}  reversible={}",
+                                migration_id_text(parent.id()),
+                                parent.safety(),
+                                parent.reversible(),
+                            );
+                        }
                     }
                     Ok(())
                 }
             }
         }
+    }
+}
+
+fn run_migration_merge(
+    workspace: &TypeBridgeWorkspace,
+    name: &str,
+    heads: &[String],
+    output: ReportOutput,
+) -> Result<(), String> {
+    let heads = match heads {
+        [] => None,
+        [first, second] => Some([
+            parse_migration_id(first, "merge head")?,
+            parse_migration_id(second, "merge head")?,
+        ]),
+        _ => return Err("give `--head` twice, once per head to join, or not at all".to_owned()),
+    };
+    let directory = workspace.open_migration_directory().map_err(display)?;
+    let outcome = workspace
+        .migration_merge_in(&directory, name, heads.as_ref())
+        .map_err(display_workspace)?;
+    let (heads, base, report, merge) = match &outcome {
+        type_bridge_workspace::MigrationMergeOutcome::Merged(merge) => {
+            (merge.heads(), merge.base(), merge.report(), Some(merge))
+        }
+        type_bridge_workspace::MigrationMergeOutcome::Refused {
+            heads,
+            base,
+            report,
+        } => (heads, base, report.as_ref(), None),
+    };
+    let base = match base {
+        type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
+        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
+    };
+    match output {
+        ReportOutput::Text => {
+            println!(
+                "{} {} (ours) and {} (theirs); base {}",
+                if merge.is_some() {
+                    "merged"
+                } else {
+                    "refused to merge"
+                },
+                migration_id_text(&heads[0]),
+                migration_id_text(&heads[1]),
+                base.map_or_else(|| "genesis".to_owned(), migration_id_text),
+            );
+            if let Some(merge) = merge {
+                for arm in merge.arms() {
+                    let path = directory.display_path().join(arm.file_name());
+                    println!(
+                        "wrote {}
+  parent: {}
+  safety: {:?}
+  reversible: {}
+  preview: {}",
+                        path.display(),
+                        migration_id_text(&arm.manifest().parents()[0]),
+                        arm.manifest().safety(),
+                        arm.manifest().reversible(),
+                        path.with_file_name(arm.preview_file_name()).display(),
+                    );
+                }
+                let join = merge.join();
+                let path = directory.display_path().join(join.file_name());
+                println!(
+                    "wrote {}
+  join of: {}
+  preview: {}",
+                    path.display(),
+                    join.manifest()
+                        .parents()
+                        .iter()
+                        .map(migration_id_text)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    path.with_file_name(join.preview_file_name()).display(),
+                );
+                for (arm, step) in merge.opaque_transplants() {
+                    println!(
+                        "opaque transplant: {} step {} runs a TypeQL or user program copied verbatim",
+                        migration_id_text(arm),
+                        step.as_str()
+                    );
+                }
+            }
+            if report.entries().is_empty() {
+                println!("report: no key changed");
+            } else {
+                println!("report:");
+                for line in report.to_string().lines() {
+                    println!("  {line}");
+                }
+            }
+        }
+        ReportOutput::Json => {
+            let text = |id| format!("\"{}\"", migration_id_text(id));
+            let arms = merge.map_or_else(Vec::new, |merge| {
+                merge
+                    .arms()
+                    .iter()
+                    .map(|arm| {
+                        format!(
+                            "{{\"id\":{},\"parent\":{},\"reversible\":{},\"safety\":\"{}\"}}",
+                            text(arm.manifest().id()),
+                            text(&arm.manifest().parents()[0]),
+                            arm.manifest().reversible(),
+                            rollback_safety_wire(arm.manifest().safety()),
+                        )
+                    })
+                    .collect()
+            });
+            let opaque = merge.map_or_else(Vec::new, |merge| {
+                merge
+                    .opaque_transplants()
+                    .iter()
+                    .map(|(arm, step)| {
+                        format!("{{\"arm\":{},\"step\":\"{}\"}}", text(arm), step.as_str())
+                    })
+                    .collect()
+            });
+            let entries = report.canonical_json().map_err(display)?;
+            println!(
+                "{{\"arms\":[{}],\"base\":{},\"entries\":{},\"format\":\"typebridge.migration-merge-report/v1\",\"heads\":[{},{}],\"join\":{},\"opaque_transplants\":[{}],\"status\":\"{}\"}}",
+                arms.join(","),
+                base.map_or_else(|| "null".to_owned(), text),
+                String::from_utf8_lossy(&entries),
+                text(&heads[0]),
+                text(&heads[1]),
+                merge.map_or_else(
+                    || "null".to_owned(),
+                    |merge| text(merge.join().manifest().id())
+                ),
+                opaque.join(","),
+                if merge.is_some() { "merged" } else { "refused" },
+            );
+        }
+    }
+    match outcome {
+        type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => Err(format!(
+            "{}\n  hint: keep each dropped change in the Split-YAML (or resolve it with another value) and rerun",
+            type_bridge_schema_migration::MigrationMergeError::Refused(report)
+        )),
     }
 }
 
@@ -460,7 +630,7 @@ fn run_migration_rollback(
     removals: &[String],
     approvals: &[String],
     execute: bool,
-    output: RollbackOutput,
+    output: ReportOutput,
 ) -> Result<(), String> {
     if workspace.config().environment(environment).is_none() {
         return Err(format!(
@@ -503,7 +673,7 @@ fn render_rollback_preview(
     environment: &str,
     plan: &type_bridge_schema_migration::VerifiedMigrationRollbackPlan,
     execute: bool,
-    output: RollbackOutput,
+    output: ReportOutput,
 ) -> Result<(), String> {
     let order = plan
         .rollbacks()
@@ -538,13 +708,13 @@ fn render_rollback_preview(
         .map(|rollback| rollback.backfills().len())
         .sum::<usize>();
     match output {
-        RollbackOutput::Text => println!(
+        ReportOutput::Text => println!(
             "rollback preview\n  environment: {environment}\n  basis: committed-history\n  plan identity: {plan_identity}\n  order: {}\n  target applied: {}\n  safety: {}\n  reverse backfills: {reverse_backfills}\n  execution requested: {execute}",
             order.join(", "),
             target.join(", "),
             safety.join(", "),
         ),
-        RollbackOutput::Json => {
+        ReportOutput::Json => {
             let strings = |values: &[String]| {
                 values
                     .iter()
@@ -1466,6 +1636,13 @@ async fn run_connected_async(
         ),
         ConnectedAction::UpgradeProfile { .. } => None,
     };
+    // Apply and verify target the sole head: refuse two heads offline, with
+    // the hint naming merge and rebase, before any database is created.
+    if let (ConnectedAction::Apply { .. } | ConnectedAction::Verify, Some(graph)) =
+        (&action, &ordinary_graph)
+    {
+        graph.default_head().map_err(display_diagnostic)?;
+    }
     let profile_bridge = match &action {
         ConnectedAction::UpgradeProfile { name, .. } => Some(publish_profile_upgrade_bridge(
             workspace,
@@ -2437,6 +2614,23 @@ fn bind_approvals(
         .collect()
 }
 
+fn parse_migration_id(
+    compound: &str,
+    kind: &str,
+) -> Result<type_bridge_contract::migration::MigrationId, String> {
+    let (app_label, name) = compound
+        .split_once('/')
+        .ok_or_else(|| format!("{kind} {compound:?} must be app-label/name"))?;
+    Ok(
+        type_bridge_contract::migration::MigrationId::from_components(
+            type_bridge_contract::migration::MigrationAppLabel::new(app_label.to_owned())
+                .map_err(display)?,
+            type_bridge_contract::migration::MigrationName::new(name.to_owned())
+                .map_err(display)?,
+        ),
+    )
+}
+
 fn parse_migration_ids(
     graph: &type_bridge_schema_migration::MigrationHistoryGraph,
     values: &[String],
@@ -2444,15 +2638,7 @@ fn parse_migration_ids(
 ) -> Result<BTreeSet<type_bridge_contract::migration::MigrationId>, String> {
     let mut ids = BTreeSet::new();
     for compound in values {
-        let (app_label, name) = compound
-            .split_once('/')
-            .ok_or_else(|| format!("{kind} {compound:?} must be app-label/name"))?;
-        let id = type_bridge_contract::migration::MigrationId::from_components(
-            type_bridge_contract::migration::MigrationAppLabel::new(app_label.to_owned())
-                .map_err(display)?,
-            type_bridge_contract::migration::MigrationName::new(name.to_owned())
-                .map_err(display)?,
-        );
+        let id = parse_migration_id(compound, kind)?;
         if graph.manifest(&id).is_none() {
             return Err(format!(
                 "{kind} target {compound:?} is not in the committed history"
@@ -2709,7 +2895,7 @@ mod rollback_cli_contract_tests {
         assert_eq!(removals.len(), 2);
         assert_eq!(approvals, ["example/0002_contract"]);
         assert!(!execute, "preview is the non-mutating default");
-        assert_eq!(output, RollbackOutput::Json);
+        assert_eq!(output, ReportOutput::Json);
     }
 
     #[test]
@@ -2883,10 +3069,124 @@ mod migration_command_tests {
                 &[head.to_owned()],
                 &[],
                 false,
-                RollbackOutput::Text,
+                ReportOutput::Text,
             )
             .expect("the preview assumes the database is at the removed head");
         }
+    }
+
+    #[test]
+    fn merge_joins_two_branches_that_make_apply_and_verify_refuse_with_a_hint() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let schema = |entities: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let merge = |heads: &[&str]| MigrationCommand::Merge {
+            name: "sync".to_owned(),
+            heads: heads.iter().map(|head| (*head).to_owned()).collect(),
+            output: ReportOutput::Text,
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema("person: {}");
+        migration(make("initial")).expect("initial");
+        schema("person: {}, company: {}");
+        migration(make("company")).expect("company");
+        move_company(&migrations, &held);
+        schema("person: {}, team: {}");
+        migration(make("team")).expect("team");
+        move_company(&held, &migrations);
+
+        // Every default-head command refuses offline, naming merge and rebase.
+        for command in [
+            make("next"),
+            MigrationCommand::Plan,
+            MigrationCommand::Apply {
+                environment: "dev".to_owned(),
+                approvals: Vec::new(),
+            },
+            MigrationCommand::Verify {
+                environment: "dev".to_owned(),
+            },
+        ] {
+            let error = migration(command).expect_err("two heads have no default head");
+            assert!(
+                error.contains("migration_history_ambiguous_default_head")
+                    && error.contains(
+                        "hint: join the heads with `type-bridge migration merge --name <name>`"
+                    )
+                    && error.contains("`type-bridge migration rebase --onto <head>`"),
+                "{error}"
+            );
+        }
+
+        let error = migration(merge(&["commandtest/0002_team"])).expect_err("one head named");
+        assert!(error.contains("give `--head` twice"), "{error}");
+        // A workspace that kept only one side drops the other side's change.
+        let error = migration(merge(&[])).expect_err("team is dropped");
+        assert!(error.contains("migration_merge_dropped_change"), "{error}");
+        assert!(!migrations.join("0003_sync.tbmigration.json").exists());
+
+        schema("person: {}, company: {}, team: {}");
+        migration(merge(&[
+            "commandtest/0002_team",
+            "commandtest/0002_company",
+        ]))
+        .expect("the merged workspace keeps both sides");
+        for file in [
+            "0003_sync-arm-1.tbmigration.json",
+            "0003_sync-arm-1.typeql",
+            "0003_sync-arm-2.tbmigration.json",
+            "0003_sync-arm-2.typeql",
+            "0003_sync.tbmigration.json",
+        ] {
+            assert!(migrations.join(file).is_file(), "{file}");
+        }
+        let preview =
+            fs::read_to_string(migrations.join("0003_sync.typeql")).expect("join preview");
+        assert!(
+            preview.starts_with("-- join commandtest/0003_sync: "),
+            "{preview}"
+        );
+
+        // The joined history plans, keeps its previews current and is up to date.
+        migration(MigrationCommand::Plan).expect("plan");
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+        migration(make("noop")).expect("the join reaches the workspace schema");
+        assert!(!migrations.join("0004_noop.tbmigration.json").exists());
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let plan = workspace.migration_plan(&BTreeSet::new()).expect("plan");
+        let join = plan.last().expect("the join is planned last");
+        assert_eq!(join.id().name().as_str(), "0003_sync");
+        assert_eq!(
+            join.join_parents()
+                .iter()
+                .map(|parent| parent.id().name().as_str())
+                .collect::<Vec<_>>(),
+            ["0003_sync-arm-1", "0003_sync-arm-2"]
+        );
     }
 
     #[test]

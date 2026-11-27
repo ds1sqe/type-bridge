@@ -1037,3 +1037,293 @@ async fn regex_escape_spellings_survive_make_apply_export_and_value_checks() {
     journal.delete_database().await.unwrap();
     managed.delete_database().await.unwrap();
 }
+
+/// Two developers branch one history: branch a adds a company and a
+/// nickname; branch b moves `name` to `full-name` by expand, backfill, a
+/// data step clearing the old values (TypeDB refuses to drop an ownership
+/// instances still hold) and contract. Database A runs a, the local database
+/// runs b. After `migration merge` both apply their own arm and the join,
+/// and verify.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn divergent_histories_merge_then_apply_and_verify_live() {
+    let address = std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into());
+    let http_port = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into());
+    let username = std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into());
+    let password = std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into());
+    // SAFETY: test process, set before any CLI child spawns.
+    unsafe {
+        std::env::set_var("TYPEDB_USERNAME", &username);
+        std::env::set_var("TYPEDB_PASSWORD", &password);
+    }
+    let names = [
+        support::live_database_name("tb_merge_a"),
+        support::live_database_name("tb_merge_local"),
+    ];
+    let workspace = tempfile::tempdir().expect("workspace directory");
+    let root = workspace.path();
+    let migrations = root.join("migrations/v2");
+    let held = root.join("held");
+    fs::create_dir_all(root.join("schema/fragments")).expect("schema directory");
+    fs::create_dir_all(&migrations).expect("migration directory");
+    fs::create_dir_all(&held).expect("held directory");
+    write_manifest(
+        root,
+        &address,
+        &http_port,
+        &[("a", &names[0]), ("local", &names[1])],
+    );
+    fs::write(
+        root.join("schema/schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [fragments/*.yaml]\n",
+    )
+    .expect("schema set writes");
+    let schema = |attributes: &str, person: &str, company: bool| {
+        let company = if company {
+            "\n  company:\n    owns:\n      name: {}"
+        } else {
+            ""
+        };
+        fs::write(
+            root.join("schema/fragments/model.yaml"),
+            format!(
+                "format: typebridge.schema/v2\nattributes:\n  person-id: {{ value: string }}\n\
+                 {attributes}entities:\n  person:\n    owns:\n      person-id: {{ key: true }}\n\
+                 {person}{company}\n"
+            ),
+        )
+        .expect("schema writes");
+    };
+    let cli = |arguments: &[&str]| run_cli(root, arguments);
+    let ok = |arguments: &[&str]| {
+        let output = cli(arguments);
+        assert_success(&output, &arguments.join(" "));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let connect = |name: String| {
+        let (address, username, password) = (&address, &username, &password);
+        let options = connect_options(&http_port);
+        async move {
+            Database::connect_with_options(address, &name, username, password, options)
+                .await
+                .expect("database connects")
+        }
+    };
+    let name = "  name: { value: string }\n";
+    let nickname = "  nickname: { value: string }\n";
+    let full_name = "  full-name: { value: string }\n";
+
+    // The shared base: both databases hold one person.
+    schema(name, "      name: {}", false);
+    ok(&["migration", "make", "--name", "initial"]);
+    for environment in ["a", "local"] {
+        ok(&["migration", "apply", "--environment", environment]);
+    }
+    let databases = [
+        connect(names[0].clone()).await,
+        connect(names[1].clone()).await,
+    ];
+    for database in &databases {
+        database
+            .execute_raw(
+                "insert $p isa person, has person-id \"p1\", has name \"ada\";",
+                TxType::Write,
+            )
+            .await
+            .expect("person inserts");
+    }
+
+    // Branch a, applied to database A.
+    schema(
+        &format!("{name}{nickname}"),
+        "      name: {}\n      nickname: { card: { min: 0, max: 1 } }",
+        true,
+    );
+    ok(&["migration", "make", "--name", "company"]);
+    ok(&["migration", "apply", "--environment", "a"]);
+    databases[0]
+        .execute_raw("insert $c isa company, has name \"acme\";", TxType::Write)
+        .await
+        .expect("company inserts");
+    let branch_a = ["0002_company.tbmigration.json", "0002_company.typeql"];
+    for file in branch_a {
+        fs::rename(migrations.join(file), held.join(file)).expect("set branch a aside");
+    }
+
+    // Branch b, applied to the local database: expand, backfill, contract.
+    let expanded =
+        "      name: {}\n      full-name: {}\n      nickname: { card: { min: 0, max: 3 } }";
+    schema(&format!("{name}{full_name}{nickname}"), expanded, false);
+    ok(&["migration", "make", "--name", "full-name"]);
+    fs::write(
+        migrations.join("copy-name.backfill.yaml"),
+        "format: typebridge.migration-backfill-intent/v2\ncopy-attribute:\n  mode: isa\n  \
+         owner-kind: entity\n  owner: person\n  source: name\n  destination: full-name\n  \
+         partition-key: person-id\n  batch-rows: 128\n  reverse: remove-equal-copied-destination\n",
+    )
+    .expect("backfill intent writes");
+    ok(&[
+        "migration",
+        "make",
+        "--name",
+        "copy-name",
+        "--backfill-intent",
+        "copy-name.backfill.yaml",
+    ]);
+    fs::write(
+        migrations.join("clear-name.data.yaml"),
+        "format: typebridge.migration-data-step-intent/v1\nid: clear-name\nforward:\n  \
+         typeql: 'match $p isa person, has name $n; delete has $n of $p;'\n",
+    )
+    .expect("data intent writes");
+    ok(&[
+        "migration",
+        "make",
+        "--name",
+        "clear-name",
+        "--data-step",
+        "clear-name.data.yaml",
+    ]);
+    schema(
+        &format!("{full_name}{nickname}"),
+        "      full-name: {}\n      nickname: { card: { min: 0, max: 3 } }",
+        false,
+    );
+    ok(&["migration", "make", "--name", "drop-name"]);
+    ok(&[
+        "migration",
+        "apply",
+        "--environment",
+        "local",
+        "--approve",
+        "smoke/0003_copy-name",
+        "--approve",
+        "smoke/0004_clear-name",
+        "--approve",
+        "smoke/0005_drop-name",
+    ]);
+
+    // Both branches meet in one checkout: two heads.
+    for file in branch_a {
+        fs::rename(held.join(file), migrations.join(file)).expect("restore branch a");
+    }
+    for arguments in [
+        &["migration", "make", "--name", "next"][..],
+        &["migration", "plan"],
+        &["migration", "apply", "--environment", "a"],
+        &["migration", "verify", "--environment", "local"],
+    ] {
+        assert_failure_contains(
+            &cli(arguments),
+            &arguments.join(" "),
+            "hint: join the heads with `type-bridge migration merge --name <name>`",
+        );
+    }
+
+    // A workspace that kept only branch a's YAML drops branch b's changes.
+    schema(
+        &format!("{name}{nickname}"),
+        "      name: {}\n      nickname: { card: { min: 0, max: 1 } }",
+        true,
+    );
+    let refused = cli(&["migration", "merge", "--name", "sync", "--output", "json"]);
+    assert_failure_contains(
+        &refused,
+        "one-sided merge",
+        "migration_merge_dropped_change",
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&refused.stdout).expect("the refusal report is JSON");
+    assert_eq!(report["format"], "typebridge.migration-merge-report/v1");
+    assert_eq!(report["status"], "refused");
+    assert_eq!(report["heads"][1], "smoke/0005_drop-name");
+    assert!(
+        report["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry["outcome"]["kind"] == "dropped"),
+        "{report}"
+    );
+    assert!(!migrations.join("0006_sync.tbmigration.json").exists());
+
+    // The merged YAML keeps both sides; `name` stays for the company, and
+    // the nickname cardinality both branches added is resolved.
+    schema(
+        &format!("{name}{full_name}{nickname}"),
+        "      full-name: {}\n      nickname: { card: { min: 0, max: 2 } }",
+        true,
+    );
+    let merged = ok(&["migration", "merge", "--name", "sync"]);
+    eprintln!("migration merge --name sync:\n{merged}");
+    for needle in [
+        "merged smoke/0002_company (ours) and smoke/0005_drop-name (theirs); base smoke/0001_initial",
+        "0006_sync-arm-1.tbmigration.json\n  parent: smoke/0002_company\n  safety: Opaque",
+        "0006_sync-arm-2.tbmigration.json\n  parent: smoke/0005_drop-name",
+        "0006_sync.tbmigration.json\n  join of: smoke/0006_sync-arm-1, smoke/0006_sync-arm-2",
+        "opaque transplant: smoke/0006_sync-arm-1 step t2-clear-name runs a TypeQL or user program copied verbatim",
+        "  conflict add_add: ",
+        "  structural theirs (",
+    ] {
+        assert!(merged.contains(needle), "{needle}\n{merged}");
+    }
+    let plan = ok(&["migration", "plan"]);
+    for parent in ["smoke/0006_sync-arm-1", "smoke/0006_sync-arm-2"] {
+        assert!(
+            plan.contains(&format!("  join parent {parent}  ")),
+            "{plan}"
+        );
+    }
+    ok(&["migration", "regenerate-previews", "--check"]);
+
+    // Database A replays branch b through its arm; the arm carries the
+    // backfill, the data step and the contract, so it needs its own approval.
+    assert_failure_contains(
+        &cli(&["migration", "apply", "--environment", "a"]),
+        "unapproved arm",
+        "migration_apply_approval_required",
+    );
+    ok(&[
+        "migration",
+        "apply",
+        "--environment",
+        "a",
+        "--approve",
+        "smoke/0006_sync-arm-1",
+    ]);
+    ok(&["migration", "apply", "--environment", "local"]);
+    for environment in ["a", "local"] {
+        let verified = ok(&["migration", "verify", "--environment", environment]);
+        assert!(
+            verified.contains("migration state is coherent\n  applied frontier: smoke/0006_sync"),
+            "{environment}: {verified}"
+        );
+    }
+
+    // Both databases hold the merged data: ada's name was copied on A too.
+    for database in &databases {
+        let rows = database
+            .execute_raw(
+                "match $p isa person, has person-id \"p1\", has full-name $f; fetch { \"f\": $f };",
+                TxType::Read,
+            )
+            .await
+            .expect("merged person reads");
+        assert!(format!("{rows:?}").contains("ada"), "{rows:?}");
+        let export = database.schema_text().await.expect("merged export");
+        assert!(export.contains("entity company"), "{export}");
+    }
+
+    for database in databases {
+        connect(
+            type_bridge_schema_migration_typedb::derived_journal_database_name(
+                database.database_name(),
+            ),
+        )
+        .await
+        .delete_database()
+        .await
+        .expect("journal cleanup");
+        database.delete_database().await.expect("managed cleanup");
+    }
+}
