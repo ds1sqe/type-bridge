@@ -51,6 +51,10 @@ FORMAT2_HISTORY_FINGERPRINTS = json.loads(
 EXPECTED_CATALOG_FINGERPRINT = FORMAT2_HISTORY_FINGERPRINTS[
     profile_matrix.catalog_profile("administration")
 ]
+# What every binding observes applying the merged history beside its package.
+MERGED_HISTORY_ORACLE = json.loads(
+    (ROOT / "tests/contracts/sdk_conformance/administration/merged-history-oracle.json").read_text()
+)[profile_matrix.catalog_profile("administration")]
 
 
 class ContractError(ValueError):
@@ -260,6 +264,26 @@ def _enum(value: Any, allowed: set[str], label: str) -> None:
         _reject("invalid_observation_shape", f"{label} is outside its closed vocabulary")
 
 
+def _digest(value: Any, label: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        _reject("invalid_observation_shape", f"{label} must be lowercase SHA-256")
+
+
+def _identities(values: Any, label: str) -> None:
+    if (
+        not isinstance(values, list)
+        or not values
+        or not all(
+            isinstance(value, str) and value.startswith("administration/") for value in values
+        )
+    ):
+        _reject("invalid_observation_shape", f"{label} must be canonical migration identities")
+
+
 def _validate_observation(
     reference: str,
     observation: dict[str, Any],
@@ -361,37 +385,36 @@ def _validate_observation(
                 "apply_order",
                 "rollback_order",
                 "backfill_steps",
+                "merged_history",
             },
             reference,
         )
         _uint(observation["catalog_entries"], f"{reference}.catalog_entries")
         _uint(observation["backfill_steps"], f"{reference}.backfill_steps")
-        if (
-            not isinstance(observation["catalog_fingerprint"], str)
-            or len(observation["catalog_fingerprint"]) != 64
-            or any(
-                character not in "0123456789abcdef"
-                for character in observation["catalog_fingerprint"]
-            )
-        ):
-            _reject(
-                "invalid_observation_shape",
-                f"{reference}.catalog_fingerprint must be lowercase SHA-256",
-            )
+        _digest(observation["catalog_fingerprint"], f"{reference}.catalog_fingerprint")
         for field in ["apply_order", "rollback_order"]:
-            values = observation[field]
-            if (
-                not isinstance(values, list)
-                or not values
-                or not all(
-                    isinstance(value, str) and value.startswith("administration/")
-                    for value in values
-                )
-            ):
-                _reject(
-                    "invalid_observation_shape",
-                    f"{reference}.{field} must be canonical migration identities",
-                )
+            _identities(observation[field], f"{reference}.{field}")
+        merged = observation["merged_history"]
+        if not isinstance(merged, dict):
+            _reject("invalid_observation_shape", f"{reference}.merged_history must be an object")
+        _exact_keys(
+            merged,
+            {
+                "catalog_entries",
+                "catalog_fingerprint",
+                "fresh_order",
+                "join_order",
+                "join_status",
+                "remaining",
+            },
+            f"{reference}.merged_history",
+        )
+        _uint(merged["catalog_entries"], f"{reference}.merged_history.catalog_entries")
+        _uint(merged["remaining"], f"{reference}.merged_history.remaining")
+        _digest(merged["catalog_fingerprint"], f"{reference}.merged_history.catalog_fingerprint")
+        for field in ["fresh_order", "join_order"]:
+            _identities(merged[field], f"{reference}.merged_history.{field}")
+        _enum(merged["join_status"], {"applied"}, f"{reference}.merged_history.join_status")
         if (
             observation["catalog_entries"] != 4
             or observation["backfill_steps"] != 1
@@ -465,6 +488,12 @@ def compare_reports(paths: list[Path], root: Path = ROOT) -> dict[str, Any]:
                     "exact_live_oracle_drift",
                     f"{binding} independently observed {reference} differs from the frozen exact-live oracle",
                 )
+        facade = observations[contracts.observation_refs.index("migration_runtime_facade")]
+        if facade["merged_history"] != MERGED_HISTORY_ORACLE:
+            _reject(
+                "exact_live_oracle_drift",
+                f"{binding} independently observed merged_history differs from the frozen oracle",
+            )
         if expected_observations is None:
             expected_observations = observations
         elif observations != expected_observations:

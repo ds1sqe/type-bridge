@@ -113,6 +113,29 @@ def test_administration_selected_proofs_and_journey_are_closed_and_ordered() -> 
     }
 
 
+def test_merged_history_oracle_is_closed_per_profile() -> None:
+    oracle = _load(CONTRACT_ROOT / "merged-history-oracle.json")
+    assert oracle == {
+        "typedb-3.13.6/v1": {
+            "catalog_entries": 6,
+            "catalog_fingerprint": (
+                "2fb1b747ed5e2b971bf9978e654ed910b70362f7438621f0f159c1f8d35a2457"
+            ),
+            "fresh_order": [
+                "administration/0001_site",
+                "administration/0002_north",
+                "administration/0003_sync-arm-1",
+                "administration/0003_sync",
+            ],
+            "join_order": ["administration/0003_sync-arm-2", "administration/0003_sync"],
+            "join_status": "applied",
+            "remaining": 0,
+        }
+    }
+    profiles = _load(CONTRACT_ROOT / "profiles.json")["profiles"]
+    assert set(oracle) == set(profiles)
+
+
 def test_administration_producer_and_report_envelopes_are_exact() -> None:
     catalog = _load(CONTRACT_ROOT / "catalog.json")
     schema = _load(CONTRACT_ROOT / "report-schema.json")

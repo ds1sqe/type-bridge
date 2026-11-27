@@ -115,6 +115,107 @@ static const char *status_name(uint32_t status) {
   return "requires_explicit_recovery";
 }
 
+/* Append the identities of a plan's entries to `output` as a JSON array. */
+static void plan_order(const type_bridge_migration_plan_t *plan, char *output, size_t capacity) {
+  size_t count = 0u, index, used;
+  CHECK(type_bridge_migration_plan_count(plan, &count));
+  used = (size_t)snprintf(output, capacity, "[");
+  for (index = 0u; index < count && used < capacity; ++index) {
+    type_bridge_migration_plan_entry_t *entry = NULL;
+    type_bridge_migration_identity_t *identity = NULL;
+    char text[96] = {0};
+    CHECK(type_bridge_migration_plan_entry_at(plan, index, &entry));
+    CHECK(type_bridge_migration_plan_entry_identity(entry, &identity));
+    identity_text(identity, text, sizeof(text));
+    used += (size_t)snprintf(output + used, capacity - used, "%s\"%s\"", index == 0u ? "" : ",", text);
+    CHECK(type_bridge_migration_identity_close(&identity));
+    CHECK(type_bridge_migration_plan_entry_close(&entry));
+  }
+  if (used < capacity) snprintf(output + used, capacity - used, "]");
+}
+
+static type_bridge_migration_identity_t *named(const char *name) {
+  type_bridge_migration_identity_t *identity = NULL;
+  type_bridge_diagnostics_t *diagnostics = NULL;
+  CHECK(type_bridge_migration_identity_new(view("administration"), view(name), &identity, &diagnostics));
+  return identity;
+}
+
+/* Apply the merged history's south branch, then its arm and join, on a
+ * fresh database; write the observation to `output` and return whether the
+ * database pair is absent afterwards. */
+static int merged_history(type_bridge_runtime_t *runtime, const type_bridge_schema_package_t *package,
+                          type_bridge_database_config_t config, char *output, size_t capacity) {
+  const char *path = getenv("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY");
+  const char *name = getenv("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE");
+  type_bridge_execution_diagnostics_t *execution_diagnostics = NULL;
+  type_bridge_diagnostics_t *diagnostics = NULL;
+  type_bridge_migration_catalog_t *catalog = NULL;
+  type_bridge_database_t *database = NULL;
+  type_bridge_database_administration_t *administration = NULL;
+  type_bridge_database_deletion_plan_t *deletion_plan = NULL;
+  type_bridge_migration_plan_t *preview = NULL, *plan = NULL;
+  type_bridge_migration_execution_outcome_t *outcome = NULL;
+  type_bridge_migration_identity_t *ids[4];
+  type_bridge_byte_view_t fingerprint = {0};
+  const char *digest;
+  char fresh[512] = {0}, join[512] = {0}, unused[96] = {0};
+  size_t bundle_length = 0u, entries = 0u, remaining = 0u;
+  uint32_t state = 0u, outcome_status = 0u, created = 0u, deleted = 0u;
+  char *bundle;
+  if (path == NULL || name == NULL) fail("merged history environment", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  bundle = read_file(path, &bundle_length);
+  CHECK(type_bridge_migration_catalog_open(package, (type_bridge_byte_view_t){(const uint8_t *)bundle, bundle_length}, &catalog, &execution_diagnostics));
+  CHECK(type_bridge_migration_catalog_count(catalog, &entries));
+  CHECK(type_bridge_migration_catalog_fingerprint(catalog, &fingerprint));
+  digest = strstr((const char *)fingerprint.data, "\"digest\":\"");
+  if (digest == NULL) fail("merged catalog fingerprint", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  digest += strlen("\"digest\":\"");
+  ids[0] = named("0001_site"); ids[1] = named("0002_south"); ids[2] = named("0003_sync-arm-2"); ids[3] = named("0003_sync");
+
+  config.database = view(name);
+  CHECK(type_bridge_database_open(runtime, package, &config, NULL, &database, &execution_diagnostics));
+  CHECK(type_bridge_database_administration_open(database, &administration, &diagnostics));
+  CHECK(type_bridge_database_administration_inspect(administration, &state, &diagnostics));
+  if (state != (uint32_t)TYPE_BRIDGE_DATABASE_PAIR_ABSENT) fail("merged pair", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  CHECK(type_bridge_database_administration_create(administration, &created, &diagnostics));
+
+  CHECK(type_bridge_migration_catalog_preview_apply(catalog, NULL, 0u, NULL, 0u, 1u, &preview, &diagnostics));
+  plan_order(preview, fresh, sizeof(fresh));
+  CHECK(type_bridge_migration_plan_close(&preview));
+  preview = preview_apply(catalog, NULL, 0u, ids[1]);
+  plan = authorize(preview, 0, unused);
+  outcome = execute_plan(plan, database, "administration-c-merged-south", &diagnostics);
+  if (outcome == NULL) fail("merged south branch", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  CHECK(type_bridge_migration_execution_outcome_close(&outcome));
+  CHECK(type_bridge_migration_plan_close(&plan)); CHECK(type_bridge_migration_plan_close(&preview));
+  CHECK(type_bridge_migration_catalog_preview_apply(catalog, (const type_bridge_migration_identity_t *const *)ids, 2u, NULL, 0u, 1u, &preview, &diagnostics));
+  plan_order(preview, join, sizeof(join));
+  plan = authorize(preview, 0, unused);
+  outcome = execute_plan(plan, database, "administration-c-merged-join", &diagnostics);
+  if (outcome == NULL) fail("merged arm and join", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  CHECK(type_bridge_migration_execution_outcome_status(outcome, &outcome_status));
+  CHECK(type_bridge_migration_execution_outcome_close(&outcome));
+  CHECK(type_bridge_migration_plan_close(&plan)); CHECK(type_bridge_migration_plan_close(&preview));
+  CHECK(type_bridge_migration_catalog_preview_apply(catalog, (const type_bridge_migration_identity_t *const *)ids, 4u, NULL, 0u, 1u, &preview, &diagnostics));
+  CHECK(type_bridge_migration_plan_count(preview, &remaining));
+  CHECK(type_bridge_migration_plan_close(&preview));
+
+  CHECK(type_bridge_database_administration_plan_delete(administration, &deletion_plan, &diagnostics));
+  CHECK(type_bridge_database_deletion_plan_execute(deletion_plan, &deleted, &diagnostics));
+  CHECK(type_bridge_database_deletion_plan_close(&deletion_plan));
+  CHECK(type_bridge_database_administration_inspect(administration, &state, &diagnostics));
+  snprintf(output, capacity,
+      "{\"catalog_entries\":%lu,\"catalog_fingerprint\":\"%.64s\",\"fresh_order\":%s,\"join_order\":%s,\"join_status\":\"%s\",\"remaining\":%lu}",
+      (unsigned long)entries, digest, fresh, join, status_name(outcome_status), (unsigned long)remaining);
+  for (size_t index = 0u; index < 4u; ++index) CHECK(type_bridge_migration_identity_close(&ids[index]));
+  CHECK(type_bridge_migration_catalog_close(&catalog));
+  CHECK(type_bridge_database_administration_close(&administration));
+  CHECK(type_bridge_database_close(&database, &execution_diagnostics));
+  free(bundle);
+  return state == (uint32_t)TYPE_BRIDGE_DATABASE_PAIR_ABSENT;
+}
+
 int main(void) {
   const char *address = getenv("TYPEDB_ADDRESS");
   const char *database_name = getenv("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE");
@@ -154,6 +255,8 @@ int main(void) {
   unsigned long conflict_count = 0u, equal_count = 0u, remaining_count = 0u;
   type_bridge_database_deletion_plan_t *deletion_plan = NULL;
   uint32_t deletion = 0u, repeat_deletion = 0u, final_state = 0u;
+  char merged[2048] = {0};
+  int merged_absent;
 
   if (address == NULL) address = "127.0.0.1:1729";
   if (username == NULL) username = "admin";
@@ -296,6 +399,7 @@ int main(void) {
   reapply_outcome = execute_plan(reapply_plan, database, "administration-c-backfill-reapply", &diagnostics);
   if (reapply_outcome == NULL) fail("reapply backfill", TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   CHECK(type_bridge_migration_execution_outcome_status(reapply_outcome, &reapply_status));
+  merged_absent = merged_history(runtime, package, database_config, merged, sizeof(merged));
 
   CHECK(type_bridge_database_administration_plan_delete(administration, &deletion_plan, &diagnostics));
   CHECK(type_bridge_database_deletion_plan_execute(deletion_plan, &deletion, &diagnostics));
@@ -309,8 +413,8 @@ int main(void) {
       create == 1u ? "created" : "already_exists", repeat_create == 2u ? "already_exists" : "created", pair_state == 3u ? "owned_pair" : "standalone_managed", deletion == 3u ? "deleted_owned_pair" : "deleted_standalone_managed", repeat_deletion == 1u ? "already_absent" : "unexpected");
   printf("\"rollback\":{\"apply_status\":\"%s\",\"rollback_without_approval_code\":\"%s\",\"rollback_status\":\"%s\",\"unknown_target_code\":\"%s\",\"repeat_rollback_status\":\"up_to_date\",\"reapply_status\":\"%s\"},", status_name(initial_status), approval_code, status_name(rollback_status), unknown_code, status_name(reapply_status));
   printf("\"backfill\":{\"conflict_certainty\":\"definitely_aborted\",\"conflict_code\":\"%s\",\"conflict_visible_destination_count\":%lu,\"forward_changed\":%llu,\"forward_transaction_groups\":%u,\"equal_copy_count\":%lu,\"retry_changed\":0,\"reverse_changed\":%llu,\"remaining_destination_count\":%lu},", conflict_code, conflict_count, (unsigned long long)forward_changed, forward_groups, equal_count, (unsigned long long)reverse_changed, remaining_count);
-  printf("\"runtime_facade\":{\"catalog_entries\":4,\"catalog_fingerprint\":\"%s\",\"apply_order\":[\"%s\",\"%s\",\"%s\",\"%s\"],\"rollback_order\":[\"%s\",\"%s\",\"%s\",\"%s\"],\"backfill_steps\":%lu},", fingerprint_digest, apply_order[0], apply_order[1], apply_order[2], apply_order[3], rollback_order[0], rollback_order[1], rollback_order[2], rollback_order[3], (unsigned long)backfill_steps);
-  printf("\"cancellation\":{\"code\":\"%s\",\"before_effect\":true},\"resource_limits\":{\"code\":\"%s\",\"bounded\":true},\"diagnostic\":{\"code\":\"%s\",\"category\":\"cancelled\",\"provider_text_absent\":true},\"lifecycle\":{\"explicit_close\":true,\"repeat_close\":true,\"temporary_evidence_absent\":true},\"cleanup\":{\"managed_database_absent\":%s,\"journal_database_absent\":%s,\"temporary_evidence_absent\":true}}\n", cancellation_code, resource_code, cancellation_code, final_state == 1u ? "true" : "false", final_state == 1u ? "true" : "false");
+  printf("\"runtime_facade\":{\"catalog_entries\":4,\"catalog_fingerprint\":\"%s\",\"apply_order\":[\"%s\",\"%s\",\"%s\",\"%s\"],\"rollback_order\":[\"%s\",\"%s\",\"%s\",\"%s\"],\"backfill_steps\":%lu,\"merged_history\":%s},", fingerprint_digest, apply_order[0], apply_order[1], apply_order[2], apply_order[3], rollback_order[0], rollback_order[1], rollback_order[2], rollback_order[3], (unsigned long)backfill_steps, merged);
+  printf("\"cancellation\":{\"code\":\"%s\",\"before_effect\":true},\"resource_limits\":{\"code\":\"%s\",\"bounded\":true},\"diagnostic\":{\"code\":\"%s\",\"category\":\"cancelled\",\"provider_text_absent\":true},\"lifecycle\":{\"explicit_close\":true,\"repeat_close\":true,\"temporary_evidence_absent\":true},\"cleanup\":{\"managed_database_absent\":%s,\"journal_database_absent\":%s,\"temporary_evidence_absent\":true}}\n", cancellation_code, resource_code, cancellation_code, final_state == 1u && merged_absent ? "true" : "false", final_state == 1u && merged_absent ? "true" : "false");
 
   CHECK(type_bridge_migration_backfill_observation_close(&reverse)); CHECK(type_bridge_migration_backfill_observation_close(&forward));
   CHECK(type_bridge_migration_execution_outcome_close(&reapply_outcome)); CHECK(type_bridge_migration_execution_outcome_close(&rollback_outcome)); CHECK(type_bridge_migration_execution_outcome_close(&forward_outcome)); CHECK(type_bridge_migration_execution_outcome_close(&initial_outcome));

@@ -300,3 +300,60 @@ fn write_format2_administration_workspace() {
     );
     support::prepare_administration_native_workspace_for(&destination, "typedb-3.13.6/v1");
 }
+
+/// The merged history every SDK producer opens beside its package history
+/// plans, offline, exactly what `merged-history-oracle.json` freezes.
+#[test]
+fn the_merged_administration_history_matches_its_frozen_oracle() {
+    use std::collections::BTreeSet;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::managed_scope::ManagedScopeId;
+    use type_bridge_contract::migration::MigrationId;
+    use type_bridge_schema::ManagedDeltaContext;
+    use type_bridge_schema_migration::{MigrationApplyTarget, MigrationCatalog};
+
+    let profile = support::sdk_profile_matrix::requested("administration").semantic_profile;
+    let oracles: serde_json::Value = serde_json::from_slice(
+        &fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../tests/contracts/sdk_conformance/administration/merged-history-oracle.json",
+        ))
+        .expect("merged-history oracle reads"),
+    )
+    .expect("merged-history oracle is JSON");
+    let oracle = &oracles[profile.as_str()];
+    let context = ManagedDeltaContext::new(
+        ManagedScopeId::new("administration").unwrap(),
+        SemanticProfileId::new(profile.as_str()).unwrap(),
+        type_bridge_schema_migration::migration_runtime_capability_vocabulary().unwrap(),
+    );
+    let catalog = MigrationCatalog::open(&support::merged_administration_history(), &context)
+        .expect("the merged bundle opens like a package history");
+    let text = |id: &MigrationId| format!("{}/{}", id.app_label().as_str(), id.name().as_str());
+    let order = |applied: &[&str]| {
+        let applied = applied
+            .iter()
+            .map(|name| MigrationId::new("administration", *name).unwrap())
+            .collect::<BTreeSet<_>>();
+        catalog
+            .preview_apply(&applied, &MigrationApplyTarget::DefaultHead)
+            .unwrap()
+            .migrations()
+            .iter()
+            .map(|migration| text(migration.manifest().id()))
+            .collect::<Vec<_>>()
+    };
+    let join_order = order(&["0001_site", "0002_south"]);
+    let observed = serde_json::json!({
+        "catalog_entries": catalog.entries().len(),
+        "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
+        "fresh_order": order(&[]),
+        "join_order": join_order,
+        "join_status": "applied",
+        "remaining": order(&["0001_site", "0002_south", "0003_sync-arm-2", "0003_sync"]).len(),
+    });
+    assert_eq!(&observed, oracle);
+    assert_eq!(
+        catalog.heads().iter().map(text).collect::<Vec<_>>(),
+        ["administration/0003_sync"]
+    );
+}

@@ -70,6 +70,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
                 "administration/0001_initial",
             ],
             "backfill_steps": 1,
+            "merged_history": comparator.MERGED_HISTORY_ORACLE,
         },
         "administration_migration_cancellation": {
             "code": "migration_execution_cancelled",
@@ -184,6 +185,14 @@ def test_finalized_fan_in_requires_exact_live_oracles(tmp_path: Path) -> None:
     comparison = comparator.compare_reports(paths, root)
     assert comparison["authority_state"] == "finalized"
     assert comparison["pending_promotions"] == []
+
+    node = json.loads(paths[1].read_text())
+    node["results"][3]["observation"]["merged_history"]["join_order"].reverse()
+    paths[1].write_text(json.dumps(node))
+    with pytest.raises(comparator.ContractError) as raised:
+        comparator.compare_reports(paths, root)
+    assert raised.value.code == "exact_live_oracle_drift"
+    paths[1].write_text(json.dumps(_valid_report(root, "node")))
 
     rust = json.loads(paths[2].read_text())
     rust["results"][1]["observation"]["reapply_status"] = "not-observed"

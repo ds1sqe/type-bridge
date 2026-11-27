@@ -51,13 +51,10 @@ async fn fixture_count(runtime: &TypeDBRuntime, database: &str, query: &str) -> 
     count
 }
 
-#[tokio::main]
-async fn main() {
-    let database_name =
-        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE").expect("isolated database name is provided");
+async fn connect(database_name: &str) -> type_bridge::Database<type_bridge_generated_schema::AppSchema> {
     let options = type_bridge::ConnectionOptions::new(
         env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "127.0.0.1:1729".to_owned()),
-        database_name.clone(),
+        database_name.to_owned(),
     )
     .credentials(
         env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned()),
@@ -69,11 +66,104 @@ async fn main() {
             .parse()
             .expect("HTTP port is valid"),
     );
-    let database = type_bridge::Database::connect(options)
+    type_bridge::Database::connect(options)
         .await
         .expect("exact TypeDB server connects")
         .with_schema(SCHEMA)
-        .expect("generated schema authority binds");
+        .expect("generated schema authority binds")
+}
+
+/// Apply the merged history's south branch, then its arm and join.
+async fn merged_history() -> (serde_json::Value, bool) {
+    let bundle = std::fs::read(
+        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY").expect("merged history path"),
+    )
+    .expect("merged history reads");
+    let catalog = SCHEMA
+        .open_migration_catalog(&bundle)
+        .expect("merged history opens under the package authority");
+    let database = connect(
+        &env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE").expect("merged database name"),
+    )
+    .await;
+    assert_eq!(
+        database.inspect_database_pair().await.expect("merged pair inspects"),
+        type_bridge::ManagedDatabasePairState::Absent,
+    );
+    database.create_database().await.expect("merged database creates");
+    let order = |preview: &type_bridge::MigrationPreview<_>| {
+        (0..preview.len())
+            .map(|index| {
+                let id = preview.entry(index).expect("preview entry").id().clone();
+                format!("{}/{}", id.app_label().as_str(), id.name().as_str())
+            })
+            .collect::<Vec<_>>()
+    };
+    let fresh = order(&catalog.preview_apply(Vec::new(), None).expect("fresh preview builds"));
+    let south = catalog
+        .identity("administration", "0002_south")
+        .expect("south identity constructs");
+    let preview = catalog
+        .preview_apply(Vec::new(), Some(vec![south]))
+        .expect("south preview builds");
+    preview
+        .authorize(&preview.approval_builder().finish().expect("approvals freeze"))
+        .expect("south plan authorizes")
+        .execute(&database, "administration-rust-merged-south")
+        .await
+        .expect("south branch applies");
+    let applied = catalog
+        .applied_migrations(&database)
+        .await
+        .expect("applied ledger reads");
+    let preview = catalog
+        .preview_apply(applied, None)
+        .expect("join preview builds");
+    let join = order(&preview);
+    let report = preview
+        .authorize(&preview.approval_builder().finish().expect("approvals freeze"))
+        .expect("join plan authorizes")
+        .execute(&database, "administration-rust-merged-join")
+        .await
+        .expect("arm and join apply");
+    let remaining = catalog
+        .preview_apply(
+            catalog
+                .applied_migrations(&database)
+                .await
+                .expect("applied ledger reads"),
+            None,
+        )
+        .expect("remaining preview builds")
+        .len();
+    database
+        .plan_database_delete()
+        .await
+        .expect("merged deletion is admitted")
+        .execute()
+        .await
+        .expect("merged deletion executes");
+    let absent = database.inspect_database_pair().await.expect("merged pair inspects")
+        == type_bridge::ManagedDatabasePairState::Absent;
+    database.close().expect("merged database closes");
+    (
+        json!({
+            "catalog_entries": catalog.len(),
+            "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
+            "fresh_order": fresh,
+            "join_order": join,
+            "join_status": format!("{:?}", report.status()).to_lowercase(),
+            "remaining": remaining,
+        }),
+        absent,
+    )
+}
+
+#[tokio::main]
+async fn main() {
+    let database_name =
+        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE").expect("isolated database name is provided");
+    let database = connect(&database_name).await;
     assert_eq!(
         database
             .inspect_database_pair()
@@ -323,6 +413,7 @@ async fn main() {
         .execute(&database, "administration-rust-backfill-reapply")
         .await
         .expect("retired backfill reapplies");
+    let (merged, merged_absent) = merged_history().await;
 
     let deletion = database
         .plan_database_delete()
@@ -399,12 +490,13 @@ async fn main() {
                 "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
                 "apply_order": apply_order,
                 "rollback_order": rollback_order,
-                "backfill_steps": backfill_steps
+                "backfill_steps": backfill_steps,
+                "merged_history": merged
             },
             "lifecycle": {"explicit_close": true, "repeat_close": true},
             "cleanup": {
-                "managed_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent,
-                "journal_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent
+                "managed_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent && merged_absent,
+                "journal_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent && merged_absent
             }
         })
     );

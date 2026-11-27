@@ -100,6 +100,14 @@ fn generated_rust_observes_administration_administration_controls_and_lifecycle(
         .current_dir(&consumer)
         .env("CARGO_TARGET_DIR", support::cargo_target())
         .env("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE", database)
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY",
+            support::write_merged_administration_history(temporary.path()),
+        )
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE",
+            support::live_database_name("sdk_administration_rust_merged"),
+        )
         .envs(std::env::vars().filter(|(name, _)| name.starts_with("TYPEDB_")))
         .args(["run", "--locked", "--quiet"])
         .output()

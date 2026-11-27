@@ -61,6 +61,18 @@ needs these pins without a generated workspace or Rust runtime. The CLI history
 test regenerates the history and checks the pin; `profiles.json` and the
 original manifests retain their historical format-1 fingerprints.
 
+`merged-history-oracle.json` freezes, per semantic profile, what each binding
+observes for a second history opened through its package's administration
+API: `0001_site`, the branches `0002_north` and `0002_south`, and their merge
+`0003_sync` (two arms and a join), authored by the CLI test support with the
+library calls `migration merge` uses. Each producer applies the south branch
+to a fresh database, then the arm and join the default head plans from its
+applied ledger, deletes that database pair, and reports the result as
+`merged_history` inside the `sdk.migration.runtime-facade` observation. The
+comparator requires it to equal the oracle, and the CLI history test
+`the_merged_administration_history_matches_its_frozen_oracle` re-derives the
+oracle offline. `journey.json` and `catalog.json` are unchanged by it.
+
 Canonical migration review previews are derived from the verified manifests.
 After changing the renderer, regenerate only the `.typeql` files from the
 repository root and review the diff:

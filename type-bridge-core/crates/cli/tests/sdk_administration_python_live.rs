@@ -112,6 +112,14 @@ fn generated_python_emits_complete_administration_report() {
         .current_dir(temporary.path())
         .env("PYTHONPATH", python_path)
         .env("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE", database)
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY",
+            support::write_merged_administration_history(temporary.path()),
+        )
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE",
+            support::live_database_name("sdk_administration_python_merged"),
+        )
         .envs(std::env::vars().filter(|(name, _)| name.starts_with("TYPEDB_")))
         .arg(&consumer)
         .output()

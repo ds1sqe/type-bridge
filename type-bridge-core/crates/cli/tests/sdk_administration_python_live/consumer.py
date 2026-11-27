@@ -3,12 +3,14 @@ import os
 import re
 
 from sdk_administration_generated import Person, open_migration_catalog
+from sdk_administration_generated._authority import SCHEMA_AUTHORITY_BYTES
 from type_bridge_core import (
     MigrationCancellation,
     MigrationExecutionResources,
     MigrationIdentity,
     PyDatabase,
 )
+from type_bridge_core import open_migration_catalog as open_bundle
 
 
 def error_code(error: BaseException) -> str:
@@ -26,15 +28,61 @@ def execute(database: PyDatabase, transaction_type: str, query: str):
     return database.execute_query(query, transaction_type).get("answers") or []
 
 
-def main() -> None:
-    database_name = os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE"]
-    database = Person.__runtime_projection__.connect_direct(
+def connect(database_name: str) -> PyDatabase:
+    return Person.__runtime_projection__.connect_direct(
         os.environ.get("TYPEDB_ADDRESS", "127.0.0.1:1729"),
         database_name,
         os.environ.get("TYPEDB_USERNAME", "admin"),
         os.environ.get("TYPEDB_PASSWORD", "password"),
         int(os.environ.get("TYPEDB_HTTP_PORT", "8000")),
     )
+
+
+def apply(catalog, database: PyDatabase, applied, targets, holder: str):
+    preview = catalog.preview_apply(applied, targets)
+    return preview.authorize(preview.approval_builder().finish()).execute(database, holder)
+
+
+def merged_history() -> tuple[dict[str, object], bool]:
+    """Apply the merged history's south branch, then its arm and join."""
+    with open(os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY"], "rb") as bundle:
+        catalog = open_bundle(SCHEMA_AUTHORITY_BYTES, bundle.read())
+    database = connect(os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE"])
+    assert database.inspect_database_pair() == "absent"
+    database.create_database_outcome()
+
+    def order(preview) -> list[str]:
+        return [identity(preview.migration(index).id) for index in range(preview.migration_count())]
+
+    fresh = order(catalog.preview_apply([], None))
+    apply(
+        catalog,
+        database,
+        [],
+        [MigrationIdentity("administration", "0002_south")],
+        "administration-python-merged-south",
+    )
+    applied = catalog.applied_migrations(database)
+    join = order(catalog.preview_apply(applied, None))
+    report = apply(catalog, database, applied, None, "administration-python-merged-join")
+    remaining = catalog.preview_apply(catalog.applied_migrations(database), None).migration_count()
+    database.plan_database_delete().execute()
+    absent = database.inspect_database_pair() == "absent"
+    database.close()
+    observation = {
+        "catalog_entries": len(catalog),
+        "catalog_fingerprint": json.loads(catalog.fingerprint_json())["digest"],
+        "fresh_order": fresh,
+        "join_order": join,
+        "join_status": report.status,
+        "remaining": remaining,
+    }
+    return observation, absent
+
+
+def main() -> None:
+    database_name = os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE"]
+    database = connect(database_name)
     assert database.inspect_database_pair() == "absent"
     create = database.create_database_outcome()
     repeat_create = database.create_database_outcome()
@@ -153,6 +201,7 @@ def main() -> None:
         else "unexpected"
     )
     reapply_report = backfill_plan.execute(database, "administration-python-backfill-reapply")
+    merged, merged_absent = merged_history()
 
     deletion = database.plan_database_delete().execute()
     repeat_deletion = database.plan_database_delete().execute()
@@ -195,6 +244,7 @@ def main() -> None:
                     "apply_order": apply_order,
                     "rollback_order": rollback_order,
                     "backfill_steps": backfill_steps,
+                    "merged_history": merged,
                 },
                 "cancellation": {"code": cancellation_code, "before_effect": True},
                 "resource_limits": {"code": resource_code, "bounded": True},
@@ -209,8 +259,8 @@ def main() -> None:
                     "temporary_evidence_absent": True,
                 },
                 "cleanup": {
-                    "managed_database_absent": final_state == "absent",
-                    "journal_database_absent": final_state == "absent",
+                    "managed_database_absent": final_state == "absent" and merged_absent,
+                    "journal_database_absent": final_state == "absent" and merged_absent,
                     "temporary_evidence_absent": True,
                 },
             },
