@@ -1126,6 +1126,54 @@ satisfy the generated query contract", should match the `code` instead.
 Generated packages raise `TypeBridgeError` too; regenerate them with this
 release.
 
+### C
+
+C keeps a status plus a diagnostics handle. The execution diagnostic
+view's `category` is the code's category from the same table: values 1-8
+keep their meaning and `TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT`
+(9), `_INVALID_PLAN` (10), `_CARDINALITY` (11), `_STALE_SCHEMA` (12) and
+`_RESULT_DECODE` (13) are new. The `query_category` text detail is gone, so
+a query refusal has one detail fewer. A stored-value refusal carries its
+`rule` as a `TEXT` detail. Contract diagnostics JSON
+(`type_bridge_diagnostics_json`) spells the same thirteen categories.
+
+A failed commit returns `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` (9),
+`TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` (10) or the existing
+`TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` (7) on every commit path,
+direct, staged, proxy and raw, where a rejection returned
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`. A rejection while a plan runs, a
+rollback-only commit and lifecycle refusals still return
+`EXECUTION_FAILED`; other statuses are unchanged. Raw errors name the table
+code and category: a provider refusal is `provider_operation_failed`
+(`provider`) with TypeDB's code in detail `provider_code`, where `code` was
+TypeDB's code and `category` always `provider`.
+
+```c
+/* before */
+status = type_bridge_staged_transaction_commit(tx, &d);
+if (status == TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN) reconcile();
+else if (status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED) {
+  type_bridge_execution_failure_v1_t f = {.struct_size = sizeof f};
+  type_bridge_execution_diagnostics_failure_get_v1(d, 0, &f);
+  if (f.reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT && f.retry_safe) retry();
+}
+/* an invalid plan: INVALID_INPUT plus a "query_category" text detail */
+
+/* after */
+switch (type_bridge_staged_transaction_commit(tx, &d)) {
+case TYPE_BRIDGE_STATUS_COMMIT_CONFLICT: retry(); break;
+case TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN: reconcile(); break;
+default: break;
+}
+/* an invalid plan: view.category == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_PLAN */
+```
+
+| C before | C after |
+| --- | --- |
+| Commit rejection: `EXECUTION_FAILED`, then `failure_get_v1` `reason` | `COMMIT_REJECTED`, or `COMMIT_CONFLICT` for a lost race |
+| Category `INVALID_INPUT` or `INTEGRITY` plus detail `query_category` | `INVALID_PLAN`, `CARDINALITY`, `STALE_SCHEMA` or `RESULT_DECODE` |
+| Raw `code` TypeDB's code, `category` `provider` | `provider_operation_failed` with `details.provider_code`; limits `resource_limit`, lifecycle `transaction` |
+
 ## Diagnostic code names
 
 Active internal plan diagnostics lose their historical query-version prefix.

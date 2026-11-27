@@ -444,7 +444,7 @@ many transactions run at once, is the application's policy.
 | Stage, commit | `tx.stage(plan)`, `tx.commit()` | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
 | Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_pending_answer` |
 | Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
-| Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
+| Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |
 | Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |
 | Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.commit_failure() == Some(CommitFailure::OutcomeUnknown)` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
 | Discard, keep the transaction | `tx.rollback()` | `tx.rollback()` | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |

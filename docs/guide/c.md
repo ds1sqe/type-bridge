@@ -205,12 +205,23 @@ serialization, cancellation, resource limits, and cleanup. See the
 [release procedure](../development/c-release.md#public-verification-and-support)
 for the public verification record and exact support boundary.
 
-Provider commit status is selected from the typed commit outcome. It returns `TYPE_BRIDGE_STATUS_EXECUTION_FAILED` for proven rejections
-and `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` when a commit may have applied.
-Rejection diagnostics keep the released `commit_definitely_aborted` and
-`provider_operation_failed` codes, paths and details. The typed failure
-details other SDKs expose (`retry_safe`, `code`, `rejection`, `lock_kind`,
-`annotation`) are available through execution diagnostics; see [Typed failures](#typed-failures).
+A failed commit returns one of three statuses, classified once by the core
+on every commit path (direct, staged, proxy, raw, and the CRUD and batch
+calls that commit):
+
+| Status | Meaning |
+| --- | --- |
+| `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` | It lost a concurrent commit and stored nothing; run the whole transaction again on a fresh snapshot. |
+| `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` | The provider proves it stored nothing; the same write fails again. |
+| `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` | It may have applied; reconcile before repeating it. |
+
+A rejection while a plan runs (failure phase `query`), a rollback-only
+commit and a lifecycle refusal return `TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
+Commit diagnostics keep the `commit_definitely_aborted`,
+`commit_outcome_unknown` and `provider_operation_failed` codes, paths and
+details; the typed failure (`retry_safe`, `code`, `rejection`, `lock_kind`,
+`annotation`) is read through its own accessor, see
+[Typed failures](#typed-failures).
 
 ## Stage plans in one transaction
 
@@ -570,6 +581,30 @@ text. Row names are projected variables without `$`; absent, thing and list
 row cells expose their kind and refuse scalar getters. Use a document fetch
 to inspect a thing's identity, attributes and players.
 
+### Diagnostics
+
+A call that fails returns its status and, through its diagnostics output,
+`type_bridge_execution_diagnostics_t`. Each diagnostic view has `category`,
+`code`, `message`, a typed path and typed details. `category` is the code's
+category in the error code table every SDK shares
+(`tests/contracts/error-codes.json`):
+
+| Value | Category | Value | Category |
+| --- | --- | --- | --- |
+| 1 | `INVALID_INPUT` | 8 | `INTERNAL` |
+| 2 | `UNSUPPORTED_CAPABILITY` | 9 | `INVALID_CONTRACT` |
+| 3 | `RESOURCE_LIMIT` | 10 | `INVALID_PLAN` |
+| 4 | `INTEGRITY` | 11 | `CARDINALITY` |
+| 5 | `PROVIDER` | 12 | `STALE_SCHEMA` |
+| 6 | `TRANSACTION` | 13 | `RESULT_DECODE` |
+| 7 | `CANCELLED` | | |
+
+Each constant is `TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_` plus the name. Compare
+`code` bytes to tell refusals apart; codes are stable, messages may change.
+Administration, migration and raw calls report contract diagnostics JSON
+(`type_bridge_diagnostics_json`) with the same thirteen categories spelled in
+snake case.
+
 ### Typed failures
 
 `type_bridge_execution_diagnostics_failure_get_v1` reads the typed provider
@@ -578,9 +613,10 @@ failure of one diagnostic into `type_bridge_execution_failure_v1_t`: outcome
 constraint, other), lock kind for a conflict, annotation for a constraint,
 `retry_safe`, the staged `op_index` and the provider code. A diagnostic
 without a typed failure reports `TYPE_BRIDGE_FAILURE_OUTCOME_NONE`. Two
-purchases racing for the last item end with one commit and one rejected
-commit whose failure is a retry-safe `STC2` conflict with
-`TYPE_BRIDGE_FAILURE_LOCK_EXCLUSIVE`; see [Concurrency](concurrency.md).
+purchases racing for the last item end with one commit and one
+`TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` whose failure is a retry-safe `STC2`
+conflict with `TYPE_BRIDGE_FAILURE_LOCK_EXCLUSIVE`; see
+[Concurrency](concurrency.md).
 
 <a id="require-abi-17"></a>
 
@@ -650,6 +686,17 @@ transaction open. If it has closed, further queries and commit report
 `raw_transaction_failed` with a definite abort outcome and earlier writes cannot
 commit. On TypeDB 3.13.6 and 3.14.0, failed matches leave read and write
 transactions open; failed inserts and defines close their transactions.
+
+Raw errors are contract diagnostics JSON with the table code and its
+category and TypeDB's message verbatim. A provider refusal is
+`provider_operation_failed` (`provider`) with TypeDB's code in detail
+`provider_code`; byte limits are `resource_limit`, lifecycle refusals such as
+`raw_transaction_failed` are `transaction`. A raw error with a commit
+outcome (a failed commit, or `raw_transaction_failed` after a failed query)
+returns `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` or
+`TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN`; raw calls do not tell a conflict
+apart from other rejections. Other raw errors return
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
 
 ## Raw TypeQL
 
