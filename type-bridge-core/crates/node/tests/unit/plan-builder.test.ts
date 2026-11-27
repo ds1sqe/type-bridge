@@ -210,6 +210,8 @@ test("an inserted thing takes fields and players; a plain value is not a plan", 
   const plan = new PlanBuilder();
   const item = plan.exact(Item);
   const buyer = plan.exact(Account);
+  // A put's players alone do not connect two matches.
+  plan.where(plan.field(item, ItemFields.price).le(plan.field(buyer, AccountFields.balance)));
   const created = plan.put(Purchase).player(PurchaseTokens.item, item).player(PurchaseTokens.buyer, buyer).thing();
   plan.returning([created]);
   assert.equal(plan.build(authority()).writes(), true);
