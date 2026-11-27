@@ -308,10 +308,10 @@ impl OrderTerm {
 
 /// The closed reducer vocabulary of the first reduce stage.
 ///
-/// Reducers that can observe an empty stream (`max`, `min`, `mean`,
-/// `median`, `std`) are admitted only under group bindings, where every
-/// group is witnessed by at least one row; `count` and `sum` stay total on
-/// empty streams.
+/// `count` and `sum` stay total on empty streams. The others (`max`, `min`,
+/// `mean`, `median`, `std`) have no value over an empty stream: under group
+/// bindings every group is witnessed by a row, and a global reduce leaves
+/// them absent from its one row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reducer {

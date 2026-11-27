@@ -708,8 +708,27 @@ impl TransactionOps for SuccessorTransaction {
             ],
             SuccessorAnswer::Route => vec![vec![route_hydration(0, "0x10")]],
         };
-        let result = if let Some(fetch) = captures(r#""_iid": iid\(\$b(\d+)\)"#).captures(typeql) {
-            let binding: usize = fetch[1].parse().unwrap();
+        // Plans name created bindings after their type label, in id order:
+        // `record`, `record_2`, ...
+        let mut seen = BTreeMap::<String, usize>::new();
+        let names: Vec<String> = tuples[0]
+            .iter()
+            .map(|node| {
+                let label = node["concrete_type"].as_str().unwrap().replace('-', "_");
+                let count = seen.entry(label.clone()).or_default();
+                *count += 1;
+                if *count == 1 {
+                    label
+                } else {
+                    format!("{label}_{count}")
+                }
+            })
+            .collect();
+        let index_of = |name: &str| names.iter().position(|known| known == name);
+        let result = if let Some(fetch) =
+            captures(r#""_iid": iid\(\$([a-z][a-z0-9_]*)\)"#).captures(typeql)
+        {
+            let binding = index_of(&fetch[1]).unwrap();
             let mut documents = BTreeMap::new();
             for tuple in &tuples {
                 let node = &tuple[binding];
@@ -731,10 +750,15 @@ impl TransactionOps for SuccessorTransaction {
                 documents.insert(node["concept_id"].as_str().unwrap().to_owned(), document);
             }
             QueryResult::Documents(documents.into_values().collect())
-        } else if let Some(reduce) = captures(r"reduce \$(b\d+) = count").captures(typeql) {
+        } else if let Some(reduce) =
+            captures(r"reduce \$([A-Za-z][A-Za-z0-9_]*) = count").captures(typeql)
+        {
             let mut row = serde_json::json!({&reduce[1]:{"category":"Value","value_type":"integer","value":1}});
-            if typeql.contains("groupby $b1") {
-                row["b1"] = serde_json::json!({"category":"Entity","label":"record","iid":"0x02"});
+            if let Some(group) = names.get(1)
+                && typeql.contains(&format!("groupby ${group}"))
+            {
+                row[group.as_str()] =
+                    serde_json::json!({"category":"Entity","label":"record","iid":"0x02"});
             }
             QueryResult::Rows(vec![row])
         } else {
@@ -743,13 +767,15 @@ impl TransactionOps for SuccessorTransaction {
                 .last()
                 .unwrap()[1]
                 .to_owned();
-            let columns = captures(r"\$b(\d+)")
+            let columns = captures(r"\$([a-z][a-z0-9_]*)")
                 .captures_iter(&selected)
-                .map(|capture| capture[1].parse::<usize>().unwrap())
+                .filter_map(|capture| {
+                    index_of(&capture[1]).map(|index| (capture[1].to_owned(), index))
+                })
                 .collect::<Vec<_>>();
-            QueryResult::Rows(tuples.iter().map(|tuple| serde_json::Value::Object(columns.iter().map(|column| {
+            QueryResult::Rows(tuples.iter().map(|tuple| serde_json::Value::Object(columns.iter().map(|(name, column)| {
                 let node=&tuple[*column];
-                (format!("b{column}"),serde_json::json!({"category":"Entity","label":node["concrete_type"],"iid":node["concept_id"]}))
+                (name.clone(),serde_json::json!({"category":"Entity","label":node["concrete_type"],"iid":node["concept_id"]}))
             }).collect())).collect())
         };
         Box::pin(async move { Ok(result) })

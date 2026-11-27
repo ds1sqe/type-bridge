@@ -57,6 +57,20 @@ fn relation(label: &str) -> bool {
 
 #[allow(dead_code)] // Shared by SDK materializing mocks and ORM streaming mocks.
 pub fn result(source: &str, result: QueryResult) -> QueryResult {
+    if let QueryResult::Rows(rows) = &result
+        && source.contains("$PlanCount = count")
+    {
+        // A count statement answers one reduced row: a fixture's `$count`,
+        // or else its number of rows.
+        let count = rows
+            .iter()
+            .find_map(|row| row.get("$count").and_then(Value::as_i64))
+            .unwrap_or(rows.len() as i64);
+        return QueryResult::Rows(vec![json!({"PlanCount": {
+            "kind": "value",
+            "value": type_bridge_contract::value::CanonicalValue::Long(count)
+        }})]);
+    }
     if let QueryResult::Rows(mut rows) = result {
         if source.contains("reduce $count1 = count") {
             for row in &mut rows {

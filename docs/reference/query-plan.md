@@ -322,7 +322,9 @@ The read tail is an ordered subsequence of this list, each stage at most once:
 
 Sort directions are `ascending`/`descending`. Select restricts scope; require
 makes visible optional bindings mandatory. Reduce exposes grouping bindings
-and fresh reduction results. Output and ordering must respect the resulting
+and fresh reduction results. A reduce without groups answers one row even
+over no rows; there `max`, `min`, `mean`, `median` and `std` are absent, so
+their results are optional bindings (`count` and `sum` stay present). Output and ordering must respect the resulting
 scope. Duplicate selected/output bindings and sort terms fail. Offset and limit require
 an explicit preceding sort. A sort term on a duration binding fails
 (`query_plan_sort_unordered_value`), and a `value` pattern that orders a
@@ -491,11 +493,40 @@ the same program gives the same canonical bytes in every language:
 - `exact`, `subtypes`, `field`, `links`, `compare` and `let_` add to the
   plan's single leading `match`, in call order. A plan with no such call has
   no match stage.
-- Write calls append stages in call order. Consecutive calls of the same kind
-  share one stage: `update`/`update_player` one update, `insert` one insert,
-  `put` one put, and `delete`/`delete_field`/`delete_player` one delete.
-  `thing_field` and `thing_player` extend an inserted or put thing.
+- `not`, `optional` (TypeQL `try`) and `or`/`or_branch` open a nested
+  conjunction that later patterns join until `end`; `isa`, `links_as`,
+  `reachable` and `function_call` add the remaining patterns. `let_` always
+  joins the leading match. A `field_value` first read inside a nested
+  conjunction (or one `or` branch) is reused only there.
+- Write and read-stage calls (`select`, `require`, `distinct`, `reduce`,
+  `sort`, `offset`, `limit`) append to one stage list in call order.
+  Consecutive write calls of the same kind share one stage:
+  `update`/`update_player` one update, `insert` one insert, `put` one put,
+  and `delete`/`delete_field`/`delete_player` one delete. `thing_field` and
+  `thing_player` extend an inserted or put thing.
 - `row` appends a given row; with no rows the plan is a template.
+
+A read plan (one without write stages) is built in one canonical form, so a
+typed read and a recorded read of the same query give the same bytes, and the
+order of conditions does not change them:
+
+- A count or exists projects its distinct selection (`select` of the
+  recorded selection, or of every created binding of the match, then
+  `distinct`). A count keeps the `count` operation; its lowered TypeQL ends
+  in `reduce $PlanCount = count;`, so the server counts.
+- Patterns are sorted by a key built from labels, comparators, values and
+  the IDs of bindings created by `exact`/`subtypes`; `let`s and function calls
+  follow the definitions they read. Created bindings and explicit input
+  columns keep their IDs; every other binding takes the remaining IDs in
+  first-occurrence order.
+- Literals of value comparisons and function calls become required input
+  columns, named after the compared attribute (`$sku`) or `{function}_arg`,
+  after any explicit columns; `bind_value` cells of a read are treated as
+  literals. `let` literals stay literals. A template (explicit columns, no
+  rows) keeps its literals.
+- Names are assigned last, from labels, created bindings first.
+- An `offset` or `limit` without a `sort` is ordered by the IIDs of the
+  selected created bindings (`let $item_iid = iid($item); sort $item_iid`).
 
 Derived variable names come from labels. `exact`, `subtypes`, `insert` and
 `put` use the type label's stem: ASCII letters are lowercased, digits and `_`
@@ -534,7 +565,9 @@ An input site must refer to an existing binding (`plan_builder_unknown_site`).
 columns or `fetch` requests documents; a read answers `rows`, or `count`/`exists` with empty output
 columns. Every method is infallible: the first invalid call is kept and
 returned by `build`, which then runs full plan validation. Builder codes are
-`query_plan_builder_duplicate_name`, `query_plan_builder_binding_limit`,
+`query_plan_builder_duplicate_name`, `query_plan_binding_limit` (the
+configured binding ceiling), `query_plan_builder_scope` (an unbalanced
+`end` or `or_branch`, or a nested conjunction left open),
 `query_plan_builder_untyped_relation` (`links` needs a relation bound by
 `exact`/`subtypes`), `query_plan_builder_not_created` (fields and players on
 a thing that was not inserted or put) and `query_plan_builder_write_operation`
@@ -837,7 +870,7 @@ Role edges are rechecked on the client only from a selected relation's hydrated
 roles; other edges rest on the native match row and IID/type correlation.
 
 Typed reductions over root or group-key fields use bounded native aggregate
-plans. Long SUM and MEAN split values into high and low 32-bit halves and
+plans; a global reduction needs no group key. Long SUM and MEAN split values into high and low 32-bit halves and
 aggregate both halves with a count in the same Reduce. Rust recombines the
 partials in `i128`: SUM checked-converts to `i64` (`reduction_overflow` outside
 that domain), while MEAN computes `total as f64 / count as f64`. More than 2^31

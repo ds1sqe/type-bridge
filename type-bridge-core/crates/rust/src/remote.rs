@@ -1648,7 +1648,10 @@ mod tests {
                                     };
                                 }
                                 if plan.operation() == Operation::Count {
-                                    return StagedAnswer::Count { value: 7 };
+                                    // A page's total is staged with its (empty) fetch.
+                                    return StagedAnswer::Count {
+                                        value: if has_fetch { 0 } else { 7 },
+                                    };
                                 }
                                 if plan.operation() == Operation::Exists {
                                     return StagedAnswer::Exists {

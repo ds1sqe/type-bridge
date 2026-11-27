@@ -1360,6 +1360,11 @@ fn lower_inner(
             stages.push(ast(tql::fetch(entries))?);
         }
         _ if plan.operation() == Operation::Exists => stages.push(tql::limit(1)),
+        // The server counts the rows; only their number comes back.
+        _ if plan.operation() == Operation::Count => stages.push(ast(tql::reduce_stage(
+            vec![(COUNT_VARIABLE, ast(tql::reducer("count", None))?)],
+            &[],
+        ))?),
         _ => {}
     }
     let functions = lower_functions(inputs, plan.functions())?;
@@ -1768,11 +1773,42 @@ pub(crate) fn scalar_json(
     })
 }
 
+/// The variable a count plan's lowered `reduce` assigns; a plan variable
+/// cannot start with an uppercase letter, so it never collides.
+const COUNT_VARIABLE: &str = "PlanCount";
+
 /// Resolve the provider answer of one executed plan.
 ///
 /// This runs before the provider commit, so a malformed answer aborts the
 /// transaction instead of surfacing after the writes are durable.
 pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanAnswer, Diagnostic> {
+    if operation == Operation::Count {
+        let shape = || {
+            failure(
+                DiagnosticCategory::Integrity,
+                "query_plan_answer_shape",
+                "a count plan answered without one count row",
+            )
+        };
+        let QueryResult::Rows(items) = result else {
+            return Err(shape());
+        };
+        let [row] = items.as_slice() else {
+            return Err(shape());
+        };
+        return match remote_value(
+            row,
+            COUNT_VARIABLE,
+            type_bridge_contract::limits::CodecLimits::CANONICAL,
+        )? {
+            RemoteValue::Value {
+                value: type_bridge_contract::value::CanonicalValue::Long(count),
+            } => u64::try_from(count)
+                .map(PlanAnswer::Count)
+                .map_err(|_| shape()),
+            _ => Err(shape()),
+        };
+    }
     let items = match result {
         QueryResult::Rows(items) | QueryResult::Documents(items) => items,
         QueryResult::Ok => {
@@ -3210,7 +3246,7 @@ mod tests {
         assert_same_ast(
             &typeql(&plan).0,
             &format!(
-                "match ${first} isa! account; ${second} isa! account; ${contract} isa! contract, links (employee: ${first}); ${contract} isa! contract, links (contractor: ${second}); select ${contract};"
+                "match ${first} isa! account; ${second} isa! account; ${contract} isa! contract, links (contractor: ${second}); ${contract} isa! contract, links (employee: ${first}); select ${contract};"
             ),
         );
     }
@@ -3607,7 +3643,10 @@ mod tests {
             &format!("{} limit 1;", race::STOCK_READ_TYPEQL),
         );
         let count = race::stock_read(Operation::Count);
-        assert_same_ast(&typeql(&count).0, race::STOCK_READ_TYPEQL);
+        assert_same_ast(
+            &typeql(&count).0,
+            &format!("{} reduce $PlanCount = count;", race::STOCK_READ_TYPEQL),
+        );
     }
 
     #[test]
@@ -3776,10 +3815,12 @@ mod tests {
             resolve(matched, QueryResult::Rows(vec![])).unwrap(),
             PlanAnswer::Matched(0)
         );
+        let counted = serde_json::json!({"PlanCount": {"category": "Value", "value_type": "integer", "value": 2}});
         assert_eq!(
-            resolve(Operation::Count, rows()).unwrap(),
+            resolve(Operation::Count, QueryResult::Rows(vec![counted])).unwrap(),
             PlanAnswer::Count(2)
         );
+        assert!(resolve(Operation::Count, rows()).is_err());
         assert_eq!(
             resolve(Operation::Exists, QueryResult::Rows(vec![])).unwrap(),
             PlanAnswer::Exists(false)

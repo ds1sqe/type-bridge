@@ -4071,13 +4071,19 @@ async fn manager_read_explanations_match_recorded_dispatches() {
             }
             for statement in &expected {
                 let response = if statement.contains("reduce ") {
-                    let variable = statement
-                        .rsplit("select $")
-                        .next()
-                        .unwrap()
-                        .split(';')
-                        .next()
-                        .unwrap();
+                    // A count reduces into the lowerer's own variable; other
+                    // reductions project theirs last.
+                    let variable = if statement.contains("reduce $PlanCount = count") {
+                        "PlanCount"
+                    } else {
+                        statement
+                            .rsplit("select $")
+                            .next()
+                            .unwrap()
+                            .split(';')
+                            .next()
+                            .unwrap()
+                    };
                     let value = if terminal == Terminal::Exists {
                         CanonicalValue::Boolean(false)
                     } else {

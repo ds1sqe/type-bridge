@@ -1150,6 +1150,9 @@ mod tests {
                     } else {
                         vec![]
                     }),
+                    PlanAnswer::Count(value) => QueryResult::Rows(vec![serde_json::json!({
+                        "PlanCount": {"category": "value", "value_type": "integer", "value": value}
+                    })]),
                     _ => panic!("unexpected fixture answer"),
                 })
                 .collect();
@@ -1180,8 +1183,8 @@ mod tests {
                 request.request().operation,
                 crate::match_request::MatchOperation::FetchRows { .. }
             ) {
-                let join = "links (worker: $b0)";
-                let predicate = "$b2 >= $input0";
+                let join = "links (worker: $person)";
+                let predicate = "$person_person_name_2 >= $person_name";
                 let mut selections = 0;
                 let mut templates = 0;
                 for step in &explanation.steps {

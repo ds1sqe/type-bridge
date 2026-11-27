@@ -35,6 +35,12 @@ const CORPUS_JSON: &str = include_str!(concat!(
     "/../../../tests/contracts/typed_query/corpus-v1.json"
 ));
 const BINDING_NAMES: [&str; 4] = ["person", "employment", "company", "witness"];
+/// Plan variables of the corpus bindings, named after their type labels.
+const VARIABLES: [&str; 4] = ["person", "employment", "company", "skill"];
+
+fn binding_of(variable: &str) -> Option<usize> {
+    VARIABLES.iter().position(|known| *known == variable)
+}
 
 #[derive(Clone, Deserialize)]
 struct IdentityFixture {
@@ -94,7 +100,8 @@ struct CorpusTransaction {
 impl TransactionOps for CorpusTransaction {
     fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
         let captures = |pattern: &str| regex::Regex::new(pattern).unwrap();
-        if let Some(root) = captures(r#""_iid"\s*:\s*iid\((\$b\d+)\)"#).captures(typeql) {
+        if let Some(root) = captures(r#""_iid"\s*:\s*iid\((\$[a-z][a-z0-9_]*)\)"#).captures(typeql)
+        {
             let root = regex::escape(&root[1]);
             let iids = captures(&format!(r"{root} iid (0x[0-9a-f]+);"));
             let concrete = captures(&format!(r"{root} isa! ([a-z][a-z0-9-]*);"));
@@ -118,9 +125,9 @@ impl TransactionOps for CorpusTransaction {
         let selections = captures(r"select\s+([^;]+);")
             .captures_iter(typeql)
             .map(|capture| {
-                captures(r"\$b(\d+)")
+                captures(r"\$([a-z][a-z0-9_]*)")
                     .captures_iter(&capture[1])
-                    .map(|value| value[1].parse::<usize>().unwrap())
+                    .map(|value| binding_of(&value[1]).unwrap_or(usize::MAX))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
@@ -162,17 +169,19 @@ impl TransactionOps for CorpusTransaction {
             .filter(|solution| selected.contains(&key(solution)))
             .collect::<Vec<_>>();
         let result = if let Some(reduce) =
-            captures(r"reduce\s+\$(b\d+)\s*=\s*count").captures(typeql)
+            captures(r"reduce\s+\$([A-Za-z][A-Za-z0-9_]*)\s*=\s*count").captures(typeql)
         {
             self.events.count_statements.fetch_add(1, Ordering::SeqCst);
             QueryResult::Rows(vec![
                 json!({reduce[1].to_owned(): {"category":"value","value_type":"integer","value":count}}),
             ])
-        } else if let Some(fetch) = captures(r#""_iid"\s*:\s*iid\(\$b(\d+)\)"#).captures(typeql) {
+        } else if let Some(fetch) =
+            captures(r#""_iid"\s*:\s*iid\(\$([a-z][a-z0-9_]*)\)"#).captures(typeql)
+        {
             self.events
                 .hydration_statements
                 .fetch_add(1, Ordering::SeqCst);
-            let binding = fetch[1].parse::<usize>().unwrap();
+            let binding = binding_of(&fetch[1]).unwrap();
             let iids = expanded
                 .iter()
                 .map(|solution| solution.bindings[BINDING_NAMES[binding]].as_str())
@@ -196,7 +205,7 @@ impl TransactionOps for CorpusTransaction {
             QueryResult::Rows(expanded.iter().filter_map(|solution| {
                 let values = columns.iter().map(|column| {
                     let logical = &solution.bindings[BINDING_NAMES[*column]];
-                    (format!("b{column}"), json!({
+                    (VARIABLES[*column].to_owned(), json!({
                         "category": if logical.starts_with("employment:") { "relation" } else { "entity" },
                         "label": logical.split_once(':').unwrap().0, "iid": provider_iid(logical),
                     }))

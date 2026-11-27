@@ -3051,8 +3051,15 @@ mod tests {
                     predicate: None,
                     allowed_cross_joins: Default::default(),
                 },
-                MatchOperation::CountBy {
+                // A global count reduction answers one projected row the
+                // client validates (a plain count answers only its number).
+                MatchOperation::ReduceBy {
                     root: BindingId::new(0),
+                    group: None,
+                    reducers: vec![ReduceTerm {
+                        reduction: Reduction::Count,
+                        input: None,
+                    }],
                 },
             ),
         )
@@ -3392,6 +3399,17 @@ mod tests {
                 .or_else(|| state.snapshot_documents.clone())
                 .map(QueryResult::Documents)
         }
+        /// A count statement answers its one reduced row: the row count.
+        fn answer_to(&self, query: &str) -> QueryResult {
+            match self.answer() {
+                QueryResult::Rows(rows) if query.contains("$PlanCount = count") => {
+                    QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+                        "category": "value", "value_type": "integer", "value": rows.len()
+                    }})])
+                }
+                answer => answer,
+            }
+        }
         fn answer(&self) -> QueryResult {
             let state = self.0.lock().unwrap();
             if state.answer_ok {
@@ -3418,7 +3436,7 @@ mod tests {
             } else {
                 None
             }
-            .unwrap_or_else(|| self.answer());
+            .unwrap_or_else(|| self.answer_to(query));
             Box::pin(async move {
                 if typed {
                     Err(OrmError::QueryExecution(
@@ -3449,7 +3467,7 @@ mod tests {
             } else {
                 None
             };
-            let answer = captured.unwrap_or_else(|| self.answer());
+            let answer = captured.unwrap_or_else(|| self.answer_to(typeql));
             Box::pin(async move { Ok(answer) })
         }
         fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {

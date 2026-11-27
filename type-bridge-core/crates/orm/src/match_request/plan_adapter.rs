@@ -22,15 +22,13 @@ use type_bridge_contract::query_plan::{QueryOperand, QueryOutput, QueryPattern};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 /// One typed read's plan stack under construction. Every plan is built by
-/// one [`PlanBuilder`]: the plans of a stack share its declarations and
-/// leading match, and each plan's own patterns and stages are rewound after
-/// it is built.
+/// one [`PlanBuilder`]: the plans of a stack extend one shared leading
+/// match, each from its own copy of the recording.
 struct Draft<'a> {
     registry: &'a DescriptorRegistry,
     request: &'a ValidatedMatchRequest,
     authority: &'a MatchRequestAdapterAuthority,
     plan: PlanBuilder,
-    values: Vec<Option<CanonicalValue>>,
     iids: BTreeMap<super::BindingId, BindingId>,
 }
 
@@ -42,14 +40,11 @@ impl<'a> Draft<'a> {
     ) -> Result<Self, Diagnostic> {
         let mut limits = request.limits();
         limits.structural.selected_slots = limits.structural.bindings;
-        let mut plan = PlanBuilder::with_limits(limits);
-        plan.ordinal_names();
         let mut draft = Self {
             registry,
             request,
             authority,
-            plan,
-            values: vec![],
+            plan: PlanBuilder::with_limits(limits),
             iids: BTreeMap::new(),
         };
         for binding in &request.request().plan.bindings {
@@ -67,21 +62,14 @@ impl<'a> Draft<'a> {
             }
         }
         if let Some(predicate) = &request.request().plan.predicate {
-            draft.plan.group();
             draft.expression(predicate)?;
-            draft.plan.end();
         }
         Ok(draft)
     }
 
+    /// A request value; the builder transports it as a parameter.
     fn input(&mut self, value: CanonicalValue) -> QueryOperand {
-        let column = self.plan.input(
-            &format!("input{}", self.values.len()),
-            value.value_type(),
-            false,
-        );
-        self.values.push(Some(value));
-        QueryOperand::Input { column }
+        QueryOperand::Literal { value }
     }
 
     fn value(&mut self, value: &AttributeValue) -> Result<QueryOperand, Diagnostic> {
@@ -301,22 +289,25 @@ impl<'a> Draft<'a> {
         Ok(())
     }
 
-    /// Build the plan answering `columns` from the shared leading match and
-    /// the stages recorded since `mark`, then rewind to `mark`.
-    fn finish(&mut self, mark: usize, columns: Vec<BindingId>) -> Result<QueryPlan, Diagnostic> {
-        if !self.values.is_empty() {
-            self.plan.row(self.values.clone());
-        }
-        let plan = self.plan.returning(columns).build(
-            self.authority.declared(),
-            self.authority
-                .context()
-                .managed_state()
-                .managed_semantic_schema()
-                .clone(),
-        );
-        self.plan.rewind(mark);
-        plan
+    /// Build one plan of the stack: `extend` adds its own patterns and
+    /// stages to a copy of the shared recording and returns its columns.
+    fn plan_of(
+        &mut self,
+        extend: impl FnOnce(&mut Self) -> Result<Vec<BindingId>, Diagnostic>,
+    ) -> Result<QueryPlan, Diagnostic> {
+        let shared = (self.plan.clone(), self.iids.clone());
+        let built = extend(self).and_then(|columns| {
+            self.plan.returning(columns).build(
+                self.authority.declared(),
+                self.authority
+                    .context()
+                    .managed_state()
+                    .managed_semantic_schema()
+                    .clone(),
+            )
+        });
+        (self.plan, self.iids) = shared;
+        built
     }
 }
 
@@ -551,26 +542,23 @@ pub(crate) enum Layout {
 
 impl Draft<'_> {
     fn count(&mut self, root: super::BindingId) -> Result<QueryPlan, Diagnostic> {
-        use type_bridge_contract::query_plan::Reducer;
-        let mark = self.plan.mark();
         let root = BindingId::new(root.get())?;
-        let result = self
-            .plan
-            .select(vec![root])
-            .distinct()
-            .reduce(vec![], &[(Reducer::Count, None)]);
-        self.finish(mark, result)
+        self.plan_of(|draft| {
+            draft.plan.select(vec![root]).count();
+            Ok(vec![])
+        })
     }
 
-    /// Add the window's order fields and IID tie-breaks to the leading
-    /// match, then its stages; returns the mark the window plan rewinds to.
+    /// Record the window's order fields and stages. An explicit order gains
+    /// IID tie-breaks for the selected bindings it does not order totally;
+    /// a window without an order is ordered by IID when built.
     fn window(
         &mut self,
         selected: &[super::BindingId],
         order: &super::StableOrderSpec,
         window: super::Window,
         stable: bool,
-    ) -> Result<usize, Diagnostic> {
+    ) -> Result<(), Diagnostic> {
         use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
         let mut retained = selected
             .iter()
@@ -613,12 +601,13 @@ impl Draft<'_> {
                 ));
             }
         }
-        for selected in selected.iter().filter(|binding| !keyed.contains(binding)) {
-            let binding = self.iid(*selected)?;
-            retained.push(binding);
-            terms.push(OrderTerm::new(binding, OrderDirection::Ascending));
+        if !terms.is_empty() {
+            for selected in selected.iter().filter(|binding| !keyed.contains(binding)) {
+                let binding = self.iid(*selected)?;
+                retained.push(binding);
+                terms.push(OrderTerm::new(binding, OrderDirection::Ascending));
+            }
         }
-        let mark = self.plan.mark();
         self.plan.select(retained).distinct();
         if !terms.is_empty() {
             self.plan.sort(terms);
@@ -627,7 +616,7 @@ impl Draft<'_> {
             self.plan.offset(window.offset);
         }
         self.plan.limit(window.limit);
-        Ok(mark)
+        Ok(())
     }
 }
 
@@ -674,13 +663,11 @@ pub(crate) fn adapt_match_request_under_authority(
             }
         }
         MatchOperation::ExistsBy { root } => {
-            let mark = draft.plan.mark();
-            draft
-                .plan
-                .select(vec![BindingId::new(root.get())?])
-                .distinct()
-                .exists();
-            plans.push(draft.finish(mark, vec![])?);
+            let selected = BindingId::new(root.get())?;
+            plans.push(draft.plan_of(|draft| {
+                draft.plan.select(vec![selected]).exists();
+                Ok(vec![])
+            })?);
             Layout::Exists {
                 root: *root,
                 answer: 0,
@@ -737,14 +724,11 @@ pub(crate) fn adapt_match_request_under_authority(
             }
             fields.sort_by_key(|field| (field.binding(), field.attribute().clone()));
             fields.dedup();
-            let mut witnesses = Vec::new();
-            for field in fields {
+            for field in &fields {
                 draft.plan.optional();
-                let binding = draft.plan.field(field.binding(), field.attribute().clone());
+                draft.plan.field(field.binding(), field.attribute().clone());
                 draft.plan.end();
-                witnesses.push((field, binding));
             }
-            let mark = draft.window(&selected, request.stable_order(), actual_window, stable)?;
             let model_output = adapt_output(output, request, registry, request.request())?;
             let order = adapt_stable_order(
                 request.stable_order(),
@@ -755,13 +739,21 @@ pub(crate) fn adapt_match_request_under_authority(
                 registry,
                 request.request(),
             )?;
-            let source = draft.finish(
-                mark,
-                selected
-                    .iter()
-                    .map(|binding| BindingId::new(binding.get()))
-                    .collect::<Result<_, _>>()?,
-            )?;
+            let columns = selected
+                .iter()
+                .map(|binding| BindingId::new(binding.get()))
+                .collect::<Result<_, _>>()?;
+            let source = draft.plan_of(|draft| {
+                draft.window(&selected, request.stable_order(), actual_window, stable)?;
+                Ok(columns)
+            })?;
+            let witnesses = fields
+                .into_iter()
+                .map(|field| {
+                    let binding = witness(&source, &field)?;
+                    Ok((field, binding))
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?;
             let model_slots = request
                 .request()
                 .plan
@@ -967,9 +959,10 @@ pub(crate) fn adapt_match_request_under_authority(
                             "group binding has no hydration authority",
                         )
                     })?;
-                let mark = draft.plan.mark();
-                draft.plan.select(vec![*binding]).distinct();
-                let source = draft.finish(mark, vec![*binding])?;
+                let source = draft.plan_of(|draft| {
+                    draft.plan.select(vec![*binding]).distinct();
+                    Ok(vec![*binding])
+                })?;
                 document_plans = super::plan_fetch_stack::append_hydration_partitions(
                     super::plan_fetch_stack::FetchPrefix {
                         source: &source,
@@ -1010,8 +1003,18 @@ impl Draft<'_> {
         terms: &[&super::ReduceTerm],
         long_input: bool,
     ) -> Result<QueryPlan, Diagnostic> {
+        self.plan_of(|draft| draft.reduction(root, group, terms, long_input))
+    }
+
+    /// Record one reduction's input fields and stages; returns its columns.
+    fn reduction(
+        &mut self,
+        root: BindingId,
+        group: Option<&type_bridge_contract::query_plan::ModelReductionKey>,
+        terms: &[&super::ReduceTerm],
+        long_input: bool,
+    ) -> Result<Vec<BindingId>, Diagnostic> {
         use type_bridge_contract::query_plan::Reducer;
-        let mark = self.plan.mark();
         let mut groups = Vec::new();
         let mut group_fields = Vec::new();
         match group {
@@ -1033,22 +1036,6 @@ impl Draft<'_> {
             Some(field) => Some(self.field(field)?),
             None => None,
         };
-        // A constant group preserves absence on empty statistical input streams.
-        let constant_group = groups.is_empty()
-            && terms.iter().any(|term| {
-                !matches!(
-                    term.reduction,
-                    super::Reduction::Count | super::Reduction::Sum
-                )
-            });
-        if constant_group {
-            groups.push(self.plan.let_value(
-                Site::new(root, "group"),
-                Expr::Operand(QueryOperand::Literal {
-                    value: CanonicalValue::Long(1),
-                }),
-            ));
-        }
         let exact_sum = long_input
             && terms.iter().any(|term| {
                 matches!(
@@ -1125,11 +1112,7 @@ impl Draft<'_> {
             selected.extend([low, high]);
         }
         selected.extend(floating_input);
-        let mut columns = if constant_group {
-            vec![]
-        } else {
-            groups.clone()
-        };
+        let mut columns = groups.clone();
         let mut reducers = Vec::new();
         let mut exact_assigned = false;
         for term in terms {
@@ -1177,8 +1160,45 @@ impl Draft<'_> {
                 .distinct()
                 .reduce(groups, &reducers),
         );
-        self.finish(mark, columns)
+        Ok(columns)
     }
+}
+
+/// The binding of a hidden predicate field's optional witness in a built plan.
+fn witness(
+    plan: &QueryPlan,
+    field: &type_bridge_contract::query_plan::ModelField,
+) -> Result<BindingId, Diagnostic> {
+    use type_bridge_contract::query_plan::Pattern;
+    let Some(Stage::Match { patterns }) = plan.pipeline().first() else {
+        return Err(integrity(
+            "query_plan_adapter_witness",
+            "a selection plan starts with its match",
+        ));
+    };
+    patterns
+        .iter()
+        .find_map(|pattern| match pattern {
+            Pattern::Read(QueryPattern::Try { patterns }) => match patterns.as_slice() {
+                [
+                    QueryPattern::Has {
+                        owner,
+                        attribute,
+                        attribute_id,
+                    },
+                ] if *owner == field.binding() && attribute_id == field.attribute() => {
+                    Some(*attribute)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or_else(|| {
+            integrity(
+                "query_plan_adapter_witness",
+                "a hidden predicate field has no optional witness",
+            )
+        })
 }
 
 fn hidden_predicate_fields(

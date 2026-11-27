@@ -2567,7 +2567,7 @@ mod tests {
     }
     fn count_answer(value: i64) -> QueryResult {
         QueryResult::Rows(vec![
-            serde_json::json!({"b1":{"category":"value","value_type":"integer","value":value}}),
+            serde_json::json!({"PlanCount":{"category":"value","value_type":"integer","value":value}}),
         ])
     }
     fn person_document(iid: &str, name: &str) -> Value {
@@ -2591,8 +2591,8 @@ mod tests {
     fn hidden_answers() -> Vec<QueryResult> {
         vec![
             QueryResult::Rows(vec![serde_json::json!({
-                "b0":{"category":"entity","label":"person","iid":"0x01"},
-                "b1":{"category":"entity","label":"person","iid":"0x02"}
+                "person":{"category":"entity","label":"person","iid":"0x01"},
+                "person_2":{"category":"entity","label":"person","iid":"0x02"}
             })]),
             person_documents(&[("0x01", "Ada")]),
         ]
@@ -2762,14 +2762,14 @@ mod tests {
             .iter()
             .map(|iid| {
                 serde_json::json!({
-                    "b0":{"category":"entity","label":"person","iid":iid},
-                    "b1":{"category":"entity","label":"person","iid":"0xffff"}
+                    "person":{"category":"entity","label":"person","iid":iid},
+                    "person_2":{"category":"entity","label":"person","iid":"0xffff"}
                 })
             })
             .collect();
         rows.push(serde_json::json!({
-            "b0":{"category":"entity","label":"person","iid":ids[0]},
-            "b1":{"category":"entity","label":"person","iid":"0xfffe"}
+            "person":{"category":"entity","label":"person","iid":ids[0]},
+            "person_2":{"category":"entity","label":"person","iid":"0xfffe"}
         }));
         let mut answers = vec![QueryResult::Rows(rows)];
         answers.extend(ids.chunks(256).map(|chunk| {
@@ -2833,7 +2833,12 @@ mod tests {
         else {
             panic!("fetch");
         };
-        let witness = format!("$b{}", witnesses[0].1.get());
+        let witness = format!(
+            "${}",
+            stack.plans[0].bindings()[usize::from(witnesses[0].1.get())]
+                .variable()
+                .as_str()
+        );
         let explanation = crate::execution_program::explain_match(&registry, &request).unwrap();
         let crate::execution_program::ExplainedStep::Bound { plan, .. } = &explanation.steps[0]
         else {
@@ -2892,7 +2897,7 @@ mod tests {
         let forward = window
             .split("let ")
             .nth(1)
-            .and_then(|text| text.split_once(" = $input"))
+            .and_then(|text| text.split_once(" = $name"))
             .map(|(alias, _)| alias.to_owned())
             .unwrap();
         assert!(rematch.contains(&format!("== {forward}")), "{statement}");
@@ -2933,21 +2938,22 @@ mod tests {
         };
         let statement = &plan.statements[0];
         let (window, rematch) = statement.split_once("limit ").unwrap();
-        // Inputs follow predicate order: input0 = "Ada" (root), input1 = "Grace".
+        // Parameters follow the canonical order: $name = "Ada" (root),
+        // $name_2 = "Grace".
         assert!(
-            window.contains("== $input0;") && window.contains("== $input1;"),
+            window.contains("== $name;") && window.contains("== $name_2;"),
             "{statement}"
         );
         assert!(rematch.contains("== $plan_model_input1;"), "{statement}");
-        assert!(!rematch.contains("input0"), "{statement}");
+        assert!(!rematch.contains("== $name;"), "{statement}");
         assert!(!statement.contains("let $plan_model_input0"), "{statement}");
         assert!(
-            statement.contains("let $plan_model_input1 = $input1;"),
+            statement.contains("let $plan_model_input1 = $name_2;"),
             "{statement}"
         );
         // The hidden binding keeps its join to the root.
         assert!(
-            rematch.contains("$b0") && rematch.contains("$b1"),
+            rematch.contains("$person isa!") && rematch.contains("$person_2 has"),
             "{statement}"
         );
     }
@@ -2973,7 +2979,10 @@ mod tests {
         };
         assert_eq!(stack.plans.len(), 2);
         assert_eq!(witnesses.len(), 1);
-        let column = format!("b{}", witnesses[0].1.get());
+        let column = stack.plans[0].bindings()[usize::from(witnesses[0].1.get())]
+            .variable()
+            .as_str()
+            .to_owned();
         for (value, succeeds) in [
             (
                 Some(
@@ -3235,7 +3244,7 @@ mod tests {
         };
         let request = validate_match_request(&registry, raw).unwrap();
         let mut answers = vec![QueryResult::Rows(vec![serde_json::json!({
-            "b2":{"category":"value","value_type":"integer","value":1}
+            "PlanCount":{"category":"value","value_type":"integer","value":1}
         })])];
         answers.extend(hidden_answers());
         answers.push(person_documents(&[("0x02", "Grace")]));
@@ -3335,7 +3344,7 @@ mod tests {
             validate_match_request(&registry, raw).unwrap()
         };
         let mut answers = vec![QueryResult::Rows(vec![serde_json::json!({
-            "b2":{"category":"value","value_type":"integer","value":1}
+            "PlanCount":{"category":"value","value_type":"integer","value":1}
         })])];
         answers.extend(hidden_answers());
         answers.push(person_documents(&[("0x02", "Grace")]));

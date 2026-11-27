@@ -28,7 +28,8 @@ fn generated_field_cache_and_implicit_inputs_equal_the_explicit_builder() {
     let mut explicit = Plan::<PlanAnswer, Shop>::builder();
     let item = explicit.exact::<Item>();
     let stock = explicit.field(item, ItemType::stock);
-    let minimum = explicit.input::<i64>("item_stock_2");
+    // A read parameter is named after the compared attribute.
+    let minimum = explicit.input::<i64>("stock");
     explicit
         .where_(stock.ge(minimum))
         .row([minimum.value(2)])
@@ -462,13 +463,19 @@ impl TransactionOps for Tx {
         } else {
             None
         };
-        let rows = self
+        let mut rows = self
             .0
             .lock()
             .unwrap()
             .2
             .clone()
             .unwrap_or_else(|| vec![serde_json::json!({})]);
+        // A count statement answers one reduced row: the row count.
+        if q.contains("$PlanCount = count") {
+            rows = vec![serde_json::json!({"PlanCount": {
+                "category": "value", "value_type": "integer", "value": rows.len()
+            }})];
+        }
         Box::pin(async move {
             Ok(documents
                 .map(QueryResult::Documents)

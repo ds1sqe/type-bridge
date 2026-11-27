@@ -983,7 +983,7 @@ async fn native_read_terminals_preserve_filters_windows_not_found_and_scalar_res
             QueryResult::Documents(vec![document]),
             QueryResult::Documents(vec![]),
             QueryResult::Rows(vec![
-                serde_json::json!({"count1":{"kind":"value","value":CanonicalValue::Long(3)}}),
+                serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(3)}}),
             ]),
             QueryResult::Rows(vec![
                 serde_json::json!({"root0":{"kind":"thing","iid":"0x11","type_id":{"kind":if relation {"relation"} else {"entity"},"label":if relation {"employment"} else {"person"}}}}),
@@ -1055,7 +1055,7 @@ async fn native_read_terminals_preserve_filters_windows_not_found_and_scalar_res
         assert!(state.queries[0].contains(&format!("isa! {label}")));
         assert!(state.queries[0].contains(if relation { "has position" } else { "has name" }));
         assert!(state.queries[1].contains("limit 1"));
-        assert!(state.queries[3].contains("reduce $count1 = count"));
+        assert!(state.queries[3].contains("reduce $PlanCount = count"));
         for query in &state.queries[3..] {
             assert!(!query.contains("fetch"));
         }

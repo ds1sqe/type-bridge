@@ -241,6 +241,7 @@ pub(crate) fn native_stack_answers(
             }]);
         }
         if plan.operation() == Operation::Exists { return PlanAnswer::Exists(true); }
+        if plan.operation() == Operation::Count { return PlanAnswer::Count(1); }
         let reduced = plan.pipeline().iter().any(|stage| matches!(stage, Stage::Reduce { .. }));
         let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = plan.output() else { panic!("rows"); };
         let row = columns.iter().map(|column| {
@@ -250,7 +251,7 @@ pub(crate) fn native_stack_answers(
                 other => panic!("unexpected scalar fixture type: {other:?}"),
             } } }
                 else { RemoteValue::Thing { iid: if column.get() == 0 { "0x01" } else { "0x02" }.into(), type_id: TypeId::new(if column.get() == 0 { TypeKind::Entity } else { TypeKind::Relation }, if column.get() == 0 { "person" } else { "employment" }).unwrap() } };
-            (format!("b{}",column.get()), serde_json::to_value(value).unwrap())
+            (variable(plan, column.get()), serde_json::to_value(value).unwrap())
         }).collect::<serde_json::Map<_,_>>();
         PlanAnswer::Rows(vec![serde_json::Value::Object(row)])
     }).collect()
@@ -326,7 +327,7 @@ fn native_stacks_preserve_hydrated_result_proofs_and_refuse_window_mismatches() 
         let crate::query_plan_exec::PlanAnswer::Rows(rows) = &mut unexpected[selection] else {
             panic!("selection");
         };
-        rows[0]["b0"]["iid"] = serde_json::json!("0x09");
+        rows[0][variable(&stack.plans[selection], 0)]["iid"] = serde_json::json!("0x09");
         assert_eq!(
             crate::match_request::plan_result::resolve(&stack, &request, &unexpected, policy)
                 .unwrap_err()
@@ -382,7 +383,7 @@ fn native_selected_relation_roles_recheck_correlated_hidden_player_identity() {
     let crate::query_plan_exec::PlanAnswer::Rows(rows) = &mut answers[*mapping] else {
         panic!("rows");
     };
-    rows[0]["b0"]["iid"] = serde_json::json!("0x03");
+    rows[0][variable(&stack.plans[*mapping], 0)]["iid"] = serde_json::json!("0x03");
     assert_eq!(
         crate::match_request::plan_result::resolve(&stack, &request, &answers, policy)
             .unwrap_err()
@@ -553,6 +554,8 @@ async fn native_typed_read_stacks_match_live_rows_pages_counts_and_subtype_roles
             OwnedAttributeDescriptor { field_name: "category".into(), attr_name: "category".into(), value_type: ValueType::String, annotations: vec![], is_optional: false, is_ordered: false, doc: None, meta: Default::default() },
         ], doc: None, meta: Default::default() }).unwrap();
         let measure_plan = MatchPlan { bindings: vec![MatchBinding { id: V1BindingId::new(0), descriptor: DescriptorId::new("entity:measurement"), thing_kind: ThingKind::Entity, match_mode: MatchMode::Exact }], predicate: None, allowed_cross_joins: BTreeSet::new() };
+        // No measurement has this category: a global reduce over no rows.
+        let empty_plan = MatchPlan { predicate: Some(MatchExpr::FieldValue { field: BoundFieldId::new(V1BindingId::new(0), FieldId::new(DescriptorId::new("entity:measurement"), "category")), operator: ComparisonOp::Equal, value: AttributeValue::String("none".into()) }), ..measure_plan.clone() };
         let reducers = [crate::match_request::Reduction::Count, crate::match_request::Reduction::Sum, crate::match_request::Reduction::Min, crate::match_request::Reduction::Max, crate::match_request::Reduction::Mean, crate::match_request::Reduction::Median, crate::match_request::Reduction::Std].into_iter().map(|reduction| crate::match_request::ReduceTerm { reduction, input: reduction.requires_input().then(|| BoundFieldId::new(V1BindingId::new(0), FieldId::new(DescriptorId::new("entity:measurement"), "score"))) }).collect::<Vec<_>>();
         let category = BoundFieldId::new(V1BindingId::new(0), FieldId::new(DescriptorId::new("entity:measurement"), "category"));
         let mut roles = registry.relation("employment").unwrap().roles.clone();
@@ -579,6 +582,7 @@ async fn native_typed_read_stacks_match_live_rows_pages_counts_and_subtype_roles
             ("count", representative_plan(), MatchOperation::CountBy { root: V1BindingId::new(0) }),
             ("exists", representative_plan(), MatchOperation::ExistsBy { root: V1BindingId::new(0) }),
             ("reduce", measure_plan.clone(), MatchOperation::ReduceBy { root: V1BindingId::new(0), group: None, reducers: reducers.clone() }),
+            ("reduce-empty", empty_plan, MatchOperation::ReduceBy { root: V1BindingId::new(0), group: None, reducers: reducers.clone() }),
             ("reduce-field", measure_plan.clone(), MatchOperation::ReduceByField { root: V1BindingId::new(0), group: category.clone(), reducers: reducers.clone() }),
             ("reduce-fields", measure_plan, MatchOperation::ReduceByFields { root: V1BindingId::new(0), groups: vec![category, BoundFieldId::new(V1BindingId::new(0), FieldId::new(DescriptorId::new("entity:measurement"), "bucket"))], reducers }),
             ("subtype-roles", subtype_plan, MatchOperation::FetchRows { output, order: vec![], window: Window { offset: 0, limit: 10 }, cardinality: RowCardinality::Complete }),
@@ -602,6 +606,12 @@ async fn native_typed_read_stacks_match_live_rows_pages_counts_and_subtype_roles
                 ("page-total", crate::match_request::MatchResult::Page { entries, total, .. }) => { assert_eq!(entries.len(), 1); assert_eq!(*total, Some(2)); },
                 ("count", crate::match_request::MatchResult::Count { value, .. }) => assert_eq!(*value, 2),
                 ("exists", crate::match_request::MatchResult::Exists { value, .. }) => assert!(*value),
+                ("reduce-empty", crate::match_request::MatchResult::Reduction { rows, .. }) => {
+                    use crate::match_request::ReducedValue;
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].values()[..4], [ReducedValue::Count(0), ReducedValue::Long(Some(0)), ReducedValue::Long(None), ReducedValue::Long(None)]);
+                    assert_eq!(rows[0].values()[4..], [ReducedValue::Double(None), ReducedValue::Double(None), ReducedValue::Double(None)]);
+                }
                 ("reduce", crate::match_request::MatchResult::Reduction { rows, .. }) => {
                     assert_eq!(rows.len(), if label == "reduce" { 1 } else { 3 });
                     assert_eq!(rows[0].values()[1], crate::match_request::ReducedValue::Long(Some(70)));
@@ -1056,7 +1066,7 @@ fn native_witness_reduction_uses_minimum_witness_iid_with_existing_reducer() {
         match answer {
             PlanAnswer::Rows(rows) => {
                 let mut second = rows[0].clone();
-                second["b1"]["iid"] = serde_json::json!("0x03");
+                second[variable(plan, 1)]["iid"] = serde_json::json!("0x03");
                 rows.push(second);
             }
             PlanAnswer::Documents(documents) if matches!(plan.pipeline().last(),Some(Stage::Fetch(document)) if document.thing.get()==1) =>
@@ -1305,7 +1315,7 @@ fn wide_relation_fetch_and_grouped_reduction_equal_raised_limits() {
                         let value = if column.get() == 0 {
                             json!({"kind":"thing", "iid":"0x20", "type_id":{"kind":"relation", "label":"wide-relation"}})
                         } else { serde_json::to_value(type_bridge_contract::query_remote::RemoteValue::Value { value: type_bridge_contract::value::CanonicalValue::Long(1) }).unwrap() };
-                        (format!("b{}",column.get()),value)
+                        (variable(plan, column.get()),value)
                     }).collect::<serde_json::Map<_,_>>();
                     PlanAnswer::Rows(vec![row.into()])
                 }
@@ -1647,4 +1657,330 @@ fn abstract_bindings_refuse_exact_and_lower_subtype_reads() {
         assert!(typeql.contains(&format!("isa {name}")), "{typeql}");
         assert!(!typeql.contains("isa!"), "{typeql}");
     }
+}
+
+/// The variable a built plan gives binding `binding`.
+fn variable(plan: &type_bridge_contract::query_plan::QueryPlan, binding: u16) -> String {
+    plan.bindings()[usize::from(binding)]
+        .variable()
+        .as_str()
+        .to_owned()
+}
+
+/// A typed read and a recorded read of one query build one plan, and the
+/// order of a typed request's conditions does not change it.
+#[test]
+fn typed_and_recorded_reads_of_one_query_build_the_same_plan() {
+    use crate::match_request::{ReduceTerm, Reduction};
+    use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
+    use type_bridge_contract::query_plan::{
+        OrderDirection, OrderTerm, PlanBuilder, QueryOperand, QueryPlan, Reducer, Stage,
+    };
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+    let registry = registry();
+    let authority = MatchRequestAdapterAuthority::from_registry(&registry).unwrap();
+    let text = |plan: &QueryPlan| String::from_utf8(plan.canonical_bytes().unwrap()).unwrap();
+    let typed = |plan: MatchPlan, operation| {
+        let request = validate_match_request(&registry, MatchRequest::v1(plan, operation)).unwrap();
+        crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap()
+    };
+    let recorded = |record: &dyn Fn(&mut PlanBuilder)| {
+        let mut plan = PlanBuilder::new();
+        record(&mut plan);
+        plan.build(
+            authority.declared(),
+            authority
+                .context()
+                .managed_state()
+                .managed_semantic_schema()
+                .clone(),
+        )
+        .unwrap()
+    };
+    let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+    let employment = TypeId::new(TypeKind::Relation, "employment").unwrap();
+    let name = AttributeId::new("person-name").unwrap();
+    let value = |text: &str| QueryOperand::Literal {
+        value: CanonicalValue::String(CanonicalString::new(text).unwrap()),
+    };
+    let binding = |binding| QueryOperand::Binding { binding };
+    let condition = |operator, text: &str| MatchExpr::FieldValue {
+        field: name_field(),
+        operator,
+        value: AttributeValue::String(text.into()),
+    };
+    let people = |predicate| MatchPlan {
+        bindings: vec![MatchBinding {
+            id: V1BindingId::new(0),
+            descriptor: DescriptorId::new("entity:person"),
+            thing_kind: ThingKind::Entity,
+            match_mode: MatchMode::Exact,
+        }],
+        predicate: Some(predicate),
+        allowed_cross_joins: BTreeSet::new(),
+    };
+    let named = |plan: &mut PlanBuilder| {
+        let root = plan.exact(person.clone());
+        let field = plan.field(root, name.clone());
+        plan.compare(binding(field), ValueComparator::GreaterOrEqual, value("A"));
+        root
+    };
+    let root = V1BindingId::new(0);
+    let by_name = vec![MatchOrder {
+        field: name_field(),
+        direction: SortDirection::Ascending,
+        missing: MissingOrder::Reject,
+    }];
+
+    // One binding with a predicate, read as models.
+    let rows = typed(
+        people(condition(ComparisonOp::GreaterThanOrEqual, "A")),
+        MatchOperation::FetchRows {
+            output: FetchShape::Positional {
+                slots: vec![FetchSlot::One { binding: root }],
+            },
+            order: by_name.clone(),
+            window: Window {
+                offset: 0,
+                limit: 2,
+            },
+            cardinality: RowCardinality::BoundedMany,
+        },
+    );
+    assert_eq!(rows.plans.len(), 1);
+    assert_eq!(
+        text(&rows.plans[0]),
+        text(&recorded(&|plan| {
+            let root = named(plan);
+            let order = plan.field(root, name.clone());
+            plan.select(vec![root, order])
+                .distinct()
+                .sort(vec![OrderTerm::new(order, OrderDirection::Ascending)])
+                .limit(2)
+                .fetch(root, vec![]);
+        }))
+    );
+
+    // Count and exists.
+    let count = typed(
+        people(condition(ComparisonOp::GreaterThanOrEqual, "A")),
+        MatchOperation::CountBy { root },
+    );
+    assert_eq!(
+        text(&count.plans[0]),
+        text(&recorded(&|plan| {
+            let root = named(plan);
+            plan.select(vec![root]).count();
+        }))
+    );
+    let exists = typed(
+        people(condition(ComparisonOp::GreaterThanOrEqual, "A")),
+        MatchOperation::ExistsBy { root },
+    );
+    assert_eq!(
+        text(&exists.plans[0]),
+        text(&recorded(&|plan| {
+            let root = named(plan);
+            plan.select(vec![root]).exists();
+        }))
+    );
+
+    // A grouped reduce.
+    let grouped = typed(
+        people(condition(ComparisonOp::GreaterThanOrEqual, "A")),
+        MatchOperation::ReduceByField {
+            root,
+            group: name_field(),
+            reducers: vec![ReduceTerm {
+                reduction: Reduction::Count,
+                input: None,
+            }],
+        },
+    );
+    assert_eq!(
+        text(&grouped.plans[0]),
+        text(&recorded(&|plan| {
+            let root = named(plan);
+            let group = plan.field(root, name.clone());
+            let reduced = plan
+                .select(vec![root, group])
+                .distinct()
+                .reduce(vec![group], &[(Reducer::Count, None)]);
+            plan.returning(vec![group, reduced[0]]);
+        }))
+    );
+
+    // A two-binding join with a sort and a limit: the typed stack's mapping
+    // plan opens with the recorded window.
+    let join = typed(
+        MatchPlan {
+            bindings: vec![
+                MatchBinding {
+                    id: root,
+                    descriptor: DescriptorId::new("entity:person"),
+                    thing_kind: ThingKind::Entity,
+                    match_mode: MatchMode::Exact,
+                },
+                MatchBinding {
+                    id: V1BindingId::new(1),
+                    descriptor: DescriptorId::new("relation:employment"),
+                    thing_kind: ThingKind::Relation,
+                    match_mode: MatchMode::Exact,
+                },
+            ],
+            predicate: Some(MatchExpr::RoleEdge {
+                id: RoleEdgeId::new(0),
+                relation: V1BindingId::new(1),
+                role: V1RoleId::new(DescriptorId::new("relation:employment"), "worker"),
+                player: root,
+            }),
+            allowed_cross_joins: BTreeSet::new(),
+        },
+        MatchOperation::FetchRows {
+            output: FetchShape::Positional {
+                slots: vec![
+                    FetchSlot::One { binding: root },
+                    FetchSlot::One {
+                        binding: V1BindingId::new(1),
+                    },
+                ],
+            },
+            order: by_name,
+            window: Window {
+                offset: 0,
+                limit: 2,
+            },
+            cardinality: RowCardinality::BoundedMany,
+        },
+    );
+    let window = recorded(&|plan| {
+        let root = plan.exact(person.clone());
+        let relation = plan.exact(employment.clone());
+        plan.links(
+            relation,
+            type_bridge_contract::id::RoleId::new("employment", "worker").unwrap(),
+            root,
+        );
+        let order = plan.field(root, name.clone());
+        // The key orders the person totally; the relation needs a tie-break.
+        let tie = plan.let_value(
+            type_bridge_contract::query_plan::Site::new(relation, "iid"),
+            type_bridge_contract::query_plan::Expr::Iid { binding: relation },
+        );
+        plan.select(vec![root, relation, order, tie])
+            .distinct()
+            .sort(vec![
+                OrderTerm::new(order, OrderDirection::Ascending),
+                OrderTerm::new(tie, OrderDirection::Ascending),
+            ])
+            .limit(2)
+            .returning(vec![root, relation]);
+    });
+    let crate::match_request::plan_adapter::Layout::Fetch {
+        mapping: Some(mapping),
+        ..
+    } = &join.layout
+    else {
+        panic!("a join maps its window")
+    };
+    let mapped = &join.plans[*mapping];
+    assert_eq!(
+        mapped.pipeline()[..window.pipeline().len()],
+        *window.pipeline()
+    );
+    assert_eq!(
+        mapped.bindings()[..window.bindings().len()],
+        *window.bindings()
+    );
+    assert!(matches!(window.pipeline()[3], Stage::Sort { .. }));
+
+    // The order of a typed request's conditions does not change its plan.
+    let both = |first, second| {
+        typed(
+            people(MatchExpr::And {
+                expressions: vec![first, second],
+            }),
+            MatchOperation::CountBy { root },
+        )
+        .plans
+        .remove(0)
+    };
+    assert_eq!(
+        text(&both(
+            condition(ComparisonOp::GreaterThanOrEqual, "A"),
+            condition(ComparisonOp::NotEqual, "Z")
+        )),
+        text(&both(
+            condition(ComparisonOp::NotEqual, "Z"),
+            condition(ComparisonOp::GreaterThanOrEqual, "A")
+        ))
+    );
+    let _ = BindingId::new(0);
+}
+
+/// Global statistics need no constant group; the reduction is one row
+/// whose statistics are optional.
+#[test]
+fn global_statistics_reduce_without_a_group() {
+    use crate::match_request::{ReduceTerm, Reduction};
+    use type_bridge_contract::query_plan::Stage;
+    let registry = registry();
+    registry
+        .register_entity(EntityDescriptor {
+            type_name: "measurement".into(),
+            is_abstract: false,
+            parent_type: None,
+            owned_attributes: vec![OwnedAttributeDescriptor {
+                field_name: "score".into(),
+                attr_name: "score".into(),
+                value_type: ValueType::Long,
+                annotations: vec![],
+                is_optional: true,
+                is_ordered: false,
+                doc: None,
+                meta: Default::default(),
+            }],
+            doc: None,
+            meta: Default::default(),
+        })
+        .unwrap();
+    let root = V1BindingId::new(0);
+    let request = validate_match_request(
+        &registry,
+        MatchRequest::v1(
+            MatchPlan {
+                bindings: vec![MatchBinding {
+                    id: root,
+                    descriptor: DescriptorId::new("entity:measurement"),
+                    thing_kind: ThingKind::Entity,
+                    match_mode: MatchMode::Exact,
+                }],
+                predicate: None,
+                allowed_cross_joins: BTreeSet::new(),
+            },
+            MatchOperation::ReduceBy {
+                root,
+                group: None,
+                reducers: vec![ReduceTerm {
+                    reduction: Reduction::Max,
+                    input: Some(BoundFieldId::new(
+                        root,
+                        FieldId::new(DescriptorId::new("entity:measurement"), "score"),
+                    )),
+                }],
+            },
+        ),
+    )
+    .unwrap();
+    let stack =
+        crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
+    let reduction = stack.plans.last().unwrap();
+    assert!(reduction.pipeline().iter().any(|stage| matches!(stage,
+        Stage::Reduce { groups, .. } if groups.is_empty())));
+    let lowered = crate::query_plan_exec::lower(reduction).unwrap();
+    let text = type_bridge_core_lib::__internal::render(&lowered.query).unwrap();
+    assert!(
+        text.contains("= max(") && !text.contains("groupby"),
+        "{text}"
+    );
 }

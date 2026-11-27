@@ -6,7 +6,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "35459cbed9e638a5937695021ac1e2029c9035067fbadc36eed41032accefea7",
+          "digest": "3b48ae44c6d92f4bdc2a1dc3607ee679e7533d5996b7f6e8a0cfea057b32edef",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -28,7 +28,7 @@
                       "label": "person"
                     }
                   ],
-                  "variable": "b0"
+                  "variable": "person"
                 },
                 {
                   "id": 1,
@@ -38,7 +38,7 @@
                       "label": "foo__bar"
                     }
                   ],
-                  "variable": "b1"
+                  "variable": "person_foo__bar"
                 },
                 {
                   "id": 2,
@@ -48,18 +48,18 @@
                       "label": "score"
                     }
                   ],
-                  "variable": "b2"
+                  "variable": "person_score"
                 },
                 {
                   "id": 3,
                   "possible_types": [],
-                  "variable": "b3"
+                  "variable": "person_iid"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "b7cfa6bb4d9f3eab8f70e4903ef502e003c1994e7bafc6f1d2b727f81f4d9a7d",
+                "digest": "d3d52d6eafc1dad0f99b7d546c4433197fd3cdd7181d4c538d5120bed7a69dae",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -70,12 +70,12 @@
               "inputs": [
                 {
                   "optional": false,
-                  "public_name": "input0",
+                  "public_name": "score",
                   "value_type": "integer"
                 },
                 {
                   "optional": false,
-                  "public_name": "input1",
+                  "public_name": "foo__bar",
                   "value_type": "integer"
                 }
               ],
@@ -101,7 +101,7 @@
                 "query.stage.sort"
               ],
               "statements": [
-                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; let $b3 = iid($b0); select $b0, $b3; distinct; sort $b3 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { \"_iid\": iid($b0), \"_type\": label($PlanFetchType), \"attributes\": {  $b0.*}};"
+                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; let $person_iid = iid($person); select $person, $person_iid; distinct; sort $person_iid asc; limit 100001; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
               ],
               "write_statements": 0
             },
@@ -119,7 +119,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "f429684007f31323b6739f4baf2ed33aaeb623228c110aee59ffeaa3c93b1882",
+          "digest": "3a026a3ba2cae79deedf23d219a7a269f8371a14b35d4d569cc61382a29ba0bf",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -141,7 +141,7 @@
                       "label": "person"
                     }
                   ],
-                  "variable": "b0"
+                  "variable": "person"
                 },
                 {
                   "id": 1,
@@ -151,7 +151,7 @@
                       "label": "foo__bar"
                     }
                   ],
-                  "variable": "b1"
+                  "variable": "person_foo__bar"
                 },
                 {
                   "id": 2,
@@ -161,18 +161,13 @@
                       "label": "score"
                     }
                   ],
-                  "variable": "b2"
-                },
-                {
-                  "id": 3,
-                  "possible_types": [],
-                  "variable": "b3"
+                  "variable": "person_score"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "f4d8218a2cf1f293394a44d4e486876c79e14c88ab4d856ac5286c2f8bd9fcc6",
+                "digest": "92d1cb35e8b349d59c71cfdeb5b928b619d8f88da87be572a834fea93bdd682d",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -183,17 +178,17 @@
               "inputs": [
                 {
                   "optional": false,
-                  "public_name": "input0",
+                  "public_name": "score",
                   "value_type": "integer"
                 },
                 {
                   "optional": false,
-                  "public_name": "input1",
+                  "public_name": "foo__bar",
                   "value_type": "integer"
                 }
               ],
               "operation": {
-                "kind": "rows"
+                "kind": "count"
               },
               "read_statements": 1,
               "required_capabilities": [
@@ -206,11 +201,10 @@
                 "query.plan",
                 "query.plan.v3",
                 "query.stage.distinct",
-                "query.stage.reduce",
                 "query.stage.select"
               ],
               "statements": [
-                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; select $b0; distinct; reduce $b3 = count; select $b3;"
+                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; select $person; distinct; reduce $PlanCount = count;"
               ],
               "write_statements": 0
             },
@@ -331,7 +325,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "610c1a638bbd7b1ee696eb2e1f13acb635ab7529676850c289c85f31ab68dd3e",
+          "digest": "c6078ab8998ca0f3175862f0fffdcea111bba4080bfae473804655fd690fba19",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -353,7 +347,7 @@
                       "label": "person"
                     }
                   ],
-                  "variable": "b0"
+                  "variable": "person"
                 },
                 {
                   "id": 1,
@@ -363,7 +357,7 @@
                       "label": "foo__bar"
                     }
                   ],
-                  "variable": "b1"
+                  "variable": "person_foo__bar"
                 },
                 {
                   "id": 2,
@@ -373,13 +367,13 @@
                       "label": "score"
                     }
                   ],
-                  "variable": "b2"
+                  "variable": "person_score"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "71ec53a8ab06ecdedb40bef78716ced7415e66d41d245d8a8bc81b5bfbb8282e",
+                "digest": "84e209fa16707c702d8eed217659d9c6d4ff26f943c2ee26114f6ba4a93a419b",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -390,12 +384,12 @@
               "inputs": [
                 {
                   "optional": false,
-                  "public_name": "input0",
+                  "public_name": "score",
                   "value_type": "integer"
                 },
                 {
                   "optional": false,
-                  "public_name": "input1",
+                  "public_name": "foo__bar",
                   "value_type": "integer"
                 }
               ],
@@ -416,7 +410,7 @@
                 "query.stage.select"
               ],
               "statements": [
-                "given $input0: integer, $input1: integer; match $b0 isa! person; $b0 has foo__bar $b1; $b1 >= $input0; $b0 has score $b2; $b2 > $input1; select $b0; distinct; limit 1;"
+                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; select $person; distinct; limit 1;"
               ],
               "write_statements": 0
             },
@@ -434,7 +428,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "d0735e60a01e063926117e5ff2aca730036b4eb04710733e79eae703afa1e9dd",
+          "digest": "f62d4f5fb9799d6a81d0abc5ba5a7ce884364e175c69b229438e2c676e136f52",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -456,7 +450,7 @@
                       "label": "person"
                     }
                   ],
-                  "variable": "b0"
+                  "variable": "person"
                 },
                 {
                   "id": 1,
@@ -466,18 +460,18 @@
                       "label": "identifier"
                     }
                   ],
-                  "variable": "b1"
+                  "variable": "person_identifier"
                 },
                 {
                   "id": 2,
                   "possible_types": [],
-                  "variable": "b2"
+                  "variable": "person_iid"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "ad19e4a0e1305cd6415f83e063bdc6fe1979997e9f6ede2b95ab2afd4fa88921",
+                "digest": "f0b28b38bcce9c794f1f042cd850558363ce6ac41bd12fe90a3ecc36b7ae2475",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -488,7 +482,7 @@
               "inputs": [
                 {
                   "optional": false,
-                  "public_name": "input0",
+                  "public_name": "identifier",
                   "value_type": "string"
                 }
               ],
@@ -514,7 +508,7 @@
                 "query.stage.sort"
               ],
               "statements": [
-                "given $input0: string; match $b0 isa! person; $b0 has identifier $b1; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 2; match $b0 isa! $PlanFetchType; fetch { \"_iid\": iid($b0), \"_type\": label($PlanFetchType), \"attributes\": {  $b0.*}};"
+                "given $identifier: string; match $person isa! person; $person has identifier $person_identifier; $person_identifier == $identifier; let $person_iid = iid($person); select $person, $person_iid; distinct; sort $person_iid asc; limit 2; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
               ],
               "write_statements": 0
             },

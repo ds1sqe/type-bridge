@@ -1023,7 +1023,7 @@ mod tests {
                 ])
             } else {
                 QueryResult::Rows(vec![
-                    serde_json::json!({"b0":{"category":"Entity","label":"person","iid":"0x01"}}),
+                    serde_json::json!({"person":{"category":"Entity","label":"person","iid":"0x01"}}),
                 ])
             };
             Box::pin(async move { Ok(result) })
@@ -1369,8 +1369,8 @@ mod tests {
                 ])
             } else {
                 let mut row = serde_json::Map::new();
-                if typeql.contains("groupby $b1") {
-                    row.insert("b1".into(),serde_json::json!({"kind":"thing","iid":"0x1a","type_id":{"kind":"entity","label":"team"}}));
+                if typeql.contains("groupby $team") {
+                    row.insert("team".into(),serde_json::json!({"kind":"thing","iid":"0x1a","type_id":{"kind":"entity","label":"team"}}));
                 }
                 let mut sums = 0;
                 for assignment in typeql

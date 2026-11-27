@@ -7230,10 +7230,27 @@ mod tests {
                     .unwrap_or("");
                 let columns = native_test_variables(selected);
                 let words = typeql.split_whitespace().collect::<Vec<_>>();
+                // Plans declare their created bindings first, by id: the
+                // n-th `isa` variable is fixture tuple slot n.
+                let mut things = Vec::<String>::new();
+                for part in words.windows(2) {
+                    if (part[1] == "isa" || part[1] == "isa!") && part[0].starts_with('$') {
+                        let name = part[0].trim_start_matches('$').to_owned();
+                        if !things.contains(&name) {
+                            things.push(name);
+                        }
+                    }
+                }
+                let slot = |variable: &str| {
+                    things
+                        .iter()
+                        .position(|name| name == variable)
+                        .unwrap_or_else(|| panic!("{variable} is not a created binding: {typeql}"))
+                };
                 let fields = words
                     .windows(4)
                     .filter(|part| {
-                        part[1] == "has" && part[0].starts_with("$b") && part[3].starts_with("$b")
+                        part[1] == "has" && part[0].starts_with('$') && part[3].starts_with('$')
                     })
                     .map(|part| {
                         (
@@ -7242,7 +7259,7 @@ mod tests {
                                 .trim_end_matches([';', ','])
                                 .to_owned(),
                             (
-                                part[0].trim_start_matches("$b").parse::<usize>().unwrap(),
+                                slot(part[0].trim_start_matches('$')),
                                 part[2].trim_end_matches(',').to_owned(),
                             ),
                         )
@@ -7262,7 +7279,7 @@ mod tests {
                             .unwrap();
                         return serde_json::json!({"category":"Attribute","label":field,"value_type":attribute["value_type"],"value":attribute["values"][0]});
                     }
-                    let index = variable.trim_start_matches('b').parse::<usize>().unwrap();
+                    let index = slot(variable);
                     let node = &tuple[index];
                     serde_json::json!({"category":if node["kind"]=="relation" {"Relation"} else {"Entity"},"label":node.get("concrete_type").and_then(serde_json::Value::as_str).unwrap_or("person"),"iid":node["concept_id"]})
                 };
@@ -7337,8 +7354,8 @@ mod tests {
                     }
                     return Ok(QueryResult::Rows(rows));
                 }
-                if let Some(fetch) = typeql.split("\"_iid\": iid($b").nth(1) {
-                    let binding = fetch.split(')').next().unwrap().parse::<usize>().unwrap();
+                if let Some(fetch) = typeql.split("\"_iid\": iid($").nth(1) {
+                    let binding = slot(fetch.split(')').next().unwrap());
                     let mut documents = std::collections::BTreeMap::new();
                     for tuple in tuples {
                         let node = &tuple[binding];
@@ -8114,15 +8131,7 @@ mod tests {
     fn remote_count_reply(bytes: &[u8], fixture: &RemoteFixture, value: u64) -> Vec<u8> {
         let request = remote_envelope(bytes, fixture);
         assert_eq!(request.plans().len(), 1);
-        let answer = StagedAnswer::Rows {
-            rows: vec![vec![
-                type_bridge_contract::query_remote::RemoteValue::Value {
-                    value: type_bridge_contract::value::CanonicalValue::Long(
-                        i64::try_from(value).unwrap(),
-                    ),
-                },
-            ]],
-        };
+        let answer = StagedAnswer::Count { value };
         let reply = StagedReply::new(&request, StagedOutcome::Committed, vec![answer]).unwrap();
         sign_hostile_payload(
             &serde_json::from_slice(&reply.encode_payload().unwrap()).unwrap(),
@@ -8225,6 +8234,11 @@ mod tests {
                 let plan = entry.plan();
                 if plan.operation() == Operation::Exists {
                     return StagedAnswer::Exists { value: true };
+                }
+                if plan.operation() == Operation::Count {
+                    return StagedAnswer::Count {
+                        value: if has_fetch { 0 } else { 13 },
+                    };
                 }
                 if plan.fetch_document_shape().is_some() {
                     return StagedAnswer::Documents { documents: vec![] };
@@ -14240,7 +14254,10 @@ mod tests {
         )
         .unwrap();
         assert!(verified.committed());
-        assert!(matches!(&verified.answers()[0],StagedAnswer::Rows {rows} if rows.len()==1));
+        assert!(matches!(
+            &verified.answers()[0],
+            StagedAnswer::Count { value: 17 }
+        ));
         assert_eq!(
             unsafe { type_bridge_query_remote_pending_close(&mut pending) },
             TypeBridgeStatus::Ok

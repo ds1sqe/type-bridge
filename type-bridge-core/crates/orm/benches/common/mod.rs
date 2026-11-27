@@ -327,12 +327,16 @@ impl DriverBackend for OneRow {
 }
 
 impl TransactionOps for OneRow {
-    fn query(&mut self, _: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-        Box::pin(async {
-            Ok(QueryResult::Rows(vec![serde_json::json!({
+    fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+        // A count statement answers its one reduced row.
+        let row = if typeql.contains("$PlanCount = count") {
+            serde_json::json!({"PlanCount": {"category":"value", "value_type":"integer", "value":1}})
+        } else {
+            serde_json::json!({
                 "doctor": {"kind":"thing", "iid":"0x01", "type_id":{"kind":"entity", "label":"doctor"}}
-            })]))
-        })
+            })
+        };
+        Box::pin(async move { Ok(QueryResult::Rows(vec![row])) })
     }
     fn query_with_rows(
         &mut self,

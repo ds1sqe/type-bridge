@@ -789,6 +789,8 @@ mod tests {
         rows_for_first: AtomicUsize,
         documents: AtomicBool,
         staged_insert_rows: AtomicBool,
+        /// Transport `given` rows, as the real drivers do; off by default.
+        given: AtomicBool,
     }
 
     struct CountingBackend {
@@ -831,6 +833,10 @@ mod tests {
 
         fn is_open(&self) -> bool {
             true
+        }
+
+        fn supports_given_rows(&self) -> bool {
+            self.metrics.given.load(Ordering::SeqCst)
         }
 
         fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
@@ -908,6 +914,19 @@ mod tests {
     }
 
     impl TransactionOps for CountingTransaction {
+        fn supports_given_rows(&self) -> bool {
+            self.metrics.given.load(Ordering::SeqCst)
+        }
+
+        /// Records the statement with its rows, so tests see where values went.
+        fn query_with_rows(
+            &mut self,
+            typeql: &str,
+            rows: type_bridge_orm::session::backend::GivenRowsSpec,
+        ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            self.query(&format!("{typeql} given={rows:?}"))
+        }
+
         fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
             let index = self.metrics.query_executions.fetch_add(1, Ordering::SeqCst) + 1;
             self.metrics
@@ -928,6 +947,12 @@ mod tests {
                 && typeql.split_whitespace().any(|token| token == "insert")
             {
                 rows.push(serde_json::json!({"person": {"kind": "thing", "type_id": {"kind": "entity", "label": "transport-person"}, "iid": "0x1e"}}));
+            }
+            // A count statement answers one reduced row: the row count.
+            if typeql.contains("$PlanCount = count") {
+                rows = vec![serde_json::json!({"PlanCount": {
+                    "category": "value", "value_type": "integer", "value": rows.len()
+                }})];
             }
             let documents = self.metrics.documents.load(Ordering::SeqCst);
             let error_text = fail.then(|| typeql.to_owned());

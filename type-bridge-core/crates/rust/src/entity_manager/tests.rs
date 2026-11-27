@@ -525,7 +525,7 @@ async fn public_count_uses_one_exact_reduction() {
     };
     assert!(
         query.contains("isa! record")
-            && query.contains("select $root0; distinct; reduce $count1 = count;")
+            && query.contains("select $root0; distinct; reduce $PlanCount = count;")
     );
     assert!(!query.contains("isa record") && !query.contains("fetch"));
 }
@@ -1113,7 +1113,7 @@ async fn public_subtypes_count_uses_one_inclusive_reduction() {
     else {
         panic!("unexpected events")
     };
-    assert!(query.contains("$root0 isa base") && query.contains("reduce $count1 = count;"));
+    assert!(query.contains("$root0 isa base") && query.contains("reduce $PlanCount = count;"));
     assert!(
         !query.contains("isa! base")
             && !query.contains("fetch")

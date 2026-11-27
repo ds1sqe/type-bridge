@@ -15,6 +15,12 @@
 //! - Derived variable names come from labels (`item`, `item_stock`), with
 //!   `_2`, `_3`, ... appended on collision. Explicit names (`input`, `let_`)
 //!   must be fresh.
+//! - A read plan (one without write stages) is built in its canonical form:
+//!   recording order of conditions cannot change its bytes, literals of
+//!   comparisons and function calls travel as parameters, a count or exists
+//!   projects its distinct selection, and a window without a sort is
+//!   ordered by IID. Bindings created by `exact` and `subtypes` and explicit
+//!   input columns keep their ids. See the `canonical` module.
 //!
 //! Every method is infallible; the first invalid call is kept and returned
 //! by [`PlanBuilder::build`], which also runs full plan validation.
@@ -23,7 +29,11 @@ use super::*;
 use crate::id::FunctionId;
 use crate::limits::MAX_OUTPUT_NAME_BYTES;
 use crate::value::CanonicalString;
+use canonical::{Origin, ReadPlan, variable_stem};
 use std::sync::Arc;
+
+#[path = "query_plan_canonical.rs"]
+mod canonical;
 
 /// The binding and field receiving a caller value. Use `"key"` for a
 /// positional key match, or the attribute label for comparisons and writes.
@@ -84,6 +94,7 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     bindings: Vec<AssertionBinding>,
+    origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
     field_values: BTreeMap<(BindingId, AttributeId), BindingId>,
     names: BTreeSet<String>,
@@ -100,7 +111,6 @@ pub struct PlanBuilder {
     returning_called: bool,
     fetch: Option<(usize, ThingDocument)>,
     error: Option<Diagnostic>,
-    ordinal_names: bool,
 }
 
 /// A nested conjunction still open for patterns.
@@ -109,8 +119,6 @@ enum ScopeKind {
     Not,
     Try,
     Or,
-    /// Joins its parent on `end`; the adapter uses it to keep `let`s first.
-    Group,
 }
 
 #[derive(Clone, Debug)]
@@ -119,27 +127,12 @@ struct Scope {
     patterns: Vec<QueryPattern>,
     /// Finished branches of an `or`; `patterns` holds the open one.
     branches: Vec<Vec<QueryPattern>>,
+    /// `field_value` bindings first read in this scope (or branch).
+    fields: BTreeMap<(BindingId, AttributeId), BindingId>,
 }
 
 fn builder_error(code: &'static str, message: &'static str) -> Diagnostic {
     invalid(code, message)
-}
-
-/// Lowercase a label into a variable spelling: other characters become
-/// `_`, and a leading non-letter gains a `v` prefix.
-fn variable_stem(label: &str) -> String {
-    let mut stem: String = label
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | '0'..='9' | '_' => c,
-            'A'..='Z' => c.to_ascii_lowercase(),
-            _ => '_',
-        })
-        .collect();
-    if !stem.starts_with(|c: char| c.is_ascii_lowercase()) {
-        stem.insert(0, 'v');
-    }
-    stem
 }
 
 impl PlanBuilder {
@@ -192,14 +185,10 @@ impl PlanBuilder {
             .expect("an unused suffix exists")
     }
 
-    /// Declare a binding named from `stem`, or `b{n}` under ordinal names.
-    fn fresh(&mut self, stem: &str) -> BindingId {
-        let name = if self.ordinal_names {
-            format!("b{}", self.bindings.len())
-        } else {
-            self.derived_name(stem)
-        };
-        self.declare(name)
+    /// Declare a binding named from `stem`.
+    fn fresh(&mut self, stem: &str, origin: Origin) -> BindingId {
+        let name = self.derived_name(stem);
+        self.declare(name, origin)
     }
 
     fn push_read(&mut self, pattern: QueryPattern) {
@@ -209,13 +198,11 @@ impl PlanBuilder {
         }
     }
 
-    fn declare(&mut self, name: String) -> BindingId {
-        // Under ordinal names plan validation reports the configured ceiling,
-        // as it did for the adapter's own plans.
-        if !self.ordinal_names && self.bindings.len() >= self.limits.structural.bindings {
+    fn declare(&mut self, name: String, origin: Origin) -> BindingId {
+        if self.bindings.len() >= self.limits.structural.bindings {
             self.fail(failure(
                 DiagnosticCategory::ResourceLimit,
-                "query_plan_builder_binding_limit",
+                "query_plan_binding_limit",
                 "the plan declares more bindings than its configured ceiling",
             ));
             return Self::placeholder();
@@ -228,12 +215,13 @@ impl PlanBuilder {
             (Ok(id), Ok(variable)) if !self.names.contains(&name) => {
                 self.names.insert(name);
                 self.bindings.push(AssertionBinding::new(id, variable));
+                self.origins.push(origin);
                 id
             }
             (Err(()), _) => {
                 self.fail(failure(
                     DiagnosticCategory::ResourceLimit,
-                    "query_plan_builder_binding_limit",
+                    "query_plan_binding_limit",
                     "the plan declares more bindings than the canonical ceiling",
                 ));
                 Self::placeholder()
@@ -253,7 +241,8 @@ impl PlanBuilder {
     }
 
     fn thing(&mut self, type_id: TypeId, include_subtypes: bool) -> BindingId {
-        let binding = self.fresh(&variable_stem(type_id.label().as_str()));
+        let stem = variable_stem(type_id.label().as_str());
+        let binding = self.fresh(&stem, Origin::Thing(stem.clone()));
         self.types.insert(binding, type_id.clone());
         self.isa(binding, type_id, include_subtypes);
         binding
@@ -341,8 +330,14 @@ impl PlanBuilder {
             .bindings
             .get(usize::from(owner.get()))
             .map_or_else(|| "v".to_owned(), |b| b.variable().as_str().to_owned());
-        let stem = format!("{owner_name}_{}", variable_stem(attribute.label().as_str()));
-        let value = self.fresh(&stem);
+        let attribute_stem = variable_stem(attribute.label().as_str());
+        let value = self.fresh(
+            &format!("{owner_name}_{attribute_stem}"),
+            Origin::Field {
+                owner,
+                attribute: attribute_stem,
+            },
+        );
         let pattern = match mode {
             None => QueryPattern::Has {
                 attribute: value,
@@ -362,16 +357,24 @@ impl PlanBuilder {
 
     /// Bind a generated handle's field on first use, reusing that binding on
     /// later accesses. Explicit [`Self::field`] calls remain independent.
-    /// A first use inside a nested pattern stays local to it.
+    /// A first use inside a nested pattern (or one `or` branch) is reused
+    /// only inside it.
     pub fn field_value(&mut self, owner: BindingId, attribute: AttributeId) -> BindingId {
         let key = (owner, attribute);
-        if let Some(value) = self.field_values.get(&key) {
+        let known = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.fields.get(&key))
+            .or_else(|| self.field_values.get(&key));
+        if let Some(value) = known {
             return *value;
         }
         let value = self.field(owner, key.1.clone());
-        if self.scopes.is_empty() {
-            self.field_values.insert(key, value);
-        }
+        match self.scopes.last_mut() {
+            Some(scope) => scope.fields.insert(key, value),
+            None => self.field_values.insert(key, value),
+        };
         value
     }
 
@@ -435,7 +438,8 @@ impl PlanBuilder {
         function: FunctionId,
         arguments: Vec<QueryOperand>,
     ) -> BindingId {
-        let assigned = self.fresh(&variable_stem(function.label().as_str()));
+        let stem = variable_stem(function.label().as_str());
+        let assigned = self.fresh(&stem, Origin::Function(stem.clone()));
         self.push_read(QueryPattern::FunctionCall {
             arguments,
             assigned,
@@ -464,6 +468,7 @@ impl PlanBuilder {
             kind,
             patterns: vec![],
             branches: vec![],
+            fields: BTreeMap::new(),
         });
         self
     }
@@ -492,6 +497,7 @@ impl PlanBuilder {
             Some(scope) if matches!(scope.kind, ScopeKind::Or) => {
                 let branch = std::mem::take(&mut scope.patterns);
                 scope.branches.push(branch);
+                scope.fields.clear();
             }
             _ => self.fail(builder_error(
                 "query_plan_builder_scope",
@@ -507,6 +513,7 @@ impl PlanBuilder {
             kind,
             patterns,
             mut branches,
+            ..
         }) = self.scopes.pop()
         else {
             self.fail(builder_error(
@@ -521,11 +528,6 @@ impl PlanBuilder {
             ScopeKind::Or => {
                 branches.push(patterns);
                 self.push_read(QueryPattern::Or { branches });
-            }
-            ScopeKind::Group => {
-                for pattern in patterns {
-                    self.push_read(pattern);
-                }
             }
         }
         self
@@ -707,22 +709,26 @@ impl PlanBuilder {
             ));
             return Self::placeholder();
         }
-        let binding = self.declare(name.to_owned());
+        let binding = self.declare(name.to_owned(), Origin::Named);
         self.patterns.push(Pattern::Let { binding, expr });
         binding
     }
 
     /// Bind an assigned expression using the shared site naming rule.
     pub fn let_value(&mut self, site: Site, expr: Expr) -> BindingId {
-        let name = if self.ordinal_names {
-            Some(format!("b{}", self.bindings.len()))
-        } else {
-            self.site_name(&site)
+        let Some(name) = self.site_name(&site) else {
+            return Self::placeholder();
         };
-        match name {
-            Some(name) => self.let_(&name, expr),
-            None => Self::placeholder(),
+        let binding = self.let_(&name, expr);
+        if let Some(origin) = self.origins.get_mut(usize::from(binding.get()))
+            && self.bindings.len() == usize::from(binding.get()) + 1
+        {
+            *origin = Origin::Site {
+                binding: site.binding,
+                field: site.field,
+            };
         }
+        binding
     }
 
     /// Keep only the rows' `bindings`, in ascending order.
@@ -763,7 +769,15 @@ impl PlanBuilder {
                 Some(input) => format!("{}_{}", reducer.spelling(), input.variable().as_str()),
                 None => reducer.spelling().to_owned(),
             };
-            assignments.push(ReduceAssignment::new(self.fresh(&stem), *reducer, *input));
+            let origin = Origin::Reduced {
+                reducer: *reducer,
+                input: *input,
+            };
+            assignments.push(ReduceAssignment::new(
+                self.fresh(&stem, origin),
+                *reducer,
+                *input,
+            ));
         }
         let assigned = assignments.iter().map(ReduceAssignment::assigned).collect();
         self.stages.push(Stage::Reduce {
@@ -788,45 +802,6 @@ impl PlanBuilder {
     /// Keep at most `rows` sorted rows.
     pub fn limit(&mut self, rows: u64) -> &mut Self {
         self.stages.push(Stage::Limit { rows });
-        self
-    }
-
-    /// Typed-read adapter compatibility, removed when the adapter adopts
-    /// this builder's conventions: bindings are named `b{n}` and built plans
-    /// carry no inspection seal.
-    #[doc(hidden)]
-    pub fn ordinal_names(&mut self) -> &mut Self {
-        self.ordinal_names = true;
-        self
-    }
-
-    /// Adapter compatibility: open a conjunction that joins its parent on
-    /// [`Self::end`], so `let`s it binds precede its patterns.
-    #[doc(hidden)]
-    pub fn group(&mut self) -> &mut Self {
-        self.open(ScopeKind::Group)
-    }
-
-    /// Adapter compatibility: the current length of the leading match.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn mark(&self) -> usize {
-        self.patterns.len()
-    }
-
-    /// Adapter compatibility: drop the leading-match patterns after `mark`,
-    /// every stage, row and terminal, keeping every declaration, so the next
-    /// plan of one stack shares the earlier plans' bindings and inputs.
-    #[doc(hidden)]
-    pub fn rewind(&mut self, mark: usize) -> &mut Self {
-        self.patterns.truncate(mark);
-        self.scopes.clear();
-        self.stages.clear();
-        self.rows.clear();
-        self.output.clear();
-        self.read = None;
-        self.returning_called = false;
-        self.fetch = None;
         self
     }
 
@@ -904,7 +879,8 @@ impl PlanBuilder {
     }
 
     fn new_thing(&mut self, type_id: TypeId, put: bool) -> BindingId {
-        let binding = self.fresh(&variable_stem(type_id.label().as_str()));
+        let stem = variable_stem(type_id.label().as_str());
+        let binding = self.fresh(&stem, Origin::Thing(stem.clone()));
         self.types.insert(binding, type_id.clone());
         let thing = InsertThing {
             binding,
@@ -1241,25 +1217,30 @@ impl PlanBuilder {
                 ));
             }
         };
-        let mut pipeline = Vec::with_capacity(self.stages.len() + 2);
-        if !self.patterns.is_empty() {
-            pipeline.push(Stage::Match {
-                patterns: self.patterns.clone(),
-            });
-        }
-        pipeline.extend(self.stages.iter().cloned());
-        if let Some((after, document)) = fetch {
-            let deletion = self.stages[after..].iter().position(|stage| {
-                matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
-                    matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
-                }))
-            });
-            let position = deletion.map_or(pipeline.len(), |offset| {
-                after + offset + usize::from(!self.patterns.is_empty())
-            });
-            pipeline.insert(position, Stage::Fetch(document.clone()));
-        }
-        QueryPlan::new_with_limits(
+        let columns = if matches!(operation, Operation::Count | Operation::Exists) {
+            vec![]
+        } else {
+            columns.to_vec()
+        };
+        let spec = if self.writes() {
+            let mut pipeline = Vec::with_capacity(self.stages.len() + 2);
+            if !self.patterns.is_empty() {
+                pipeline.push(Stage::Match {
+                    patterns: self.patterns.clone(),
+                });
+            }
+            pipeline.extend(self.stages.iter().cloned());
+            if let Some((after, document)) = fetch {
+                let deletion = self.stages[after..].iter().position(|stage| {
+                    matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
+                        matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
+                    }))
+                });
+                let position = deletion.map_or(pipeline.len(), |offset| {
+                    after + offset + usize::from(!self.patterns.is_empty())
+                });
+                pipeline.insert(position, Stage::Fetch(document.clone()));
+            }
             PlanSpec {
                 bindings: self.bindings.clone(),
                 inputs: self.inputs.clone(),
@@ -1267,28 +1248,55 @@ impl PlanBuilder {
                     .then(|| self.rows.clone()),
                 operation,
                 pipeline,
+                output: QueryOutput::Rows { columns },
+                managed_semantics: semantics,
+                functions: vec![],
+            }
+        } else {
+            let read = ReadPlan {
+                bindings: self.bindings.clone(),
+                origins: self.origins.clone(),
+                patterns: self.patterns.clone(),
+                stages: self.stages.clone(),
+                fetch: fetch.map(|(_, document)| document.clone()),
+                output: columns,
+                operation,
+                inputs: self.inputs.clone(),
+                rows: self.rows.clone(),
+                implicit: self.implicit_inputs && !self.bulk_inputs,
+            }
+            .canonical()?;
+            let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
+            if !read.patterns.is_empty() {
+                pipeline.push(Stage::Match {
+                    patterns: read.patterns,
+                });
+            }
+            pipeline.extend(read.stages);
+            pipeline.extend(read.fetch.map(Stage::Fetch));
+            PlanSpec {
+                bindings: read.bindings,
+                given_rows: (!read.rows.is_empty()).then_some(read.rows),
+                inputs: read.inputs,
+                operation,
+                pipeline,
                 output: QueryOutput::Rows {
-                    columns: if matches!(operation, Operation::Count | Operation::Exists) {
-                        vec![]
-                    } else {
-                        columns.to_vec()
-                    },
+                    columns: read.output,
                 },
                 managed_semantics: semantics,
                 functions: vec![],
-            },
-            schema,
-            self.limits,
-        ).map(|mut plan| {
-            if !self.ordinal_names {
-                plan.seal_manager_parameters();
             }
-            plan
-        }).inspect(|plan| {
-            if let Ok(fingerprint) = plan.shape_fingerprint() {
-                tracing::debug!(target: "type_bridge.plan", origin = "builder", fingerprint = %fingerprint.digest().to_hex(), operation = ?plan.operation(), stages = plan.pipeline().len(), statements = plan.statement_counts().0 + plan.statement_counts().1, writes = plan.writes(), "type_bridge.plan.build");
-            }
-        })
+        };
+        let mut plan = QueryPlan::new_with_limits(spec, schema, self.limits)?;
+        plan.seal_manager_parameters();
+        // The shape fingerprint costs a full canonical encoding; only a
+        // listener pays for it.
+        if tracing::enabled!(target: "type_bridge.plan", tracing::Level::DEBUG)
+            && let Ok(fingerprint) = plan.shape_fingerprint()
+        {
+            tracing::debug!(target: "type_bridge.plan", origin = "builder", fingerprint = %fingerprint.digest().to_hex(), operation = ?plan.operation(), stages = plan.pipeline().len(), statements = plan.statement_counts().0 + plan.statement_counts().1, writes = plan.writes(), "type_bridge.plan.build");
+        }
+        Ok(plan)
     }
 
     /// Build the generated context's default count-only result. Writes keep

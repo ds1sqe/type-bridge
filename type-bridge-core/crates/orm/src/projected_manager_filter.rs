@@ -1147,7 +1147,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         model: &TypeId,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<u64, crate::QueryTargetError> {
-        let (program, answer) = self
+        let (_, answer) = self
             .compatibility_scalar_on_target(
                 target,
                 model,
@@ -1157,7 +1157,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                 control,
             )
             .await?;
-        self.compatibility_count_answer(model, &program, answer)
+        Self::compatibility_count_answer(model, answer)
     }
 
     /// Count exact keyword-filter matches through the common plan target.
@@ -1169,7 +1169,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         expressions: &[crate::_dynamic::DynamicExpr],
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<u64, crate::QueryTargetError> {
-        let (program, answer) = self
+        let (_, answer) = self
             .compatibility_scalar_on_target(
                 target,
                 model,
@@ -1179,39 +1179,21 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                 control,
             )
             .await?;
-        self.compatibility_count_answer(model, &program, answer)
+        Self::compatibility_count_answer(model, answer)
     }
 
     fn compatibility_count_answer(
-        &self,
         model: &TypeId,
-        program: &crate::plan_builders::manager::ManagerRead,
         answer: crate::query_plan_exec::PlanAnswer,
     ) -> Result<u64, crate::QueryTargetError> {
-        let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } =
-            answer.to_staged(&program.plans()[0]).map_err(|error| {
-                crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-            })?
-        else {
-            return Err(SdkExecutionDiagnostic::internal_failure().into());
-        };
-        let invalid_count = || {
-            integrity(
+        match answer {
+            crate::query_plan_exec::PlanAnswer::Count(count) => Ok(count),
+            _ => Err(integrity(
                 "provider_count_cardinality_invalid",
                 "The provider count query did not return one nonnegative integer",
                 type_path(model),
             )
-        };
-        match rows.as_slice() {
-            [row] => match row.as_slice() {
-                [
-                    type_bridge_contract::query_remote::RemoteValue::Value {
-                        value: CanonicalValue::Long(count),
-                    },
-                ] => u64::try_from(*count).map_err(|_| invalid_count().into()),
-                _ => Err(invalid_count().into()),
-            },
-            _ => Err(invalid_count().into()),
+            .into()),
         }
     }
 

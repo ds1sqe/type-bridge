@@ -521,7 +521,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     )
                     .into());
                 };
-                let count = self.resolve_exact_count(&program.plans()[0], answer, type_id)?;
+                let count = Self::resolve_exact_count(answer, type_id)?;
                 ledger.charge_scalar_bytes(std::mem::size_of::<u64>() as u64)?;
                 control.check(type_id)?;
                 Ok(count)
@@ -3467,7 +3467,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         }
         let answer = TransactionContext::resolve_plan(plan, answer)
             .map_err(|error| orm_at_type(error, SdkProviderOperation::Read, type_id))?;
-        let count = self.resolve_exact_count(plan, &answer, type_id)?;
+        let count = Self::resolve_exact_count(&answer, type_id)?;
         ledger.charge_scalar_bytes(std::mem::size_of::<u64>() as u64)?;
         control.check(type_id)?;
         Ok(count)
@@ -3502,56 +3502,17 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
     }
 
     fn resolve_exact_count(
-        &self,
-        plan: &type_bridge_contract::query_plan::QueryPlan,
         answer: &PlanAnswer,
         type_id: &TypeId,
     ) -> Result<u64, SdkExecutionDiagnostic> {
-        let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } =
-            answer.to_staged(plan).map_err(|error| {
-                orm_at_type(
-                    crate::plan_builders::manager::diagnostic(error),
-                    SdkProviderOperation::Read,
-                    type_id,
-                )
-            })?
-        else {
-            return Err(integrity_at_type(
+        match answer {
+            PlanAnswer::Count(count) => Ok(*count),
+            _ => Err(integrity_at_type(
                 "provider_count_cardinality_invalid",
-                "The provider count query did not return rows",
+                "The provider count query did not return one count",
                 type_id,
-            ));
-        };
-        let count = match rows.as_slice() {
-            [row] => match row.as_slice() {
-                [
-                    type_bridge_contract::query_remote::RemoteValue::Value {
-                        value: CanonicalValue::Long(count),
-                    },
-                ] => u64::try_from(*count).map_err(|_| {
-                    integrity_at_type(
-                        "provider_count_cardinality_invalid",
-                        "The provider count is outside the count domain",
-                        type_id,
-                    )
-                })?,
-                _ => {
-                    return Err(integrity_at_type(
-                        "provider_count_cardinality_invalid",
-                        "The provider count query did not return one integer",
-                        type_id,
-                    ));
-                }
-            },
-            _ => {
-                return Err(integrity_at_type(
-                    "provider_count_cardinality_invalid",
-                    "The provider count query did not return one row",
-                    type_id,
-                ));
-            }
-        };
-        Ok(count)
+            )),
+        }
     }
 
     async fn execute_controlled_read_query(
@@ -7951,7 +7912,7 @@ plays:
                 "attributes": {"identifier": [{"value": "key"}]}
             }))]),
             ControlledProviderResponse::Items(vec![AnswerItem::Row(
-                json!({"count1": {"kind": "value", "value": CanonicalValue::Long(1)}}),
+                json!({"PlanCount": {"kind": "value", "value": CanonicalValue::Long(1)}}),
             )]),
         ]);
         let thing = executor
@@ -7994,11 +7955,11 @@ plays:
                 "attributes": {"identifier": [{"value": "key"}]}
             }))]),
             ControlledProviderResponse::Items(vec![AnswerItem::Row(
-                json!({"count1": {"kind": "value", "value": CanonicalValue::Long(2)}}),
+                json!({"PlanCount": {"kind": "value", "value": CanonicalValue::Long(2)}}),
             )]),
             ControlledProviderResponse::Pending(Arc::clone(&entered)),
             ControlledProviderResponse::Items(vec![AnswerItem::Row(
-                json!({"count1": {"kind": "value", "value": CanonicalValue::Long(1)}}),
+                json!({"PlanCount": {"kind": "value", "value": CanonicalValue::Long(1)}}),
             )]),
         ]);
         let transaction = database.transaction_context(TxType::Read).await.unwrap();
@@ -8073,12 +8034,11 @@ plays:
         let installed = controlled_installed();
         let (database, state) = controlled_database(vec![]);
         let database = database
+            // A count's plan holds one binding, its match pattern and its
+            // select and distinct stages; three predicate nodes are too few.
             .with_query_limits(
-                type_bridge_contract::limits::QueryLimits::from_overrides([
-                    ("bindings", 1),
-                    ("selected_slots", 1),
-                ])
-                .unwrap(),
+                type_bridge_contract::limits::QueryLimits::from_overrides([("predicate_nodes", 3)])
+                    .unwrap(),
             )
             .unwrap();
         let error = ProjectedCrudExecutor::new(&installed)
@@ -8097,7 +8057,7 @@ plays:
                 .into_diagnostic(SdkProviderOperation::Read)
                 .code()
                 .as_str(),
-            "query_plan_binding_limit"
+            "query_plan_stage_limit"
         );
         let state = state.lock().unwrap();
         assert!(state.queries.is_empty());
@@ -8230,6 +8190,10 @@ plays:
                             Some(type_bridge_contract::query_plan::Stage::Fetch(_))
                         ) {
                             StagedAnswer::Documents { documents: vec![] }
+                        } else if plan.operation()
+                            == type_bridge_contract::query_plan::Operation::Count
+                        {
+                            StagedAnswer::Count { value: 2 }
                         } else {
                             StagedAnswer::Rows {
                                 rows: if plan.pipeline().iter().any(|stage| {
@@ -8407,7 +8371,6 @@ plays:
         use crate::session::StagedTransport;
         use crate::{ProxyQueryConnection, QueryTarget, QueryTargetError};
         use type_bridge_contract::capability::CapabilityId;
-        use type_bridge_contract::query_remote::RemoteValue;
         use type_bridge_contract::query_remote::{
             CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, StagedAnswer, StagedKind,
             StagedOutcome, StagedReply, StagedRequest,
@@ -8453,11 +8416,7 @@ plays:
                     ) {
                         StagedAnswer::Documents { documents: vec![] }
                     } else {
-                        StagedAnswer::Rows {
-                            rows: vec![vec![RemoteValue::Value {
-                                value: CanonicalValue::Long(2),
-                            }]],
-                        }
+                        StagedAnswer::Count { value: 2 }
                     };
                     Ok(
                         StagedReply::new(&request, StagedOutcome::Committed, vec![answer])

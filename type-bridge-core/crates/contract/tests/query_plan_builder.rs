@@ -341,18 +341,49 @@ fn implicit_purchase_equals_explicit_inputs_with_derived_names() {
 
 #[test]
 fn implicit_names_share_the_binding_namespace_and_use_collision_suffixes() {
+    // Writes name implicit inputs after their site, avoiding binding names.
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     plan.field(account, attribute("score"));
     let first = plan.bind_value(Site::new(account, "score"), CanonicalValue::Long(1));
-    let second = plan.bind_value(Site::new(account, "score"), CanonicalValue::Long(2));
-    plan.compare(first, ValueComparator::Less, second).count();
+    let second = plan.bind_value(Site::new(account, "balance"), CanonicalValue::Long(2));
+    plan.update(account, field("score"), first)
+        .update(account, field("balance"), second);
     let built = plan.build(&schema(), semantics()).unwrap();
     assert_eq!(built.inputs()[0].public_name().as_str(), "account_score_2");
-    assert_eq!(built.inputs()[1].public_name().as_str(), "account_score_3");
+    assert_eq!(built.inputs()[1].public_name().as_str(), "account_balance");
     assert_eq!(
         built.given_rows().unwrap()[0].values(),
         &[Some(CanonicalValue::Long(1)), Some(CanonicalValue::Long(2))]
+    );
+    // A read names its parameters after the compared attribute, whether the
+    // value came through `bind_value` or as a literal.
+    let read = |literal_first: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let score = plan.field_value(account, attribute("score"));
+        let bound = plan.bind_value(Site::new(account, "score"), CanonicalValue::Long(1));
+        let score = QueryOperand::Binding { binding: score };
+        if literal_first {
+            plan.compare(score.clone(), ValueComparator::Less, literal(9))
+                .compare(score, ValueComparator::Greater, bound);
+        } else {
+            plan.compare(score.clone(), ValueComparator::Greater, bound)
+                .compare(score, ValueComparator::Less, literal(9));
+        }
+        plan.count();
+        plan.build(&schema(), semantics()).unwrap()
+    };
+    let built = read(true);
+    let names: Vec<_> = built
+        .inputs()
+        .iter()
+        .map(|input| input.public_name().as_str())
+        .collect();
+    assert_eq!(names, ["score", "score_2"]);
+    assert_eq!(
+        built.canonical_bytes().unwrap(),
+        read(false).canonical_bytes().unwrap()
     );
 }
 
@@ -456,30 +487,32 @@ fn builder_read_stages_and_nested_patterns_equal_the_hand_built_plan() {
         Pattern::Read(pattern) => pattern,
         _ => unreachable!(),
     };
+    // The canonical order puts `or` before `not`; literals become
+    // parameters named after the compared attribute, in that order.
     let nested = vec![
+        QueryPattern::Or {
+            branches: vec![
+                vec![value(compare(
+                    ValueComparator::Greater,
+                    binding_operand(1),
+                    input_operand(0),
+                ))],
+                vec![value(compare(
+                    ValueComparator::Less,
+                    binding_operand(1),
+                    input_operand(1),
+                ))],
+            ],
+        }
+        .into(),
         QueryPattern::Not {
             patterns: vec![
                 value(has(0, 2, "id")),
                 value(compare(
                     ValueComparator::Equal,
                     binding_operand(2),
-                    string("gone"),
+                    input_operand(2),
                 )),
-            ],
-        }
-        .into(),
-        QueryPattern::Or {
-            branches: vec![
-                vec![value(compare(
-                    ValueComparator::Greater,
-                    binding_operand(1),
-                    literal(1),
-                ))],
-                vec![value(compare(
-                    ValueComparator::Less,
-                    binding_operand(1),
-                    literal(-1),
-                ))],
             ],
         }
         .into(),
@@ -488,10 +521,22 @@ fn builder_read_stages_and_nested_patterns_equal_the_hand_built_plan() {
         }
         .into(),
     ];
+    let long = |n: u16, name: &str| {
+        InputColumn::new(
+            InputColumnId::new(n),
+            QueryVariable::new(name).unwrap(),
+            ValueTypeTag::Long,
+            false,
+        )
+    };
     let spec = |pipeline, output| PlanSpec {
         bindings: bindings(&["account", "account_score", "account_id", "account_balance"]),
-        inputs: vec![],
-        given_rows: None,
+        inputs: vec![long(0, "score"), long(1, "score_2"), column(2, "id")],
+        given_rows: Some(vec![InputRow::new(vec![
+            Some(CanonicalValue::Long(1)),
+            Some(CanonicalValue::Long(-1)),
+            text("gone"),
+        ])]),
         operation: Operation::Rows,
         pipeline,
         output: QueryOutput::Rows { columns: output },
@@ -518,12 +563,10 @@ fn builder_read_stages_and_nested_patterns_equal_the_hand_built_plan() {
     )
     .unwrap();
     assert_eq!(balance, id(3));
+    let text_of = |plan: &QueryPlan| String::from_utf8(plan.canonical_bytes().unwrap()).unwrap();
     assert_eq!(
-        plan.build(&schema(), semantics())
-            .unwrap()
-            .canonical_bytes()
-            .unwrap(),
-        expected.canonical_bytes().unwrap()
+        text_of(&plan.build(&schema(), semantics()).unwrap()),
+        text_of(&expected)
     );
 
     // A field first read inside a nested pattern stays local to it.
@@ -1438,7 +1481,7 @@ fn configured_binding_policy_owns_wide_authoring_and_wire_revalidation() {
             .unwrap_err()
             .code()
             .as_str(),
-        "query_plan_builder_binding_limit"
+        "query_plan_binding_limit"
     );
 }
 
@@ -1576,4 +1619,283 @@ fn exact_abstract_reads_are_refused_in_nested_scopes() {
         let error = QueryPlan::new(request, &schema()).unwrap_err();
         assert_eq!(error.code().as_str(), "query_plan_abstract_exact_read");
     }
+}
+
+fn text_of(plan: &QueryPlan) -> String {
+    String::from_utf8(plan.canonical_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn read_plans_do_not_depend_on_condition_order() {
+    let read = |reversed: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let member = plan.exact(relation());
+        let conditions: [&dyn Fn(&mut PlanBuilder); 4] = [
+            &|plan| {
+                let score = plan.field_value(account, attribute("score"));
+                plan.compare(
+                    binding_operand(score.get()),
+                    ValueComparator::Greater,
+                    literal(1),
+                );
+            },
+            &|plan| {
+                let balance = plan.field_value(account, attribute("balance"));
+                plan.compare(
+                    binding_operand(balance.get()),
+                    ValueComparator::Less,
+                    literal(9),
+                );
+            },
+            &|plan| {
+                plan.not();
+                let key = plan.field(account, attribute("id"));
+                plan.compare(
+                    binding_operand(key.get()),
+                    ValueComparator::Equal,
+                    string("gone"),
+                )
+                .end();
+            },
+            &|plan| {
+                plan.links(member, role(), account);
+            },
+        ];
+        let order: Vec<_> = if reversed {
+            conditions.iter().rev().collect()
+        } else {
+            conditions.iter().collect()
+        };
+        for condition in order {
+            condition(&mut plan);
+        }
+        plan.returning(vec![account]);
+        plan.build(&schema(), semantics()).unwrap()
+    };
+    let (forward, backward) = (read(false), read(true));
+    assert_eq!(text_of(&forward), text_of(&backward));
+    // Created bindings keep their ids; names come from labels.
+    let names: Vec<_> = forward
+        .bindings()
+        .iter()
+        .map(|binding| binding.variable().as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "account",
+            "membership",
+            "account_balance",
+            "account_score",
+            "account_id"
+        ]
+    );
+    let inputs: Vec<_> = forward
+        .inputs()
+        .iter()
+        .map(|input| input.public_name().as_str())
+        .collect();
+    assert_eq!(inputs, ["score", "balance", "id"]);
+}
+
+#[test]
+fn nested_field_values_are_reused_within_their_scope() {
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    plan.not();
+    let first = plan.field_value(account, attribute("score"));
+    assert_eq!(plan.field_value(account, attribute("score")), first);
+    plan.end().or();
+    let left = plan.field_value(account, attribute("score"));
+    plan.or_branch();
+    let right = plan.field_value(account, attribute("score"));
+    plan.end();
+    assert_ne!(left, first);
+    assert_ne!(left, right);
+    let root = plan.field_value(account, attribute("score"));
+    assert!(![first, left, right].contains(&root));
+    assert_eq!(plan.field_value(account, attribute("score")), root);
+}
+
+#[test]
+fn nested_patterns_admit_iid_isa_require_links_and_reachability() {
+    use type_bridge_contract::id::FunctionId;
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let peer = plan.exact(entity("account"));
+    let member = plan.exact(relation());
+    let score = plan.field_value(account, attribute("score"));
+    plan.links_as(member, relation(), role(), account)
+        .reachable(account, peer, relation(), role(), role(), 1..=2)
+        .not()
+        .by_iid(peer, "0x1e00000000000000000001")
+        .end()
+        .not()
+        .isa(peer, entity("child_account"), false)
+        .end()
+        .select(vec![account, score])
+        .require(vec![score])
+        .returning(vec![account]);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let Stage::Match { patterns } = &built.pipeline()[0] else {
+        panic!("leading match")
+    };
+    assert!(patterns.iter().any(|pattern| matches!(pattern,
+        Pattern::Read(QueryPattern::Links { relation, .. }) if *relation == member)));
+    assert!(patterns.iter().any(|pattern| matches!(
+        pattern,
+        Pattern::Read(QueryPattern::Reachable {
+            min_depth: 1,
+            max_depth: 2,
+            ..
+        })
+    )));
+    assert!(patterns.iter().any(|pattern| matches!(pattern,
+        Pattern::Read(QueryPattern::Not { patterns }) if matches!(patterns.as_slice(), [
+            QueryPattern::Isa { binding, include_subtypes: false, .. },
+        ] if *binding == peer))));
+    assert!(patterns.iter().any(|pattern| matches!(pattern,
+        Pattern::Read(QueryPattern::Not { patterns }) if matches!(patterns.as_slice(), [
+            QueryPattern::Iid { binding, iid: QueryOperand::Literal { .. } },
+        ] if *binding == peer))));
+    assert_eq!(
+        built.pipeline()[1..],
+        [
+            Stage::Select {
+                bindings: vec![account, score]
+            },
+            Stage::Require {
+                bindings: vec![score]
+            },
+        ]
+    );
+    // A schema function call is recorded; plan validation then needs the
+    // function in the schema.
+    let mut call = PlanBuilder::new();
+    let account = call.exact(entity("account"));
+    let result = call.function_call(
+        FunctionId::new("rank").unwrap(),
+        vec![binding_operand(account.get()), literal(1)],
+    );
+    assert_eq!(result, id(1));
+    call.returning(vec![account, result]);
+    assert!(call.build(&schema(), semantics()).is_err());
+}
+
+#[test]
+fn read_stages_between_writes_keep_write_merging_and_fetch_placement() {
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    plan.update(account, field("score"), literal(1))
+        .select(vec![account])
+        .distinct()
+        .update(account, field("balance"), literal(2))
+        .fetch(account, vec![]);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let kinds: Vec<_> = built
+        .pipeline()
+        .iter()
+        .map(|stage| serde_json::to_value(stage).unwrap()["kind"].clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["match", "update", "select", "distinct", "update", "fetch"]
+    );
+    // A fetch recorded before a thing delete snapshots it, counting read
+    // stages in its position.
+    let mut snapshot = PlanBuilder::new();
+    let account = snapshot.exact(entity("account"));
+    snapshot
+        .select(vec![account])
+        .distinct()
+        .fetch(account, vec![])
+        .delete(account);
+    let built = snapshot.build(&schema(), semantics()).unwrap();
+    let kinds: Vec<_> = built
+        .pipeline()
+        .iter()
+        .map(|stage| serde_json::to_value(stage).unwrap()["kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["match", "select", "distinct", "fetch", "delete"]);
+}
+
+#[test]
+fn read_terminals_project_their_selection_and_windows_are_ordered() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+    let count = |select: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        plan.exact(entity("item"));
+        if select {
+            plan.select(vec![account]);
+        }
+        plan.count();
+        plan.build(&schema(), semantics()).unwrap()
+    };
+    assert_eq!(
+        count(false).pipeline()[1..],
+        [
+            Stage::Select {
+                bindings: vec![id(0), id(1)]
+            },
+            Stage::Distinct
+        ]
+    );
+    assert_eq!(count(false).operation(), Operation::Count);
+    assert_eq!(
+        count(true).pipeline()[1..],
+        [
+            Stage::Select {
+                bindings: vec![id(0)]
+            },
+            Stage::Distinct
+        ]
+    );
+    let mut window = PlanBuilder::new();
+    let account = window.exact(entity("account"));
+    window
+        .select(vec![account])
+        .distinct()
+        .limit(2)
+        .returning(vec![account]);
+    let built = window.build(&schema(), semantics()).unwrap();
+    assert_eq!(built.bindings()[1].variable().as_str(), "account_iid");
+    assert_eq!(
+        built.pipeline()[1..],
+        [
+            Stage::Select {
+                bindings: vec![id(0), id(1)]
+            },
+            Stage::Distinct,
+            Stage::Sort {
+                terms: vec![OrderTerm::new(id(1), OrderDirection::Ascending)]
+            },
+            Stage::Limit { rows: 2 },
+        ]
+    );
+}
+
+#[test]
+fn global_statistics_need_no_group_and_may_be_absent() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer};
+    let reduce = |groups: bool, sorted: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let score = plan.field_value(account, attribute("score"));
+        let reducers = [(Reducer::Max, Some(score)), (Reducer::Std, Some(score))];
+        let results = plan.reduce(if groups { vec![account] } else { vec![] }, &reducers);
+        if sorted {
+            plan.sort(vec![OrderTerm::new(results[0], OrderDirection::Ascending)]);
+        }
+        plan.returning(results);
+        plan.build(&schema(), semantics())
+    };
+    reduce(false, false).unwrap();
+    reduce(true, true).unwrap();
+    // Over no rows a global max has no value, so it cannot order rows.
+    assert_eq!(
+        reduce(false, true).unwrap_err().code().as_str(),
+        "query_plan_stage_unknown_binding"
+    );
 }

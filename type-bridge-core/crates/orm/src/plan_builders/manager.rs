@@ -597,22 +597,17 @@ impl ManagerPlans {
                     columns: vec![root],
                 }
             }
+            // A count projects its distinct roots; the lowered plan counts
+            // them on the server, as every read plan's count does.
             ReadTerminal::Count => {
-                let count = draft.bind("count").map_err(diagnostic)?;
                 pipeline.extend([
                     Stage::Match { patterns },
                     Stage::Select {
                         bindings: vec![root],
                     },
                     Stage::Distinct,
-                    Stage::Reduce {
-                        assignments: vec![ReduceAssignment::new(count, Reducer::Count, None)],
-                        groups: vec![],
-                    },
                 ]);
-                QueryOutput::Rows {
-                    columns: vec![count],
-                }
+                QueryOutput::Rows { columns: vec![] }
             }
             ReadTerminal::Exists => {
                 pipeline.extend([
@@ -631,10 +626,10 @@ impl ManagerPlans {
             .finish(
                 self.authority()?,
                 pipeline,
-                if matches!(terminal, ReadTerminal::Exists) {
-                    Operation::Exists
-                } else {
-                    Operation::Rows
+                match terminal {
+                    ReadTerminal::Exists => Operation::Exists,
+                    ReadTerminal::Count => Operation::Count,
+                    ReadTerminal::Fetch | ReadTerminal::Identity => Operation::Rows,
                 },
                 output,
             )
@@ -2066,7 +2061,7 @@ mod tests {
         assert_eq!(bytes[0], bytes[1]);
         assert_eq!(
             format!("{:x}", Sha256::digest(&bytes[0])),
-            "fc0289c0ca18c1c872c202967e70e3d7e53fea2f352c0ddccd8dc2cecb7b82c5"
+            "20ee9eee84dea1c502707da159f74a7e5ce62c29cfb44cd391f6d46d02afabfb"
         );
         let plans = ManagerPlans::new(registry);
         let insert = plans

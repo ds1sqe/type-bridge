@@ -8,7 +8,7 @@
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
         {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "30cee3ac7bbb7c8c67162e7676a1ea290fa636550af8d695a74e2486dc3aa07e"},
-        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "8d510bc7b55b4e3aa4271cb0de1bfc8be31bfbf5bef6621b7413576f95aac27b"}
+        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "6cefab3e1fce2c87d1566e63c02a4f14958bf1f6297cbd03676d9b3d394d3a70"}
       ]
     },
     "data-model": {

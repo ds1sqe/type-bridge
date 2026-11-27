@@ -478,7 +478,7 @@ async fn query_first_returns_none_when_empty() {
 #[tokio::test]
 async fn query_count_returns_value() {
     let backend = MockBackend::new(vec![QueryResult::Rows(vec![
-        serde_json::json!({"count2":{"kind":"value","value":CanonicalValue::Long(42)}}),
+        serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(42)}}),
     ])]);
     let queries = Arc::clone(&backend.queries);
     let db = Database::with_backend(Box::new(backend), "testdb");
@@ -617,7 +617,7 @@ async fn relation_query_with_sort_and_limit() {
 #[tokio::test]
 async fn relation_query_count() {
     let backend = MockBackend::new(vec![QueryResult::Rows(vec![
-        serde_json::json!({"count1":{"kind":"value","value":CanonicalValue::Long(7)}}),
+        serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(7)}}),
     ])]);
     let db = Database::with_backend(Box::new(backend), "testdb");
 

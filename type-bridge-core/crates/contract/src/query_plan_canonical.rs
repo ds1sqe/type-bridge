@@ -1,0 +1,1198 @@
+//! The canonical form of a built read plan.
+//!
+//! A read plan's bytes depend on what it asks, not on the order its
+//! conditions were recorded in:
+//!
+//! - Bindings the caller creates (`exact`, `subtypes`) keep their ids, so
+//!   the caller's handles stay valid. Every other binding (fields, lets,
+//!   function and reducer results) is derived.
+//! - Each conjunction is sorted by a key built from labels, comparators,
+//!   values and the ids of created bindings, never from derived ids; `let`s
+//!   keep dependency order. Derived bindings then take the remaining ids in
+//!   first-occurrence order.
+//! - Every literal of a value comparison or function call becomes a typed
+//!   parameter, named after the compared attribute, in first-occurrence
+//!   order after the caller's own input columns.
+//! - Names come from labels and are assigned last, so collision suffixes
+//!   cannot follow recording order.
+//! - A count or exists projects its distinct selection, and a window
+//!   without a sort is ordered by the IIDs of its selected things.
+
+use super::*;
+use crate::id::FunctionId;
+use crate::limits::MAX_OUTPUT_NAME_BYTES;
+
+/// How a binding's name derives, and whether it keeps its id.
+#[derive(Clone, Debug)]
+pub(super) enum Origin {
+    /// Created by `exact`, `subtypes`, `insert` or `put`; keeps its id.
+    Thing(String),
+    /// The value of `owner`'s ownership of the attribute with this stem.
+    Field { owner: BindingId, attribute: String },
+    /// A `let` named from a site.
+    Site { binding: BindingId, field: String },
+    /// A `let` with a caller-chosen name.
+    Named,
+    /// A schema-function result.
+    Function(String),
+    /// A reducer result.
+    Reduced {
+        reducer: Reducer,
+        input: Option<BindingId>,
+    },
+}
+
+/// The pieces of a read plan before and after canonicalization.
+pub(super) struct ReadPlan {
+    pub(super) bindings: Vec<AssertionBinding>,
+    pub(super) origins: Vec<Origin>,
+    pub(super) patterns: Vec<Pattern>,
+    pub(super) stages: Vec<Stage>,
+    pub(super) fetch: Option<ThingDocument>,
+    pub(super) output: Vec<BindingId>,
+    pub(super) operation: Operation,
+    pub(super) inputs: Vec<InputColumn>,
+    pub(super) rows: Vec<InputRow>,
+    /// The inputs are `bind_value` cells, one row, and read as literals.
+    pub(super) implicit: bool,
+}
+
+const RANK_ISA: &str = "00";
+const RANK_IID: &str = "01";
+const RANK_HAS: &str = "02";
+const RANK_LINKS: &str = "03";
+const RANK_REACHABLE: &str = "04";
+const RANK_CALL: &str = "05";
+const RANK_LET: &str = "06";
+const RANK_VALUE: &str = "07";
+const RANK_OR: &str = "08";
+const RANK_NOT: &str = "09";
+const RANK_TRY: &str = "10";
+
+fn id(n: usize) -> BindingId {
+    BindingId::new(u16::try_from(n).expect("bindings fit the canonical range"))
+        .expect("a declared binding id is valid")
+}
+
+fn json<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).expect("plan values serialize")
+}
+
+/// Visit every binding of a pattern in a fixed order.
+fn pattern_bindings(pattern: &mut QueryPattern, f: &mut dyn FnMut(&mut BindingId)) {
+    match pattern {
+        QueryPattern::Isa { binding, .. } => f(binding),
+        QueryPattern::Iid { binding, iid } => {
+            f(binding);
+            operand_bindings(iid, f);
+        }
+        QueryPattern::Has {
+            owner, attribute, ..
+        }
+        | QueryPattern::HasType {
+            owner, attribute, ..
+        } => {
+            f(owner);
+            f(attribute);
+        }
+        QueryPattern::Links {
+            players, relation, ..
+        } => {
+            f(relation);
+            for player in players {
+                let mut binding = player.player();
+                f(&mut binding);
+                *player = AssertionRolePlayer::new(player.role().clone(), binding);
+            }
+        }
+        QueryPattern::Value { left, right, .. } => {
+            operand_bindings(left, f);
+            operand_bindings(right, f);
+        }
+        QueryPattern::Or { branches } => {
+            for pattern in branches.iter_mut().flatten() {
+                pattern_bindings(pattern, f);
+            }
+        }
+        QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+            for pattern in patterns {
+                pattern_bindings(pattern, f);
+            }
+        }
+        QueryPattern::Reachable { source, target, .. } => {
+            f(source);
+            f(target);
+        }
+        QueryPattern::FunctionCall {
+            arguments,
+            assigned,
+            ..
+        } => {
+            for argument in arguments {
+                operand_bindings(argument, f);
+            }
+            f(assigned);
+        }
+    }
+}
+
+fn operand_bindings(operand: &mut QueryOperand, f: &mut dyn FnMut(&mut BindingId)) {
+    if let QueryOperand::Binding { binding } = operand {
+        f(binding);
+    }
+}
+
+fn expr_bindings(expr: &mut Expr, f: &mut dyn FnMut(&mut BindingId)) {
+    match expr {
+        Expr::Operand(operand) => operand_bindings(operand, f),
+        Expr::Iid { binding } => f(binding),
+        Expr::Arith { lhs, rhs, .. } => {
+            expr_bindings(lhs, f);
+            expr_bindings(rhs, f);
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                expr_bindings(arg, f);
+            }
+        }
+    }
+}
+
+fn root_bindings(pattern: &mut Pattern, f: &mut dyn FnMut(&mut BindingId)) {
+    match pattern {
+        Pattern::Read(pattern) => pattern_bindings(pattern, f),
+        Pattern::Let { binding, expr } => {
+            expr_bindings(expr, f);
+            f(binding);
+        }
+        Pattern::Iid { binding, .. } => f(binding),
+    }
+}
+
+fn stage_bindings(stage: &mut Stage, f: &mut dyn FnMut(&mut BindingId)) {
+    match stage {
+        Stage::Match { patterns } => {
+            for pattern in patterns {
+                root_bindings(pattern, f);
+            }
+        }
+        Stage::Select { bindings } | Stage::Require { bindings } => bindings.iter_mut().for_each(f),
+        Stage::Reduce {
+            assignments,
+            groups,
+        } => {
+            groups.iter_mut().for_each(&mut *f);
+            for assignment in assignments {
+                let mut input = assignment.input();
+                if let Some(input) = &mut input {
+                    f(input);
+                }
+                let mut assigned = assignment.assigned();
+                f(&mut assigned);
+                *assignment = ReduceAssignment::new(assigned, assignment.reducer(), input);
+            }
+        }
+        Stage::Sort { terms } => {
+            for term in terms {
+                let mut binding = term.binding();
+                f(&mut binding);
+                *term = OrderTerm::new(binding, term.direction());
+            }
+        }
+        Stage::Fetch(document) => document_bindings(document, f),
+        _ => {}
+    }
+}
+
+fn document_bindings(document: &mut ThingDocument, f: &mut dyn FnMut(&mut BindingId)) {
+    f(&mut document.thing);
+    for scalar in &mut document.scalars {
+        f(&mut scalar.binding);
+    }
+}
+
+/// Visit every pattern of a conjunction, nested ones included.
+fn walk<'a>(patterns: &'a [QueryPattern], f: &mut dyn FnMut(&'a QueryPattern)) {
+    for pattern in patterns {
+        f(pattern);
+        match pattern {
+            QueryPattern::Or { branches } => {
+                for branch in branches {
+                    walk(branch, f);
+                }
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => walk(patterns, f),
+            _ => {}
+        }
+    }
+}
+
+/// Binding keys free of derived ids: created bindings by id, derived ones
+/// by their definition.
+struct Keys<'a> {
+    read: &'a ReadPlan,
+    fields: BTreeMap<BindingId, &'a QueryPattern>,
+    calls: BTreeMap<BindingId, &'a QueryPattern>,
+    lets: BTreeMap<BindingId, &'a Expr>,
+    memo: Vec<Option<String>>,
+}
+
+impl<'a> Keys<'a> {
+    fn new(read: &'a ReadPlan) -> Self {
+        let mut keys = Self {
+            read,
+            fields: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            lets: BTreeMap::new(),
+            memo: vec![None; read.bindings.len()],
+        };
+        let mut reads = Vec::new();
+        for pattern in &read.patterns {
+            match pattern {
+                Pattern::Read(pattern) => reads.push(pattern),
+                Pattern::Let { binding, expr } => {
+                    keys.lets.insert(*binding, expr);
+                }
+                Pattern::Iid { .. } => {}
+            }
+        }
+        for pattern in reads {
+            walk(
+                std::slice::from_ref(pattern),
+                &mut |pattern| match pattern {
+                    QueryPattern::Has { attribute, .. }
+                    | QueryPattern::HasType { attribute, .. } => {
+                        keys.fields.entry(*attribute).or_insert(pattern);
+                    }
+                    QueryPattern::FunctionCall { assigned, .. } => {
+                        keys.calls.entry(*assigned).or_insert(pattern);
+                    }
+                    _ => {}
+                },
+            );
+        }
+        keys
+    }
+
+    fn key(&mut self, binding: BindingId) -> String {
+        let index = usize::from(binding.get());
+        if let Some(Some(key)) = self.memo.get(index) {
+            return key.clone();
+        }
+        // A definition only refers to bindings created before it, so the
+        // recursion ends; the guard keeps malformed input finite.
+        if index >= self.memo.len() {
+            return format!("u{index}");
+        }
+        self.memo[index] = Some(format!("u{index}"));
+        let key = match &self.read.origins[index] {
+            Origin::Thing(_) => format!("t{index:05}"),
+            Origin::Field { .. } => match self.fields.get(&binding).copied() {
+                Some(QueryPattern::Has {
+                    owner,
+                    attribute_id,
+                    ..
+                }) => format!("f({},{})", self.key(*owner), attribute_id.label().as_str()),
+                Some(QueryPattern::HasType {
+                    owner,
+                    attribute_id,
+                    mode,
+                    ..
+                }) => format!(
+                    "f({},{},{})",
+                    self.key(*owner),
+                    attribute_id.label().as_str(),
+                    json(mode)
+                ),
+                _ => format!("u{index}"),
+            },
+            Origin::Site { field, .. } => match self.lets.get(&binding).copied() {
+                Some(expr) => format!("l({field}:{})", self.expr(expr)),
+                None => format!("u{index}"),
+            },
+            Origin::Named => match self.lets.get(&binding).copied() {
+                Some(expr) => format!(
+                    "l(={}:{})",
+                    self.read.bindings[index].variable().as_str(),
+                    self.expr(expr)
+                ),
+                None => format!("u{index}"),
+            },
+            Origin::Function(_) => match self.calls.get(&binding).copied() {
+                Some(QueryPattern::FunctionCall {
+                    function,
+                    arguments,
+                    ..
+                }) => {
+                    let arguments: Vec<_> = arguments.iter().map(|a| self.operand(a)).collect();
+                    format!("c({}:{})", function.label().as_str(), arguments.join(","))
+                }
+                _ => format!("u{index}"),
+            },
+            Origin::Reduced { reducer, input } => format!(
+                "r({}:{})",
+                reducer.spelling(),
+                input.map(|input| self.key(input)).unwrap_or_default()
+            ),
+        };
+        self.memo[index] = Some(key.clone());
+        key
+    }
+
+    fn operand(&mut self, operand: &QueryOperand) -> String {
+        match operand {
+            QueryOperand::Binding { binding } => self.key(*binding),
+            QueryOperand::Literal { value } => format!("v{}", json(value)),
+            QueryOperand::Input { column } => format!(
+                "i{}",
+                self.read
+                    .inputs
+                    .get(usize::from(column.get()))
+                    .map_or("?", |input| input.public_name().as_str())
+            ),
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr) -> String {
+        match expr {
+            Expr::Operand(operand) => self.operand(operand),
+            Expr::Iid { binding } => format!("iid({})", self.key(*binding)),
+            Expr::Arith { op, lhs, rhs } => {
+                format!("({}{}{})", self.expr(lhs), json(op), self.expr(rhs))
+            }
+            Expr::Call { func, args } => {
+                let args: Vec<_> = args.iter().map(|arg| self.expr(arg)).collect();
+                format!("{}({})", json(func), args.join(","))
+            }
+        }
+    }
+}
+
+/// The binding a root `let` or function call defines, and those it reads.
+fn definition(pattern: &Pattern) -> Option<(BindingId, Vec<BindingId>)> {
+    let mut reads = Vec::new();
+    match pattern {
+        Pattern::Let { binding, expr } => {
+            expr_bindings(&mut expr.clone(), &mut |read| reads.push(*read));
+            Some((*binding, reads))
+        }
+        Pattern::Read(QueryPattern::FunctionCall {
+            arguments,
+            assigned,
+            ..
+        }) => {
+            for argument in &mut arguments.clone() {
+                operand_bindings(argument, &mut |read| reads.push(*read));
+            }
+            Some((*assigned, reads))
+        }
+        _ => None,
+    }
+}
+
+/// Sort a pattern's nested conjunctions; return it with its sort key.
+fn canonical_pattern(
+    pattern: QueryPattern,
+    key: &mut dyn FnMut(&QueryOperandOrBinding) -> String,
+) -> (QueryPattern, String) {
+    let binding = |b: BindingId, key: &mut dyn FnMut(&QueryOperandOrBinding) -> String| {
+        key(&QueryOperandOrBinding::Binding(b))
+    };
+    let operand = |o: &QueryOperand, key: &mut dyn FnMut(&QueryOperandOrBinding) -> String| {
+        key(&QueryOperandOrBinding::Operand(o.clone()))
+    };
+    let conjunction =
+        |patterns: Vec<QueryPattern>, key: &mut dyn FnMut(&QueryOperandOrBinding) -> String| {
+            let mut keyed: Vec<_> = patterns
+                .into_iter()
+                .map(|pattern| canonical_pattern(pattern, key))
+                .collect();
+            keyed.sort_by(|left, right| left.1.cmp(&right.1));
+            let joined = keyed
+                .iter()
+                .map(|(_, key)| key.as_str())
+                .collect::<Vec<_>>()
+                .join(";");
+            (
+                keyed.into_iter().map(|(pattern, _)| pattern).collect(),
+                joined,
+            )
+        };
+    match pattern {
+        QueryPattern::Or { branches } => {
+            let mut keyed: Vec<(Vec<QueryPattern>, String)> = branches
+                .into_iter()
+                .map(|branch| conjunction(branch, key))
+                .collect();
+            keyed.sort_by(|left, right| left.1.cmp(&right.1));
+            let joined = keyed
+                .iter()
+                .map(|(_, key)| format!("[{key}]"))
+                .collect::<String>();
+            (
+                QueryPattern::Or {
+                    branches: keyed.into_iter().map(|(branch, _)| branch).collect(),
+                },
+                format!("{RANK_OR}or{joined}"),
+            )
+        }
+        QueryPattern::Not { patterns } => {
+            let (patterns, joined) = conjunction(patterns, key);
+            (
+                QueryPattern::Not { patterns },
+                format!("{RANK_NOT}not[{joined}]"),
+            )
+        }
+        QueryPattern::Try { patterns } => {
+            let (patterns, joined) = conjunction(patterns, key);
+            (
+                QueryPattern::Try { patterns },
+                format!("{RANK_TRY}try[{joined}]"),
+            )
+        }
+        pattern => {
+            let text = match &pattern {
+                QueryPattern::Isa {
+                    binding: b,
+                    include_subtypes,
+                    type_id,
+                } => format!(
+                    "{RANK_ISA}isa:{}:{}:{include_subtypes}",
+                    binding(*b, key),
+                    json(type_id)
+                ),
+                QueryPattern::Iid { binding: b, iid } => {
+                    format!("{RANK_IID}iid:{}:{}", binding(*b, key), operand(iid, key))
+                }
+                QueryPattern::Has {
+                    owner,
+                    attribute,
+                    attribute_id,
+                } => format!(
+                    "{RANK_HAS}has:{}:{}:{}",
+                    binding(*owner, key),
+                    attribute_id.label().as_str(),
+                    binding(*attribute, key)
+                ),
+                QueryPattern::HasType {
+                    owner,
+                    attribute,
+                    attribute_id,
+                    mode,
+                } => format!(
+                    "{RANK_HAS}has:{}:{}:{}:{}",
+                    binding(*owner, key),
+                    attribute_id.label().as_str(),
+                    json(mode),
+                    binding(*attribute, key)
+                ),
+                QueryPattern::Links {
+                    players,
+                    relation,
+                    relation_id,
+                } => {
+                    let players: Vec<_> = players
+                        .iter()
+                        .map(|player| {
+                            format!("{}={}", json(player.role()), binding(player.player(), key))
+                        })
+                        .collect();
+                    format!(
+                        "{RANK_LINKS}links:{}:{}:{}",
+                        binding(*relation, key),
+                        json(relation_id),
+                        players.join(",")
+                    )
+                }
+                QueryPattern::Value {
+                    comparator,
+                    left,
+                    right,
+                } => format!(
+                    "{RANK_VALUE}value:{}:{}:{}",
+                    json(comparator),
+                    operand(left, key),
+                    operand(right, key)
+                ),
+                QueryPattern::Reachable {
+                    min_depth,
+                    max_depth,
+                    relation,
+                    role_from,
+                    role_to,
+                    source,
+                    target,
+                } => format!(
+                    "{RANK_REACHABLE}reachable:{}:{}:{}:{}:{}:{min_depth}:{max_depth}",
+                    binding(*source, key),
+                    binding(*target, key),
+                    json(relation),
+                    json(role_from),
+                    json(role_to)
+                ),
+                QueryPattern::FunctionCall {
+                    arguments,
+                    assigned,
+                    function,
+                } => {
+                    let arguments: Vec<_> = arguments.iter().map(|a| operand(a, key)).collect();
+                    format!(
+                        "{RANK_CALL}call:{}:{}:{}",
+                        function.label().as_str(),
+                        arguments.join(","),
+                        binding(*assigned, key)
+                    )
+                }
+                QueryPattern::Or { .. } | QueryPattern::Not { .. } | QueryPattern::Try { .. } => {
+                    unreachable!("nested patterns are handled above")
+                }
+            };
+            (pattern, text)
+        }
+    }
+}
+
+fn key_of(
+    request: &QueryOperandOrBinding,
+    base: &[String],
+    own: Option<usize>,
+    inputs: &[String],
+) -> String {
+    let binding = |binding: &BindingId| {
+        let index = usize::from(binding.get());
+        if Some(index) == own {
+            "self".to_owned()
+        } else {
+            base.get(index).cloned().unwrap_or_default()
+        }
+    };
+    match request {
+        QueryOperandOrBinding::Binding(b)
+        | QueryOperandOrBinding::Operand(QueryOperand::Binding { binding: b }) => binding(b),
+        QueryOperandOrBinding::Operand(QueryOperand::Literal { value }) => {
+            format!("v{}", json(value))
+        }
+        QueryOperandOrBinding::Operand(QueryOperand::Input { column }) => format!(
+            "i{}",
+            inputs
+                .get(usize::from(column.get()))
+                .map_or("?", String::as_str)
+        ),
+    }
+}
+
+/// A key request: one binding, or one operand.
+enum QueryOperandOrBinding {
+    Binding(BindingId),
+    Operand(QueryOperand),
+}
+
+impl ReadPlan {
+    fn root_things(&self) -> Vec<BindingId> {
+        let mut things: Vec<_> = self
+            .patterns
+            .iter()
+            .filter_map(|pattern| match pattern {
+                Pattern::Read(QueryPattern::Isa { binding, .. })
+                    if matches!(
+                        self.origins.get(usize::from(binding.get())),
+                        Some(Origin::Thing(_))
+                    ) =>
+                {
+                    Some(*binding)
+                }
+                _ => None,
+            })
+            .collect();
+        things.sort();
+        things.dedup();
+        things
+    }
+
+    /// A count or exists answers over its distinct selection.
+    fn select_terminal(&mut self) {
+        if !matches!(self.operation, Operation::Count | Operation::Exists) {
+            return;
+        }
+        match self
+            .stages
+            .iter()
+            .position(|stage| matches!(stage, Stage::Select { .. }))
+        {
+            Some(index) => {
+                if !matches!(self.stages.get(index + 1), Some(Stage::Distinct)) {
+                    self.stages.insert(index + 1, Stage::Distinct);
+                }
+            }
+            None => {
+                let things = self.root_things();
+                if !things.is_empty() {
+                    self.stages
+                        .splice(0..0, [Stage::Select { bindings: things }, Stage::Distinct]);
+                }
+            }
+        }
+    }
+
+    /// Order a window without a sort by the IIDs of its selected things.
+    fn order_window(&mut self) {
+        let Some(window) = self
+            .stages
+            .iter()
+            .position(|stage| matches!(stage, Stage::Offset { .. } | Stage::Limit { .. }))
+        else {
+            return;
+        };
+        if self
+            .stages
+            .iter()
+            .any(|stage| matches!(stage, Stage::Sort { .. } | Stage::Reduce { .. }))
+        {
+            return;
+        }
+        let things = self.root_things();
+        let select = self.stages[..window]
+            .iter()
+            .rposition(|stage| matches!(stage, Stage::Select { .. }));
+        let selected: Vec<BindingId> = match select.map(|index| &self.stages[index]) {
+            Some(Stage::Select { bindings }) => bindings
+                .iter()
+                .filter(|binding| things.contains(binding))
+                .copied()
+                .collect(),
+            _ if self.output.iter().any(|binding| things.contains(binding)) => self
+                .output
+                .iter()
+                .filter(|binding| things.contains(binding))
+                .copied()
+                .collect(),
+            _ => things,
+        };
+        let mut terms = Vec::new();
+        for thing in selected {
+            let existing = self.patterns.iter().find_map(|pattern| match pattern {
+                Pattern::Let {
+                    binding,
+                    expr: Expr::Iid { binding: of },
+                } if *of == thing => Some(*binding),
+                _ => None,
+            });
+            let iid = existing.unwrap_or_else(|| {
+                let iid = id(self.bindings.len());
+                self.bindings.push(AssertionBinding::new(
+                    iid,
+                    QueryVariable::new("iid").expect("static variable"),
+                ));
+                self.origins.push(Origin::Site {
+                    binding: thing,
+                    field: "iid".into(),
+                });
+                self.patterns.push(Pattern::Let {
+                    binding: iid,
+                    expr: Expr::Iid { binding: thing },
+                });
+                iid
+            });
+            terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
+        }
+        if terms.is_empty() {
+            return;
+        }
+        if let Some(Stage::Select { bindings }) = select.map(|index| &mut self.stages[index]) {
+            bindings.extend(terms.iter().map(OrderTerm::binding));
+            bindings.sort();
+            bindings.dedup();
+        }
+        self.stages.insert(window, Stage::Sort { terms });
+    }
+
+    /// Read `bind_value` cells back as the literals they carry.
+    fn implicit_literals(&mut self) {
+        if !self.implicit {
+            return;
+        }
+        let values = self
+            .rows
+            .first()
+            .map(|row| row.values().to_vec())
+            .unwrap_or_default();
+        let literal = |operand: &mut QueryOperand| {
+            if let QueryOperand::Input { column } = operand
+                && let Some(Some(value)) = values.get(usize::from(column.get()))
+            {
+                *operand = QueryOperand::Literal {
+                    value: value.clone(),
+                };
+            }
+        };
+        for pattern in &mut self.patterns {
+            operands(pattern, &mut |operand, _| literal(operand));
+        }
+        self.inputs.clear();
+        self.rows.clear();
+        self.implicit = false;
+    }
+
+    fn sort_patterns(&mut self) {
+        let mut keys = Keys::new(self);
+        let derived: Vec<_> = (0..self.bindings.len())
+            .filter(|index| !matches!(self.origins[*index], Origin::Thing(_)))
+            .collect();
+        let mut base: Vec<String> = (0..self.bindings.len()).map(|n| keys.key(id(n))).collect();
+        // Derived bindings with one definition are told apart by what else
+        // constrains them; any left tied are interchangeable.
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for index in &derived {
+            *counts.entry(base[*index].as_str()).or_default() += 1;
+        }
+        let tied: Vec<_> = derived
+            .iter()
+            .filter(|index| counts[base[**index].as_str()] > 1)
+            .copied()
+            .collect();
+        let inputs: Vec<String> = self
+            .inputs
+            .iter()
+            .map(|input| input.public_name().as_str().to_owned())
+            .collect();
+        let mut refined = base.clone();
+        for index in tied {
+            let mut signature = Vec::new();
+            for pattern in &self.patterns {
+                let Pattern::Read(pattern) = pattern else {
+                    continue;
+                };
+                let mut mentions = false;
+                let mut probe = pattern.clone();
+                pattern_bindings(&mut probe, &mut |binding| {
+                    mentions |= usize::from(binding.get()) == index;
+                });
+                let defines = matches!(pattern,
+                    QueryPattern::Has { attribute, .. } | QueryPattern::HasType { attribute, .. }
+                        if usize::from(attribute.get()) == index);
+                if mentions && !defines {
+                    let mut key = |request: &QueryOperandOrBinding| {
+                        key_of(request, &base, Some(index), &inputs)
+                    };
+                    signature.push(canonical_pattern(pattern.clone(), &mut key).1);
+                }
+            }
+            signature.sort();
+            refined[index] = format!("{}|{}", refined[index], signature.join(";"));
+        }
+        base = refined;
+        let mut key = |request: &QueryOperandOrBinding| key_of(request, &base, None, &inputs);
+        let mut keyed: Vec<(Pattern, String)> = std::mem::take(&mut self.patterns)
+            .into_iter()
+            .map(|pattern| match pattern {
+                Pattern::Read(pattern) => {
+                    let (pattern, text) = canonical_pattern(pattern, &mut key);
+                    (Pattern::Read(pattern), text)
+                }
+                Pattern::Let { binding, expr } => {
+                    let text = format!("{RANK_LET}let:{}", base[usize::from(binding.get())]);
+                    (Pattern::Let { binding, expr }, text)
+                }
+                Pattern::Iid { binding, iid } => {
+                    let text = format!("{RANK_IID}iid:{}:{iid}", base[usize::from(binding.get())]);
+                    (Pattern::Iid { binding, iid }, text)
+                }
+            })
+            .collect();
+        keyed.sort_by(|left, right| left.1.cmp(&right.1));
+        // A definition (`let` or function call) follows the definitions it
+        // reads, so nested calls read inside out.
+        let defined: BTreeSet<BindingId> = keyed
+            .iter()
+            .filter_map(|(pattern, _)| definition(pattern).map(|(binding, _)| binding))
+            .collect();
+        let mut placed = BTreeSet::new();
+        let mut pending: Vec<(Pattern, String)> = Vec::new();
+        let mut ordered = Vec::with_capacity(keyed.len());
+        let ready = |pattern: &Pattern, placed: &BTreeSet<BindingId>| {
+            definition(pattern).is_none_or(|(_, reads)| {
+                reads
+                    .iter()
+                    .all(|binding| !defined.contains(binding) || placed.contains(binding))
+            })
+        };
+        for entry in keyed {
+            pending.push(entry);
+            while let Some(position) = pending
+                .iter()
+                .position(|(pattern, _)| ready(pattern, &placed))
+            {
+                let (pattern, _) = pending.remove(position);
+                if let Some((binding, _)) = definition(&pattern) {
+                    placed.insert(binding);
+                }
+                ordered.push(pattern);
+            }
+        }
+        ordered.extend(pending.into_iter().map(|(pattern, _)| pattern));
+        self.patterns = ordered;
+    }
+
+    /// Give derived bindings the ids created bindings leave, in first
+    /// occurrence order.
+    fn renumber(&mut self) {
+        let count = self.bindings.len();
+        let mut slots: Vec<usize> = (0..count)
+            .filter(|index| !matches!(self.origins[*index], Origin::Thing(_)))
+            .collect();
+        slots.reverse();
+        let mut map: Vec<Option<usize>> = (0..count)
+            .map(|index| matches!(self.origins[index], Origin::Thing(_)).then_some(index))
+            .collect();
+        let mut visit = |binding: &mut BindingId| {
+            let index = usize::from(binding.get());
+            if index < count && map[index].is_none() {
+                map[index] = slots.pop();
+            }
+        };
+        for pattern in &mut self.patterns.clone() {
+            root_bindings(pattern, &mut visit);
+        }
+        for stage in &mut self.stages.clone() {
+            stage_bindings(stage, &mut visit);
+        }
+        if let Some(document) = &mut self.fetch.clone() {
+            document_bindings(document, &mut visit);
+        }
+        for binding in &mut self.output.clone() {
+            visit(binding);
+        }
+        for entry in &mut map {
+            if entry.is_none() {
+                *entry = slots.pop();
+            }
+        }
+        let map: Vec<usize> = map
+            .into_iter()
+            .map(|entry| entry.expect("every binding has a slot"))
+            .collect();
+        let mut apply = |binding: &mut BindingId| {
+            if let Some(new) = map.get(usize::from(binding.get())) {
+                *binding = id(*new);
+            }
+        };
+        for pattern in &mut self.patterns {
+            root_bindings(pattern, &mut apply);
+        }
+        for stage in &mut self.stages {
+            stage_bindings(stage, &mut apply);
+            // Binding sets stay strictly ascending under the new ids.
+            if let Stage::Select { bindings }
+            | Stage::Require { bindings }
+            | Stage::Reduce {
+                groups: bindings, ..
+            } = stage
+            {
+                bindings.sort();
+                bindings.dedup();
+            }
+        }
+        if let Some(document) = &mut self.fetch {
+            document_bindings(document, &mut apply);
+        }
+        self.output.iter_mut().for_each(&mut apply);
+        let mut origins = vec![None; count];
+        let mut bindings = vec![None; count];
+        for (old, new) in map.iter().enumerate() {
+            let mut origin = self.origins[old].clone();
+            match &mut origin {
+                Origin::Field { owner, .. } => apply(owner),
+                Origin::Site { binding, .. } => apply(binding),
+                Origin::Reduced {
+                    input: Some(input), ..
+                } => apply(input),
+                _ => {}
+            }
+            origins[*new] = Some(origin);
+            bindings[*new] = Some(AssertionBinding::new(
+                id(*new),
+                self.bindings[old].variable().clone(),
+            ));
+        }
+        self.origins = origins.into_iter().map(Option::unwrap).collect();
+        self.bindings = bindings.into_iter().map(Option::unwrap).collect();
+    }
+
+    /// Turn comparison and function-argument literals into parameters.
+    fn parameters(&mut self) -> Vec<String> {
+        let mut stems = Vec::new();
+        if !self.inputs.is_empty() && self.rows.is_empty() {
+            // A template binds its rows later; it keeps its literals.
+            return stems;
+        }
+        let first = self.inputs.len();
+        let mut values = Vec::new();
+        let origins = self.origins.clone();
+        let stem_of = |operand: &QueryOperand| -> String {
+            let QueryOperand::Binding { binding } = operand else {
+                return "value".into();
+            };
+            match origins.get(usize::from(binding.get())) {
+                Some(Origin::Field { attribute, .. }) => attribute.clone(),
+                Some(Origin::Site { field, .. }) => variable_stem(field),
+                Some(Origin::Function(stem)) => stem.clone(),
+                Some(Origin::Reduced { reducer, .. }) => reducer.spelling().to_owned(),
+                _ => "value".into(),
+            }
+        };
+        for pattern in &mut self.patterns {
+            let Pattern::Read(pattern) = pattern else {
+                continue;
+            };
+            parameterize(
+                pattern,
+                &mut |operand, stem| {
+                    let QueryOperand::Literal { value } = operand else {
+                        return;
+                    };
+                    let column =
+                        InputColumnId::new(u16::try_from(first + values.len()).unwrap_or(u16::MAX));
+                    stems.push(stem);
+                    values.push(value.clone());
+                    *operand = QueryOperand::Input { column };
+                },
+                &stem_of,
+            );
+        }
+        if values.is_empty() {
+            return stems;
+        }
+        for (offset, value) in values.iter().enumerate() {
+            self.inputs.push(InputColumn::new(
+                InputColumnId::new(u16::try_from(first + offset).unwrap_or(u16::MAX)),
+                QueryVariable::new("value").expect("static variable"),
+                value.value_type(),
+                false,
+            ));
+        }
+        if self.rows.is_empty() {
+            self.rows.push(InputRow::new(vec![]));
+        }
+        for row in &mut self.rows {
+            row.values.extend(values.iter().cloned().map(Some));
+        }
+        stems
+    }
+
+    /// Name every binding and parameter from labels, created bindings
+    /// first, then derived bindings and parameters by id.
+    fn names(&mut self, parameters: &[String]) -> Result<(), Diagnostic> {
+        let first = self.inputs.len() - parameters.len();
+        let mut used: BTreeSet<String> = self.inputs[..first]
+            .iter()
+            .map(|input| input.public_name().as_str().to_owned())
+            .collect();
+        for (binding, origin) in self.bindings.iter().zip(&self.origins) {
+            if matches!(origin, Origin::Named) {
+                used.insert(binding.variable().as_str().to_owned());
+            }
+        }
+        let mut names: Vec<Option<String>> = vec![None; self.bindings.len()];
+        for (index, origin) in self.origins.iter().enumerate() {
+            if matches!(origin, Origin::Named) {
+                names[index] = Some(self.bindings[index].variable().as_str().to_owned());
+            }
+        }
+        let things: Vec<usize> = (0..self.bindings.len())
+            .filter(|index| matches!(self.origins[*index], Origin::Thing(_)))
+            .collect();
+        let rest: Vec<usize> = (0..self.bindings.len())
+            .filter(|index| !matches!(self.origins[*index], Origin::Thing(_)))
+            .collect();
+        for index in things.into_iter().chain(rest) {
+            name(index, &self.origins, &mut names, &mut used);
+        }
+        for (index, binding) in self.bindings.iter_mut().enumerate() {
+            let name = names[index].take().expect("every binding is named");
+            *binding = AssertionBinding::new(binding.id(), QueryVariable::new(name)?);
+        }
+        for (offset, stem) in parameters.iter().enumerate() {
+            let input = &mut self.inputs[first + offset];
+            *input = InputColumn::new(
+                input.id(),
+                QueryVariable::new(derive(stem, &mut used))?,
+                input.value_type(),
+                false,
+            );
+        }
+        Ok(())
+    }
+
+    /// Put the plan in its canonical form.
+    pub(super) fn canonical(mut self) -> Result<Self, Diagnostic> {
+        self.select_terminal();
+        self.order_window();
+        self.implicit_literals();
+        self.sort_patterns();
+        self.renumber();
+        let parameters = self.parameters();
+        self.names(&parameters)?;
+        Ok(self)
+    }
+}
+
+fn derive(stem: &str, used: &mut BTreeSet<String>) -> String {
+    let mut stem = stem.to_owned();
+    stem.truncate(MAX_OUTPUT_NAME_BYTES - 8);
+    let name = if used.contains(&stem) {
+        (2..)
+            .map(|n| format!("{stem}_{n}"))
+            .find(|name| !used.contains(name))
+            .expect("an unused suffix exists")
+    } else {
+        stem
+    };
+    used.insert(name.clone());
+    name
+}
+
+fn name(
+    index: usize,
+    origins: &[Origin],
+    names: &mut Vec<Option<String>>,
+    used: &mut BTreeSet<String>,
+) -> String {
+    if let Some(name) = &names[index] {
+        return name.clone();
+    }
+    // Mark before recursing so a malformed self-reference terminates.
+    names[index] = Some(format!("v{index}"));
+    let of = |binding: BindingId, names: &mut Vec<Option<String>>, used: &mut BTreeSet<String>| {
+        let other = usize::from(binding.get());
+        if other < origins.len() {
+            name(other, origins, names, used)
+        } else {
+            "v".to_owned()
+        }
+    };
+    let stem = match &origins[index] {
+        Origin::Thing(stem) | Origin::Function(stem) => stem.clone(),
+        Origin::Field { owner, attribute } => {
+            format!("{}_{attribute}", of(*owner, names, used))
+        }
+        Origin::Site { binding, field } => {
+            format!("{}_{}", of(*binding, names, used), variable_stem(field))
+        }
+        Origin::Reduced { reducer, input } => match input {
+            Some(input) => format!("{}_{}", reducer.spelling(), of(*input, names, used)),
+            None => reducer.spelling().to_owned(),
+        },
+        Origin::Named => unreachable!("named bindings are named first"),
+    };
+    let name = derive(&stem, used);
+    names[index] = Some(name.clone());
+    name
+}
+
+/// Visit every operand of a read pattern; the stem names a parameter that
+/// replaces a literal.
+fn parameterize(
+    pattern: &mut QueryPattern,
+    f: &mut dyn FnMut(&mut QueryOperand, String),
+    stem_of: &dyn Fn(&QueryOperand) -> String,
+) {
+    match pattern {
+        QueryPattern::Value { left, right, .. } => {
+            let left_stem = stem_of(right);
+            let right_stem = stem_of(left);
+            f(left, left_stem);
+            f(right, right_stem);
+        }
+        QueryPattern::FunctionCall {
+            arguments,
+            function,
+            ..
+        } => {
+            let stem = format!("{}_arg", variable_stem(function_label(function)));
+            for argument in arguments {
+                f(argument, stem.clone());
+            }
+        }
+        QueryPattern::Or { branches } => {
+            for pattern in branches.iter_mut().flatten() {
+                parameterize(pattern, f, stem_of);
+            }
+        }
+        QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+            for pattern in patterns {
+                parameterize(pattern, f, stem_of);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn function_label(function: &FunctionId) -> &str {
+    function.label().as_str()
+}
+
+/// Visit every operand of a root pattern, `let` expressions included.
+fn operands(pattern: &mut Pattern, f: &mut dyn FnMut(&mut QueryOperand, ())) {
+    fn query(pattern: &mut QueryPattern, f: &mut dyn FnMut(&mut QueryOperand, ())) {
+        match pattern {
+            QueryPattern::Iid { iid, .. } => f(iid, ()),
+            QueryPattern::Value { left, right, .. } => {
+                f(left, ());
+                f(right, ());
+            }
+            QueryPattern::FunctionCall { arguments, .. } => {
+                for argument in arguments {
+                    f(argument, ());
+                }
+            }
+            QueryPattern::Or { branches } => {
+                for pattern in branches.iter_mut().flatten() {
+                    query(pattern, f);
+                }
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                for pattern in patterns {
+                    query(pattern, f);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn expr(value: &mut Expr, f: &mut dyn FnMut(&mut QueryOperand, ())) {
+        match value {
+            Expr::Operand(operand) => f(operand, ()),
+            Expr::Arith { lhs, rhs, .. } => {
+                expr(lhs, f);
+                expr(rhs, f);
+            }
+            Expr::Call { args, .. } => {
+                for arg in args {
+                    expr(arg, f);
+                }
+            }
+            Expr::Iid { .. } => {}
+        }
+    }
+    match pattern {
+        Pattern::Read(pattern) => query(pattern, f),
+        Pattern::Let { expr: value, .. } => expr(value, f),
+        Pattern::Iid { .. } => {}
+    }
+}
+
+/// Lowercase a label into a variable spelling: other characters become
+/// `_`, and a leading non-letter gains a `v` prefix.
+pub(super) fn variable_stem(label: &str) -> String {
+    let mut stem: String = label
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | '0'..='9' | '_' => c,
+            'A'..='Z' => c.to_ascii_lowercase(),
+            _ => '_',
+        })
+        .collect();
+    if !stem.starts_with(|c: char| c.is_ascii_lowercase()) {
+        stem.insert(0, 'v');
+    }
+    stem
+}

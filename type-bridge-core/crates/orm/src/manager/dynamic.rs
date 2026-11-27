@@ -2804,23 +2804,8 @@ fn plan_read_count(
             &[],
             ReadTerminal::Count,
         )?;
-        let mut answers = target.read_plan(&program).await?;
-        let answer = answers.pop().ok_or_else(|| snapshot_error(name))?;
-        let type_bridge_contract::query_remote::StagedAnswer::Rows { rows } = answer
-            .to_staged(&program.plans()[0])
-            .map_err(crate::plan_builders::manager::diagnostic)?
-        else {
-            return Err(snapshot_error(name));
-        };
-        match rows.as_slice() {
-            [row] => match row.as_slice() {
-                [
-                    type_bridge_contract::query_remote::RemoteValue::Value {
-                        value: type_bridge_contract::value::CanonicalValue::Long(count),
-                    },
-                ] => u64::try_from(*count).map_err(|_| snapshot_error(name)),
-                _ => Err(snapshot_error(name)),
-            },
+        match target.read_plan(&program).await?.as_slice() {
+            [PlanAnswer::Count(count)] => Ok(*count),
             _ => Err(snapshot_error(name)),
         }
     }

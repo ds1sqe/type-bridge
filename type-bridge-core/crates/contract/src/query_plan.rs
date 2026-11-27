@@ -577,16 +577,23 @@ fn validate_read_stages(
                             }
                         }
                     }
-                    if groups.is_empty() && !assignment.reducer().total_without_groups() {
-                        return Err(failure(
-                            DiagnosticCategory::InvalidContract,
-                            "query_plan_reduce_requires_groups",
-                            "reducers undefined on empty streams require group bindings",
-                        ));
-                    }
                 }
-                mandatory = next_visible;
-                optional.clear();
+                // A global reduce answers one row even over no rows, where
+                // max, min, mean, median and std are absent; every group of a
+                // grouped reduce has a row, so its values are present.
+                optional = if groups.is_empty() {
+                    assignments
+                        .iter()
+                        .filter(|assignment| !assignment.reducer().total_without_groups())
+                        .map(ReduceAssignment::assigned)
+                        .collect()
+                } else {
+                    BTreeSet::new()
+                };
+                mandatory = next_visible
+                    .into_iter()
+                    .filter(|binding| !optional.contains(binding))
+                    .collect();
             }
             ReadStage::Sort { terms } => {
                 if terms.is_empty() || !limits.allows_order_terms(terms.len()) {

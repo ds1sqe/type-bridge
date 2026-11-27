@@ -642,7 +642,6 @@ async fn benchmark_count(
     use crate::plan_builders::manager::{ManagerRead, ReadTerminal};
     use crate::projected_crud::ProjectedCrudInvocationControl;
     use crate::session::staged::{TransactionKind, TransactionOptions};
-    use type_bridge_contract::query_remote::RemoteValue;
     use type_bridge_contract::query_remote::{StagedAnswer, StagedPlan};
 
     let manager = crate::ProjectedCrudExecutor::new(installed);
@@ -696,14 +695,7 @@ async fn benchmark_count(
         transaction.commit().await.unwrap();
         let answer = pending[0].get().unwrap().to_staged(plan.local()).unwrap();
         let manual_elapsed = start.elapsed();
-        assert_eq!(
-            answer,
-            StagedAnswer::Rows {
-                rows: vec![vec![RemoteValue::Value {
-                    value: CanonicalValue::Long(2)
-                }]]
-            }
-        );
+        assert_eq!(answer, StagedAnswer::Count { value: 2 });
         if index >= 2 {
             manager_times.push(manager_elapsed.as_secs_f64() * 1000.0);
             manual_times.push(manual_elapsed.as_secs_f64() * 1000.0);

@@ -54,10 +54,19 @@ impl TransactionOps for Fake {
         if let Some(cancellation) = &state.cancel_after_query {
             cancellation.cancel();
         }
-        let answer = state
+        let answer = match state
             .answers
             .pop_front()
-            .expect("one answer per dispatched statement");
+            .expect("one answer per dispatched statement")
+        {
+            // A count statement answers one reduced row: its row count.
+            QueryResult::Rows(rows) if query.contains("$PlanCount = count") => {
+                QueryResult::Rows(vec![json!({"PlanCount": {
+                    "category": "value", "value_type": "integer", "value": rows.len()
+                }})])
+            }
+            answer => answer,
+        };
         Box::pin(async move { Ok(answer) })
     }
     fn query_with_rows(

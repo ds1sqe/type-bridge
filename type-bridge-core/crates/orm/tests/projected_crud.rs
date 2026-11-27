@@ -1518,7 +1518,7 @@ async fn relation_get_count_and_blind_delete_preserve_exact_behavior() {
             vec![
                 documents(vec![membership_document("0x20")]),
                 RecordingResponse::Result(QueryResult::Rows(vec![
-                    serde_json::json!({"count1": {"kind":"value", "value":CanonicalValue::Long(2)}}),
+                    serde_json::json!({"PlanCount": {"kind":"value", "value":CanonicalValue::Long(2)}}),
                 ])),
                 RecordingResponse::Result(QueryResult::Rows(vec![])),
             ],
@@ -2235,7 +2235,7 @@ async fn owned_reads_close_and_preserve_exact_get_and_count_behavior() {
             vec![
                 documents(vec![person_document("0x10")]),
                 RecordingResponse::Result(QueryResult::Rows(vec![
-                    serde_json::json!({"count1": {"kind":"value", "value":CanonicalValue::Long(3)}}),
+                    serde_json::json!({"PlanCount": {"kind":"value", "value":CanonicalValue::Long(3)}}),
                 ])),
             ],
             CommitBehavior::Success,
@@ -4280,14 +4280,14 @@ async fn compatibility_scalar_reads_share_plan_answers_on_owned_read_and_write_t
         let (mut backend, state) = RecordingBackend::new(
             vec![
                 RecordingResponse::Result(QueryResult::Rows(vec![
-                    serde_json::json!({"count1":{"kind":"value","value":CanonicalValue::Long(3)}}),
+                    serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(3)}}),
                 ])),
                 RecordingResponse::Result(QueryResult::Rows(vec![
                     serde_json::json!({"root0":{"kind":"thing","iid":"0x10","type_id":{"kind":"entity","label":"person"}}}),
                 ])),
                 RecordingResponse::Result(QueryResult::Rows(vec![])),
                 RecordingResponse::Result(QueryResult::Rows(vec![
-                    serde_json::json!({"count1":{"kind":"value","value":CanonicalValue::Long(-1)}}),
+                    serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(-1)}}),
                 ])),
             ],
             CommitBehavior::Success,
@@ -4332,7 +4332,8 @@ async fn compatibility_scalar_reads_share_plan_answers_on_owned_read_and_write_t
                 .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read)
                 .code()
                 .as_str(),
-            "provider_count_cardinality_invalid"
+            // The plan answer refuses a negative count before the manager reads it.
+            "query_plan_answer_shape"
         );
         let state = state.lock().unwrap();
         assert_eq!(state.queries.len(), 4);
@@ -4592,7 +4593,7 @@ async fn subtype_manager_reads_share_native_origins_and_keep_exact_and_iid_fence
                 documents(vec![person_document("0x10")]),
                 documents(vec![person_document("0x10")]),
                 RecordingResponse::Result(QueryResult::Rows(vec![
-                    serde_json::json!({"count1":{"kind":"value","value":CanonicalValue::Long(1)}}),
+                    serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(1)}}),
                 ])),
                 documents(vec![]),
                 documents(vec![person_document("0x11")]),

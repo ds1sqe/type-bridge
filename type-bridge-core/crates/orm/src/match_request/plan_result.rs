@@ -175,37 +175,16 @@ fn rows(
     Ok(solutions)
 }
 
-fn count(
-    stack: &AdaptedMatchRequest,
-    answers: &[PlanAnswer],
-    index: usize,
-) -> Result<u64, Diagnostic> {
-    let answer = answers
-        .get(index)
-        .ok_or_else(|| failure("query_plan_result_stack", "count answer is missing"))?
-        .to_staged(&stack.plans[index])?;
-    let StagedAnswer::Rows { rows } = answer else {
-        return Err(failure(
+fn count(answers: &[PlanAnswer], index: usize) -> Result<u64, Diagnostic> {
+    match answers.get(index) {
+        Some(PlanAnswer::Count(value)) => Ok(*value),
+        Some(_) => Err(failure(
             "query_plan_result_count",
-            "count plan did not return a scalar row",
-        ));
-    };
-    match rows.as_slice() {
-        [row] => match row.as_slice() {
-            [
-                RemoteValue::Value {
-                    value: CanonicalValue::Long(value),
-                },
-            ] => u64::try_from(*value)
-                .map_err(|_| failure("query_plan_result_count", "count result is negative")),
-            _ => Err(failure(
-                "query_plan_result_count",
-                "count result is not one integer",
-            )),
-        },
-        _ => Err(failure(
-            "query_plan_result_count",
-            "count result is not one row",
+            "count plan returned the wrong answer kind",
+        )),
+        None => Err(failure(
+            "query_plan_result_stack",
+            "count answer is missing",
         )),
     }
 }
@@ -236,7 +215,7 @@ pub(crate) fn resolve(
         Layout::Count { root, answer } => {
             return Ok(ModelOutcome::DistinctCount {
                 root: type_bridge_contract::migration_assertion::BindingId::new(root.get())?,
-                value: count(stack, answers, *answer)?,
+                value: count(answers, *answer)?,
             });
         }
         Layout::Exists { root, answer } => {
@@ -652,9 +631,7 @@ pub(crate) fn resolve(
             root: type_bridge_contract::migration_assertion::BindingId::new(root.get())?,
             limit: window.limit,
             offset: window.offset,
-            total: total
-                .map(|index| count(stack, answers, index))
-                .transpose()?,
+            total: total.map(|index| count(answers, index)).transpose()?,
         }),
         _ => Err(failure(
             "query_plan_result_operation",
