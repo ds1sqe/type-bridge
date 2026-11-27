@@ -1368,3 +1368,77 @@ fn every_key_kind_prints_and_parses_one_spelling() {
         );
     }
 }
+
+/// Whether `key` blocks in `report` (dropped or undecided), as a change that
+/// depends on an unresolved conflict must.
+fn blocks_on_its_own(report: &[(String, SchemaMergeOutcome)], key: &str) -> bool {
+    report.iter().any(|(name, outcome)| {
+        name == key && matches!(outcome, Dropped(_) | SchemaMergeOutcome::Undecided { .. })
+    })
+}
+
+#[test]
+fn changes_needing_an_unresolved_declaration_block_after_it_is_accepted() {
+    // Both heads add `company` with different kinds; the workspace keeps
+    // neither. The ownership and the role need `company`, which a
+    // resolution could supply, so they are not structural, and accepting
+    // the conflict alone still refuses and names them.
+    let base = "attribute name, value string;";
+    let ours = format!("{base} entity company, owns name;");
+    let theirs = format!("{base} relation company, relates member;");
+    let report = refused(merge(base, &ours, &theirs, base));
+    assert!(
+        report.contains(&entry("type company", Unresolved(AddAdd))),
+        "{report:?}"
+    );
+    for key in ["owns company name", "relates company member"] {
+        assert!(blocks_on_its_own(&report, key), "{key}: {report:?}");
+    }
+    let result = merge_declared_schemas(
+        &schema(base),
+        &schema(&ours),
+        &schema(&theirs),
+        &schema(base),
+        &BTreeSet::from(["declaration company".to_owned()]),
+        &context(),
+    );
+    let report = refused(result);
+    assert!(
+        report.contains(&entry("type company", accepted(Unresolved(AddAdd)))),
+        "{report:?}"
+    );
+    for key in ["owns company name", "relates company member"] {
+        assert!(blocks_on_its_own(&report, key), "{key}: {report:?}");
+    }
+}
+
+#[test]
+fn a_removal_whose_dependent_is_an_unresolved_conflict_is_not_structural() {
+    // Ours orders the ownership, theirs removes it with `name`: the
+    // ownership is unresolved, so theirs' removal of `name` is not proven
+    // impossible (the workspace may resolve it to theirs).
+    let base = "attribute name, value string; entity company, owns name;";
+    let ours = "attribute name, value string; entity company, owns name[];";
+    let report = refused(merge(base, ours, "entity company;", base));
+    assert!(
+        report.contains(&entry("owns company name", Unresolved(ModifyDelete))),
+        "{report:?}"
+    );
+    assert!(blocks_on_its_own(&report, "type name"), "{report:?}");
+}
+
+#[test]
+fn a_role_removal_freed_by_an_unresolved_specialization_is_not_structural() {
+    // Ours moves `r1:m1` to specialize `k0`; theirs removes `m0` and the
+    // specialization. `r1:m1` is unresolved, so removing `m0` is not proven
+    // impossible.
+    let base = "relation r0, relates m0, relates k0; relation r1 sub r0, relates m1 as m0;";
+    let ours = "relation r0, relates m0, relates k0; relation r1 sub r0, relates m1 as k0;";
+    let theirs = "relation r0, relates k0; relation r1 sub r0, relates m1;";
+    let report = refused(merge(base, ours, theirs, base));
+    assert!(
+        report.contains(&entry("relates r1 m1", Unresolved(ModifyModify))),
+        "{report:?}"
+    );
+    assert!(blocks_on_its_own(&report, "relates r0 m0"), "{report:?}");
+}

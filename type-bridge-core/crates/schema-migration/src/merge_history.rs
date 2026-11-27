@@ -39,7 +39,8 @@ pub struct MigrationMergeRequest<'a> {
     pub genesis_source: &'a DeclaredSchema,
     /// The workspace's declared schema: the merged result.
     pub desired: &'a DeclaredSchema,
-    /// The dropped or undecided changes dropped on purpose, by report key
+    /// The dropped, undecided or unresolved changes given up on purpose, by
+    /// report key
     /// (see [`merge_declared_schemas`]).
     pub accepted_drops: &'a BTreeSet<String>,
     /// Managed scope, semantic profile, and available capabilities.
@@ -155,8 +156,8 @@ pub fn select_merge_heads(
 /// Author the arms and the join that merge two divergent heads.
 ///
 /// The base is [`MigrationHistoryGraph::merge_base`]; the workspace schema is
-/// checked with [`merge_declared_schemas`]: a dropped or undecided change
-/// that `accepted_drops` does not name refuses with
+/// checked with [`merge_declared_schemas`]: a dropped, undecided or
+/// unresolved change that `accepted_drops` does not name refuses with
 /// [`MigrationMergeError::Refused`]. For each head (in identity order) the
 /// other head's exclusive path (its apply path from a database holding the
 /// common ancestors of both heads) is transplanted step by step:
@@ -318,7 +319,8 @@ pub struct MigrationRebaseRequest<'a> {
     pub genesis_source: &'a DeclaredSchema,
     /// The workspace's declared schema, the resolution of every conflict.
     pub desired: &'a DeclaredSchema,
-    /// The dropped or undecided changes dropped on purpose, by report key
+    /// The dropped, undecided or unresolved changes given up on purpose, by
+    /// report key
     /// (see [`merge_declared_schemas`]).
     pub accepted_drops: &'a BTreeSet<String>,
     /// Managed scope, semantic profile, and available capabilities.
@@ -466,8 +468,9 @@ pub fn select_rebase_branch(
 /// (`migration_rebase_nonlinear_branch`) of which no environment has applied
 /// one (`migration_rebase_branch_applied`, with the `environment`, the
 /// `migrations` and a `hint`). The workspace is checked against the fork
-/// point, `onto` and the branch head as for a merge, so a dropped or
-/// undecided change that `accepted_drops` does not name refuses with
+/// point, `onto` and the branch head as for a merge, so a dropped,
+/// undecided or unresolved change that `accepted_drops` does not name
+/// refuses with
 /// [`MigrationMergeError::Refused`]. Each branch migration is
 /// then transplanted alone onto `onto`, in order, as a merge transplants a
 /// path (keeping its step ids), without a final resolution: a rebased

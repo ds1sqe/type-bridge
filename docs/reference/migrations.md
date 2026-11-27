@@ -857,13 +857,17 @@ value-type path, a specialization's subtype path and function references.
 
 **Infeasibility rule.** Over the drop candidates of both heads, remove to a
 fixed point every candidate that is unsupported: an intrinsic prerequisite of
-its changed fact (in its head) is neither in `W` with the same fact identity
-nor the changed fact of a remaining candidate; or `W` keeps an intrinsic
-dependent of the fact it removes that no remaining candidate removes or
-changes to a value whose prerequisites, in that candidate's head, no longer
-include the removed fact (a `relates` redefinition can drop `as`). A
-candidate removed this way is structural; no workspace formed by re-applying
-drop candidates can keep it.
+its changed fact (in its head) is neither in `W` with the same fact identity,
+nor the changed fact of a remaining candidate, nor at an unresolved key; or
+`W` keeps an intrinsic dependent of the fact it removes that is not at an
+unresolved key and that no remaining candidate removes or changes to a value
+whose prerequisites, in that candidate's head, no longer include the removed
+fact (a `relates` redefinition can drop `as`). An unresolved key counts as
+able to hold any value, since the developer may resolve it either way. A
+candidate removed this way is structural: no workspace formed by re-applying
+drop candidates, with any resolution of the unresolved conflicts, can keep
+it. A change that depends on an unresolved conflict is therefore never
+structural: accepting the conflict leaves it blocking under its own key.
 
 **Search** (it only tells dropped from undecided, for the report), per
 remaining candidate:
@@ -1009,7 +1013,7 @@ is offline:
    `--head`, a named migration that is not a head, or one head twice is
    `migration_merge_heads_required` (with `heads`); an identity outside
    history is `migration_merge_unknown_head`.
-2. Compute `B` and check `W`; a dropped or undecided entry that no
+2. Compute `B` and check `W`; a dropped, undecided or unresolved entry that no
    `--accept-drop` names refuses.
 3. Allocate `NNNN` once, as `make` does. For head `i` in identity order,
    transplant the other head's exclusive path onto it, then author
@@ -1084,7 +1088,7 @@ rewrites an unpublished branch as new migrations on top of another head.
    migration refuses (`migration_rebase_branch_applied`, with `environment`,
    `migrations` and `hint`).
 4. `B` is the fork point; `W` is checked with ours = `--onto`'s target and
-   theirs = the branch head's target. A dropped or undecided entry that no
+   theirs = the branch head's target. A dropped, undecided or unresolved entry that no
    `--accept-drop` names refuses.
 5. Each `r` in `R` is transplanted alone, in order, with `X0` fixed at
    `--onto`'s target and `current` continuing; its steps keep their ids. The

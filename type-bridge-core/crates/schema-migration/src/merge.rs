@@ -138,10 +138,11 @@ pub enum SchemaMergeOutcome {
     Dropped(SchemaMergeSide),
     /// The workspace holds the base value and the infeasibility rule proves
     /// the change cannot be kept: a prerequisite it needs is absent, or a
-    /// fact the workspace keeps needs what it removes, and no dropped change
-    /// can supply or remove it. `cause` is the validator code for the change
-    /// and the dropped changes it is connected to. The only non-blocking way
-    /// to lose a change.
+    /// fact the workspace keeps needs what it removes, and neither a dropped
+    /// change nor any resolution of an unresolved conflict can supply or
+    /// remove it. `cause` is the validator code for the change and the
+    /// dropped changes it is connected to. The only non-blocking way to lose
+    /// a change.
     Structural {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
@@ -741,10 +742,11 @@ impl From<Diagnostic> for MigrationMergeError {
 /// at the base value is a drop candidate:
 ///
 /// - *structural* when the infeasibility rule proves it cannot be kept: an
-///   intrinsic prerequisite of its changed fact is neither in the workspace
-///   nor supplied by a feasible candidate, or the workspace keeps an
-///   intrinsic dependent of the fact it removes that no feasible candidate
-///   removes or changes to a value that no longer needs it, decided over the
+///   intrinsic prerequisite of its changed fact is neither in the workspace,
+///   nor supplied by a feasible candidate, nor at an unresolved key; or the
+///   workspace keeps an intrinsic dependent of the fact it removes that is
+///   not at an unresolved key and that no feasible candidate removes or
+///   changes to a value that no longer needs it; decided over the
 ///   candidates of both heads to a fixed point;
 /// - *dropped* otherwise, when re-applying it with a tried set of other
 ///   feasible candidates validates (fact assembler, declared-schema checks,
@@ -757,8 +759,11 @@ impl From<Diagnostic> for MigrationMergeError {
 /// [`SchemaMergeOutcome::Accepted`]; an accepted key that names no blocking
 /// entry is `migration_merge_unknown_accepted_drop`. A merge therefore never
 /// succeeds while a dropped or conflicting change the workspace did not keep
-/// is unaccepted, unless the infeasibility rule proves it impossible. Kept,
-/// overridden, resolved-conflict and workspace-only entries never block.
+/// is unaccepted, unless the infeasibility rule proves it impossible whatever
+/// value resolves each unresolved conflict; a change that depends on an
+/// unresolved conflict is never structural, so accepting the conflict
+/// still leaves it blocking under its own key. Kept, overridden,
+/// resolved-conflict and workspace-only entries never block.
 ///
 /// The search only tells dropped from undecided, for the report. The sets
 /// tried, in order: the connected set (the prerequisites of a changed fact
@@ -793,12 +798,16 @@ pub fn merge_declared_schemas(
         .collect::<BTreeSet<_>>();
     let mut entries = Vec::new();
     let mut drops = BTreeMap::new();
+    let mut unresolved = BTreeSet::new();
     for key in keys {
         let (bv, ov, tv, wv) = (b.get(key), o.get(key), t.get(key), w.get(key));
         let outcome = match classify(bv, ov, tv) {
             Change::Unchanged if wv == bv => continue,
             Change::Unchanged => SchemaMergeOutcome::WorkspaceOnly,
-            Change::Conflict(kind) if wv == bv => SchemaMergeOutcome::Unresolved(kind),
+            Change::Conflict(kind) if wv == bv => {
+                unresolved.insert(key.clone());
+                SchemaMergeOutcome::Unresolved(kind)
+            }
             Change::Conflict(kind) => SchemaMergeOutcome::Conflict(kind),
             Change::Changed(side, merged) if wv == merged => SchemaMergeOutcome::Kept(side),
             Change::Changed(side, merged) if wv == bv => {
@@ -846,6 +855,7 @@ pub fn merge_declared_schemas(
             workspace: &w,
             graphs: &graphs,
             connected: &connected,
+            unresolved: &unresolved,
             pool: None,
         };
         for entry in &mut entries {
@@ -1120,6 +1130,9 @@ struct Search<'a> {
     workspace: &'a Items,
     graphs: &'a Graphs,
     connected: &'a BTreeMap<SchemaMergeKey, BTreeSet<SchemaMergeKey>>,
+    /// Unresolved conflicts: the developer may resolve each to any value, so
+    /// their keys can supply a prerequisite or free a dependent.
+    unresolved: &'a BTreeSet<SchemaMergeKey>,
     /// The feasible candidates, computed once.
     pool: Option<BTreeSet<SchemaMergeKey>>,
 }
@@ -1209,11 +1222,14 @@ impl Search<'_> {
     }
 
     /// Whether `key` could validate with candidates of `pool`: each intrinsic
-    /// prerequisite of its changed fact is in the workspace or supplied by a
-    /// candidate of `pool`, and each intrinsic dependent, in the workspace, of
-    /// the fact it removes is removed by a candidate of `pool`, or changed by
-    /// one to a value that no longer needs it (read from that candidate's
-    /// head, since a redefinition can drop an edge such as `as`).
+    /// prerequisite of its changed fact is in the workspace, supplied by a
+    /// candidate of `pool` or at an unresolved key, and each intrinsic
+    /// dependent, in the workspace, of the fact it removes is at an
+    /// unresolved key, removed by a candidate of `pool`, or changed by one to
+    /// a value that no longer needs it (read from that candidate's head,
+    /// since a redefinition can drop an edge such as `as`). Unresolved keys
+    /// over-approximate: whatever value resolves them, the claim stays
+    /// sound.
     fn supported(&self, key: &SchemaMergeKey, pool: &BTreeSet<SchemaMergeKey>) -> bool {
         let holds = |id: &SchemaFactId, item: Option<&SchemaMergeItem>| matches!(item, Some(SchemaMergeItem::Fact(fact)) if fact.id() == *id);
         let (side, changed) = &self.drops[key];
@@ -1223,6 +1239,7 @@ impl Search<'_> {
             let supplied = |prerequisite: &SchemaFactId| {
                 let at = fact_key(prerequisite.clone());
                 holds(prerequisite, self.workspace.get(&at))
+                    || self.unresolved.contains(&at)
                     || (pool.contains(&at) && holds(prerequisite, self.drops[&at].1.as_ref()))
             };
             if head
@@ -1250,6 +1267,7 @@ impl Search<'_> {
             let removable = |dependent: &SchemaFactId| {
                 let at = fact_key(dependent.clone());
                 at == *key
+                    || self.unresolved.contains(&at)
                     || (pool.contains(&at)
                         && match &self.drops[&at] {
                             (side, changed) if holds(dependent, changed.as_ref()) => {
