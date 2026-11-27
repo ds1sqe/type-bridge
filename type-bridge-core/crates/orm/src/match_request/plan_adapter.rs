@@ -14,25 +14,23 @@ use crate::_registry::DescriptorRegistry;
 use crate::AttributeValue;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, TypeId};
-use type_bridge_contract::migration_assertion::{
-    AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
-};
+use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{
-    ArithOp, Builtin, Expr, Operation, Pattern, PlanSpec, QueryPlan, Stage,
+    ArithOp, Builtin, Expr, Operation, PlanBuilder, PlanSpec, QueryPlan, Site, Stage,
 };
-use type_bridge_contract::query_plan::{
-    InputColumn, InputColumnId, InputRow, QueryOperand, QueryOutput, QueryPattern,
-};
+use type_bridge_contract::query_plan::{QueryOperand, QueryOutput, QueryPattern};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
+/// One typed read's plan stack under construction. Every plan is built by
+/// one [`PlanBuilder`]: the plans of a stack share its declarations and
+/// leading match, and each plan's own patterns and stages are rewound after
+/// it is built.
 struct Draft<'a> {
     registry: &'a DescriptorRegistry,
     request: &'a ValidatedMatchRequest,
     authority: &'a MatchRequestAdapterAuthority,
-    bindings: Vec<AssertionBinding>,
-    inputs: Vec<InputColumn>,
+    plan: PlanBuilder,
     values: Vec<Option<CanonicalValue>>,
-    prefix: Vec<Pattern>,
     iids: BTreeMap<super::BindingId, BindingId>,
 }
 
@@ -42,71 +40,48 @@ impl<'a> Draft<'a> {
         request: &'a ValidatedMatchRequest,
         authority: &'a MatchRequestAdapterAuthority,
     ) -> Result<Self, Diagnostic> {
+        let mut limits = request.limits();
+        limits.structural.selected_slots = limits.structural.bindings;
+        let mut plan = PlanBuilder::with_limits(limits);
+        plan.ordinal_names();
         let mut draft = Self {
             registry,
             request,
             authority,
-            bindings: vec![],
-            inputs: vec![],
+            plan,
             values: vec![],
-            prefix: vec![],
             iids: BTreeMap::new(),
         };
         for binding in &request.request().plan.bindings {
-            let id = draft.allocate()?;
+            let type_id = descriptor_type(binding.descriptor.as_str(), binding.thing_kind)?;
+            let id = if binding.match_mode == MatchMode::Subtypes {
+                draft.plan.subtypes(type_id)
+            } else {
+                draft.plan.exact(type_id)
+            };
             if id.get() != binding.id.get() {
                 return Err(integrity(
                     "query_plan_adapter_binding",
                     "match bindings are not dense",
                 ));
             }
-            draft.prefix.push(
-                QueryPattern::Isa {
-                    binding: id,
-                    include_subtypes: binding.match_mode == MatchMode::Subtypes,
-                    type_id: descriptor_type(binding.descriptor.as_str(), binding.thing_kind)?,
-                }
-                .into(),
-            );
         }
         if let Some(predicate) = &request.request().plan.predicate {
-            let patterns = draft.expression(predicate)?;
-            draft.prefix.extend(patterns.into_iter().map(Pattern::Read));
+            draft.plan.group();
+            draft.expression(predicate)?;
+            draft.plan.end();
         }
         Ok(draft)
     }
 
-    fn allocate(&mut self) -> Result<BindingId, Diagnostic> {
-        let ordinal = u16::try_from(self.bindings.len()).map_err(|_| {
-            integrity(
-                "query_plan_adapter_binding",
-                "adapter bindings exceed the protocol range",
-            )
-        })?;
-        let binding = BindingId::new(ordinal)?;
-        self.bindings.push(AssertionBinding::new(
-            binding,
-            QueryVariable::new(format!("b{ordinal}"))?,
-        ));
-        Ok(binding)
-    }
-
-    fn input(&mut self, value: CanonicalValue) -> Result<QueryOperand, Diagnostic> {
-        let ordinal = u16::try_from(self.inputs.len()).map_err(|_| {
-            integrity(
-                "query_plan_adapter_input",
-                "adapter inputs exceed the protocol range",
-            )
-        })?;
-        let column = InputColumnId::new(ordinal);
-        self.inputs.push(InputColumn::new(
-            column,
-            QueryVariable::new(format!("input{ordinal}"))?,
+    fn input(&mut self, value: CanonicalValue) -> QueryOperand {
+        let column = self.plan.input(
+            &format!("input{}", self.values.len()),
             value.value_type(),
             false,
-        ));
+        );
         self.values.push(Some(value));
-        Ok(QueryOperand::Input { column })
+        QueryOperand::Input { column }
     }
 
     fn value(&mut self, value: &AttributeValue) -> Result<QueryOperand, Diagnostic> {
@@ -137,19 +112,14 @@ impl<'a> Draft<'a> {
                 )
             })?,
         };
-        self.input(canonical)
+        Ok(self.input(canonical))
     }
 
-    fn field(&mut self, field: &BoundFieldId) -> Result<(BindingId, QueryPattern), Diagnostic> {
+    fn field(&mut self, field: &BoundFieldId) -> Result<BindingId, Diagnostic> {
         let attribute = registered_attribute(self.registry, &field.field)?;
-        let binding = self.allocate()?;
-        Ok((
-            binding,
-            QueryPattern::Has {
-                owner: BindingId::new(field.binding.get())?,
-                attribute: binding,
-                attribute_id: AttributeId::new(attribute.attr_name)?,
-            },
+        Ok(self.plan.field(
+            BindingId::new(field.binding.get())?,
+            AttributeId::new(attribute.attr_name)?,
         ))
     }
 
@@ -157,40 +127,27 @@ impl<'a> Draft<'a> {
         if let Some(id) = self.iids.get(&binding) {
             return Ok(*id);
         }
-        let id = self.allocate()?;
-        self.prefix.push(Pattern::Let {
-            binding: id,
-            expr: Expr::Iid {
-                binding: BindingId::new(binding.get())?,
-            },
-        });
+        let thing = BindingId::new(binding.get())?;
+        let id = self
+            .plan
+            .let_value(Site::new(thing, "iid"), Expr::Iid { binding: thing });
         self.iids.insert(binding, id);
         Ok(id)
     }
 
-    fn scalar(
-        &mut self,
-        value: &MatchScalarOperand,
-        patterns: &mut Vec<QueryPattern>,
-    ) -> Result<QueryOperand, Diagnostic> {
+    fn scalar(&mut self, value: &MatchScalarOperand) -> Result<QueryOperand, Diagnostic> {
         Ok(match value {
-            MatchScalarOperand::Field { field } => {
-                let (binding, has) = self.field(field)?;
-                patterns.push(has);
-                QueryOperand::Binding { binding }
-            }
-            MatchScalarOperand::Value { value } => self.input(value.clone())?,
+            MatchScalarOperand::Field { field } => QueryOperand::Binding {
+                binding: self.field(field)?,
+            },
+            MatchScalarOperand::Value { value } => self.input(value.clone()),
             MatchScalarOperand::Function { call } => QueryOperand::Binding {
-                binding: self.call(call, patterns)?,
+                binding: self.call(call)?,
             },
         })
     }
 
-    fn call(
-        &mut self,
-        call: &MatchFunctionCall,
-        patterns: &mut Vec<QueryPattern>,
-    ) -> Result<BindingId, Diagnostic> {
+    fn call(&mut self, call: &MatchFunctionCall) -> Result<BindingId, Diagnostic> {
         if self.registry.projected_function(&call.function).is_none() {
             return Err(integrity(
                 "query_plan_adapter_function",
@@ -203,86 +160,69 @@ impl<'a> Draft<'a> {
                 MatchFunctionArgument::Binding { binding } => QueryOperand::Binding {
                     binding: BindingId::new(binding.get())?,
                 },
-                MatchFunctionArgument::Value { value } => self.input(value.clone())?,
+                MatchFunctionArgument::Value { value } => self.input(value.clone()),
                 MatchFunctionArgument::Call { call } => QueryOperand::Binding {
-                    binding: self.call(call, patterns)?,
+                    binding: self.call(call)?,
                 },
             });
         }
-        let assigned = self.allocate()?;
-        patterns.push(QueryPattern::FunctionCall {
-            arguments,
-            assigned,
-            function: call.function.clone(),
-        });
-        Ok(assigned)
+        Ok(self.plan.function_call(call.function.clone(), arguments))
     }
 
-    fn expression(&mut self, expression: &MatchExpr) -> Result<Vec<QueryPattern>, Diagnostic> {
-        let mut patterns = Vec::new();
+    fn expression(&mut self, expression: &MatchExpr) -> Result<(), Diagnostic> {
         match expression {
             MatchExpr::FieldValue {
                 field,
                 operator,
                 value,
             } => {
-                let (binding, has) = self.field(field)?;
-                patterns.push(has);
+                let binding = self.field(field)?;
                 let right = self.value(value)?;
-                patterns.push(QueryPattern::Value {
-                    comparator: comparator(*operator),
-                    left: QueryOperand::Binding { binding },
+                self.plan.compare(
+                    QueryOperand::Binding { binding },
+                    comparator(*operator),
                     right,
-                });
+                );
             }
             MatchExpr::FieldComparison {
                 left,
                 operator,
                 right,
             } => {
-                let (left, left_has) = self.field(left)?;
-                let (right, right_has) = self.field(right)?;
-                patterns.extend([
-                    left_has,
-                    right_has,
-                    QueryPattern::Value {
-                        comparator: comparator(*operator),
-                        left: QueryOperand::Binding { binding: left },
-                        right: QueryOperand::Binding { binding: right },
-                    },
-                ]);
+                let left = self.field(left)?;
+                let right = self.field(right)?;
+                self.plan.compare(
+                    QueryOperand::Binding { binding: left },
+                    comparator(*operator),
+                    QueryOperand::Binding { binding: right },
+                );
             }
             MatchExpr::ScalarComparison {
                 left,
                 operator,
                 right,
             } => {
-                let left = self.scalar(left, &mut patterns)?;
-                let right = self.scalar(right, &mut patterns)?;
-                patterns.push(QueryPattern::Value {
-                    comparator: comparator(*operator),
-                    left,
-                    right,
-                });
+                let left = self.scalar(left)?;
+                let right = self.scalar(right)?;
+                self.plan.compare(left, comparator(*operator), right);
             }
             MatchExpr::FieldPresence { field, present } => {
-                let (_, has) = self.field(field)?;
-                patterns.push(if *present {
-                    has
-                } else {
-                    QueryPattern::Not {
-                        patterns: vec![has],
-                    }
-                });
+                if !*present {
+                    self.plan.not();
+                }
+                self.field(field)?;
+                if !*present {
+                    self.plan.end();
+                }
             }
             MatchExpr::BindingIid { binding, iid } => {
                 let binding = self.iid(*binding)?;
-                let right = self.input(CanonicalValue::String(CanonicalString::new(iid)?))?;
-                patterns.push(QueryPattern::Value {
-                    comparator: ValueComparator::Equal,
-                    left: QueryOperand::Binding { binding },
+                let right = self.input(CanonicalValue::String(CanonicalString::new(iid)?));
+                self.plan.compare(
+                    QueryOperand::Binding { binding },
+                    ValueComparator::Equal,
                     right,
-                });
+                );
             }
             MatchExpr::RoleEdge {
                 relation,
@@ -297,29 +237,26 @@ impl<'a> Draft<'a> {
                     &declared,
                     binding.match_mode == MatchMode::Subtypes,
                 )?;
-                let branches = concrete
-                    .into_iter()
-                    .map(|relation_id| {
-                        Ok(vec![QueryPattern::Links {
-                            relation: BindingId::new(relation.get())?,
-                            relation_id,
-                            players: vec![AssertionRolePlayer::new(
-                                descriptor_role_id(role.owner.as_str(), &role.name)?,
-                                BindingId::new(player.get())?,
-                            )],
-                        }])
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()?;
-                match branches.len() {
-                    0 => patterns.push(QueryPattern::Not {
-                        patterns: vec![QueryPattern::Isa {
-                            binding: BindingId::new(relation.get())?,
-                            type_id: declared,
-                            include_subtypes: true,
-                        }],
-                    }),
-                    1 => patterns.extend(branches.into_iter().flatten()),
-                    _ => patterns.push(QueryPattern::Or { branches }),
+                let relation = BindingId::new(relation.get())?;
+                let role = descriptor_role_id(role.owner.as_str(), &role.name)?;
+                let player = BindingId::new(player.get())?;
+                if concrete.is_empty() {
+                    self.plan.not().isa(relation, declared, true).end();
+                } else {
+                    let branches = concrete.len() > 1;
+                    if branches {
+                        self.plan.or();
+                    }
+                    for (index, relation_id) in concrete.into_iter().enumerate() {
+                        if index > 0 {
+                            self.plan.or_branch();
+                        }
+                        self.plan
+                            .links_as(relation, relation_id, role.clone(), player);
+                    }
+                    if branches {
+                        self.plan.end();
+                    }
                 }
             }
             MatchExpr::Reachable {
@@ -330,63 +267,56 @@ impl<'a> Draft<'a> {
                 target,
                 min_depth,
                 max_depth,
-            } => patterns.push(QueryPattern::Reachable {
-                relation: descriptor_type(relation.as_str(), super::ThingKind::Relation)?,
-                role_from: descriptor_role_id(role_from.owner.as_str(), &role_from.name)?,
-                role_to: descriptor_role_id(role_to.owner.as_str(), &role_to.name)?,
-                source: BindingId::new(source.get())?,
-                target: BindingId::new(target.get())?,
-                min_depth: *min_depth,
-                max_depth: *max_depth,
-            }),
+            } => {
+                self.plan.reachable(
+                    BindingId::new(source.get())?,
+                    BindingId::new(target.get())?,
+                    descriptor_type(relation.as_str(), super::ThingKind::Relation)?,
+                    descriptor_role_id(role_from.owner.as_str(), &role_from.name)?,
+                    descriptor_role_id(role_to.owner.as_str(), &role_to.name)?,
+                    *min_depth..=*max_depth,
+                );
+            }
             MatchExpr::And { expressions } => {
                 for child in expressions {
-                    patterns.extend(self.expression(child)?);
+                    self.expression(child)?;
                 }
             }
-            MatchExpr::Or { expressions } => patterns.push(QueryPattern::Or {
-                branches: expressions
-                    .iter()
-                    .map(|child| self.expression(child))
-                    .collect::<Result<_, _>>()?,
-            }),
-            MatchExpr::Not { expression } => patterns.push(QueryPattern::Not {
-                patterns: self.expression(expression)?,
-            }),
+            MatchExpr::Or { expressions } => {
+                self.plan.or();
+                for (index, child) in expressions.iter().enumerate() {
+                    if index > 0 {
+                        self.plan.or_branch();
+                    }
+                    self.expression(child)?;
+                }
+                self.plan.end();
+            }
+            MatchExpr::Not { expression } => {
+                self.plan.not();
+                self.expression(expression)?;
+                self.plan.end();
+            }
         }
-        Ok(patterns)
+        Ok(())
     }
 
-    fn finish(
-        &self,
-        pipeline: Vec<Stage>,
-        operation: Operation,
-        columns: Vec<BindingId>,
-    ) -> Result<QueryPlan, Diagnostic> {
-        QueryPlan::new_with_limits(
-            PlanSpec {
-                bindings: self.bindings.clone(),
-                inputs: self.inputs.clone(),
-                given_rows: (!self.inputs.is_empty())
-                    .then(|| vec![InputRow::new(self.values.clone())]),
-                operation,
-                pipeline,
-                output: QueryOutput::Rows { columns },
-                managed_semantics: self
-                    .authority
-                    .context()
-                    .managed_state()
-                    .managed_semantic_schema()
-                    .clone(),
-                functions: vec![],
-            },
+    /// Build the plan answering `columns` from the shared leading match and
+    /// the stages recorded since `mark`, then rewind to `mark`.
+    fn finish(&mut self, mark: usize, columns: Vec<BindingId>) -> Result<QueryPlan, Diagnostic> {
+        if !self.values.is_empty() {
+            self.plan.row(self.values.clone());
+        }
+        let plan = self.plan.returning(columns).build(
             self.authority.declared(),
-            {
-                let mut limits = self.request.limits();
-                limits.structural.selected_slots = limits.structural.bindings;
-                limits
-            },
-        )
+            self.authority
+                .context()
+                .managed_state()
+                .managed_semantic_schema()
+                .clone(),
+        );
+        self.plan.rewind(mark);
+        plan
     }
 }
 
@@ -621,34 +551,26 @@ pub(crate) enum Layout {
 
 impl Draft<'_> {
     fn count(&mut self, root: super::BindingId) -> Result<QueryPlan, Diagnostic> {
-        use type_bridge_contract::query_plan::{ReduceAssignment, Reducer};
-        let result = self.allocate()?;
-        self.finish(
-            vec![
-                Stage::Match {
-                    patterns: self.prefix.clone(),
-                },
-                Stage::Select {
-                    bindings: vec![BindingId::new(root.get())?],
-                },
-                Stage::Distinct,
-                Stage::Reduce {
-                    assignments: vec![ReduceAssignment::new(result, Reducer::Count, None)],
-                    groups: vec![],
-                },
-            ],
-            Operation::Rows,
-            vec![result],
-        )
+        use type_bridge_contract::query_plan::Reducer;
+        let mark = self.plan.mark();
+        let root = BindingId::new(root.get())?;
+        let result = self
+            .plan
+            .select(vec![root])
+            .distinct()
+            .reduce(vec![], &[(Reducer::Count, None)]);
+        self.finish(mark, result)
     }
 
+    /// Add the window's order fields and IID tie-breaks to the leading
+    /// match, then its stages; returns the mark the window plan rewinds to.
     fn window(
         &mut self,
         selected: &[super::BindingId],
         order: &super::StableOrderSpec,
         window: super::Window,
         stable: bool,
-    ) -> Result<(Vec<Stage>, Vec<BindingId>), Diagnostic> {
+    ) -> Result<usize, Diagnostic> {
         use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
         let mut retained = selected
             .iter()
@@ -680,8 +602,7 @@ impl Draft<'_> {
                 {
                     keyed.insert(field.binding);
                 }
-                let (binding, has) = self.field(&term.order().field)?;
-                self.prefix.push(has.into());
+                let binding = self.field(&term.order().field)?;
                 retained.push(binding);
                 terms.push(OrderTerm::new(
                     binding,
@@ -697,27 +618,16 @@ impl Draft<'_> {
             retained.push(binding);
             terms.push(OrderTerm::new(binding, OrderDirection::Ascending));
         }
-        retained.sort();
-        retained.dedup();
-        let mut pipeline = vec![
-            Stage::Match {
-                patterns: self.prefix.clone(),
-            },
-            Stage::Select {
-                bindings: retained.clone(),
-            },
-            Stage::Distinct,
-        ];
+        let mark = self.plan.mark();
+        self.plan.select(retained).distinct();
         if !terms.is_empty() {
-            pipeline.push(Stage::Sort { terms });
+            self.plan.sort(terms);
         }
         if window.offset > 0 {
-            pipeline.push(Stage::Offset {
-                rows: window.offset,
-            });
+            self.plan.offset(window.offset);
         }
-        pipeline.push(Stage::Limit { rows: window.limit });
-        Ok((pipeline, retained))
+        self.plan.limit(window.limit);
+        Ok(mark)
     }
 }
 
@@ -764,19 +674,13 @@ pub(crate) fn adapt_match_request_under_authority(
             }
         }
         MatchOperation::ExistsBy { root } => {
-            plans.push(draft.finish(
-                vec![
-                    Stage::Match {
-                        patterns: draft.prefix.clone(),
-                    },
-                    Stage::Select {
-                        bindings: vec![BindingId::new(root.get())?],
-                    },
-                    Stage::Distinct,
-                ],
-                Operation::Exists,
-                vec![],
-            )?);
+            let mark = draft.plan.mark();
+            draft
+                .plan
+                .select(vec![BindingId::new(root.get())?])
+                .distinct()
+                .exists();
+            plans.push(draft.finish(mark, vec![])?);
             Layout::Exists {
                 root: *root,
                 answer: 0,
@@ -835,21 +739,12 @@ pub(crate) fn adapt_match_request_under_authority(
             fields.dedup();
             let mut witnesses = Vec::new();
             for field in fields {
-                let binding = draft.allocate()?;
-                draft.prefix.push(
-                    QueryPattern::Try {
-                        patterns: vec![QueryPattern::Has {
-                            owner: field.binding(),
-                            attribute: binding,
-                            attribute_id: field.attribute().clone(),
-                        }],
-                    }
-                    .into(),
-                );
+                draft.plan.optional();
+                let binding = draft.plan.field(field.binding(), field.attribute().clone());
+                draft.plan.end();
                 witnesses.push((field, binding));
             }
-            let (prefix, _retained) =
-                draft.window(&selected, request.stable_order(), actual_window, stable)?;
+            let mark = draft.window(&selected, request.stable_order(), actual_window, stable)?;
             let model_output = adapt_output(output, request, registry, request.request())?;
             let order = adapt_stable_order(
                 request.stable_order(),
@@ -861,8 +756,7 @@ pub(crate) fn adapt_match_request_under_authority(
                 request.request(),
             )?;
             let source = draft.finish(
-                prefix,
-                Operation::Rows,
+                mark,
                 selected
                     .iter()
                     .map(|binding| BindingId::new(binding.get()))
@@ -1073,20 +967,13 @@ pub(crate) fn adapt_match_request_under_authority(
                             "group binding has no hydration authority",
                         )
                     })?;
-                let prefix = vec![
-                    Stage::Match {
-                        patterns: draft.prefix.clone(),
-                    },
-                    Stage::Select {
-                        bindings: vec![*binding],
-                    },
-                    Stage::Distinct,
-                ];
-                let source = draft.finish(prefix.clone(), Operation::Rows, vec![*binding])?;
+                let mark = draft.plan.mark();
+                draft.plan.select(vec![*binding]).distinct();
+                let source = draft.finish(mark, vec![*binding])?;
                 document_plans = super::plan_fetch_stack::append_hydration_partitions(
                     super::plan_fetch_stack::FetchPrefix {
                         source: &source,
-                        stages: &prefix,
+                        stages: source.pipeline(),
                         rematch: &[],
                         origins: &[],
                         baseline: Some(*binding),
@@ -1123,8 +1010,8 @@ impl Draft<'_> {
         terms: &[&super::ReduceTerm],
         long_input: bool,
     ) -> Result<QueryPlan, Diagnostic> {
-        use type_bridge_contract::query_plan::{ReduceAssignment, Reducer};
-        let mut patterns = self.prefix.clone();
+        use type_bridge_contract::query_plan::Reducer;
+        let mark = self.plan.mark();
         let mut groups = Vec::new();
         let mut group_fields = Vec::new();
         match group {
@@ -1140,23 +1027,11 @@ impl Draft<'_> {
             None => {}
         }
         for field in group_fields {
-            let binding = self.allocate()?;
-            patterns.push(
-                QueryPattern::Has {
-                    owner: field.binding(),
-                    attribute: binding,
-                    attribute_id: field.attribute().clone(),
-                }
-                .into(),
-            );
-            groups.push(binding);
+            groups.push(self.plan.field(field.binding(), field.attribute().clone()));
         }
-        let input = if let Some(field) = terms.first().and_then(|term| term.input.as_ref()) {
-            let (binding, has) = self.field(field)?;
-            patterns.push(has.into());
-            Some(binding)
-        } else {
-            None
+        let input = match terms.first().and_then(|term| term.input.as_ref()) {
+            Some(field) => Some(self.field(field)?),
+            None => None,
         };
         // A constant group preserves absence on empty statistical input streams.
         let constant_group = groups.is_empty()
@@ -1167,14 +1042,12 @@ impl Draft<'_> {
                 )
             });
         if constant_group {
-            let binding = self.allocate()?;
-            patterns.push(Pattern::Let {
-                binding,
-                expr: Expr::Operand(QueryOperand::Literal {
+            groups.push(self.plan.let_value(
+                Site::new(root, "group"),
+                Expr::Operand(QueryOperand::Literal {
                     value: CanonicalValue::Long(1),
                 }),
-            });
-            groups.push(binding);
+            ));
         }
         let exact_sum = long_input
             && terms.iter().any(|term| {
@@ -1184,26 +1057,24 @@ impl Draft<'_> {
                 )
             });
         let halves = if exact_sum {
-            let low = self.allocate()?;
-            let high = self.allocate()?;
             let value = |binding| Expr::Operand(QueryOperand::Binding { binding });
             let base = || {
                 Expr::Operand(QueryOperand::Literal {
                     value: CanonicalValue::Long(LONG_SUM_BASE),
                 })
             };
-            patterns.push(Pattern::Let {
-                binding: low,
-                expr: Expr::Arith {
+            let low = self.plan.let_value(
+                Site::new(root, "low"),
+                Expr::Arith {
                     op: ArithOp::Mod,
                     lhs: Box::new(value(input.expect("sum input"))),
                     rhs: Box::new(base()),
                 },
-            });
+            );
             // TypeDB uses floored modulo and Double division; the multiple of 2^32 stays exact before floor returns Long.
-            patterns.push(Pattern::Let {
-                binding: high,
-                expr: Expr::Call {
+            let high = self.plan.let_value(
+                Site::new(root, "high"),
+                Expr::Call {
                     func: Builtin::Floor,
                     args: vec![Expr::Arith {
                         op: ArithOp::Div,
@@ -1215,7 +1086,7 @@ impl Draft<'_> {
                         rhs: Box::new(base()),
                     }],
                 },
-            });
+            );
             Some((low, high))
         } else {
             None
@@ -1227,23 +1098,23 @@ impl Draft<'_> {
                     super::Reduction::Std | super::Reduction::Median
                 )
             }) {
-            let binding = self.allocate()?;
-            patterns.push(Pattern::Let {
-                binding,
-                expr: Expr::Arith {
-                    op: ArithOp::Mul,
-                    lhs: Box::new(Expr::Operand(QueryOperand::Binding {
-                        binding: input.expect("statistical input"),
-                    })),
-                    rhs: Box::new(Expr::Operand(QueryOperand::Literal {
-                        value: CanonicalValue::Double(
-                            type_bridge_contract::value::CanonicalDouble::new(1.0)
-                                .expect("finite constant"),
-                        ),
-                    })),
-                },
-            });
-            Some(binding)
+            Some(
+                self.plan.let_value(
+                    Site::new(root, "double"),
+                    Expr::Arith {
+                        op: ArithOp::Mul,
+                        lhs: Box::new(Expr::Operand(QueryOperand::Binding {
+                            binding: input.expect("statistical input"),
+                        })),
+                        rhs: Box::new(Expr::Operand(QueryOperand::Literal {
+                            value: CanonicalValue::Double(
+                                type_bridge_contract::value::CanonicalDouble::new(1.0)
+                                    .expect("finite constant"),
+                            ),
+                        })),
+                    },
+                ),
+            )
         } else {
             None
         };
@@ -1254,14 +1125,12 @@ impl Draft<'_> {
             selected.extend([low, high]);
         }
         selected.extend(floating_input);
-        selected.sort();
-        selected.dedup();
         let mut columns = if constant_group {
             vec![]
         } else {
             groups.clone()
         };
-        let mut assignments = Vec::new();
+        let mut reducers = Vec::new();
         let mut exact_assigned = false;
         for term in terms {
             let exact = exact_sum
@@ -1285,7 +1154,6 @@ impl Draft<'_> {
                     super::Reduction::Std => Reducer::Std,
                 }
             };
-            let result = self.allocate()?;
             let operand = if exact {
                 halves.map(|(low, _)| low)
             } else if matches!(
@@ -1296,31 +1164,20 @@ impl Draft<'_> {
             } else {
                 input
             };
-            assignments.push(ReduceAssignment::new(result, reducer, operand));
-            columns.push(result);
+            reducers.push((reducer, operand));
         }
         // One shared input count covers emptiness and sample-deviation cardinality.
-        let size = self.allocate()?;
-        assignments.push(ReduceAssignment::new(size, Reducer::Count, None));
-        columns.push(size);
+        reducers.push((Reducer::Count, None));
         if let Some((_, high)) = halves {
-            let result = self.allocate()?;
-            assignments.push(ReduceAssignment::new(result, Reducer::Sum, Some(high)));
-            columns.push(result);
+            reducers.push((Reducer::Sum, Some(high)));
         }
-        self.finish(
-            vec![
-                Stage::Match { patterns },
-                Stage::Select { bindings: selected },
-                Stage::Distinct,
-                Stage::Reduce {
-                    assignments,
-                    groups,
-                },
-            ],
-            Operation::Rows,
-            columns,
-        )
+        columns.extend(
+            self.plan
+                .select(selected)
+                .distinct()
+                .reduce(groups, &reducers),
+        );
+        self.finish(mark, columns)
     }
 }
 

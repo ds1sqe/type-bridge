@@ -210,7 +210,9 @@ impl PlanBuilder {
     }
 
     fn declare(&mut self, name: String) -> BindingId {
-        if self.bindings.len() >= self.limits.structural.bindings {
+        // Under ordinal names plan validation reports the configured ceiling,
+        // as it did for the adapter's own plans.
+        if !self.ordinal_names && self.bindings.len() >= self.limits.structural.bindings {
             self.fail(failure(
                 DiagnosticCategory::ResourceLimit,
                 "query_plan_builder_binding_limit",
