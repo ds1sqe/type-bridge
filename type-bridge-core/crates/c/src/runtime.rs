@@ -211,6 +211,7 @@ impl TypeBridgeDatabase {
                 details: None,
                 provider_code: None,
                 commit_outcome: None,
+                outcome_unknown: false,
             }
         })?;
         let guard = StagedDatabaseGuard {

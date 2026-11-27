@@ -175,7 +175,10 @@ impl Error {
     /// rejections fail again unchanged.
     #[must_use]
     pub fn retry_safe(&self) -> bool {
+        // A raw refusal after an unknown commit names that outcome in its
+        // `commit_outcome` detail without being a commit failure itself.
         self.0.commit_failure != Some(CommitFailure::OutcomeUnknown)
+            && !matches!(self.0.details.get("commit_outcome"), Some(ErrorDetail::Text(outcome)) if outcome == "unknown")
     }
 
     /// One application-owned remote transport failure.
@@ -926,6 +929,22 @@ mod tests {
         let refused = Error::remote("commit_definitely_aborted", "STC2", None);
         assert_eq!(refused.commit_failure(), Some(CommitFailure::Rejected));
         assert!(refused.retry_safe());
+    }
+
+    #[test]
+    fn a_raw_refusal_after_an_unknown_commit_is_not_retry_safe() {
+        let error = Error::from_raw(type_bridge_orm::session::raw::RawQueryError {
+            details: None,
+            code: "raw_transaction_closed".into(),
+            message: "closed".into(),
+            status: 400,
+            provider_code: None,
+            commit_outcome: None,
+            outcome_unknown: true,
+        });
+        assert_eq!(error.code(), ErrorCode::RAW_TRANSACTION_CLOSED);
+        assert_eq!(error.commit_failure(), None);
+        assert!(!error.retry_safe());
     }
 
     #[test]

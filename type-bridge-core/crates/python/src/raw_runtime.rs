@@ -172,6 +172,7 @@ mod tests {
                 details: None,
                 provider_code: Some("CONNECTION".into()),
                 commit_outcome: Some(type_bridge_orm::CommitFailureCertainty::Unknown),
+                outcome_unknown: false,
             });
             assert!(crate::errors::is_instance(
                 py,
@@ -204,6 +205,7 @@ mod tests {
                 details: None,
                 provider_code: None,
                 commit_outcome: None,
+                outcome_unknown: false,
             });
             assert!(crate::errors::is_instance(py, &provider, "RawQueryError"));
             let value = provider.value(py);

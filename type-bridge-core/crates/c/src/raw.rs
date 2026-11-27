@@ -92,6 +92,7 @@ fn local_error(code: &str, message: &str) -> RawQueryError {
         details: None,
         provider_code: None,
         commit_outcome: None,
+        outcome_unknown: false,
     }
 }
 
@@ -102,10 +103,14 @@ fn local_error(code: &str, message: &str) -> RawQueryError {
 /// limits or redaction.
 pub(crate) fn raw_error_json(error: &RawQueryError) -> serde_json::Value {
     let code = error.error_code();
-    let certainty = error.commit_outcome.map(|value| match value {
-        CommitFailureCertainty::Unknown => "unknown",
-        CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
-    });
+    let certainty = error
+        .commit_outcome
+        .map(|value| match value {
+            CommitFailureCertainty::Unknown => "unknown",
+            CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
+        })
+        // A refusal after an unknown commit names that outcome too.
+        .or(error.outcome_unknown.then_some("unknown"));
     let mut details = serde_json::json!({
         "status": error.status,
         "provider_code": error.provider_code(),
@@ -762,6 +767,7 @@ mod tests {
                         details: None,
                         provider_code: None,
                         commit_outcome: Some(CommitFailureCertainty::DefinitelyAborted),
+                        outcome_unknown: false,
                     })
                 } else {
                     Ok(br#" {"integer":18446744073709551615,"fraction":1.2300} "#.to_vec())
@@ -849,6 +855,7 @@ mod tests {
                         details: None,
                         provider_code: None,
                         commit_outcome: None,
+                        outcome_unknown: false,
                     })
                 })
             }

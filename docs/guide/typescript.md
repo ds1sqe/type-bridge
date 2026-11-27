@@ -379,7 +379,10 @@ means a write may have committed; it does not authorize an automatic retry.
 Raw errors carry no typed failure, so a raw commit that loses a race
 (`STC2`) raises `CommitRejected` with code `commit_definitely_aborted`, not
 `CommitConflict`; its `provider_code` detail is `STC2`. A proxy reports the
-same outcome for a commit TypeDB rejected.
+same outcome for a commit TypeDB rejected. After a commit whose outcome is
+unknown, a later query or rollback throws `RawQueryError` with code
+`raw_transaction_closed`, `retrySafe` false and detail `commit_outcome`
+`unknown`.
 
 Every detail is a tagged `ErrorDetail`, `{ kind, value }`, and integers are
 decimal strings:

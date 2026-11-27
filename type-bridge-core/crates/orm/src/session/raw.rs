@@ -24,6 +24,10 @@ pub struct RawQueryError {
     pub provider_code: Option<String>,
     /// Whether a failed commit is known to have aborted.
     pub commit_outcome: Option<CommitFailureCertainty>,
+    /// The transaction's commit has an unknown outcome and this refusal is
+    /// not itself a commit: it is not retry-safe and names the outcome in
+    /// detail `commit_outcome`, but raises no commit class.
+    pub outcome_unknown: bool,
 }
 
 impl RawQueryError {
@@ -35,6 +39,7 @@ impl RawQueryError {
             details: None,
             provider_code: None,
             commit_outcome: None,
+            outcome_unknown: false,
         }
     }
 
@@ -123,6 +128,9 @@ impl RawQueryError {
                 tagged("boolean", measure.actual_is_lower_bound.into()),
             );
         }
+        if self.outcome_unknown {
+            details.insert("commit_outcome".into(), tagged("text", "unknown".into()));
+        }
         let commit_failure = self.commit_failure();
         serde_json::json!({
             "category": code.category().as_str(),
@@ -132,7 +140,7 @@ impl RawQueryError {
             "details": details,
             "failure": null,
             "commit_failure": commit_failure.map(CommitFailure::as_str),
-            "retry_safe": commit_failure != Some(CommitFailure::OutcomeUnknown),
+            "retry_safe": commit_failure != Some(CommitFailure::OutcomeUnknown) && !self.outcome_unknown,
         })
     }
 }
@@ -151,6 +159,7 @@ impl From<type_bridge_typedb_runtime::raw::RawQueryError> for RawQueryError {
                 RuntimeCertainty::DefinitelyAborted => CommitFailureCertainty::DefinitelyAborted,
                 RuntimeCertainty::Unknown => CommitFailureCertainty::Unknown,
             }),
+            outcome_unknown: false,
         };
         if result.commit_outcome == Some(CommitFailureCertainty::Unknown) {
             result = result.unknown();
@@ -321,6 +330,7 @@ impl RawTransaction {
                 details: None,
                 provider_code: None,
                 commit_outcome: None,
+                outcome_unknown: false,
             };
             if matches!(self.route, Route::Proxy { used: true, .. }) && self.kind != TxType::Read {
                 self.state = State::Unknown;
@@ -427,10 +437,14 @@ impl RawTransaction {
                 "raw_transaction_failed",
                 "a raw query failed; the transaction aborted without committing",
             )),
-            State::Unknown => Err(RawQueryError::refusal(
-                "commit_outcome_unknown",
-                "the raw transaction outcome is unknown",
-            )),
+            State::Unknown => {
+                let mut error = RawQueryError::refusal(
+                    "raw_transaction_closed",
+                    "the raw transaction is closed after a commit whose outcome is unknown",
+                );
+                error.outcome_unknown = true;
+                Err(error)
+            }
             _ => Err(RawQueryError::refusal(
                 "raw_transaction_closed",
                 "the raw transaction is no longer open",
@@ -442,12 +456,19 @@ impl RawTransaction {
     /// transaction provably did not commit; after an unknown commit it may
     /// have.
     fn commit_refusal(&self, mut error: RawQueryError) -> RawQueryError {
-        error.commit_outcome = match self.state {
-            State::QueryFailed => Some(CommitFailureCertainty::DefinitelyAborted),
-            State::Unknown => Some(CommitFailureCertainty::Unknown),
-            _ => None,
-        };
-        error
+        match self.state {
+            State::QueryFailed => {
+                error.commit_outcome = Some(CommitFailureCertainty::DefinitelyAborted);
+                error
+            }
+            // Committing again cannot settle the first commit's outcome.
+            State::Unknown => RawQueryError::refusal(
+                "commit_outcome_unknown",
+                "the raw transaction outcome is unknown",
+            )
+            .unknown(),
+            _ => error,
+        }
     }
 }
 
@@ -817,10 +838,26 @@ mod tests {
                 assert_eq!(error.provider_code.as_deref(), Some("CONNECTION"));
                 assert_eq!(error.message, "lost commit reply");
                 assert_eq!(error.commit_outcome, Some(CommitFailureCertainty::Unknown));
-                assert_eq!(
-                    transaction.rollback().await.unwrap_err().code,
-                    "commit_outcome_unknown"
-                );
+                // A later query or rollback is no commit: its own code, no
+                // commit class, not retry-safe, the outcome in a detail.
+                for refused in [
+                    transaction.rollback().await.unwrap_err(),
+                    transaction.execute_query("match").await.unwrap_err(),
+                ] {
+                    assert_eq!(refused.code, "raw_transaction_closed");
+                    assert_eq!(refused.commit_failure(), None);
+                    let form = refused.error_json();
+                    assert_eq!(form["category"], "transaction");
+                    assert_eq!(form["retry_safe"], false);
+                    assert_eq!(form["commit_failure"], serde_json::Value::Null);
+                    assert_eq!(
+                        form["details"]["commit_outcome"],
+                        serde_json::json!({"kind": "text", "value": "unknown"})
+                    );
+                }
+                let again = transaction.commit().await.unwrap_err();
+                assert_eq!(again.code, "commit_outcome_unknown");
+                assert_eq!(again.commit_failure(), Some(CommitFailure::OutcomeUnknown));
                 assert_eq!(events.lock().unwrap().as_slice(), ["commit", "drop"]);
             }
         }
@@ -909,7 +946,7 @@ mod tests {
                 );
                 assert_eq!(
                     proxy.rollback().await.unwrap_err().code,
-                    "commit_outcome_unknown"
+                    "raw_transaction_closed"
                 );
             }
             assert_eq!(
@@ -961,7 +998,7 @@ mod tests {
                 );
                 assert_eq!(
                     transaction.rollback().await.unwrap_err().code,
-                    "commit_outcome_unknown"
+                    "raw_transaction_closed"
                 );
             } else {
                 assert_eq!(

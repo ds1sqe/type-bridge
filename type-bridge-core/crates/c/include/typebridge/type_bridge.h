@@ -4767,7 +4767,9 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  * lifecycle refusals transaction. Only a commit, or a proxy query that
  * commits, has a commit_outcome; it returns COMMIT_REJECTED or
  * COMMIT_OUTCOME_UNKNOWN (a conflict is not told apart from other
- * rejections). Any other raw error returns EXECUTION_FAILED. Byte-limit details also include scope (http_request or
+ * rejections). Any other raw error returns EXECUTION_FAILED; after a commit
+ * whose outcome is unknown, a later query or rollback is
+ * raw_transaction_closed with commit_outcome "unknown". Byte-limit details also include scope (http_request or
  * raw_reply), actual and maximum bytes, and actual_is_lower_bound.
  * These provider fields are not redacted or bounded by
  * the typed diagnostic policy. All outputs must be disjoint from live inputs.

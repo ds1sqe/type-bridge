@@ -1017,7 +1017,10 @@ a raw query never does. Raw errors carry no typed failure, so a raw commit
 that loses a race (`STC2`) raises `CommitRejected` with code
 `commit_definitely_aborted` (`transaction`), not `CommitConflict`; its
 `provider_code` detail is `STC2`. A proxy reports the same outcome for a
-commit TypeDB rejected.
+commit TypeDB rejected. After a raw commit whose outcome is unknown, a
+later query or rollback raises `RawQueryError` with code
+`raw_transaction_closed`: not retry-safe, with detail `commit_outcome`
+`unknown`.
 
 A value read from the database that breaks an input rule, such as a
 stored string outside its regular expression, reports

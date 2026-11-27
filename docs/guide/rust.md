@@ -625,7 +625,9 @@ commit names its outcome in `commit_failure()`; raw errors carry no typed
 failure, so a raw commit that loses a race (`STC2`) is `Rejected`, not
 `Conflict`, with code `commit_definitely_aborted` and `provider_code`
 `STC2`. An uncertain commit has code `commit_outcome_unknown` and requires
-checking database state.
+checking database state; a later query or rollback returns
+`raw_transaction_closed` with `retry_safe()` false and detail
+`commit_outcome` `unknown`, but no `commit_failure()`.
 
 ## Value ranges
 

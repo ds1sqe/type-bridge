@@ -254,6 +254,7 @@ fn raw_query_error(error: Error) -> type_bridge_orm::session::raw::RawQueryError
             }
             _ => type_bridge_orm::CommitFailureCertainty::DefinitelyAborted,
         }),
+        outcome_unknown: false,
     }
 }
 

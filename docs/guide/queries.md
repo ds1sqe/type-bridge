@@ -192,4 +192,7 @@ hold `status` and TypeDB's code as `provider_code`. A failed raw commit raises
 durability must be checked. Raw errors carry no typed failure, so a raw commit that loses a race
 (`STC2`) raises `CommitRejected` with code `commit_definitely_aborted`, not
 `CommitConflict`; its `provider_code` detail is `STC2`. A proxy reports the
-same outcome for a commit TypeDB rejected.
+same outcome for a commit TypeDB rejected. After a commit whose outcome is
+unknown, a later query or rollback raises `RawQueryError` with code
+`raw_transaction_closed`, not retry-safe, with detail `commit_outcome`
+`unknown`.
