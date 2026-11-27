@@ -182,6 +182,18 @@ Use `CONTAINER_TOOL=podman ./test.sh` or
 `./test.sh --no-isolated` only when intentionally targeting an existing
 TypeDB.
 
+Tests and scripts that run a nested Cargo build place it with one helper,
+`tests/support/build_target.rs` (Rust) or `scripts/ci/test_build_target.sh`
+(shell): `ACCEPTANCE_TARGET_DIR` when set, else a named subdirectory of
+`CARGO_TARGET_DIR`, else that subdirectory of `type-bridge-core/target` or of
+the test's temporary stage. The Python and TypeScript acceptance stages live
+under `CARGO_TARGET_DIR` too. With an absolute `CARGO_TARGET_DIR` outside the
+checkout, no `target/` directory appears inside it; route any new nested build
+through the helper. Set only `CARGO_TARGET_DIR` for whole-suite runs:
+`./test.sh`, `run_sdk_conformance.py` and `run_generated_live.py` own
+`ACCEPTANCE_TARGET_DIR` and refuse an inherited one, which is meant for a
+single focused `cargo test`.
+
 Exact wheel, npm tarball, native-platform, multi-platform container, and
 publication acceptance remains workflow-only. Local source checks do not
 replace those gates. See [Testing](docs/development/testing.md) for suite
