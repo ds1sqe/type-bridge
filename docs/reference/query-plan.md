@@ -531,6 +531,11 @@ order of conditions does not change them:
   literals. `let` literals stay literals. A template (explicit columns, no
   rows) keeps its literals.
 - Names are assigned last, from labels, created bindings first.
+- An `offset` or `limit` without a `sort` is ordered by the IIDs of the
+  selected created bindings (`let $item_iid = iid($item); sort $item_iid`),
+  then by the visible values of root ownerships with an ordered value type,
+  so rows that differ only in one of a thing's several values keep one
+  order.
 
 A read refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:
@@ -544,8 +549,6 @@ is not part of the plan bytes. Writes keep their own rules.
 `optional` is the public form of TypeQL `try`: bindings created inside it
 are optional columns, `null` in a row where the block does not match. They
 can be selected and returned.
-- An `offset` or `limit` without a `sort` is ordered by the IIDs of the
-  selected created bindings (`let $item_iid = iid($item); sort $item_iid`).
 
 Derived variable names come from labels. `exact`, `subtypes`, `insert` and
 `put` use the type label's stem: ASCII letters are lowercased, digits and `_`

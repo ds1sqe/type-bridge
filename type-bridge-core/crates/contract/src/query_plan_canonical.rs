@@ -19,7 +19,8 @@
 //!   what a later sort reads. A count over several input rows (or a
 //!   template) also selects each input column, so it still counts once per
 //!   input row.
-//! - A window without a sort is ordered by the IIDs of its selected things.
+//! - A window without a sort is ordered by the IIDs of its selected
+//!   things, then by its visible ordered value columns.
 
 use super::*;
 use crate::id::FunctionId;
@@ -795,8 +796,10 @@ impl ReadPlan {
         forwards
     }
 
-    /// Order a window without a sort by the IIDs of its selected things.
-    fn order_window(&mut self) {
+    /// Order a window without a sort by the IIDs of its selected things,
+    /// then by the visible value columns of ordered types: a thing that
+    /// owns several values gives rows that differ only there.
+    fn order_window(&mut self, schema: &DeclaredSchema) {
         let Some(window) = self
             .stages
             .iter()
@@ -815,6 +818,42 @@ impl ReadPlan {
         let select = self.stages[..window]
             .iter()
             .rposition(|stage| matches!(stage, Stage::Select { .. }));
+        let values = {
+            let visible = match select.map(|index| &self.stages[index]) {
+                Some(Stage::Select { bindings }) => bindings.clone(),
+                _ => self.output.clone(),
+            };
+            let index = SchemaIndex::new(schema);
+            let mut keys = Keys::new(self);
+            let mut values: Vec<(String, BindingId)> = visible
+                .into_iter()
+                .filter(|binding| !things.contains(binding))
+                .filter(|binding| {
+                    // Only a root ownership's value is known to be ordered;
+                    // lets and function results are left out.
+                    self.patterns.iter().any(|pattern| match pattern {
+                        Pattern::Read(
+                            QueryPattern::Has {
+                                attribute,
+                                attribute_id,
+                                ..
+                            }
+                            | QueryPattern::HasType {
+                                attribute,
+                                attribute_id,
+                                ..
+                            },
+                        ) if attribute == binding => index
+                            .attribute_domain(attribute_id)
+                            .is_some_and(|domain| domain != ValueTypeTag::Duration),
+                        _ => false,
+                    })
+                })
+                .map(|binding| (keys.key(binding), binding))
+                .collect();
+            values.sort();
+            values
+        };
         let selected: Vec<BindingId> = match select.map(|index| &self.stages[index]) {
             Some(Stage::Select { bindings }) => bindings
                 .iter()
@@ -856,6 +895,11 @@ impl ReadPlan {
             });
             terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
         }
+        terms.extend(
+            values
+                .into_iter()
+                .map(|(_, binding)| OrderTerm::new(binding, OrderDirection::Ascending)),
+        );
         if terms.is_empty() {
             return;
         }
@@ -1253,10 +1297,11 @@ impl ReadPlan {
     pub(super) fn canonical(
         mut self,
         crosses: &BTreeSet<(BindingId, BindingId)>,
+        schema: &DeclaredSchema,
     ) -> Result<Self, Diagnostic> {
         self.connected(crosses)?;
         self.select_terminal();
-        self.order_window();
+        self.order_window(schema);
         self.implicit_literals();
         self.sort_patterns();
         self.renumber();

@@ -1289,7 +1289,7 @@ impl PlanBuilder {
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,
             }
-            .canonical(&self.crosses)?;
+            .canonical(&self.crosses, schema)?;
             let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
             if !read.patterns.is_empty() {
                 pipeline.push(Stage::Match {

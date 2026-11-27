@@ -2215,3 +2215,23 @@ fn a_count_after_a_window_selects_what_the_sort_reads() {
     );
 }
 
+#[test]
+fn a_window_breaks_ties_by_its_visible_values_after_iids() {
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let score = plan.field(account, attribute("score"));
+    plan.limit(3).returning(vec![account, score]);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let Stage::Sort { terms } = &built.pipeline()[1] else {
+        panic!("{:?}", built.pipeline())
+    };
+    let names: Vec<_> = terms
+        .iter()
+        .map(|term| {
+            built.bindings()[usize::from(term.binding().get())]
+                .variable()
+                .as_str()
+        })
+        .collect();
+    assert_eq!(names, ["account_iid", "account_score"]);
+}
