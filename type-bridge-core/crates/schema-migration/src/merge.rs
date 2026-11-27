@@ -343,13 +343,17 @@ impl From<Diagnostic> for MigrationMergeError {
 /// candidate is infeasible, because an intrinsic prerequisite of its changed
 /// fact is neither in the workspace nor supplied by a feasible candidate, or
 /// the workspace keeps an intrinsic dependent of the fact it removes that no
-/// feasible candidate removes, decided to a fixed point (structural); all
-/// feasible candidates together validate (dropped). Otherwise a bounded
+/// feasible candidate removes, decided to a fixed point (structural); the
+/// candidate with only the connected candidates the workspace cannot do
+/// without validates (dropped): its connected set less the value changes of
+/// facts the workspace already holds, which a prerequisite edge pulls in by
+/// identity alone; all feasible candidates together validate (dropped).
+/// Otherwise a bounded
 /// search tries the candidate with every one that validates on its own, and
 /// all feasible candidates less one failing candidate and those connected
 /// to it; a candidate none of these validates is reported structural, which
 /// can miss a valid set that leaves out two colliding candidates at once.
-/// For `N` candidates this validates at most `5N + 4` schemas. Nothing else
+/// For `N` candidates this validates at most `6N + 4` schemas. Nothing else
 /// blocks: the workspace is the resolution of every conflict.
 ///
 /// All four schemas are read under `context`; the workspace must validate
@@ -702,11 +706,15 @@ impl Search<'_> {
     /// Whether some set of feasible compatible candidates holding `root`
     /// validates.
     ///
-    /// An infeasible root never does. Otherwise the whole feasible pool is
-    /// tried, then, as a bounded fallback, the root with every candidate that
-    /// validates on its own, and the pool less each failing candidate and the
-    /// candidates connected to it. Each pool set is shared by every root, so
-    /// the whole classification validates at most `5 * drops + 4` schemas.
+    /// An infeasible root never does. Otherwise the root is tried with only
+    /// the connected candidates the workspace cannot do without (its
+    /// connected set less the value changes of facts the workspace already
+    /// holds, which a prerequisite edge pulls in by identity alone), then the
+    /// whole feasible pool, then, as a bounded fallback, the root with every
+    /// candidate that validates on its own, and the pool less each failing
+    /// candidate and the candidates connected to it. Each pool set is shared
+    /// by every root, so the whole classification validates at most
+    /// `6 * drops + 4` schemas.
     fn re_addable(
         &mut self,
         root: &SchemaMergeKey,
@@ -717,10 +725,22 @@ impl Search<'_> {
         if !pool.contains(root) {
             return false;
         }
-        if probe.check(&pool).is_ok() {
+        let connected = self.connected;
+        let held = |key: &SchemaMergeKey| {
+            matches!(
+                (&self.drops[key].1, self.workspace.get(key)),
+                (Some(SchemaMergeItem::Fact(change)), Some(SchemaMergeItem::Fact(held)))
+                    if change.id() == held.id()
+            )
+        };
+        let minimal = connected[root]
+            .iter()
+            .filter(|key| *key == root || (pool.contains(*key) && !held(key)))
+            .cloned()
+            .collect();
+        if probe.check(&minimal).is_ok() || probe.check(&pool).is_ok() {
             return true;
         }
-        let connected = self.connected;
         let (passing, failing): (Vec<_>, Vec<_>) =
             pool.iter().filter(|key| *key != root).partition(|key| {
                 connected[*key].is_subset(&pool) && probe.check(&connected[*key]).is_ok()
@@ -973,6 +993,6 @@ mod tests {
             .count();
         assert_eq!(dropped, 4);
         let candidates = 4 + 3 + 1;
-        assert!(validations <= 5 * candidates + 4, "{validations}");
+        assert!(validations <= 6 * candidates + 4, "{validations}");
     }
 }

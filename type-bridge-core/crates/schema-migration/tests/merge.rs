@@ -743,6 +743,28 @@ fn changes_are_dropped_when_leaving_out_one_colliding_change_validates() {
 }
 
 #[test]
+fn a_change_is_dropped_when_only_its_connected_value_change_collides() {
+    // The cardinality needs the ownership, which the workspace holds; the
+    // ownership's own change (unordered) collides with theirs `@distinct`.
+    // Without that value change the cardinality validates, so it is dropped.
+    let base = "attribute tag, value string; entity person, owns tag[];";
+    let ours = "attribute tag, value string; entity person, owns tag @card(0..3);";
+    let theirs = "attribute tag, value string; entity person, owns tag[] @distinct;";
+    let report = refused(merge(base, ours, theirs, theirs));
+    assert!(
+        report.contains(&entry("owns person tag @card", Dropped(Ours))),
+        "{report:?}"
+    );
+    assert!(
+        report.contains(&entry(
+            "owns person tag",
+            structural(Ours, "distinct_requires_ordered_collection")
+        )),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn an_attribute_range_wider_than_the_other_heads_ownership_range_is_structural() {
     let base = "attribute age, value integer; entity person, owns age;";
     let ours = "attribute age, value integer @range(0..150); entity person, owns age;";
