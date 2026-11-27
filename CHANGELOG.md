@@ -2163,6 +2163,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   History graphs and bundles require every edge to start at its parent's
   target state.
 
+- Nested test builds follow `CARGO_TARGET_DIR`: tests and scripts that
+  compile generated consumers use `ACCEPTANCE_TARGET_DIR`, else a named
+  subdirectory of `CARGO_TARGET_DIR`, else their previous location, and
+  the Python and TypeScript acceptance stages follow `CARGO_TARGET_DIR`.
+  The SDK conformance runners refuse an inherited `ACCEPTANCE_TARGET_DIR`
+  and say to set `CARGO_TARGET_DIR` instead.
+
 ### Fixed
 
 - Native writes count all their work against the call's limits, as the
