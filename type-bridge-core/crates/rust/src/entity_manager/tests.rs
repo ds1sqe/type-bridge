@@ -632,7 +632,9 @@ fn assert_precommit_insert_correlation_error(error: &crate::Error) {
     assert_eq!(error.diagnostic_path(), Some([].as_slice()));
     assert_eq!(
         error.message(),
-        "Typed query evidence does not match the validated request invocation"
+        type_bridge_contract::error_code::ErrorCode::find("query_remote_document_value")
+            .unwrap()
+            .message()
     );
     let source = std::error::Error::source(error)
         .unwrap()

@@ -2939,10 +2939,7 @@ mod tests {
 
         assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
         assert_eq!(error.code(), Some("remote_application_failure"));
-        assert_eq!(
-            error.message(),
-            "Typed query evidence does not match the validated request invocation"
-        );
+        assert_eq!(error.message(), "The application's remote transport failed");
         assert_eq!(
             error.path(),
             Some(&["plan".to_owned(), "[2]".to_owned(), "person".to_owned()][..])

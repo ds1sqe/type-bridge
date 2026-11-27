@@ -4020,7 +4020,7 @@ plays:
         assert_eq!(payload["code"], "unknown_descriptor");
         assert_eq!(
             payload["message"],
-            "The typed query plan does not satisfy the generated query contract"
+            type_bridge_contract::error_code::ErrorCode::UNKNOWN_DESCRIPTOR.message()
         );
         assert!(!error.reason.contains("missing"));
         assert!(payload["path"].is_array());

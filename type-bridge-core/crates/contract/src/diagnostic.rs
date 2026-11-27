@@ -308,6 +308,38 @@ impl Diagnostic {
     }
 }
 
+impl Diagnostic {
+    /// The table code of this diagnostic, when the table has it.
+    #[must_use]
+    pub fn error_code(&self) -> Option<crate::error_code::ErrorCode> {
+        crate::error_code::ErrorCode::find(self.code.as_str())
+    }
+
+    /// The public category every SDK reports: the code's table category.
+    #[must_use]
+    pub fn error_category(&self) -> crate::error_code::ErrorCategory {
+        self.error_code()
+            .map_or(self.category.into(), crate::error_code::ErrorCode::category)
+    }
+
+    /// The JSON form an SDK error is built from, as
+    /// [`crate::sdk_diagnostic::SdkErrorJson`] gives it for an SDK
+    /// diagnostic, with this diagnostic's own path and details.
+    #[must_use]
+    pub fn error_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "category": self.error_category().as_str(),
+            "code": self.code.as_str(),
+            "message": self.message,
+            "path": self.path,
+            "details": self.details,
+            "failure": null,
+            "commit_failure": null,
+            "retry_safe": true,
+        })
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

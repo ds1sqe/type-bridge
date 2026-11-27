@@ -735,27 +735,35 @@ fn binding_refusals_have_the_golden_host_json() {
         "../../../../tests/contracts/diagnostic-json.json"
     ))
     .unwrap();
-    let expected = |id: &str| {
+    let case = |id: &str, form: &str| {
         golden["cases"]
             .as_array()
             .unwrap()
             .iter()
             .find(|case| case["id"] == id)
-            .unwrap()["diagnostic"]
+            .unwrap()[form]
             .clone()
     };
     let group_keys =
         type_bridge_orm::lower_match_error(&handle_refusal_error("aggregate.seventeen-group-keys"));
     assert_eq!(
         serde_json::to_value(group_keys.host_json()).unwrap(),
-        expected("group_keys.seventeen")
+        case("group_keys.seventeen", "diagnostic")
+    );
+    assert_eq!(
+        serde_json::to_value(group_keys.error_json()).unwrap(),
+        case("group_keys.seventeen", "error")
     );
     let unknown = SdkExecutionDiagnostic::from(
         type_bridge_orm::canonical_enum_spelling("sort_direction", "sideways").unwrap_err(),
     );
     assert_eq!(
         serde_json::to_value(unknown.host_json()).unwrap(),
-        expected("unknown_enum_value.sort_direction")
+        case("unknown_enum_value.sort_direction", "diagnostic")
+    );
+    assert_eq!(
+        serde_json::to_value(unknown.error_json()).unwrap(),
+        case("unknown_enum_value.sort_direction", "error")
     );
 }
 

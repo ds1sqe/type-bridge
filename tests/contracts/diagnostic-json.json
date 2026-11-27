@@ -1,7 +1,7 @@
 {
   "corpus_id": "type-bridge.diagnostic-json",
   "version": 1,
-  "description": "The JSON forms in which a structured diagnostic reaches a host. form sdk is SdkDiagnosticJson (contract sdk_diagnostic.rs): version, category (query category when present, else SDK category), sdk_category, query_category, code, message, path, details; count, byte_count, and signed details are decimal strings, path positions are numbers. form contract is the serde form of contract Diagnostic: category, code, message, path, details; long details are decimal strings. Each producer emits the diagnostic byte-for-byte equal as JSON: Python as its exception attributes, Node as the native error message, C through type_bridge_diagnostics_json.",
+  "description": "The JSON forms in which a structured diagnostic reaches a host. form sdk is SdkDiagnosticJson (contract sdk_diagnostic.rs): version, category (query category when present, else SDK category), sdk_category, query_category, code, message, path, details; count, byte_count, and signed details are decimal strings, path positions are numbers. form contract is the serde form of contract Diagnostic: category, code, message, path, details; long details are decimal strings. Each producer emits the diagnostic byte-for-byte equal as JSON: Python as its exception attributes, Node as the native error message, C through type_bridge_diagnostics_json. Each case also gives `error`, the form an SDK error is built from (SdkErrorJson / Diagnostic::error_json): category (the code's table category), code, message, path, details (without the query category, the commit outcome and the typed failure's own details), failure (without retry_safe), commit_failure and retry_safe.",
   "cases": [
     {
       "id": "group_keys.seventeen",
@@ -18,7 +18,7 @@
         "sdk_category": "invalid_input",
         "query_category": "invalid_plan",
         "code": "field_group_tuple_cap_exceeded",
-        "message": "The typed query plan does not satisfy the generated query contract",
+        "message": "tuple-field reductions exceed the selected-slot ceiling",
         "path": [
           {
             "kind": "operation"
@@ -42,6 +42,37 @@
             "value": "default"
           }
         }
+      },
+      "error": {
+        "category": "invalid_plan",
+        "code": "field_group_tuple_cap_exceeded",
+        "message": "tuple-field reductions exceed the selected-slot ceiling",
+        "path": [
+          {
+            "kind": "operation"
+          }
+        ],
+        "details": {
+          "actual": {
+            "kind": "count",
+            "value": "17"
+          },
+          "limit": {
+            "kind": "query_identity",
+            "value": "selected_slots"
+          },
+          "maximum": {
+            "kind": "count",
+            "value": "16"
+          },
+          "source": {
+            "kind": "query_identity",
+            "value": "default"
+          }
+        },
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
       }
     },
     {
@@ -78,6 +109,32 @@
             "value": "sideways"
           }
         }
+      },
+      "error": {
+        "category": "invalid_input",
+        "code": "unknown_enum_value",
+        "message": "The value is not an accepted spelling of its enum",
+        "path": [],
+        "details": {
+          "accepted": {
+            "kind": "query_identity_list",
+            "value": [
+              "ascending",
+              "descending"
+            ]
+          },
+          "kind": {
+            "kind": "query_identity",
+            "value": "sort_direction"
+          },
+          "value": {
+            "kind": "query_identity",
+            "value": "sideways"
+          }
+        },
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
       }
     },
     {
@@ -96,6 +153,16 @@
         "message": "Canonical projected codec work exceeded a tightened resource limit",
         "path": [],
         "details": {}
+      },
+      "error": {
+        "category": "resource_limit",
+        "code": "projected_codec_depth_limit",
+        "message": "Canonical projected codec work exceeded a tightened resource limit",
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
       }
     },
     {
@@ -148,6 +215,50 @@
             "value": "-9223372036854775808"
           }
         }
+      },
+      "error": {
+        "category": "resource_limit",
+        "code": "fixture_integer_range",
+        "message": "Fixture integer range",
+        "path": [
+          {
+            "kind": "argument",
+            "value": "rows"
+          },
+          {
+            "kind": "index",
+            "value": 4095
+          },
+          {
+            "kind": "binding",
+            "value": 65535
+          },
+          {
+            "kind": "output_slot",
+            "value": 3
+          }
+        ],
+        "details": {
+          "bytes": {
+            "kind": "byte_count",
+            "value": "18446744073709551615"
+          },
+          "count": {
+            "kind": "count",
+            "value": "18446744073709551615"
+          },
+          "signed_max": {
+            "kind": "signed",
+            "value": "9223372036854775807"
+          },
+          "signed_min": {
+            "kind": "signed",
+            "value": "-9223372036854775808"
+          }
+        },
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
       }
     },
     {
@@ -166,6 +277,100 @@
         "message": "input is not valid canonical JSON",
         "path": [],
         "details": {}
+      },
+      "error": {
+        "category": "invalid_contract",
+        "code": "malformed_canonical_json",
+        "message": "input is not valid canonical JSON",
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
+      }
+    },
+    {
+      "id": "error.count_root",
+      "description": "count(other) on a one-binding selection: the code's own text in every SDK (11.7 parity).",
+      "form": "error",
+      "producers": [
+        "rust"
+      ],
+      "error": {
+        "category": "invalid_plan",
+        "code": "reduce_count_binding_mismatch",
+        "message": "count must name the query's selected root binding",
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
+      }
+    },
+    {
+      "id": "error.duration_range",
+      "description": "A plan comparing durations by order: a contract diagnostic whose code's category is invalid_plan.",
+      "form": "error",
+      "producers": [
+        "rust"
+      ],
+      "error": {
+        "category": "invalid_plan",
+        "code": "query_plan_duration_range",
+        "message": "durations are not totally ordered; compare a derived numeric value or use equality",
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true
+      }
+    },
+    {
+      "id": "error.commit_outcome_unknown",
+      "description": "A commit whose outcome is unknown, such as a lost proxy reply.",
+      "form": "error",
+      "producers": [
+        "rust"
+      ],
+      "error": {
+        "category": "transaction",
+        "code": "commit_outcome_unknown",
+        "message": "The transaction commit outcome is unknown and state must be reconciled before retry",
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": "outcome_unknown",
+        "retry_safe": false
+      }
+    },
+    {
+      "id": "error.commit_conflict",
+      "description": "Staged plan 2 lost a concurrent commit (STC2).",
+      "form": "error",
+      "producers": [
+        "rust"
+      ],
+      "error": {
+        "category": "transaction",
+        "code": "commit_definitely_aborted",
+        "message": "The provider proves that the transaction did not commit",
+        "path": [
+          {
+            "kind": "index",
+            "value": 2
+          }
+        ],
+        "details": {},
+        "failure": {
+          "annotation": null,
+          "code": "STC2",
+          "lock_kind": "exclusive",
+          "op_index": 2,
+          "phase": "commit",
+          "reason": "conflict"
+        },
+        "commit_failure": "conflict",
+        "retry_safe": true
       }
     }
   ]

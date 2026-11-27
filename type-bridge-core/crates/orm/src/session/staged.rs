@@ -666,6 +666,39 @@ impl CommitError {
     }
 }
 impl PendingError {
+    /// The SDK diagnostic every binding reports for this failure, lifecycle
+    /// refusals included. `None` for [`Self::InvalidPlan`] and
+    /// [`Self::NotAllowedInKind`], which carry a contract diagnostic.
+    #[must_use]
+    pub fn sdk_diagnostic(&self) -> Option<SdkExecutionDiagnostic> {
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
+        let lifecycle = |code: &'static str, message: &'static str| {
+            SdkExecutionDiagnostic::transaction_failure(
+                SdkDiagnosticCode::new(code).expect("static lifecycle code"),
+                SdkDiagnosticMessage::new(message).expect("static lifecycle message"),
+            )
+        };
+        Some(match self {
+            Self::Failed { diagnostic, .. } | Self::Refused { diagnostic, .. } => {
+                diagnostic.as_ref().clone()
+            }
+            Self::InvalidPlan(_) | Self::NotAllowedInKind(_) => return None,
+            Self::NotCommitted => lifecycle(
+                "transaction_not_committed",
+                "The transaction has not committed",
+            ),
+            Self::Closed => lifecycle("transaction_closed", "The transaction is closed"),
+            Self::RolledBack => lifecycle(
+                "transaction_rolled_back",
+                "The staged query was rolled back",
+            ),
+            Self::ReadOnly => lifecycle(
+                "transaction_read_only",
+                "A read transaction cannot stage writes",
+            ),
+        })
+    }
+
     /// Canonical diagnostic for a resolved execution failure.
     #[must_use]
     pub fn diagnostic(&self) -> Option<&SdkExecutionDiagnostic> {
@@ -1442,7 +1475,11 @@ pub(crate) fn proxy_failure(projection: &SdkDiagnosticProjection) -> CommitError
 fn remote_refusal(code: &str, sdk_category: Option<&str>) -> Option<SdkExecutionDiagnostic> {
     use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
     let code = SdkDiagnosticCode::new(code).ok()?;
-    let message = SdkDiagnosticMessage::new("The server refused the staged transaction").ok()?;
+    let message = type_bridge_contract::error_code::ErrorCode::find(code.as_str())
+        .map_or("The server refused the staged transaction", |known| {
+            known.message()
+        });
+    let message = SdkDiagnosticMessage::new(message).ok()?;
     Some(match sdk_category {
         Some("invalid_input") => SdkExecutionDiagnostic::invalid_input(code, message),
         Some("unsupported_capability") => {
@@ -2762,6 +2799,38 @@ mod tests {
     fn signed(diagnostic: &SdkExecutionDiagnostic) -> SdkDiagnosticProjection {
         let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
         serde_json::from_value(host).expect("a valid projection")
+    }
+
+    #[test]
+    fn every_pending_failure_has_one_sdk_diagnostic_in_every_binding() {
+        for (error, code) in [
+            (PendingError::NotCommitted, "transaction_not_committed"),
+            (PendingError::Closed, "transaction_closed"),
+            (PendingError::RolledBack, "transaction_rolled_back"),
+            (PendingError::ReadOnly, "transaction_read_only"),
+        ] {
+            let diagnostic = error.sdk_diagnostic().expect("a lifecycle diagnostic");
+            assert_eq!(diagnostic.code().as_str(), code);
+            assert_eq!(
+                diagnostic.error_category(),
+                type_bridge_contract::error_code::ErrorCategory::Transaction
+            );
+        }
+        let invalid = PendingError::InvalidPlan(Box::new(proxy_refusal("unsupported")));
+        assert!(invalid.sdk_diagnostic().is_none());
+    }
+
+    #[test]
+    fn a_server_refusal_keeps_its_code_and_the_code_text() {
+        let known = remote_refusal("request_byte_limit", Some("resource_limit")).unwrap();
+        assert_eq!(known.code().as_str(), "request_byte_limit");
+        assert_eq!(known.message().as_str(), "Request byte limit exceeded");
+        let other = remote_refusal("server_future_refusal", Some("invalid_input")).unwrap();
+        assert_eq!(other.code().as_str(), "server_future_refusal");
+        assert_eq!(
+            other.message().as_str(),
+            "The server refused the staged transaction"
+        );
     }
 
     #[test]

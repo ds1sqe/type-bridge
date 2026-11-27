@@ -24,6 +24,7 @@ use serde::ser::{SerializeMap, Serializer};
 
 use crate::capability::CapabilityId;
 use crate::diagnostic::Diagnostic;
+use crate::error_code::{CommitFailure, ErrorCategory, ErrorCode};
 use crate::fingerprint::Fingerprint;
 use crate::id::{RoleId, TypeId};
 use crate::schema::OwnsFactId;
@@ -988,7 +989,12 @@ impl SdkExecutionDiagnostic {
                 "Typed query evidence does not match the validated request invocation",
             ),
         };
-        Self::stable(outer, code, static_message(message)).with_static_detail(
+        // A code from the table keeps its own text; the category text is
+        // the fallback for a code the table lacks.
+        let message = ErrorCode::find(code.as_str())
+            .and_then(|known| SdkDiagnosticMessage::new(known.message()).ok())
+            .unwrap_or_else(|| static_message(message));
+        Self::stable(outer, code, message).with_static_detail(
             static_name("query_category"),
             SdkDiagnosticDetailValue::QueryCategory(category),
         )
@@ -1244,6 +1250,127 @@ impl SdkExecutionDiagnostic {
     #[must_use]
     pub const fn host_json(&self) -> SdkDiagnosticJson<'_> {
         SdkDiagnosticJson(self)
+    }
+}
+
+impl SdkExecutionDiagnostic {
+    /// The table code of this diagnostic, when the table has it.
+    #[must_use]
+    pub fn error_code(&self) -> Option<ErrorCode> {
+        ErrorCode::find(self.code.as_str())
+    }
+
+    /// The public category every SDK reports: the code's table category.
+    #[must_use]
+    pub fn error_category(&self) -> ErrorCategory {
+        self.error_code().map_or_else(
+            || {
+                self.query_category()
+                    .map_or(self.category.into(), Into::into)
+            },
+            ErrorCode::category,
+        )
+    }
+
+    /// The public message every SDK reports: the code's table message.
+    #[must_use]
+    pub fn error_message(&self) -> &'static str {
+        self.error_code()
+            .map_or(self.message.as_str(), ErrorCode::message)
+    }
+
+    /// How a failed commit ended, when this diagnostic is about a commit.
+    #[must_use]
+    pub fn commit_failure_kind(&self) -> Option<CommitFailure> {
+        CommitFailure::classify(self.failure(), self.commit_outcome())
+    }
+
+    /// Whether repeating the whole transaction cannot duplicate a commit:
+    /// false only when a commit outcome is unknown. Safe to retry does not
+    /// mean likely to succeed.
+    #[must_use]
+    pub fn retry_safe(&self) -> bool {
+        self.commit_failure_kind() != Some(CommitFailure::OutcomeUnknown)
+    }
+
+    /// Borrow the JSON form an SDK error is built from.
+    #[must_use]
+    pub const fn error_json(&self) -> SdkErrorJson<'_> {
+        SdkErrorJson(self)
+    }
+
+    fn query_category(&self) -> Option<SdkQueryDiagnosticCategory> {
+        self.details.values().find_map(|value| match value {
+            SdkDiagnosticDetailValue::QueryCategory(category) => Some(*category),
+            _ => None,
+        })
+    }
+}
+
+/// The one JSON form an SDK error is built from, for every binding.
+///
+/// ```json
+/// {
+///   "category": "invalid_plan",
+///   "code": "reduce_count_binding_mismatch",
+///   "message": "count must name the query's selected root binding",
+///   "path": [{"kind": "operation"}],
+///   "details": {},
+///   "failure": null,
+///   "commit_failure": null,
+///   "retry_safe": true
+/// }
+/// ```
+///
+/// - `category` and `message` come from the code table
+///   ([`SdkExecutionDiagnostic::error_category`],
+///   [`SdkExecutionDiagnostic::error_message`]).
+/// - `path` and `details` are encoded as in [`SdkDiagnosticJson`]; details
+///   omit what other fields already say (the query category, the commit
+///   outcome and the typed failure's own details).
+/// - `failure` is the typed provider failure without `retry_safe`, which
+///   only the top-level field reports; `commit_failure` is `rejected`,
+///   `conflict`, `outcome_unknown` or `null`.
+///
+/// [`SdkDiagnosticJson`] stays the signed wire form; this form is what SDK
+/// exceptions and C accessors expose.
+#[derive(Clone, Copy, Debug)]
+pub struct SdkErrorJson<'a>(&'a SdkExecutionDiagnostic);
+
+impl Serialize for SdkErrorJson<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let diagnostic = self.0;
+        let details: BTreeMap<_, _> = diagnostic
+            .released_details()
+            .filter(|(_, value)| {
+                !matches!(
+                    value,
+                    SdkDiagnosticDetailValue::QueryCategory(_)
+                        | SdkDiagnosticDetailValue::CommitOutcome(_)
+                )
+            })
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let failure = diagnostic.failure().map(|failure| {
+            let mut host = failure.host_json();
+            if let Some(object) = host.as_object_mut() {
+                object.remove("retry_safe");
+            }
+            host
+        });
+        let mut map = serializer.serialize_map(Some(8))?;
+        map.serialize_entry("category", diagnostic.error_category().as_str())?;
+        map.serialize_entry("code", diagnostic.code().as_str())?;
+        map.serialize_entry("message", diagnostic.error_message())?;
+        map.serialize_entry("path", &PathJson(diagnostic.path()))?;
+        map.serialize_entry("details", &DetailsJson(&details))?;
+        map.serialize_entry("failure", &failure)?;
+        map.serialize_entry(
+            "commit_failure",
+            &diagnostic.commit_failure_kind().map(CommitFailure::as_str),
+        )?;
+        map.serialize_entry("retry_safe", &diagnostic.retry_safe())?;
+        map.end()
     }
 }
 

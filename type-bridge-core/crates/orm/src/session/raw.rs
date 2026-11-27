@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::backend::{BoxFuture, TransactionOps, TxType};
 use crate::CommitFailureCertainty;
+use type_bridge_contract::error_code::{CommitFailure, ErrorCode};
+use type_bridge_contract::execution_limits::{RawByteScope, scope};
 
 /// An unchecked provider error or a raw transaction lifecycle refusal.
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +52,81 @@ impl RawQueryError {
         self.code = "commit_outcome_unknown".into();
         self.commit_outcome = Some(CommitFailureCertainty::Unknown);
         self
+    }
+}
+
+impl RawQueryError {
+    /// The table code: a TypeBridge refusal keeps its code; a provider
+    /// refusal is `provider_operation_failed`, its own code in
+    /// [`Self::provider_code`].
+    #[must_use]
+    pub fn error_code(&self) -> ErrorCode {
+        ErrorCode::find(&self.code).unwrap_or(ErrorCode::PROVIDER_OPERATION_FAILED)
+    }
+
+    /// TypeDB's own code, when the provider refused the query.
+    #[must_use]
+    pub fn provider_code(&self) -> Option<&str> {
+        match ErrorCode::find(&self.code) {
+            Some(_) => self.provider_code.as_deref(),
+            None => Some(&self.code),
+        }
+    }
+
+    /// How a failed raw commit ended, when the failure is about a commit.
+    #[must_use]
+    pub fn commit_failure(&self) -> Option<CommitFailure> {
+        self.commit_outcome.map(|outcome| match outcome {
+            CommitFailureCertainty::DefinitelyAborted => CommitFailure::Rejected,
+            CommitFailureCertainty::Unknown => CommitFailure::OutcomeUnknown,
+        })
+    }
+
+    /// The error form every binding raises for a raw failure: the SDK error
+    /// form of `SdkErrorJson`, with the provider's message verbatim and
+    /// details `status`, `provider_code` and any byte measurement.
+    #[must_use]
+    pub fn error_json(&self) -> serde_json::Value {
+        let code = self.error_code();
+        let tagged = |kind: &str, value: serde_json::Value| serde_json::json!({"kind": kind, "value": value});
+        let mut details = serde_json::Map::new();
+        details.insert(
+            "status".into(),
+            tagged("count", self.status.to_string().into()),
+        );
+        if let Some(provider) = self.provider_code() {
+            details.insert("provider_code".into(), tagged("text", provider.into()));
+        }
+        if let Some(measure) = self.details {
+            let scope = match measure.scope {
+                RawByteScope::HttpRequest => scope::HTTP_REQUEST,
+                RawByteScope::RawReply => scope::RAW_REPLY,
+            };
+            details.insert("scope".into(), tagged("query_identity", scope.into()));
+            details.insert(
+                "actual".into(),
+                tagged("byte_count", measure.actual.to_string().into()),
+            );
+            details.insert(
+                "maximum".into(),
+                tagged("byte_count", measure.maximum.to_string().into()),
+            );
+            details.insert(
+                "actual_is_lower_bound".into(),
+                tagged("boolean", measure.actual_is_lower_bound.into()),
+            );
+        }
+        let commit_failure = self.commit_failure();
+        serde_json::json!({
+            "category": code.category().as_str(),
+            "code": code.as_str(),
+            "message": self.message,
+            "path": [],
+            "details": details,
+            "failure": null,
+            "commit_failure": commit_failure.map(CommitFailure::as_str),
+            "retry_safe": commit_failure != Some(CommitFailure::OutcomeUnknown),
+        })
     }
 }
 
@@ -872,6 +949,32 @@ mod tests {
             );
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn raw_error_form_names_a_table_code_and_keeps_the_provider_code() {
+        let provider = RawQueryError::refusal("INF2", "provider rejected query");
+        let form = provider.error_json();
+        assert_eq!(form["code"], "provider_operation_failed");
+        assert_eq!(form["category"], "provider");
+        assert_eq!(form["message"], "provider rejected query");
+        assert_eq!(form["details"]["provider_code"]["value"], "INF2");
+        assert_eq!(
+            form["details"]["status"],
+            serde_json::json!({"kind": "count", "value": "400"})
+        );
+        assert_eq!(form["retry_safe"], true);
+
+        let unknown = RawQueryError::refusal("CONNECTION", "lost commit reply").unknown();
+        let form = unknown.error_json();
+        assert_eq!(form["code"], "commit_outcome_unknown");
+        assert_eq!(form["commit_failure"], "outcome_unknown");
+        assert_eq!(form["retry_safe"], false);
+        assert_eq!(form["details"]["provider_code"]["value"], "CONNECTION");
+
+        let refusal = RawQueryError::unsupported();
+        assert_eq!(refusal.error_json()["category"], "unsupported_capability");
+        assert_eq!(refusal.provider_code(), None);
     }
 
     #[test]

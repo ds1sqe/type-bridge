@@ -945,7 +945,8 @@ fn group_key_refusal_matches_the_diagnostic_golden() {
     // The remaining cases are not C-producible: `unknown_enum_value.*` (C
     // enums are integer constants, see below), `canonical_limit.depth` and
     // `integer_range.extremes` (Rust-only mappings), and
-    // `contract.malformed_canonical_json` (checked by schema_package_abi.rs).
+    // `contract.malformed_canonical_json` (checked by schema_package_abi.rs),
+    // and the `error.*` cases of the SDK error form, which Rust builds.
     let ids: BTreeSet<_> = cases
         .iter()
         .map(|case| case["id"].as_str().unwrap())
@@ -955,6 +956,10 @@ fn group_key_refusal_matches_the_diagnostic_golden() {
         BTreeSet::from([
             "canonical_limit.depth",
             "contract.malformed_canonical_json",
+            "error.commit_conflict",
+            "error.commit_outcome_unknown",
+            "error.count_root",
+            "error.duration_range",
             "group_keys.seventeen",
             "integer_range.extremes",
             "unknown_enum_value.sort_direction",

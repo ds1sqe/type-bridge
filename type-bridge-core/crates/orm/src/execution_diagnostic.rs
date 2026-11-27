@@ -780,7 +780,9 @@ mod tests {
             assert_eq!(diagnostic.code().as_str(), code);
             assert_eq!(
                 diagnostic.message().as_str(),
-                "The typed query result does not satisfy the requested cardinality"
+                type_bridge_contract::error_code::ErrorCode::find(code)
+                    .unwrap()
+                    .message()
             );
             assert_eq!(
                 diagnostic.path(),
