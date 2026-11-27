@@ -1773,6 +1773,33 @@ impl<'a> TypeDbMigrationStore<'a> {
         &self,
         scope: &ExecutionScope,
     ) -> Result<Option<Diagnostic>, Diagnostic> {
+        let plans = self
+            .open_plans(scope)
+            .await?
+            .into_iter()
+            .map(|(kind, ids)| {
+                format!(
+                    "{kind}: {}",
+                    ids.iter()
+                        .map(|id| format!("{}/{}", id.app_label().as_str(), id.name().as_str()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok((!plans.is_empty()).then(|| failure(
+            DiagnosticCategory::Integrity,
+            "migration_typedb_open_plan",
+            "journal contains an open execution plan; restore its manifests and retry, or use migration abandon-plan",
+        ).with_detail("plans", plans.join("; "))))
+    }
+
+    /// Return each open apply or rollback plan's kind and migrations, read
+    /// without manifests in one read transaction.
+    pub(crate) async fn open_plans(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<Vec<(&'static str, Vec<MigrationId>)>, Diagnostic> {
         self.require_owned_scope(scope)?;
         let mut transaction = open_read(&self.journal_database).await?;
         let result = async {
@@ -1780,16 +1807,17 @@ impl<'a> TypeDbMigrationStore<'a> {
             let mut plans = Vec::new();
             for (kind, rollback) in [(PLAN_RECORD_KIND, false), (ROLLBACK_PLAN_RECORD_KIND, true)] {
                 for row in load_rows(&mut transaction, scope, Some(kind)).await? {
-                    let ids = crate::wire::inspect_plan_ids(&row.payload, rollback, scope.managed_scope_id().as_str())?;
-                    plans.push(format!("{kind}: {}", ids.iter().map(|id| format!("{}/{}", id.app_label().as_str(), id.name().as_str())).collect::<Vec<_>>().join(", ")));
+                    let ids = crate::wire::inspect_plan_ids(
+                        &row.payload,
+                        rollback,
+                        scope.managed_scope_id().as_str(),
+                    )?;
+                    plans.push((kind, ids));
                 }
             }
-            Ok((!plans.is_empty()).then(|| failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_open_plan",
-                "journal contains an open execution plan; restore its manifests and retry, or use migration abandon-plan",
-            ).with_detail("plans", plans.join("; "))))
-        }.await;
+            Ok(plans)
+        }
+        .await;
         finish_read(&mut transaction, result).await
     }
 

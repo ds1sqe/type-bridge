@@ -865,8 +865,9 @@ fn run_migration_rebase(
     }
 }
 
-/// Read one environment's applied set as `verify` does: read-only, with no
-/// lease and no database created. A missing journal has recorded nothing.
+/// Read the migrations one environment holds (applied, or named by an open
+/// plan) as `verify` reads its ledger: read-only, with no lease and no
+/// database created. A missing journal has recorded nothing.
 async fn read_environment_applied(
     workspace: &TypeBridgeWorkspace,
     directory: &type_bridge_workspace::MigrationDirectoryAuthority,
@@ -897,7 +898,7 @@ async fn read_environment_applied(
         return Ok(BTreeSet::new());
     }
     environment_runner(workspace, directory, managed, journal)?
-        .applied_read_only_in(directory.directory())
+        .held_read_only_in(directory.directory())
         .await
         .map_err(|error| format!("environment {name:?}: {error}"))
 }

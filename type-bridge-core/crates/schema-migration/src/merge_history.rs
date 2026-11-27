@@ -313,8 +313,8 @@ pub struct MigrationRebaseRequest<'a> {
     pub onto: &'a MigrationId,
     /// The head of the branch, from [`select_rebase_branch`].
     pub branch: &'a MigrationId,
-    /// The applied set read from each named environment, by name. No
-    /// migration of the branch may be applied in any of them.
+    /// The migrations each named environment holds, by name: its applied
+    /// set and those of an open plan. None may be a branch migration.
     pub environments: &'a [(&'a str, &'a BTreeSet<MigrationId>)],
     /// Exact declared genesis of the history.
     pub genesis_source: &'a DeclaredSchema,
@@ -524,7 +524,7 @@ pub fn generate_rebase(
             return Err(failure(
                 DiagnosticCategory::InvalidContract,
                 "migration_rebase_branch_applied",
-                "an environment has applied a migration of the rebased branch",
+                "an environment holds a migration of the rebased branch, applied or in an open plan",
             )
             .with_detail("environment", (*environment).to_owned())
             .with_detail("migrations", applied)

@@ -1061,12 +1061,13 @@ impl TypeDbMigrationRunner {
         Ok(report)
     }
 
-    /// Read this environment's applied set against the history in
-    /// `directory`, as `verify` reads it: one read transaction on the
-    /// journal, after its owner, control schema and import evidence are
-    /// checked, with no lease, write, schema install or database creation.
-    /// Retired pairs are accepted as in verify and are not applied.
-    pub async fn applied_read_only_in(
+    /// Return the migrations this environment holds, read against the
+    /// history in `directory` as `verify` reads it: its applied set (retired
+    /// pairs accepted and not applied) and every migration an open apply or
+    /// rollback plan names, whose recovery needs its manifests. The journal's
+    /// owner, control schema and import evidence are checked first; there is
+    /// no lease, write, schema install or database creation.
+    pub async fn held_read_only_in(
         &self,
         directory: &MigrationDirectory,
     ) -> Result<BTreeSet<MigrationId>, MigrationDirectoryApplyError> {
@@ -1079,12 +1080,16 @@ impl TypeDbMigrationRunner {
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         let scope = ExecutionScope::new(self.context.scope_id().clone());
-        Ok(store
+        let mut held = store
             .load_applied_read_only(&scope)
             .await?
             .iter()
             .map(|entry| entry.record().migration_id().clone())
-            .collect())
+            .collect::<BTreeSet<_>>();
+        for (_, ids) in store.open_plans(&scope).await? {
+            held.extend(ids);
+        }
+        Ok(held)
     }
 
     /// Abandon an open plan only at a completed manifest boundary with no
