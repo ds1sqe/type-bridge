@@ -71,14 +71,7 @@ pub fn result(source: &str, result: QueryResult) -> QueryResult {
             "value": type_bridge_contract::value::CanonicalValue::Long(count)
         }})]);
     }
-    if let QueryResult::Rows(mut rows) = result {
-        if source.contains("reduce $count1 = count") {
-            for row in &mut rows {
-                if let Some(value) = row.get("$count").and_then(Value::as_i64) {
-                    *row = json!({"count1": {"kind":"value", "value":type_bridge_contract::value::CanonicalValue::Long(value)}});
-                }
-            }
-        }
+    if let QueryResult::Rows(rows) = result {
         return QueryResult::Rows(rows);
     }
     let QueryResult::Documents(documents) = result else {

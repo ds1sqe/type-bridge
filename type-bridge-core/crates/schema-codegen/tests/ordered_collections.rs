@@ -1673,7 +1673,7 @@ for (const targetKind of ["owned", "read", "write"]) {
     documents(recordDocument("0xdc", "keyword", ["read"])),
     documents(recordDocument("0xdc", "keyword", ["read"])),
     documents(recordDocument("0xdc", "keyword", ["read"])),
-    { Rows: [{ count2: scalar("long", 1) }] },
+    { Rows: [{ PlanCount: scalar("long", 1) }] },
     { Rows: [{ root0: thing("0xdc", "entity", "record") }] },
     documents(),
   ]);

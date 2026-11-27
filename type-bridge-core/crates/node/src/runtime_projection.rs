@@ -8084,7 +8084,7 @@ entities:
                 ProjectionRecordingResponse::Query(QueryResult::Documents(vec![doc.clone()])),
                 ProjectionRecordingResponse::Query(QueryResult::Documents(vec![doc])),
                 ProjectionRecordingResponse::Query(QueryResult::Rows(vec![
-                    serde_json::json!({"count2":{"kind":"value","value":type_bridge_contract::value::CanonicalValue::Long(1)}}),
+                    serde_json::json!({"PlanCount":{"kind":"value","value":type_bridge_contract::value::CanonicalValue::Long(1)}}),
                 ])),
                 ProjectionRecordingResponse::Query(QueryResult::Rows(vec![
                     serde_json::json!({"root0":{"kind":"thing","iid":"0xa1","type_id":{"kind":"entity","label":"person"}}}),

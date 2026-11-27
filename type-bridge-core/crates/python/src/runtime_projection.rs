@@ -11050,7 +11050,7 @@ class StructBase:
                     QueryResult::Documents(vec![doc.clone()]),
                     QueryResult::Documents(vec![doc]),
                     QueryResult::Rows(vec![
-                        serde_json::json!({"count2":{"kind":"value","value":CanonicalValue::Long(1)}}),
+                        serde_json::json!({"PlanCount":{"kind":"value","value":CanonicalValue::Long(1)}}),
                     ]),
                     QueryResult::Rows(vec![
                         serde_json::json!({"root0":{"kind":"thing","iid":"0xa1","type_id":{"kind":"entity","label":"person"}}}),
