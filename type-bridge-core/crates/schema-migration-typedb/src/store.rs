@@ -3761,12 +3761,13 @@ pub(crate) mod tests {
         fn literal(value: &str) -> String {
             serde_json::to_string(value).unwrap()
         }
+        // A matched write answers its count from the server.
         fn baseline_insert_journal_owner_query(
             managed_database_name: &str,
             managed_scope_id: &ManagedScopeId,
         ) -> String {
             format!(
-                "insert $inserted0 isa {JOURNAL_OWNER_ENTITY}, has {JOURNAL_OWNER_KEY} {}, has {JOURNAL_OWNER_MANAGED_DATABASE} {}, has {JOURNAL_OWNER_MANAGED_SCOPE} {};",
+                "insert $inserted0 isa {JOURNAL_OWNER_ENTITY}, has {JOURNAL_OWNER_KEY} {}, has {JOURNAL_OWNER_MANAGED_DATABASE} {}, has {JOURNAL_OWNER_MANAGED_SCOPE} {}; reduce $PlanCount = count;",
                 literal(JOURNAL_OWNER_SINGLETON_KEY),
                 literal(managed_database_name),
                 literal(managed_scope_id.as_str()),
@@ -5073,6 +5074,12 @@ mod lease_tests {
                     serde_json::json!({"root0":{"kind":"thing", "iid":"0x01", "type_id":{"kind":"entity", "label":CONTROL_ENTITY}}});
                     script.settled
                 ])
+            } else if typeql.contains("$PlanCount = count") {
+                // A matched write answers its count as one reduced row.
+                QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+                    "kind": "value",
+                    "value": {"kind": "long", "value": script.matched.to_string()},
+                }})])
             } else {
                 QueryResult::Rows(vec![serde_json::json!({}); script.matched])
             }
@@ -5229,7 +5236,7 @@ mod lease_tests {
             &format!(
                 "given $expected_scope: string, $expected_fence: string, $expected_sequence: string, $next_fence: string, $holder_id: string; \
                  match {control} {} {} {} \
-                 update $control has {LEASE_FENCE} == $next_fence; $control has {LEASE_HOLDER} == $holder_id; $control has {LEASE_STATE} \"held\";",
+                 update $control has {LEASE_FENCE} == $next_fence; $control has {LEASE_HOLDER} == $holder_id; $control has {LEASE_STATE} \"held\"; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "$expected_scope"),
                 condition(LEASE_FENCE, "fence", "$expected_fence"),
                 condition(NEXT_SEQUENCE, "sequence", "$expected_sequence"),
@@ -5261,7 +5268,7 @@ mod lease_tests {
                  match {control} {} {} {} {} \
                  update $control has {LEASE_STATE} \"free\"; \
                  match try {{ $control has {LEASE_HOLDER} $PlanHas2x0; $PlanHas2x0 isa! {LEASE_HOLDER}; }}; \
-                 delete try {{ has $PlanHas2x0 of $control; }};",
+                 delete try {{ has $PlanHas2x0 of $control; }}; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "$expected_scope"),
                 condition(LEASE_HOLDER, "holder", "$expected_holder"),
                 condition(LEASE_FENCE, "fence", "$expected_fence"),
@@ -5279,7 +5286,7 @@ mod lease_tests {
             &format!(
                 "given $scope_id: string, $holder_id: string, $fence: string; \
                  insert $control isa {CONTROL_ENTITY}, has {CONTROL_SCOPE} == $scope_id, has {LEASE_HOLDER} == $holder_id, \
-                 has {LEASE_FENCE} == $fence, has {LEASE_STATE} \"held\", has {NEXT_SEQUENCE} \"0\";"
+                 has {LEASE_FENCE} == $fence, has {LEASE_STATE} \"held\", has {NEXT_SEQUENCE} \"0\"; reduce $PlanCount = count;"
             ),
         );
         assert_eq!(
@@ -5308,7 +5315,7 @@ mod lease_tests {
             &takeover,
             &format!(
                 "match $control isa! {CONTROL_ENTITY}; {} {} \
-                 update $control has {LEASE_FENCE} \"8\"; $control has {LEASE_HOLDER} \"holder-a\"; $control has {LEASE_STATE} \"held\";",
+                 update $control has {LEASE_FENCE} \"8\"; $control has {LEASE_HOLDER} \"holder-a\"; $control has {LEASE_STATE} \"held\"; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "\"lease-scope\""),
                 condition(LEASE_FENCE, "fence", "\"7\""),
             ),
