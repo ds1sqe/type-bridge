@@ -613,6 +613,7 @@ type ErrorCode = Literal[
     "manager_iid_cardinality_invalid",
     "manager_key_missing",
     "manager_plan_authority_unavailable",
+    "manager_plan_invariant",
     "manager_player_identity_missing",
     "manager_proxy_dynamic_dependencies",
     "manager_query_input",

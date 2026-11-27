@@ -676,6 +676,7 @@ codes! {
     MANAGER_KEY_MISSING = "manager_key_missing", InvalidContract, "Every keyed put row requires each scalar key";
     // Several sites use this code with different texts.
     MANAGER_PLAN_AUTHORITY_UNAVAILABLE = "manager_plan_authority_unavailable", InvalidPlan, "Manager plan authority unavailable";
+    MANAGER_PLAN_INVARIANT = "manager_plan_invariant", Internal, "A manager plan was built in a shape the manager never builds";
     MANAGER_PLAYER_IDENTITY_MISSING = "manager_player_identity_missing", InvalidPlan, "A role player requires an IID or key";
     MANAGER_PROXY_DYNAMIC_DEPENDENCIES = "manager_proxy_dynamic_dependencies", UnsupportedCapability, "The effective proxy query limits require an unsupported write dependency graph";
     MANAGER_QUERY_INPUT = "manager_query_input", InvalidInput, "The deletion input size cannot be accounted";

@@ -1563,7 +1563,7 @@ fn lower_deleted_rows(
                 TypeKind::Relation => crate::_manager::dynamic::plan_relation_row(registry, thing)
                     .map(DeletedRow::Relation),
                 _ => Err(crate::plan_builders::manager::invalid(
-                    "manager_result_shape",
+                    "manager_plan_invariant",
                     "Deletion requires an entity or relation",
                 )),
             }?;

@@ -2966,6 +2966,11 @@
       "message": "Manager plan authority unavailable"
     },
     {
+      "category": "internal",
+      "code": "manager_plan_invariant",
+      "message": "A manager plan was built in a shape the manager never builds"
+    },
+    {
       "category": "invalid_plan",
       "code": "manager_player_identity_missing",
       "message": "A role player requires an IID or key"

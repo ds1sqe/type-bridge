@@ -509,7 +509,7 @@ fn one(
     if returning_single {
         let [root] = outputs.as_slice() else {
             return Err(invalid(
-                "manager_result_shape",
+                "manager_plan_invariant",
                 "A single write must retain one root binding",
             ));
         };

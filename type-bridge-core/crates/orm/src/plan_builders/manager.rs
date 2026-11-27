@@ -797,8 +797,8 @@ impl ManagerPlans {
             }
             WriteKind::PartialPut => self.insert(name, attributes, players, true, false, true),
             WriteKind::Put => self.keyed_put(name, attributes, players, true),
-            WriteKind::Update | WriteKind::PartialUpdate => self
-                .update_with_output(
+            WriteKind::Update | WriteKind::PartialUpdate => {
+                self.update_with_output(
                     name,
                     iid,
                     attributes,
@@ -806,7 +806,8 @@ impl ManagerPlans {
                     kind == WriteKind::Update,
                     true,
                 )?
-                .ok_or_else(|| invalid("manager_result_shape", "Returning write requires a plan")),
+                .ok_or_else(|| invalid("manager_plan_invariant", "Returning write requires a plan"))
+            }
             _ => Err(invalid(
                 "manager_write_operation",
                 "Single dynamic writes require insert, put or update",
