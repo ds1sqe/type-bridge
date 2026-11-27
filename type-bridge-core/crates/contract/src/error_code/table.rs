@@ -1871,6 +1871,7 @@ codes! {
     QUERY_PLAN_STAGE_UNKNOWN_BINDING = "query_plan_stage_unknown_binding", InvalidPlan, "Query plan stage unknown binding";
     // Several sites use this code with different texts.
     QUERY_PLAN_STAGE_UNSUPPORTED = "query_plan_stage_unsupported", UnsupportedCapability, "Query plan stage unsupported";
+    QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";
     QUERY_PLAN_TRY_BODY_UNSUPPORTED = "query_plan_try_body_unsupported", InvalidPlan, "the first optional vocabulary admits only isa, has, links, and value patterns";

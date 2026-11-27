@@ -1653,6 +1653,7 @@ export type ErrorCode =
   | "query_plan_stage_set_not_canonical"
   | "query_plan_stage_unknown_binding"
   | "query_plan_stage_unsupported"
+  | "query_plan_step_narrowed_early"
   | "query_plan_try_binding_shared"
   | "query_plan_try_body_unsupported"
   | "query_plan_try_not_root"

@@ -390,6 +390,9 @@ struct StepNode {
     /// The things earlier and parent steps' results read: a later step
     /// replaces the result, but they still filter the rows.
     mentions: Vec<Thing>,
+    /// A `first` or `one` that another step follows: refused, since the
+    /// narrowing would be lost.
+    narrowed_early: bool,
 }
 
 /// The things a result reads; an optional column does not filter.
@@ -431,6 +434,7 @@ impl Step {
             narrow: Narrow::All,
             crosses: vec![],
             mentions: vec![],
+            narrowed_early: false,
         }))
     }
 
@@ -449,6 +453,7 @@ impl Step {
             narrow,
             crosses: self.0.crosses.clone(),
             mentions,
+            narrowed_early: self.0.narrowed_early || self.0.narrow != Narrow::All,
         }))
     }
 
@@ -503,13 +508,15 @@ impl Step {
         )
     }
 
-    /// At most one row: of a read, or of the models a write wrote.
+    /// At most one row: of a read, or of the models a write wrote. Only
+    /// the last step of a plan narrows; `limit` narrows before another.
     #[must_use]
     pub fn first(&self) -> Self {
         self.narrowed(None, self.0.shape.clone(), Narrow::First)
     }
 
-    /// Exactly one row; anything else is refused.
+    /// Exactly one row; anything else is refused. Only the last step of a
+    /// plan narrows.
     #[must_use]
     pub fn one(&self) -> Self {
         self.narrowed(None, self.0.shape.clone(), Narrow::One)
@@ -614,6 +621,7 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
         narrow: Narrow::All,
         crosses: vec![(left.clone(), right.clone())],
         mentions: vec![],
+        narrowed_early: false,
     }))
 }
 
@@ -624,12 +632,15 @@ pub fn plan(steps: &[Step]) -> Step {
     let mut stages = Vec::new();
     let mut crosses = Vec::new();
     let mut mentions = Vec::new();
+    let mut narrowed_early = false;
     for (index, step) in steps.iter().enumerate() {
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
         mentions.extend(step.0.mentions.iter().cloned());
+        narrowed_early |= step.0.narrowed_early;
         if index + 1 < steps.len() {
             mentions.extend(shape_things(&step.0.shape));
+            narrowed_early |= step.0.narrow != Narrow::All;
         }
     }
     let (shape, narrow) = steps
@@ -643,6 +654,7 @@ pub fn plan(steps: &[Step]) -> Step {
         narrow,
         crosses,
         mentions,
+        narrowed_early,
     }))
 }
 
@@ -1168,11 +1180,19 @@ impl Step {
     ///
     /// # Errors
     ///
-    /// Refuses a created thing used before the step that creates it, or a
+    /// Refuses `first` or `one` before another step
+    /// (`query_plan_step_narrowed_early`), a created thing used before the
+    /// step that creates it, or a
     /// sorted, selected or reduced value that reads no thing; plan
     /// validation runs when the recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
+        if node.narrowed_early {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_NARROWED_EARLY,
+                "first and one narrow only the last step of a plan; use limit to narrow before another step",
+            ));
+        }
         let mut flatten = Flatten {
             builder: PlanBuilder::new(),
             things: BTreeMap::new(),

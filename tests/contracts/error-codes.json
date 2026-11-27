@@ -8197,6 +8197,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_narrowed_early",
+      "message": "first and one narrow only the last step of a plan; use limit to narrow before another step"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_try_binding_shared",
       "message": "Query plan try binding shared"
     },

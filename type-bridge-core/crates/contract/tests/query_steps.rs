@@ -519,3 +519,45 @@ fn an_earlier_or_parent_step_keeps_its_things_and_conditions() {
         );
     }
 }
+
+#[test]
+fn first_and_one_narrow_only_the_last_step() {
+    let item = Thing::exact(entity("item"));
+    let sorted = item.step().sort(vec![(
+        item.field(attribute("price")),
+        type_bridge_contract::query_plan::OrderDirection::Ascending,
+    )]);
+    let restock = || vec![(owns(entity("item"), "stock"), long(10))];
+    for step in [
+        sorted.first().set(&item, restock()),
+        sorted.one().set(&item, restock()),
+        plan(&[sorted.first(), item.set(restock())]),
+        sorted.first().count(),
+    ] {
+        assert_eq!(refusal(&step), "query_plan_step_narrowed_early");
+    }
+    // A limit narrows before a write: the update runs on one row.
+    let one = build(&sorted.limit(1).set(&item, restock()));
+    let stages = one
+        .pipeline()
+        .iter()
+        .map(|stage| match stage {
+            Stage::Limit { rows } => format!("limit {rows}"),
+            Stage::Update { .. } => "update".to_owned(),
+            other => format!("{other:?}")
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_owned(),
+        })
+        .collect::<Vec<_>>();
+    let limit = stages
+        .iter()
+        .position(|stage| stage == "limit 1")
+        .expect("a limit");
+    let update = stages
+        .iter()
+        .position(|stage| stage == "update")
+        .expect("an update");
+    assert!(limit < update, "{stages:?}");
+}
