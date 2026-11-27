@@ -56,7 +56,7 @@ fn lifecycle_error(code: ErrorCode, message: &'static str) -> napi::Error {
     ))
 }
 
-fn pending_error(error: &PendingError) -> napi::Error {
+pub(crate) fn pending_error(error: &PendingError) -> napi::Error {
     match (error, error.sdk_diagnostic()) {
         (PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic), _) => {
             crate::plan_runtime::napi_error(diagnostic)
@@ -308,7 +308,7 @@ impl NodeStagedTransaction {
         })
     }
 
-    fn lock(&self) -> napi::Result<tokio::sync::MutexGuard<'_, Transaction>> {
+    pub(crate) fn lock(&self) -> napi::Result<tokio::sync::MutexGuard<'_, Transaction>> {
         self.inner.try_lock().map_err(|_| {
             lifecycle_error(
                 ErrorCode::TRANSACTION_BUSY,

@@ -34,6 +34,7 @@ mod runtime_projection;
 #[allow(dead_code)]
 mod sdk_profile_matrix;
 mod staged_transaction_runtime;
+mod step_runtime;
 
 #[cfg(feature = "contract-test-adapter")]
 pub use contract_test_adapter::{
@@ -72,6 +73,10 @@ pub use query_plan_codec::{_query_plan_round_trip, QueryPlanEncoding};
 pub use runtime_projection::{
     NodeProjectedModelManager, NodeRuntimeProjection, install_plan_runtime_projection,
     projected_batch_deleted,
+};
+pub use step_runtime::{
+    NodeStagedStep, NodeStep, NodeStepCondition, NodeStepCreated, NodeStepProgram, NodeStepThing,
+    NodeStepValue, step_cross, step_insert, step_plan, step_put, step_select,
 };
 
 use std::path::PathBuf;

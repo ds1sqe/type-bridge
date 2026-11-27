@@ -195,3 +195,118 @@ test("two TypeScript transactions race for the last item and never oversell", { 
   }
   db.close();
 });
+
+// The native step layer the TypeScript step surface builds on, from the same
+// built package so the plan authority handles are shared.
+interface StepValue { compare(comparator: string, other: StepValue): object }
+interface StepThing {
+  and(condition: object): StepThing;
+  field(label: string): StepValue;
+  set(owns: string[], values: StepValue[]): StepPlan;
+  step(): StepPlan;
+}
+interface StepPlan { count(): StepPlan }
+interface StagedStep { outcomeJson(): string }
+interface StepProgram { explainJson(): string; stage(transaction: unknown): StagedStep }
+interface StepNative {
+  NodeStepThing: { get(type: string, key: string, value: StepValue): StepThing };
+  NodeStepValue: {
+    literal(valueType: string, value: unknown): StepValue;
+    arith(op: string, lhs: StepValue, rhs: StepValue): StepValue;
+  };
+  NodeStepProgram: { withAuthority(authority: unknown, step: StepPlan): StepProgram };
+  stepInsert(
+    type: string,
+    owns: string[],
+    values: StepValue[],
+    roles: string[],
+    things: StepThing[],
+  ): { step: StepPlan };
+  stepPlan(steps: StepPlan[]): StepPlan;
+}
+const { loadNative } = requirePackage(path.join(packageRoot, "dist/native.js")) as {
+  loadNative(): unknown;
+};
+const { planAuthorityHandle } = requirePackage(path.join(packageRoot, "dist/plan-internals.js")) as {
+  planAuthorityHandle(authority: object): unknown;
+};
+
+/** The design's purchase as three native steps, counted like the walkthrough's. */
+function stepPurchase(authority: PlanAuthority, order: string): StepProgram {
+  const native = loadNative() as StepNative;
+  const { NodeStepThing: Thing, NodeStepValue: Value } = native;
+  const owns = (owner: PlanModelToken<string>, attribute: string) =>
+    JSON.stringify({ owner: JSON.parse(owner.typeKey) as unknown, attribute });
+  const text = (value: string) => Value.literal("string", value);
+  const integer = (value: bigint) => Value.literal("integer", value);
+  let item = Thing.get(Item.typeKey, "item-id", text("I2"));
+  item = item.and(item.field("stock").compare("greater", integer(0n)));
+  let buyer = Thing.get(Account.typeKey, "account-id", text("A2"));
+  buyer = buyer.and(item.field("price").compare("less_or_equal", buyer.field("balance")));
+  const take = item.set([owns(Item, "stock")], [Value.arith("sub", item.field("stock"), integer(1n))]);
+  const charge = buyer.set(
+    [owns(Account, "balance")],
+    [Value.arith("sub", buyer.field("balance"), item.field("price"))],
+  );
+  const record = native.stepInsert(
+    Purchase.typeKey,
+    [owns(Purchase, "order-id")],
+    [text(order)],
+    [role(Purchase, "buyer").role, role(Purchase, "item").role],
+    [buyer, item],
+  ).step;
+  return native.NodeStepProgram.withAuthority(
+    planAuthorityHandle(authority),
+    native.stepPlan([take, charge, record]).count(),
+  );
+}
+
+/** How many `I2` items are sold out, as a counted native step read. */
+function soldOut(authority: PlanAuthority): StepProgram {
+  const native = loadNative() as StepNative;
+  let item = native.NodeStepThing.get(Item.typeKey, "item-id", native.NodeStepValue.literal("string", "I2"));
+  item = item.and(item.field("stock").compare("equal", native.NodeStepValue.literal("integer", 0n)));
+  return native.NodeStepProgram.withAuthority(planAuthorityHandle(authority), item.step().count());
+}
+
+test("the purchase as native steps explains, stages and fires directly and over the proxy", { skip }, async () => {
+  const live = fixture();
+  const authority = authorityFor(live);
+  const programs = [stepPurchase(authority, "S1"), stepPurchase(authority, "S2")];
+  const explanation = JSON.parse(programs[0]?.explainJson() ?? "{}") as { steps: unknown[] };
+  assert.equal(explanation.steps.length, 1, "one statement, explained without a connection");
+  // Its own stock, so the earlier purchases here do not matter.
+  const seed = 'insert $i isa item, has item-id "I2", has stock 1, has price 40; '
+    + '$a isa account, has account-id "A2", has balance 100;';
+
+  const db = connect(live.direct_database);
+  await db.executeQuery(seed, "write");
+  const direct = db.stagedTransaction();
+  const directOutcomes = programs.map((program) => program.stage(direct.nativeHandle()));
+  await direct.commit();
+
+  const proxied = connect(live.proxies.purchase.database);
+  await proxied.executeQuery(seed, "write");
+  const connection = await ProxyConnection.connect(authority, live.proxies.purchase.endpoint);
+  const remote = await connection.transaction();
+  const remoteOutcomes = programs.map((program) => program.stage(remote.nativeHandle()));
+  assert.throws(() => remoteOutcomes[0]?.outcomeJson(), /transaction_not_committed/);
+  await remote.commit();
+
+  const expected = [{ kind: "count", value: 1 }, { kind: "count", value: 0 }];
+  const outcomes = (staged: StagedStep[]) => staged.map((step) => JSON.parse(step.outcomeJson()) as unknown);
+  assert.deepEqual(outcomes(directOutcomes), expected);
+  assert.deepEqual(outcomes(remoteOutcomes), expected);
+  // The item is sold out on both targets.
+  const read = db.stagedTransaction("read");
+  const remoteRead = await connection.transaction("read");
+  const checks = [soldOut(authority).stage(read.nativeHandle()), soldOut(authority).stage(remoteRead.nativeHandle())];
+  await read.commit();
+  await remoteRead.commit();
+  assert.deepEqual(outcomes(checks), [{ kind: "count", value: 1 }, { kind: "count", value: 1 }]);
+  for (const transaction of [direct, remote, read, remoteRead]) {
+    transaction.close();
+  }
+  db.close();
+  proxied.close();
+});

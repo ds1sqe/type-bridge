@@ -85,11 +85,11 @@ impl NodeStagedPlan {
     }
 }
 
-fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
+pub(crate) fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
     Diagnostic::new(code, message)
 }
 
-fn identity_error(code: ErrorCode) -> Diagnostic {
+pub(crate) fn identity_error(code: ErrorCode) -> Diagnostic {
     invalid(code, "generated token identity is not canonical")
 }
 
@@ -268,7 +268,7 @@ fn index(binding: BindingId) -> u32 {
 }
 
 /// Parse a closed vocabulary spelling the way the contract serializes it.
-fn spelling<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {
+pub(crate) fn spelling<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(value.to_owned())).ok()
 }
 
