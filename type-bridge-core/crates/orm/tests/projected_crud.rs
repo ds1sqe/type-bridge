@@ -4673,7 +4673,7 @@ async fn subtype_manager_reads_share_native_origins_and_keep_exact_and_iid_fence
             .await
             .unwrap_err()
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
-        assert_eq!(wrong_exact.category(), ErrorCategory::InvalidContract);
+        assert_eq!(wrong_exact.category(), ErrorCategory::ResultDecode);
         let state = state.lock().unwrap();
         assert_eq!(state.queries.len(), 7);
         assert!(

@@ -1853,7 +1853,7 @@ codes! {
     QUERY_REMOTE_ANSWER_DIMENSIONS = "query_remote_answer_dimensions", ResourceLimit, "aggregate staged evidence exceeds its semantic answer budget";
     QUERY_REMOTE_ANSWER_INVALID = "query_remote_answer_invalid", InvalidContract, "a staged reply row value cannot be represented";
     // Several sites use this code with different texts.
-    QUERY_REMOTE_ANSWER_KIND = "query_remote_answer_kind", InvalidContract, "Query remote answer kind";
+    QUERY_REMOTE_ANSWER_KIND = "query_remote_answer_kind", ResultDecode, "Query remote answer kind";
     QUERY_REMOTE_ANSWER_LIMITS = "query_remote_answer_limits", InvalidContract, "advertised answer limits are invalid";
     QUERY_REMOTE_AUTHORITY_MISMATCH = "query_remote_authority_mismatch", Integrity, "the published schema authority is not the executor's authority";
     QUERY_REMOTE_AUTHORITY_UNPUBLISHED = "query_remote_authority_unpublished", Integrity, "the executor does not publish its schema authority";

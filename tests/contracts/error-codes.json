@@ -8066,7 +8066,7 @@
       "message": "a staged reply row value cannot be represented"
     },
     {
-      "category": "invalid_contract",
+      "category": "result_decode",
       "code": "query_remote_answer_kind",
       "message": "Query remote answer kind"
     },
