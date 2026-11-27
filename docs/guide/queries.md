@@ -169,8 +169,8 @@ Clean exit commits unless `commit_on_exit=False` or the caller already completed
 the context. An exception escaping the `with` block closes without committing.
 After a query error, TypeBridge checks whether the provider transaction remains
 open. If it does, catching the error allows further queries and a normal commit.
-If the provider closed it, earlier writes cannot commit: further queries and a
-clean exit's commit raise `raw_transaction_failed` with a definite abort outcome.
+If the provider closed it, earlier writes cannot commit: further queries raise
+`raw_transaction_failed` and a clean exit's commit raises it as `CommitRejected`.
 Open a new transaction in that case. Call `rollback()` or set
 `commit_on_exit=False` to discard pending writes.
 
@@ -190,5 +190,6 @@ A provider refusal keeps TypeDB's text as `message`, verbatim; its `details`
 hold `status` and TypeDB's code as `provider_code`. A failed raw commit raises
 `CommitRejected` or `CommitOutcomeUnknown`; `CommitOutcomeUnknown` means
 durability must be checked. Raw errors carry no typed failure, so a raw commit that loses a race
-(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
-`provider_code` detail is `STC2`.
+(`STC2`) raises `CommitRejected` with code `commit_definitely_aborted`, not
+`CommitConflict`; its `provider_code` detail is `STC2`. A proxy reports the
+same outcome for a commit TypeDB rejected.

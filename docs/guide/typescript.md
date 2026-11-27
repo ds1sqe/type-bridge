@@ -377,10 +377,24 @@ provider refusal, TypeDB's code as `provider_code`. A failed raw commit throws
 `CommitRejected` or `CommitOutcomeUnknown` instead. `CommitOutcomeUnknown`
 means a write may have committed; it does not authorize an automatic retry.
 Raw errors carry no typed failure, so a raw commit that loses a race
-(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
-`provider_code` detail is `STC2`.
+(`STC2`) raises `CommitRejected` with code `commit_definitely_aborted`, not
+`CommitConflict`; its `provider_code` detail is `STC2`. A proxy reports the
+same outcome for a commit TypeDB rejected.
 
-Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+Every detail is a tagged `ErrorDetail`, `{ kind, value }`, and integers are
+decimal strings:
+
+```ts
+error.details.status;          // { kind: "count", value: "400" }
+error.details.provider_code;   // { kind: "text", value: "INF2" }
+// A raw byte-limit refusal adds:
+error.details.scope;           // { kind: "query_identity", value: "raw_reply" }
+error.details.actual;          // { kind: "byte_count", value: "1048577" }
+error.details.maximum;         // { kind: "byte_count", value: "1048576" }
+error.details.actual_is_lower_bound; // { kind: "boolean", value: true }
+```
+
+`actual_is_lower_bound` is true when collection stopped at the budget.
 
 ## Staged transactions and plans
 

@@ -555,7 +555,10 @@ the database that breaks an input rule is `stored_value_constraint_violation`
 `ProxyExchange` wrap application-owned transport failures with
 `Error::remote("stable_snake_case_code", message, source)`; a code the table
 does not know is reported as `remote_code_unknown`, with the given code in the
-`remote_code` detail.
+`remote_code` detail. A transport that lost the reply after the request may
+have reached the server returns `commit_outcome_unknown`: the error's
+`commit_failure()` is `OutcomeUnknown` and `retry_safe()` is false. A
+refused commit is `commit_definitely_aborted` (`Rejected`).
 
 Provider rejections expose `error.failure()` with the shared
 `type_bridge::failure::Failure` vocabulary. A failed commit names its outcome
@@ -604,10 +607,11 @@ tx.rollback().await?;
 
 Direct raw contexts share one real transaction across calls. After a query
 error, a provider transaction that remains open can continue and commit normally.
-When the provider closes it, further queries and commit return
-`raw_transaction_failed` with a definite abort outcome; earlier writes cannot
-commit. On TypeDB 3.13.6 and 3.14.0, failed matches leave read and write
-transactions open, while failed inserts and defines close their transactions.
+When the provider closes it, further queries return
+`raw_transaction_failed` and commit returns it with a definite abort outcome
+(`commit_failure()` is `Rejected`); earlier writes cannot commit. On TypeDB
+3.13.6 and 3.14.0, failed matches leave read and write transactions open,
+while failed inserts and defines close their transactions.
 
 On a proxy
 connection a raw transaction holds one query, because `/v3/raw` runs each
@@ -619,7 +623,8 @@ A failed raw query keeps TypeDB's text as `message()`, verbatim, with
 `status` and TypeDB's code as `provider_code` in `details()`. A failed raw
 commit names its outcome in `commit_failure()`; raw errors carry no typed
 failure, so a raw commit that loses a race (`STC2`) is `Rejected`, not
-`Conflict`. An uncertain commit has code `commit_outcome_unknown` and requires
+`Conflict`, with code `commit_definitely_aborted` and `provider_code`
+`STC2`. An uncertain commit has code `commit_outcome_unknown` and requires
 checking database state.
 
 ## Value ranges

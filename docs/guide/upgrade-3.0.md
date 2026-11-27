@@ -678,10 +678,10 @@ without the old annotation gate. For multiple direct raw statements use
 clean exit commits, exceptions close without committing, and explicit rollback
 prevents an automatic commit. `commit_on_exit=False` leaves completion explicit.
 A caught direct query error allows continuation while the provider transaction
-remains open. When the provider has closed it, later queries and commit raise
-`raw_transaction_failed` with a definite abort outcome; earlier writes cannot
-commit. Failed matches remain usable, while failed inserts and defines close
-their transactions on TypeDB 3.13.6 and 3.14.0.
+remains open. When the provider has closed it, later queries raise
+`raw_transaction_failed` and commit raises it as `CommitRejected`; earlier
+writes cannot commit. Failed matches remain usable, while failed inserts and
+defines close their transactions on TypeDB 3.13.6 and 3.14.0.
 Proxy raw contexts accept one query and cannot roll back a committed write.
 
 Node raw TypeQL uses `await db.executeQuery(text, kind)` or
@@ -992,8 +992,8 @@ returns one `type_bridge::Error` (see [Rust](#rust) below), with
 one category set and one code table shared by every SDK. Each error has
 `category`, `code`, `message`, `path`, `details`, `failure` and
 `retry_safe` (`retrySafe` in TypeScript); `str(error)` is
-`"code: message"`. Each code has one category and one text, from the core
-table in `tests/contracts/error-codes.json`.
+`"code: message"`. Each code has one category and a default text, from the
+core table in `tests/contracts/error-codes.json`.
 
 The 13 categories are `invalid_input`, `invalid_plan`, `invalid_contract`,
 `cardinality`, `unsupported_capability`, `stale_schema`, `resource_limit`,
@@ -1012,10 +1012,28 @@ record to the error: it is false only for an unknown outcome.
 A failed raw query raises `RawQueryError`, a `TypeBridgeError` whose
 `message` is TypeDB's text, verbatim; `details` hold `status` and, for a
 provider refusal, TypeDB's code as `provider_code`, under code
-`provider_operation_failed`. A failed raw commit raises the commit classes.
-Raw errors carry no typed failure, so a raw commit that loses a race
-(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
-`provider_code` detail is `STC2`.
+`provider_operation_failed`. A failed raw commit raises the commit classes;
+a raw query never does. Raw errors carry no typed failure, so a raw commit
+that loses a race (`STC2`) raises `CommitRejected` with code
+`commit_definitely_aborted` (`transaction`), not `CommitConflict`; its
+`provider_code` detail is `STC2`. A proxy reports the same outcome for a
+commit TypeDB rejected.
+
+A value read from the database that breaks an input rule, such as a
+stored string outside its regular expression, reports
+`stored_value_constraint_violation` (`integrity`) with the rule's code in
+the `rule` detail and the path and details the input refusal has. The same
+rule broken by a caller's value stays `invalid_input` under its own code.
+
+An error's `message` is the text of the check that refused. A query
+refusal's `message` is its code's own text, so code that matched the
+per-category texts, such as "The typed query plan does not satisfy the
+generated query contract", should match the `code` instead.
+
+Generated packages raise `TypeBridgeError` too; regenerate them with this
+release. Client and server must run the same release: a remote reply now
+carries details of kind `code` (the `rule` above), which an older peer
+rejects as malformed.
 
 ```python
 # before
@@ -1058,11 +1076,15 @@ else if (error instanceof TypeBridgeError) console.log(error.category, error.cod
 | Python `PlanError`, `MatchRequestError`, `UnknownEnumValueError`, `ProjectedCardinalityError`, `InvalidQueryRequestError` | `TypeBridgeError`, by `code` |
 | Python `type_bridge.failure` | `CommitRejected`, `CommitConflict`, `CommitOutcomeUnknown`, `Failure` from `type_bridge` |
 | Python `except ValueError`, `RuntimeError` or `LookupError` around plan, query, commit, raw and lifecycle calls | `except TypeBridgeError`; `TypeError` stays for an ill-typed call |
+| Python `VersionError` for a malformed `server_version=` argument | `TypeBridgeError` with code `invalid_server_version` (`invalid_input`) |
 | `error.sdk_category`, `error.query_category` (TypeScript `sdkCategory`, `queryCategory`) | `error.category` |
-| TypeScript `PlanError`, `diagnosticMessage` | `TypeBridgeError`, `message` |
+| TypeScript `PlanError`, `diagnosticMessage` | `TypeBridgeError`, `message`; `String(error)` is `TypeBridgeError: code: message` |
+| TypeScript `PlanErrorCategory`, `PlanErrorDetail`, `PlanErrorPathSegment` | `ErrorCategory`, `ErrorDetail`, `ErrorPathSegment` |
+| TypeScript `TypeError` for a deleted snapshot | `TypeBridgeError` with code `thing_deleted` |
 | TypeScript `ProviderFailure` (`lock_kind`, `op_index`) | `Failure` (`lockKind`, `opIndex`) |
 | `error.failure.retry_safe` | `error.retry_safe` (`error.retrySafe`) |
 | `RawQueryError.status`, `provider_code`, `commit_outcome` (TypeScript `providerCode`, `commitOutcome`) | `details["status"]`, `details["provider_code"]`; the commit classes |
+| TypeScript `RawQueryError.details` `{ scope, actual, maximum, actual_is_lower_bound }` with numbers | tagged details: `details.actual` is `{ kind: "byte_count", value: "1048577" }`, `details.status` `{ kind: "count", value: "400" }` |
 
 ### Rust
 
@@ -1104,7 +1126,7 @@ error.code() == ErrorCode::QUERY_PLAN_DURATION_RANGE;
 | `code() -> Option<&str>`, `path() -> Option<&[String]>`, `details() -> Option<&BTreeMap<..>>`, `failure() -> Option<Failure>` | `code() -> ErrorCode`, `path() -> &[ErrorPathSegment]`, `details() -> &BTreeMap<..>`, `failure() -> Option<&Failure>` |
 | `staged::CommitError`, `staged::PendingError` from `Transaction::{stage, commit, rollback, close}` and `Pending::get` | `Error`; the lifecycle codes `transaction_not_committed`, `transaction_closed`, `transaction_rolled_back`, `transaction_read_only` |
 | `RawQueryError` from `RawTransaction` and `execute_query`, `raw::CommitFailureCertainty` | `Error`: TypeDB's text in `message()`, `status` and `provider_code` in `details()`, the outcome in `commit_failure()` |
-| `ProxyExchange::exchange_raw` returning `RawQueryError` | return `Error`; build it with `Error::remote(code, message, source)` |
+| `ProxyExchange::exchange_raw` returning `RawQueryError` | return `Error`; build it with `Error::remote(code, message, source)`. Code `commit_outcome_unknown` (for a reply lost after the request may have reached the server) sets `commit_failure()` to `OutcomeUnknown` and `retry_safe()` to false; `commit_definitely_aborted` sets `Rejected` |
 
 Rust now reports the core codes instead of its 2.x renames, for example
 `mutation_rehydration_missing` for `missing_post_write_row`,
@@ -1113,18 +1135,6 @@ Rust now reports the core codes instead of its 2.x renames, for example
 row. A code an application transport passes to `Error::remote` that the table
 does not know is reported as `remote_code_unknown`, with the given code in the
 `remote_code` detail.
-
-A value read from the database that breaks an input rule, such as a
-stored string outside its regular expression, reports
-`stored_value_constraint_violation` (`integrity`) with the rule's code in
-the `rule` detail and the path and details the input refusal has. The same
-rule broken by a caller's value stays `invalid_input` under its own code.
-
-A query refusal's `message` is now its code's own text, so code that
-matched the per-category texts, such as "The typed query plan does not
-satisfy the generated query contract", should match the `code` instead.
-Generated packages raise `TypeBridgeError` too; regenerate them with this
-release.
 
 ### C
 
@@ -1172,7 +1182,8 @@ default: break;
 | --- | --- |
 | Commit rejection: `EXECUTION_FAILED`, then `failure_get_v1` `reason` | `COMMIT_REJECTED`, or `COMMIT_CONFLICT` for a lost race |
 | Category `INVALID_INPUT` or `INTEGRITY` plus detail `query_category` | `INVALID_PLAN`, `CARDINALITY`, `STALE_SCHEMA` or `RESULT_DECODE` |
-| Raw `code` TypeDB's code, `category` `provider` | `provider_operation_failed` with `details.provider_code`; limits `resource_limit`, lifecycle `transaction` |
+| Raw `code` TypeDB's code, `category` `provider` | `provider_operation_failed` with `details.provider_code`; a rejected commit `commit_definitely_aborted` (`transaction`); limits `resource_limit`, lifecycle `transaction` |
+| A category the call site chose, even without a `query_category` detail | the code's table category: `c_schema_descriptor_layout_mismatch` `INVALID_INPUT` is `INVALID_CONTRACT`, `cross_owner_field` is `INVALID_PLAN`, and a provider refusal under a decoding code such as `malformed_solution_row` is `RESULT_DECODE`, not `PROVIDER` |
 
 ## Diagnostic code names
 

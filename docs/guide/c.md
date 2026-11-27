@@ -215,8 +215,11 @@ calls that commit):
 | `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` | The provider proves it stored nothing; the same write fails again. |
 | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` | It may have applied; reconcile before repeating it. |
 
-A rejection while a plan runs (failure phase `query`), a rollback-only
-commit and a lifecycle refusal return `TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
+A raw commit has no typed failure, so it reports a lost race as
+`TYPE_BRIDGE_STATUS_COMMIT_REJECTED`, never `COMMIT_CONFLICT`. A rejection
+while a plan runs (failure phase `query`), a rollback-only commit, a
+lifecycle refusal and a pending answer read after a failed commit return
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
 Commit diagnostics keep the `commit_definitely_aborted`,
 `commit_outcome_unknown` and `provider_operation_failed` codes, paths and
 details; the typed failure (`retry_safe`, `code`, `rejection`, `lock_kind`,
@@ -687,21 +690,26 @@ native date type.
 
 Direct raw transactions retain provider state after query errors. A caught error
 allows continuation and normal commit while the provider still reports the
-transaction open. If it has closed, further queries and commit report
-`raw_transaction_failed` with a definite abort outcome and earlier writes cannot
-commit. On TypeDB 3.13.6 and 3.14.0, failed matches leave read and write
-transactions open; failed inserts and defines close their transactions.
+transaction open. If it has closed, further queries report
+`raw_transaction_failed`, commit reports it with a definite abort outcome, and
+earlier writes cannot commit. On TypeDB 3.13.6 and 3.14.0, failed matches
+leave read and write transactions open; failed inserts and defines close
+their transactions.
 
 Raw errors are contract diagnostics JSON with the table code and its
 category and TypeDB's message verbatim. A provider refusal is
 `provider_operation_failed` (`provider`) with TypeDB's code in detail
-`provider_code`; byte limits are `resource_limit`, lifecycle refusals such as
-`raw_transaction_failed` are `transaction`. A raw error with a commit
-outcome (a failed commit, or `raw_transaction_failed` after a failed query)
-returns `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` or
+`provider_code`; a commit TypeDB rejected, such as a lost race (`STC2`),
+is `commit_definitely_aborted` (`transaction`) with TypeDB's code in
+`provider_code`; byte limits are `resource_limit`, lifecycle refusals such
+as `raw_transaction_failed` are `transaction`. Only a commit, or a proxy
+query that commits, has a commit outcome: it returns
+`TYPE_BRIDGE_STATUS_COMMIT_REJECTED` or
 `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN`; raw calls do not tell a conflict
-apart from other rejections. Other raw errors return
-`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
+apart from other rejections. A query on a raw transaction the provider
+closed returns `raw_transaction_failed` with
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`, as do other raw errors; the commit
+that follows returns `COMMIT_REJECTED`.
 
 ## Raw TypeQL
 
