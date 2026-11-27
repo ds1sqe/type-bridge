@@ -1369,6 +1369,8 @@
       "Run C ABI 2.0 builder purchase race": "success",
       "Run C ABI 2.0 staged contract plans": "success",
       "Run Rust SDK plan builder over the staged proxy": "success",
+      "Run SDK administration in four languages": "success",
+      "Run SDK serialization in four languages": "success",
       "Run SDK writes in four languages": "success",
       "Run concurrency guide TypeQL snippets": "success",
       "Run concurrency guide races as staged plans": "success",
@@ -1381,6 +1383,8 @@
       "Run staged writes races across processes": "success",
       "Set up Node.js": "success",
       "Set up Python": "success",
+      "Upload SDK administration reports": "success",
+      "Upload SDK serialization reports": "success",
       "Upload SDK writes reports": "success",
       "Wait for TypeDB 3.13.6": "success"
     },
@@ -1396,6 +1400,8 @@
       "Run C ABI 2.0 builder purchase race": "skipped",
       "Run C ABI 2.0 staged contract plans": "skipped",
       "Run Rust SDK plan builder over the staged proxy": "success",
+      "Run SDK administration in four languages": "skipped",
+      "Run SDK serialization in four languages": "success",
       "Run SDK writes in four languages": "skipped",
       "Run concurrency guide TypeQL snippets": "skipped",
       "Run concurrency guide races as staged plans": "skipped",
@@ -1408,6 +1414,8 @@
       "Run staged writes races across processes": "success",
       "Set up Node.js": "success",
       "Set up Python": "success",
+      "Upload SDK administration reports": "skipped",
+      "Upload SDK serialization reports": "success",
       "Upload SDK writes reports": "skipped",
       "Wait for TypeDB 3.14.0": "success"
     },
@@ -1475,7 +1483,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "d5ca23283adb8ed01f5380e799fd9d4958efafa776500c77e1f5ffffa4529eb0",
+  "ci_workflow_sha256": "73ab30e16ea54ac7b67d0884399907115147ce76c1f1b5231509d36f594eb188",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

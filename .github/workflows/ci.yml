@@ -1136,6 +1136,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Python, TypeScript, Rust and C encode identical canonical records and
+      # archives offline, then round-trip snapshots on this server.
+      - name: Run SDK serialization in four languages
+        timeout-minutes: 45
+        run: >-
+          uv run python scripts/ci/run_sdk_conformance.py serialization
+          --semantic-profile typedb-3.13.6/v1
+          --expected-server-version ${{ matrix.typedb }}
+          --address localhost:1729 --http-port 8000
+          --output "$RUNNER_TEMP/typebridge-sdk-serialization"
+
+      - name: Upload SDK serialization reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdk-serialization-typedb-${{ matrix.typedb }}
+          path: ${{ runner.temp }}/typebridge-sdk-serialization
+          if-no-files-found: error
+          retention-days: 7
+
+      # The administration suite admits only an exact 3.13.6 server. It starts
+      # its own typedb/typedb:3.13.6 compose container on ephemeral ports, so
+      # databases it creates and deletes never touch this job's service.
+      - name: Run SDK administration in four languages
+        if: matrix.typedb == '3.13.6'
+        timeout-minutes: 30
+        run: >-
+          uv run python scripts/ci/run_sdk_conformance.py administration
+          --semantic-profile typedb-3.13.6/v1
+          --expected-server-version 3.13.6
+          --output "$RUNNER_TEMP/typebridge-sdk-administration"
+
+      - name: Upload SDK administration reports
+        if: matrix.typedb == '3.13.6'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdk-administration-typedb-${{ matrix.typedb }}
+          path: ${{ runner.temp }}/typebridge-sdk-administration
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Run raw TypeQL HTTP parity and host policy
         env:
           TYPEDB_ADDRESS: localhost:1729

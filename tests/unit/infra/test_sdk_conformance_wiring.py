@@ -475,6 +475,50 @@ def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> 
     }
 
 
+def test_hosted_profile_job_runs_serialization_and_administration_in_four_languages() -> None:
+    job = _jobs()["live-3-13-6"]
+    steps = _steps(job)
+    serialization = steps["Run SDK serialization in four languages"]
+    administration = steps["Run SDK administration in four languages"]
+    # Serialization runs on each server of the profile against the job's
+    # service; administration admits only 3.13.6 and owns its own container.
+    assert "if" not in serialization
+    assert administration["if"] == "matrix.typedb == '3.13.6'"
+    assert " ".join(serialization["run"].split()) == (
+        "uv run python scripts/ci/run_sdk_conformance.py serialization"
+        " --semantic-profile typedb-3.13.6/v1"
+        " --expected-server-version ${{ matrix.typedb }}"
+        " --address localhost:1729 --http-port 8000"
+        ' --output "$RUNNER_TEMP/typebridge-sdk-serialization"'
+    )
+    assert " ".join(administration["run"].split()) == (
+        "uv run python scripts/ci/run_sdk_conformance.py administration"
+        " --semantic-profile typedb-3.13.6/v1"
+        " --expected-server-version 3.13.6"
+        ' --output "$RUNNER_TEMP/typebridge-sdk-administration"'
+    )
+    # Both runners build the Node package and compile C17 and Rust producers.
+    first = _step_index(job, "Run SDK serialization in four languages")
+    for prerequisite in (
+        "Fetch the locked Rust graph",
+        "Install the source-tree Python product",
+        "Install Node dependencies",
+        "Wait for TypeDB ${{ matrix.typedb }}",
+    ):
+        assert _step_index(job, prerequisite) < first
+    assert first < _step_index(job, "Run SDK administration in four languages")
+    for suite, step in (("serialization", serialization), ("administration", administration)):
+        upload = steps[f"Upload SDK {suite} reports"]
+        assert upload["uses"] == UPLOAD
+        assert upload.get("if") == step.get("if")
+        assert upload["with"] == {
+            "name": f"sdk-{suite}-typedb-${{{{ matrix.typedb }}}}",
+            "path": f"${{{{ runner.temp }}}}/typebridge-sdk-{suite}",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+        }
+
+
 def test_writes_suite_is_listed_and_its_producers_exist() -> None:
     readme = (ROOT / "tests/contracts/sdk_conformance/README.md").read_text(encoding="utf-8")
     assert "| `writes` |" in readme and "`sdk_writes_compare.py`" in readme
