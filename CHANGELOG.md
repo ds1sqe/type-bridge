@@ -10,6 +10,38 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- One error type and one category set in every SDK. Python and
+  TypeScript raise `TypeBridgeError` (Python subclasses `Exception`, not
+  `ValueError`), with `CommitRejected`, `CommitConflict`,
+  `CommitOutcomeUnknown` and `RawQueryError` under it; Rust returns one
+  `type_bridge::Error` (`category()`, `code() -> ErrorCode`, typed
+  `path()`, `details()`, `failure()`, `commit_failure()`, `retry_safe()`);
+  C reports the same categories (values 1-8 unchanged, 9-13 added) and
+  commit statuses `COMMIT_REJECTED` (9) and `COMMIT_CONFLICT` (10). Every
+  code has one category and one message in a shared table
+  (`tests/contracts/error-codes.json`); Python and TypeScript type `code`
+  as a literal union, Rust as `ErrorCode` constants. The 13 categories are
+  `invalid_input`, `invalid_plan`, `invalid_contract`, `cardinality`,
+  `unsupported_capability`, `stale_schema`, `resource_limit`, `integrity`,
+  `result_decode`, `provider`, `transaction`, `cancelled` and `internal`.
+  Removed: Python `PlanError`, `MatchRequestError`,
+  `UnknownEnumValueError`, `ProjectedCardinalityError`,
+  `InvalidQueryRequestError` and `type_bridge.failure`; TypeScript
+  `PlanError`, `ProviderFailure`, `sdkCategory`, `queryCategory`,
+  `diagnosticMessage`; Rust `sdk_category()`, the public `CommitError`,
+  `PendingError` and `RawQueryError`, and the 2.x code renames; C's
+  `query_category` detail. `query_plan_*` plan-validation codes are
+  `invalid_plan`. A commit outcome is classified once, so direct, staged
+  and proxy commits raise the same class; `retry_safe` is false only for
+  an unknown outcome. A value read from the database that breaks a schema
+  rule is `stored_value_constraint_violation` (`integrity`) with the rule
+  in a `rule` detail. A raw query failure is `provider_operation_failed`
+  with TypeDB's code in `provider_code`; a rejected raw commit is
+  `commit_definitely_aborted`; a raw query or rollback after an unknown
+  commit is `raw_transaction_closed`. Python errors pickle and copy, and
+  Python `Failure` is a named tuple. See
+  [Upgrading to 3.0](docs/guide/upgrade-3.0.md#one-error-type).
+
 - The C ABI is 3.0.0, numbered like the product and a breaking line: it
   replaces ABI 1.x (2.3.x) and the unreleased ABI 2.0. Regenerate every C
   package and rebuild every consumer against the ABI 3.0 runtime archive
