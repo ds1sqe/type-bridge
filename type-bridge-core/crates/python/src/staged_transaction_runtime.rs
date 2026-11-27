@@ -52,9 +52,9 @@ pub(crate) fn staged_options(
 use crate::match_runtime::{
     PyQueryInvocationBudget, py_sdk_diagnostic, validated_invocation_handle,
 };
-use crate::orm_runtime::{commit_outcome_class, provider_block_on, py_provider_diagnostic};
+use crate::orm_runtime::provider_block_on;
 use crate::plan_builder_runtime::{PyPlan, PyPlanProgram, PyStagedPlan};
-use crate::plan_runtime::{PythonBytes, value_error};
+use crate::plan_runtime::PythonBytes;
 use crate::validated_result_runtime::{MatchInvocation, PyValidatedMatchResultHandle};
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
@@ -73,34 +73,22 @@ pub(crate) fn parse_kind(kind: &str) -> PyResult<TransactionKind> {
     }
 }
 
-// Commit outcomes raise the `type_bridge.failure` classes released writes
-// raise, so `except CommitConflict` catches a losing staged commit.
-fn staged_diagnostic(diagnostic: SdkExecutionDiagnostic) -> PyErr {
-    if diagnostic
-        .failure()
-        .and_then(commit_outcome_class)
-        .is_some()
-    {
-        py_provider_diagnostic(diagnostic)
-    } else {
-        py_sdk_diagnostic(diagnostic)
-    }
-}
-
 fn commit_error(error: &CommitError) -> PyErr {
-    staged_diagnostic(error.diagnostic())
+    py_sdk_diagnostic(error.diagnostic())
 }
 
 fn pending_error(error: &PendingError) -> PyErr {
-    match error {
-        PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
-            value_error(diagnostic)
+    match (error, error.sdk_diagnostic()) {
+        (PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic), _) => {
+            crate::errors::contract_error(diagnostic)
         }
-        PendingError::Failed { diagnostic, .. } => staged_diagnostic(diagnostic.as_ref().clone()),
-        // The server's refusal keeps its stable code.
-        PendingError::Refused { diagnostic, .. } => py_sdk_diagnostic(diagnostic.as_ref().clone()),
-        other => PyRuntimeError::new_err(other.to_string()),
+        (_, Some(diagnostic)) => py_sdk_diagnostic(diagnostic),
+        (_, None) => py_sdk_diagnostic(SdkExecutionDiagnostic::internal_failure()),
     }
+}
+
+fn busy() -> PyErr {
+    crate::errors::table_error(type_bridge_contract::error_code::ErrorCode::TRANSACTION_BUSY)
 }
 
 /// A logical transaction: stage plans, then commit them as one provider
@@ -140,7 +128,7 @@ impl PyStagedTransaction {
     fn with<T>(&self, operation: impl FnOnce(&mut Transaction) -> PyResult<T>) -> PyResult<T> {
         let mut guard = self.inner.lock().expect("transaction lock poisoned");
         let transaction = guard.as_mut().ok_or_else(|| {
-            PyRuntimeError::new_err("Transaction is committing on another thread")
+            busy()
         })?;
         operation(transaction)
     }
@@ -198,7 +186,7 @@ impl PyStagedTransaction {
             .expect("transaction lock poisoned")
             .take()
             .ok_or_else(|| {
-                PyRuntimeError::new_err("Transaction is committing on another thread")
+                busy()
             })?;
         let result = provider_block_on(
             py,
@@ -242,7 +230,7 @@ impl PyStagedTransaction {
                 type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES.saturating_add(1),
             );
             let decoded = decode_query_plan(&bytes, authority.declared())
-                .map_err(|error| value_error(&error))?;
+                .map_err(|error| crate::errors::contract_error(&error))?;
             Arc::new(PyPlanProgram::Raw(Box::new(BuiltPlans::single(decoded))))
         };
         let (pending, models) = match plans.as_ref() {
@@ -496,7 +484,7 @@ impl PyPending {
         let PyPlanProgram::Raw(plans) = plans.as_ref() else {
             unreachable!("raw answer retains raw plans")
         };
-        merge_plan_answers(plans, &answers, &correlations).map_err(|error| value_error(&error))
+        merge_plan_answers(plans, &answers, &correlations).map_err(|error| crate::errors::contract_error(&error))
     }
 }
 

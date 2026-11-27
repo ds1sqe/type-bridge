@@ -72,7 +72,7 @@ use type_bridge_schema_codegen::{PythonEmitter, verify_projection_evidence};
 
 use crate::match_runtime::{
     PyMatchSessionHandle, PyQueryCancellation, PyQueryExecutionResourceLimits, PyQueryLimits,
-    parse_enum, py_projected_cardinality, py_sdk_diagnostic, py_unknown_enum_value,
+    parse_enum, py_sdk_diagnostic, py_unknown_enum_value,
 };
 use crate::orm_runtime::{
     PyDatabase, PyDynamicValue, PyTransactionContext, provider_block_on, provider_block_on_with_gil,
@@ -1393,7 +1393,7 @@ impl AuthoredPlanProjection {
                 ),
             )
         }
-        .map_err(|error| crate::plan_runtime::value_error(&error))?;
+        .map_err(|error| crate::errors::contract_error(&error))?;
         Ok(Self {
             stack,
             registry,
@@ -1503,7 +1503,7 @@ impl PyRuntimeProjection {
         declared: &str,
     ) -> PyResult<AuthoredPlanProjection> {
         let declared = type_bridge_contract::codec::from_canonical_json(declared.as_bytes())
-            .map_err(|error| crate::plan_runtime::value_error(&error))?;
+            .map_err(|error| crate::errors::contract_error(&error))?;
         let registry = self
             .package
             .projection
@@ -1535,7 +1535,7 @@ impl PyRuntimeProjection {
                     .ok_or_else(|| py_runtime_error("model tuple binding is invalid"))?;
                 let declared =
                     type_bridge_contract::codec::from_canonical_json(declared.as_bytes())
-                        .map_err(|error| crate::plan_runtime::value_error(&error))?;
+                        .map_err(|error| crate::errors::contract_error(&error))?;
                 Ok((binding, declared))
             })
             .collect::<PyResult<Vec<_>>>()?;
@@ -1986,7 +1986,7 @@ impl PyRuntimeProjection {
     }
 
     /// Check how many values a generated model's create member holds against
-    /// its projected cardinality; a refusal is `ProjectedCardinalityError`.
+    /// its projected cardinality; a refusal is a `TypeBridgeError`.
     fn validate_member_cardinality(
         &self,
         py: Python<'_>,
@@ -1996,7 +1996,7 @@ impl PyRuntimeProjection {
     ) -> PyResult<()> {
         let id = self.package.model_id_for_class(py, &model)?;
         validate_projected_create_member_count(&self.package.projection, &id, member_name, count)
-            .map_err(py_projected_cardinality)
+            .map_err(py_sdk_diagnostic)
     }
 
     /// Encode one exact generated attribute wrapper as canonical record bytes.
@@ -9268,15 +9268,11 @@ fn parse_python_day_time_duration(value: &str) -> Option<(i64, i64, i64)> {
 }
 
 fn py_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> PyErr {
-    py_value_error(error.to_string())
+    crate::errors::contract_error(&error)
 }
 
 fn py_orm_error(error: type_bridge_orm::OrmError) -> PyErr {
-    if error.failure().is_some() {
-        crate::orm_runtime::py_orm_error(error)
-    } else {
-        py_runtime_error(error.to_string())
-    }
+    crate::orm_runtime::py_orm_error(error)
 }
 
 fn py_value_error(message: impl Into<String>) -> PyErr {
@@ -12194,7 +12190,7 @@ class StructBase:
                         .where_field(py, switch_class, "flag", &switch_flag_metadata, "gt", flag)
                         .err()
                         .expect("boolean ordering must fail"),
-                    "invalid_input",
+                    "invalid_plan",
                     "invalid_operator_for_type",
                 ),
                 (
@@ -12240,7 +12236,7 @@ class StructBase:
                 let value = error.value(py);
                 assert_eq!(
                     value
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -12539,7 +12535,7 @@ class StructBase:
             let value = error.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -13037,7 +13033,7 @@ class StructBase:
                 let value = error.value(py);
                 assert_eq!(
                     value
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -13083,7 +13079,7 @@ class StructBase:
                 assert_eq!(
                     error
                         .value(py)
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -13135,11 +13131,11 @@ class StructBase:
             let scalar = scalar_error.value(py);
             assert_eq!(
                 scalar
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "integrity"
+                "invalid_input"
             );
             assert_eq!(
                 scalar.getattr("code").unwrap().extract::<String>().unwrap(),
@@ -13176,11 +13172,11 @@ class StructBase:
             .unwrap_err();
             let role = role_error.value(py);
             assert_eq!(
-                role.getattr("sdk_category")
+                role.getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "integrity"
+                "invalid_input"
             );
             assert_eq!(
                 role.getattr("code").unwrap().extract::<String>().unwrap(),
@@ -13319,11 +13315,11 @@ class StructBase:
             let scalar = scalar_error.value(py);
             assert_eq!(
                 scalar
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "integrity"
+                "invalid_input"
             );
             assert_eq!(
                 scalar.getattr("code").unwrap().extract::<String>().unwrap(),
@@ -13345,7 +13341,7 @@ class StructBase:
             .unwrap_err();
             let iid = iid_error.value(py);
             assert_eq!(
-                iid.getattr("sdk_category")
+                iid.getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -14465,7 +14461,7 @@ def public_state(value):
             let diagnostic = error.value(py);
             assert_eq!(
                 diagnostic
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -14832,7 +14828,7 @@ def public_state(value):
             let diagnostic = error.value(py);
             assert_eq!(
                 diagnostic
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -15271,7 +15267,7 @@ def public_state(value):
                 assert_eq!(
                     error
                         .value(py)
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -15331,7 +15327,7 @@ def public_state(value):
                 let diagnostic = error.value(py);
                 assert_eq!(
                     diagnostic
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -16574,7 +16570,7 @@ def public_state(value):
                 let value = error.value(py);
                 assert_eq!(
                     value
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -17036,7 +17032,7 @@ class BoundaryIterator:
             let value = error.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -17264,7 +17260,7 @@ class BoundaryIterator:
             let value = error.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -17318,7 +17314,7 @@ class BoundaryIterator:
             let value = error.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -17411,7 +17407,7 @@ class BoundaryIterator:
             let value = error.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -17429,12 +17425,8 @@ class BoundaryIterator:
             );
             let details: serde_json::Value =
                 depythonize(&value.getattr("details").unwrap()).unwrap();
-            assert_eq!(
-                details,
-                serde_json::json!({
-                    "commit_outcome": {"kind": "text", "value": "definitely_aborted"},
-                }),
-            );
+            assert_eq!(details, serde_json::json!({}));
+            assert!(crate::errors::is_instance(py, &error, "CommitRejected"));
             for (input, (prior_values, prior_iid)) in retained.iter().zip(&prior_slots) {
                 assert!(
                     input
@@ -17480,15 +17472,15 @@ class BoundaryIterator:
             // The second commit is refused before dispatch: it must keep the
             // released lifecycle error rather than report an unknown outcome.
             let error = context.bind(py).call_method0("commit").unwrap_err();
-            assert!(error.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
-            assert!(error.value(py).getattr("code").is_err());
-            assert!(
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
+            assert_eq!(
                 error
                     .value(py)
-                    .str()
+                    .getattr("code")
                     .unwrap()
-                    .to_string()
-                    .contains("Transaction already consumed")
+                    .extract::<String>()
+                    .unwrap(),
+                "transaction_state_invalid"
             );
             let state = state.lock().unwrap();
             assert_eq!(state.legacy_commits, 1);
@@ -17533,8 +17525,7 @@ class BoundaryIterator:
                 .bind(py)
                 .call_method0("commit")
                 .unwrap_err();
-            assert!(error.value(py).getattr("sdk_category").is_err());
-            assert!(error.value(py).getattr("code").is_err());
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
             let state = state.lock().unwrap();
             assert_eq!(state.opens, [TxType::Write, TxType::Write]);
             assert_eq!(state.legacy_commits, 1);
@@ -18465,7 +18456,7 @@ class CyclicFinalizer:
             let value = absent_semantic.value(py);
             assert_eq!(
                 value
-                    .getattr("sdk_category")
+                    .getattr("category")
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
@@ -18585,7 +18576,7 @@ class CyclicFinalizer:
                 );
                 assert_eq!(
                     value
-                        .getattr("sdk_category")
+                        .getattr("category")
                         .unwrap()
                         .extract::<String>()
                         .unwrap(),
@@ -18652,12 +18643,11 @@ class CyclicFinalizer:
                 .err()
                 .expect("malformed legacy projection must fail");
             let malformed_value = malformed.value(py);
-            assert!(malformed_value.is_instance_of::<pyo3::exceptions::PyValueError>());
+            assert!(crate::errors::is_instance(py, &malformed, "TypeBridgeError"));
             assert_eq!(
                 malformed_value.str().unwrap().to_str().unwrap(),
-                "invalid_contract [malformed_canonical_json]: input is not valid canonical JSON",
+                "malformed_canonical_json: input is not valid canonical JSON",
             );
-            assert!(malformed_value.getattr("sdk_category").is_err());
 
             let target = install_projection(
                 py,
@@ -18703,10 +18693,7 @@ class CyclicFinalizer:
         [actual, minimum, maximum]: [u64; 3],
     ) -> Value {
         json!({
-            "version": 1,
             "category": "invalid_input",
-            "sdk_category": "invalid_input",
-            "query_category": null,
             "code": code,
             "message": message,
             "path": [{"kind": "type", "value": owner}, member],
@@ -18715,6 +18702,8 @@ class CyclicFinalizer:
                 "minimum_count": {"kind": "count", "value": minimum},
                 "maximum_count": {"kind": "count", "value": maximum},
             },
+            "failure": null,
+            "retry_safe": true,
         })
     }
 
@@ -18723,21 +18712,20 @@ class CyclicFinalizer:
 
         assert_eq!(
             error.get_type(py).name().unwrap().to_string(),
-            "MatchRequestError",
+            "TypeBridgeError",
             "{error:?}"
         );
 
         let value = error.value(py);
         let form = PyDict::new(py);
         for key in [
-            "version",
             "category",
-            "sdk_category",
-            "query_category",
             "code",
             "message",
             "path",
             "details",
+            "failure",
+            "retry_safe",
         ] {
             form.set_item(key, value.getattr(key).unwrap()).unwrap();
         }

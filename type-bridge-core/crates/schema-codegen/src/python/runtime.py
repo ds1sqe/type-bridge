@@ -25,10 +25,10 @@ from weakref import ReferenceType, ref
 
 from type_bridge_core import (
     Iid,
-    MatchRequestError,
     QueryCancellation,
     QueryExecutionResourceLimits,
     QueryLimits,
+    TypeBridgeError,
     canonical_enum_spelling,
 )
 
@@ -319,7 +319,9 @@ class ModelBase:
 def require_live(instance: ModelBase) -> None:
     """Refuse mutations of a deleted generated-model snapshot."""
     if instance.deleted:
-        raise ValueError("thing_deleted: a deleted snapshot cannot be mutated")
+        raise TypeBridgeError(
+            "invalid_input", "thing_deleted", "A deleted snapshot cannot be mutated"
+        )
 
 
 class CrudEvent(Enum):
@@ -1024,7 +1026,7 @@ def _owner_lookup(
     if attribute.__dict__.get("__runtime_projection__") is not projection:
         raise TypeError("generated owner lookup requires an attribute from this package")
     # The core owns the lookup vocabulary; an unknown spelling raises
-    # UnknownEnumValueError (a ValueError). Aliases become canonical (exact -> eq).
+    # TypeBridgeError. Aliases become canonical (exact -> eq).
     lookup = canonical_enum_spelling("owner_lookup", lookup)
     if lookup == "present" and value is not None:
         raise TypeError("generated owner lookup 'present' does not accept a value")
@@ -1220,7 +1222,7 @@ class _ProjectedField:
         else:
             count = 0 if normalized is None else 1
         # The core decides the cardinality rule and raises its structured
-        # ProjectedCardinalityError (a ValueError).
+        # TypeBridgeError.
         type(instance).__runtime_projection__.validate_member_cardinality(
             type(instance),
             self.name,
@@ -1263,14 +1265,14 @@ class _ProjectedField:
                 type(instance), self.name, wrapped
             )
             return wrapped
-        except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+        except (TypeError, ValueError, OverflowError, TypeBridgeError) as error:
             accepted = _RAW_FIELD_TYPES[scalar]
             message = (
                 f"{type(instance).__name__}.{self.name} received {received}; "
                 f"expected {attribute.__name__} or {accepted}: {error}"
             )
             error.args = (message,)
-            if isinstance(error, MatchRequestError):
+            if isinstance(error, TypeBridgeError):
                 error.message = message
             raise
 

@@ -13,6 +13,7 @@
 #![warn(missing_docs)]
 
 mod debug;
+mod errors;
 #[allow(deprecated)] // PyO3 automatic FromPyObject for Clone pyclasses.
 mod iid;
 pub mod match_runtime;
@@ -232,6 +233,7 @@ fn type_bridge_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run_cli, m)?)?;
 
     // ORM CRUD query builder
+    errors::register(m)?;
     orm_runtime::register(m)?;
     runtime_projection::register(m)?;
     match_runtime::register(m)?;

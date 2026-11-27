@@ -848,10 +848,7 @@ fn safety_name(safety: type_bridge_schema::SafetyClass) -> &'static str {
 }
 
 fn py_catalog_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> PyErr {
-    if error.code().as_str() == "migration_user_step_failed" {
-        return pyo3::exceptions::PyValueError::new_err(error.to_string());
-    }
-    py_catalog_code(error.code().as_str(), error.to_string())
+    crate::errors::contract_error(&error)
 }
 
 fn py_catalog_error(error: serde_json::Error) -> PyErr {
@@ -859,7 +856,12 @@ fn py_catalog_error(error: serde_json::Error) -> PyErr {
 }
 
 fn py_catalog_code(code: &str, _detail: String) -> PyErr {
-    pyo3::exceptions::PyValueError::new_err(format!("migration catalog rejected [{code}]"))
+    match type_bridge_contract::error_code::ErrorCode::find(code) {
+        Some(known) => crate::errors::table_error(known),
+        None => crate::errors::sdk_error(
+            &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure(),
+        ),
+    }
 }
 
 fn python_execution_report(

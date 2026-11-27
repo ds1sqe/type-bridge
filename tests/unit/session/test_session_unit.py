@@ -4,8 +4,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
 from type_bridge._native import database_from_core
-from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected
 from type_bridge.session import (
     Connection,
     Database,
@@ -652,13 +652,13 @@ def test_rust_context_rollback_remains_open_for_commit() -> None:
 @pytest.mark.parametrize("error_type", [CommitConflict, CommitRejected, CommitOutcomeUnknown])
 @pytest.mark.parametrize("caught_inside", [False, True])
 def test_explicit_commit_failure_survives_context_exit(
-    error_type: type[RuntimeError],
+    error_type: type[CommitRejected | CommitOutcomeUnknown],
     caught_inside: bool,
 ) -> None:
     context = TransactionContext(Database(), TransactionType.WRITE)
     native = MagicMock()
     context._native_tx = native
-    failure = error_type("commit failed")
+    failure = error_type("transaction", "commit_outcome_unknown", "commit failed")
     native.commit.side_effect = failure
     native.rollback.side_effect = RuntimeError("transaction already consumed")
     with pytest.raises(error_type) as raised:

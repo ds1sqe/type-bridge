@@ -30,9 +30,6 @@ from type_bridge_core import (
     PlanAnswer as PlanAnswer,
 )
 from type_bridge_core import (
-    PlanError as _PlanError,
-)
-from type_bridge_core import (
     Rows as Rows,
 )
 from type_bridge_core import (
@@ -42,8 +39,6 @@ from type_bridge_core import (
     Transaction as Transaction,
 )
 from typing_extensions import TypeVar
-
-PlanError = _PlanError
 
 type PlanValueType = Literal[
     "iid",

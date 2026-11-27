@@ -1,8 +1,8 @@
 """Python half of the enum-spelling parity corpus.
 
 Every enum the native module accepts as text is parsed by the Rust core; an
-unknown spelling is one ``UnknownEnumValueError`` (a ``MatchRequestError``
-and a ``ValueError``) with the corpus code and details.
+unknown spelling is one ``TypeBridgeError`` with the corpus code and
+details.
 """
 
 import json
@@ -11,9 +11,8 @@ from pathlib import Path
 
 import pytest
 from type_bridge_core import (
-    MatchRequestError,
     MatchSessionHandle,
-    UnknownEnumValueError,
+    TypeBridgeError,
     _QueryDescriptorRegistry,
     canonical_enum_spelling,
 )
@@ -24,10 +23,10 @@ _CORPUS = json.loads(
 _CASES = {case["id"]: case for case in _CORPUS["cases"]}
 
 
-def _assert_case(error: UnknownEnumValueError, case_id: str) -> None:
+def _assert_case(error: TypeBridgeError, case_id: str) -> None:
     expected = _CASES[case_id]["expected"]
-    assert isinstance(error, MatchRequestError)
-    assert isinstance(error, ValueError)
+    assert type(error) is TypeBridgeError
+    assert not isinstance(error, ValueError)
     assert (error.category, error.code, error.details) == (
         expected["category"],
         expected["code"],
@@ -38,7 +37,7 @@ def _assert_case(error: UnknownEnumValueError, case_id: str) -> None:
 @pytest.mark.parametrize("case_id", sorted(_CASES))
 def test_corpus_case_is_the_core_diagnostic(case_id: str) -> None:
     case = _CASES[case_id]
-    with pytest.raises(UnknownEnumValueError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         canonical_enum_spelling(case["kind"], case["value"])
     _assert_case(raised.value, case_id)
 
@@ -94,6 +93,6 @@ def _calls() -> dict[str, Callable[[], object]]:
 
 @pytest.mark.parametrize("case_id", sorted(_calls()))
 def test_binding_calls_raise_the_corpus_diagnostic(case_id: str) -> None:
-    with pytest.raises(UnknownEnumValueError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         _calls()[case_id]()
     _assert_case(raised.value, case_id)

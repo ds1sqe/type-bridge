@@ -70,7 +70,7 @@ from generated_package import (
     sum_,
 )
 from generated_variant import Person as VariantPerson
-from type_bridge_core import MatchRequestError, blocking
+from type_bridge_core import TypeBridgeError, blocking
 
 from type_bridge import Iid
 from type_bridge.session import Database
@@ -345,9 +345,8 @@ for invalid_owner_value in (
 ):
     try:
         invalid_owner_value()
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         assert error.category == "invalid_input"
-        assert error.sdk_category == "invalid_input"
         assert error.code == "range_constraint_violation"
     else:
         raise AssertionError("generated ownership range was not enforced")
@@ -358,7 +357,7 @@ assert (
 )
 try:
     person.val_constrained = ValConstrained(81)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
     assert error.code == "range_constraint_violation"
 else:
@@ -408,9 +407,8 @@ for invalid_scalar_value in (
 ):
     try:
         invalid_scalar_value()
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         assert error.category == "invalid_input"
-        assert error.sdk_category == "invalid_input"
         assert error.code == "wrong_scalar_domain"
     else:
         raise AssertionError("unconstrained scalar bypassed canonical conversion")
@@ -427,9 +425,9 @@ try:
             EventRef(Iid("0xe3")),
         ]
     )
-except ValueError as error:
-    # The core's refusal: ProjectedCardinalityError is a ValueError.
-    assert type(error).__name__ == "ProjectedCardinalityError"
+except TypeBridgeError as error:
+    # The core's refusal.
+    assert type(error).__name__ == "TypeBridgeError"
     assert getattr(error, "code", None) == "role_cardinality_violation"
     assert getattr(error, "details", {}).get("actual_count") == {"kind": "count", "value": 3}
 else:
@@ -489,9 +487,8 @@ ordered_membership_ref = OrderedMembershipRef(Iid("0xb1"))
 assert weakref.ref(ordered_membership_ref)() is ordered_membership_ref
 try:
     OrderedPerson(tag=[OrderedTag("duplicate"), OrderedTag("duplicate")])
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
-    assert error.sdk_category == "invalid_input"
     assert error.code == "ordered_distinct_duplicate"
 else:
     raise AssertionError("ordered create ownership accepted a duplicate scalar")
@@ -501,9 +498,8 @@ previous_ordered_tags = ordered_person.tag
 try:
     duplicate_tag = OrderedTag("duplicate")
     ordered_person.tag = [duplicate_tag, duplicate_tag]
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
-    assert error.sdk_category == "invalid_input"
     assert error.code == "ordered_distinct_duplicate"
     assert error.details == {
         "duplicate_index": {"kind": "count", "value": 1},
@@ -516,7 +512,7 @@ assert ordered_person.tag is previous_ordered_tags
 ordered_person.attach_runtime_iid(Iid("0xa"))
 try:
     OrderedMembership(member=[ordered_person, ordered_person])
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
     assert error.code == "ordered_distinct_duplicate"
 else:
@@ -527,7 +523,7 @@ ordered_membership = OrderedMembership(member=[ordered_person, other_ordered_per
 previous_ordered_members = ordered_membership.member
 try:
     ordered_membership.member = [ordered_person, ordered_person]
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
     assert error.code == "ordered_distinct_duplicate"
 else:
@@ -550,18 +546,16 @@ foreign_person = variant.Person(
 foreign_person.attach_runtime_iid(Iid("0xb"))
 try:
     OrderedMembership(member=[foreign_person])
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "integrity"
-    assert error.sdk_category == "integrity"
     assert error.code == "generated_token_package_mismatch"
     assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
 else:
     raise AssertionError("ordered create accepted a foreign-package role player")
 try:
     ordered_membership.member = [foreign_person]
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "integrity"
-    assert error.sdk_category == "integrity"
     assert error.code == "generated_token_package_mismatch"
     assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
     assert error.path[-1] == {"kind": "index", "value": 0}
@@ -620,7 +614,7 @@ object.__setattr__(ordered_manager, "_hooks", [ordered_update_hook])
 object.__setattr__(ordered_manager, "_filtered", False)
 try:
     ordered_manager.update(detached_ordered_person)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "invalid_input"
     assert error.code == "ordered_distinct_duplicate"
 else:
@@ -769,7 +763,7 @@ assert isinstance(hash(person_var.score), int)
 for invalid_score in (None, True, 2**63, "18"):
     try:
         person_var.score.eq(invalid_score)
-    except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+    except (TypeError, ValueError, OverflowError, TypeBridgeError) as error:
         assert "score" in str(error), error
     else:
         raise AssertionError(f"score accepted {invalid_score!r}")
@@ -778,7 +772,7 @@ assert query is not None
 employee = employment_var.role(Employment.employee).links(person_var)
 try:
     query_session.exact(Actor)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_plan_abstract_exact_read", error
 else:
     raise AssertionError("typed query accepted an exact abstract binding")
@@ -833,7 +827,7 @@ assert not lifecycle_clone.is_closed
 assert not lifecycle_derived.is_closed
 try:
     lifecycle_source.where(lifecycle_predicate)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_resource_closed"
 else:
     raise AssertionError("closed Python query remained composable")
@@ -846,7 +840,7 @@ assert lifecycle_session.is_closed
 assert lifecycle_clone.is_closed
 try:
     lifecycle_clone.where(lifecycle_predicate)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_resource_closed"
 else:
     raise AssertionError("query remained composable after its session closed")
@@ -1175,12 +1169,10 @@ fetch_rows_terminal.prepare = capture_failure_pending
 remote_diagnostic_observation: dict[str, object]
 try:
     asyncio.run(generated_remote_session.select(generated_remote_person).one())
-except MatchRequestError as error:
-    assert error.category == "result_decode"
-    assert error.sdk_category == "integrity"
-    assert error.query_category == "result_decode"
+except TypeBridgeError as error:
+    assert error.category == "provider"
     assert error.code == "remote_application_failure"
-    assert error.message == "Typed query evidence does not match the validated request invocation"
+    assert error.message == "The application's remote transport failed"
     assert error.path == [
         {"kind": "contract_field", "value": "plan"},
         {"kind": "index", "value": 2},
@@ -1201,8 +1193,7 @@ except MatchRequestError as error:
         sort_keys=True,
     )
     remote_diagnostic_observation = {
-        "category": error.sdk_category,
-        "query_category": error.query_category,
+        "category": error.category,
         "code": error.code,
         "message": error.message,
         "path": error.path,
@@ -1263,7 +1254,7 @@ try:
         )
         .rows(limit=1)
     )
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "resource_limit"
     assert error.code == "structural_limit_exceeded"
     assert "boolean_terms" in repr(error.details["limit"])
@@ -1292,11 +1283,11 @@ def expect_core_refusal(
         outcome = action()
         if asyncio.iscoroutine(outcome):
             asyncio.run(outcome)
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         assert (error.category, error.code) == ("invalid_plan", code), (error.category, error.code)
-        # 2.2 raised ValueError for these refusals; the core's class keeps it.
-        assert isinstance(error, ValueError), type(error)
-        assert type(error).__name__ == "InvalidQueryRequestError", type(error)
+        # 2.2 raised ValueError for these refusals; 3.0 raises TypeBridgeError.
+        assert not isinstance(error, ValueError), type(error)
+        assert type(error).__name__ == "TypeBridgeError", type(error)
         if maximum is not None:
             assert error.details["maximum"] == {"kind": "count", "value": maximum}, error.details
             assert error.details["limit"] == {
@@ -1381,7 +1372,7 @@ base.match(shape_other).group_by(shape_other).native_handle()
 # count must name the root; the core refuses it with the coded diagnostic.
 try:
     asyncio.run(shape_session.select(shape_person).reduce(count(shape_other)))
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "reduce_count_binding_mismatch", error.code
     assert error.category == "invalid_plan", error.category
 else:
@@ -1441,7 +1432,7 @@ for explain_refusal, explain_code in (
 ):
     try:
         explain_refusal()
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         assert error.code == explain_code, (error.code, explain_code)
     else:
         raise AssertionError(f"explain accepted what its terminal refuses: {explain_code}")
@@ -1550,7 +1541,7 @@ try:
         .where(*(wide_remote_person.field(Person.score).ge(Score(1)) for _ in range(38)))
         .rows(limit=1)
     )
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.category == "unsupported_capability", (error.category, error.code)
 else:
     raise AssertionError("the fixture advertisement cannot execute a field comparison")
@@ -1575,7 +1566,7 @@ for nesting in (38, 39, 40):
             .where(nested_predicate(wide_remote_person, nesting))
             .rows(limit=1)
         )
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         expected = (
             ("unsupported_capability", "unsupported_required_capability")
             if nesting <= 39
@@ -1602,7 +1593,7 @@ for nesting in (native_predicate_depth, native_predicate_depth + 1):
             .where(nested_predicate(raised_person, nesting))
             .rows(limit=1)
         )
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         expected = (
             ("unsupported_capability", "unsupported_required_capability")
             if nesting == native_predicate_depth
@@ -1617,7 +1608,7 @@ wide_remote_session.close()
 assert generated_failure_reply is not None
 try:
     getattr(captured_failure_pending[0], "decode_reply")(generated_failure_reply)
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_remote_reply_replayed", error.code
 else:
     raise AssertionError("authenticated remote application failure did not consume its claim")
@@ -1641,9 +1632,9 @@ async def _cancelled_before_remote_exchange() -> tuple[int, str, str]:
     person = session.exact(Person)
     try:
         await session.select(person).one()
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         session.close()
-        return exchanges, error.sdk_category, error.code
+        return exchanges, error.category, error.code
     raise AssertionError("pre-cancelled Python remote query returned a result")
 
 
@@ -1683,9 +1674,9 @@ async def _cancelled_after_remote_exchange() -> tuple[int, bool, str, str]:
     person = session.exact(Person)
     try:
         await session.select(person).one()
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         session.close()
-        return exchanges, exchange_cancelled_after_send, error.sdk_category, error.code
+        return exchanges, exchange_cancelled_after_send, error.category, error.code
     raise AssertionError("cancelled Python remote decode returned a result")
 
 
@@ -1713,7 +1704,7 @@ async def _cancelled_remote_transport() -> tuple[bool, str, str]:
     cancellation.cancel()
     try:
         await execution
-    except MatchRequestError as error:
+    except TypeBridgeError as error:
         return exchange_cancelled, error.category, error.code
     raise AssertionError("cancelled Python remote transport returned a result")
 
@@ -1755,7 +1746,7 @@ async def _default_exchange_request_limits() -> dict[str, int]:
     session = QuerySession(ExchangeConnection(generated_advertisement, capturing_exchange))
     try:
         await session.select(session.exact(Person)).rows(limit=1)
-    except MatchRequestError:
+    except TypeBridgeError:
         pass
     session.close()
     assert len(sent) == 1, sent
@@ -2103,7 +2094,7 @@ assert not remote_lifecycle_derived.is_closed
 remote_lifecycle_exchange_count = generated_remote_exchanges
 try:
     asyncio.run(remote_lifecycle.one())
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_resource_closed"
 else:
     raise AssertionError("closed Python remote query reached its terminal")
@@ -2116,7 +2107,7 @@ assert generated_remote_session.is_closed
 assert remote_lifecycle_clone.is_closed
 try:
     asyncio.run(remote_lifecycle_clone.one())
-except MatchRequestError as error:
+except TypeBridgeError as error:
     assert error.code == "query_resource_closed"
 else:
     raise AssertionError("Python remote query remained usable after session close")
@@ -2270,7 +2261,7 @@ try:
     ):
         try:
             asyncio.run(refused())
-        except (TypeError, MatchRequestError):
+        except (TypeError, TypeBridgeError):
             pass
         else:
             raise AssertionError("terminal accepted a count outside its selected root")
@@ -2304,7 +2295,8 @@ from generated_ordered import schema_authority as ordered_schema_authority  # no
 from generated_package import Person as PlanPerson  # noqa: E402
 from generated_package import schema_authority  # noqa: E402
 
-from type_bridge.plan import Plan, PlanError  # noqa: E402
+from type_bridge import TypeBridgeError  # noqa: E402
+from type_bridge.plan import Plan  # noqa: E402
 
 assert schema_authority() is schema_authority()
 assert ordered_schema_authority() is ordered_schema_authority()
@@ -2325,7 +2317,7 @@ for _other_token, _valid_domains in ((PlanPerson.foo__bar, True), (PlanPerson.id
     _comparison.where(_left.ge(_right)).count()
     try:
         _comparison.build(schema_authority())
-    except PlanError as _error:
+    except TypeBridgeError as _error:
         assert not _valid_domains
         assert _error.code == "query_plan_value_type_mismatch"
     else:
@@ -2365,7 +2357,7 @@ for duration_text in ("PT0S", "P1M", "P2M3DT4.123456789S", "-PT1S"):
 for invalid_duration in ("P1Y", "PT1H", "P0D", "-PT0S", "PT0.000000000S", "PT1.0000000001S"):
     try:
         ValDuration(invalid_duration)
-    except (MatchRequestError, ValueError):
+    except (TypeBridgeError, ValueError):
         pass
     else:
         raise AssertionError(f"noncanonical duration accepted: {invalid_duration}")

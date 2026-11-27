@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from type_bridge_core import PlanAuthority, PlanError, plan_authority
+from type_bridge_core import PlanAuthority, TypeBridgeError, plan_authority
 
 from type_bridge import Iid
 from type_bridge import Plan as TopLevelPlan
@@ -161,7 +161,7 @@ def test_untyped_caller_cannot_declare_long_input() -> None:
     selector = json.loads('"long"')
     plan.input("quantity", selector)
     plan.count()
-    with pytest.raises(PlanError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         plan.build(_authority())
     assert raised.value.code == "query_builder_value_type"
 
@@ -172,7 +172,7 @@ def test_content_errors_surface_at_build_with_a_stable_code() -> None:
     plan.input("dup", "string")
     plan.input("dup", "string")
     plan.returning([item])
-    with pytest.raises(PlanError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         plan.build(_authority())
     assert getattr(raised.value, "code", None) == "query_plan_builder_duplicate_name"
 
@@ -181,7 +181,7 @@ def test_count_on_a_write_is_refused_at_build() -> None:
     plan = PlanBuilder()
     item = plan.exact(Item)
     plan.delete(item).count()
-    with pytest.raises(PlanError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         plan.build(_authority())
     assert getattr(raised.value, "code", None) == "query_plan_builder_write_operation"
 
@@ -190,7 +190,7 @@ def test_a_literal_of_the_wrong_host_type_is_refused_at_build() -> None:
     plan = PlanBuilder()
     item = plan.exact(Item)
     plan.where(plan.field(item, STOCK).gt(literal("integer", "zero")))
-    with pytest.raises(PlanError):
+    with pytest.raises(TypeBridgeError):
         plan.build(_authority())
 
 
@@ -249,7 +249,7 @@ def test_fetch_terminal_errors_surface_from_the_core(terminal: str, fetch_first:
         plan.exists()
     if not fetch_first:
         plan.fetch(thing)
-    with pytest.raises(PlanError) as caught:
+    with pytest.raises(TypeBridgeError) as caught:
         plan.build(_authority())
     expected = "fetch_once" if terminal == "fetch" else "terminal_conflict"
     assert caught.value.code == f"query_plan_builder_{expected}"
@@ -345,7 +345,7 @@ def test_staged_builder_keeps_typed_iid_references_and_rejects_invalid_templates
             "expected_types": [{"kind": "entity", "label": "item"}],
         }
     ]
-    with pytest.raises(PlanError) as error:
+    with pytest.raises(TypeBridgeError) as error:
         builder.build_staged(_authority(), [[iid.value(Iid("0x10"))]], [reference])
     assert error.value.code == "query_stage_result_ref_template"
     foreign = PlanBuilder().input("foreign", "string")
@@ -434,7 +434,7 @@ def test_huge_decimal_plan_exponents_fail_before_expansion() -> None:
     builder.exact(Item)
     value = builder.let("decimal_value", Decimal("1E+1000000000"))
     builder.returning([value])
-    with pytest.raises(PlanError):
+    with pytest.raises(TypeBridgeError):
         builder.build(_authority())
 
 

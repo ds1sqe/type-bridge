@@ -68,7 +68,6 @@ def mutated(change: Callable[[dict[str, object]], None], *, resign_after: bool) 
 
 EXPECTED_DIAGNOSTIC = {
     "category": "integrity",
-    "sdk_category": "integrity",
     "code": "projection_evidence_mismatch",
     "message": "Generated projection evidence does not match the verified schema package",
     "path": [{"kind": "argument", "value": "projection_evidence"}],
@@ -92,7 +91,6 @@ def reject(name: str, authority: str) -> None:
         "except BaseException as error:\n"
         "    print(json.dumps({\n"
         "        'category': error.category,\n"
-        "        'sdk_category': error.sdk_category,\n"
         "        'code': error.code,\n"
         "        'message': error.message,\n"
         "        'path': error.path,\n"

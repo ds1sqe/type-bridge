@@ -514,10 +514,10 @@ def _expect_rejection(
             raise AssertionError(
                 f"expected {exception_names}, received {type(error).__name__}"
             ) from error
-        if category is not None and getattr(error, "sdk_category", None) != category:
+        if category is not None and getattr(error, "category", None) != category:
             raise AssertionError(
                 f"expected rejection category {category}, received "
-                f"{getattr(error, 'sdk_category', None)}"
+                f"{getattr(error, 'category', None)}"
             ) from error
         if code is not None and getattr(error, "code", None) != code:
             raise AssertionError(
@@ -1107,7 +1107,7 @@ def _constraint_observation(
     rejected(
         "maximum_cardinality",
         lambda: _make_person(package, aliases=("one", "two", "three", "four")),
-        exception_names=("ProjectedCardinalityError",),
+        exception_names=("TypeBridgeError",),
         category="invalid_input",
         code="field_cardinality_violation",
     )
@@ -1171,7 +1171,7 @@ def _constraint_observation(
                 package.EventRef(Iid("0x03")),
             )
         ),
-        exception_names=("ProjectedCardinalityError",),
+        exception_names=("TypeBridgeError",),
         category="invalid_input",
         code="role_cardinality_violation",
     )
@@ -1265,7 +1265,7 @@ def _constraint_observation(
                 for family in sorted(families)
             ],
             "representative_diagnostic": {
-                "category": getattr(range_error, "sdk_category"),
+                "category": getattr(range_error, "category"),
                 "code": getattr(range_error, "code"),
                 "details": {
                     "actual": {"kind": actual["kind"], "value": str(actual["value"])},
@@ -1561,7 +1561,7 @@ def _build_report(
                     "key": constructed["ada"].identifier.value,
                     "model": _model_label(constructed["ada"]),
                 },
-                "category": getattr(player_duplicate, "sdk_category"),
+                "category": getattr(player_duplicate, "category"),
                 "code": getattr(player_duplicate, "code"),
                 "duplicate_index": player_second,
                 "first_index": player_first,
@@ -1577,7 +1577,7 @@ def _build_report(
             },
             "scalar_duplicate": {
                 "canonical_value": constructed["ada"].aliases[0].value,
-                "category": getattr(scalar_duplicate, "sdk_category"),
+                "category": getattr(scalar_duplicate, "category"),
                 "code": getattr(scalar_duplicate, "code"),
                 "duplicate_index": scalar_second,
                 "first_index": scalar_first,
@@ -1593,12 +1593,12 @@ def _build_report(
             },
             "foreign_rejections": {
                 "construction": {
-                    "category": getattr(construction_rejection, "sdk_category"),
+                    "category": getattr(construction_rejection, "category"),
                     "code": getattr(construction_rejection, "code"),
                     "rejected_before_provider_io": True,
                 },
                 "hydration": {
-                    "category": getattr(hydration_rejection, "sdk_category"),
+                    "category": getattr(hydration_rejection, "category"),
                     "code": getattr(hydration_rejection, "code"),
                     "public_result_published": public_result_published,
                 },

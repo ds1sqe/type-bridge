@@ -23,10 +23,9 @@ import sys
 from dataclasses import asdict
 from typing import Any
 
-from type_bridge_core import MatchRequestError, ProxyConnection
+from type_bridge_core import ProxyConnection
 
-from type_bridge import Database
-from type_bridge.failure import CommitRejected, Failure
+from type_bridge import Database, Failure, TypeBridgeError
 from type_bridge.plan import Count, Documents, Exists, Matched, Plan, PlanAnswer, Rows
 
 models: Any = importlib.import_module(
@@ -309,7 +308,7 @@ def answer(value: PlanAnswer) -> list[Any]:
     raise TypeError(f"unknown answer {value!r}")
 
 
-def failure(value: Failure) -> list[Any]:
+def failure(error: TypeBridgeError, value: Failure) -> list[Any]:
     """A rejected commit as ["failure", {phase, reason, code, retry_safe}]."""
     return [
         "failure",
@@ -317,7 +316,7 @@ def failure(value: Failure) -> list[Any]:
             "phase": value.phase,
             "reason": value.reason,
             "code": value.code,
-            "retry_safe": value.retry_safe,
+            "retry_safe": error.retry_safe,
         },
     ]
 
@@ -341,14 +340,13 @@ def run(
             if discarded:
                 tx.rollback()
             pending = {name: tx.stage(plans[name]) for name in names}
-    except (CommitRejected, MatchRequestError) as error:
+    except TypeBridgeError as error:
         # A commit-phase rejection raises CommitRejected; one at query phase,
-        # while the commit runs the staged plans, a MatchRequestError. Both
+        # while the commit runs the staged plans, a TypeBridgeError. Both
         # carry the typed failure; any other error propagates.
-        typed = getattr(error, "failure", None)
-        if not isinstance(typed, Failure):
+        if error.failure is None:
             raise
-        return {name: failure(typed) for name in names}
+        return {name: failure(error, error.failure) for name in names}
     if "read_back" in pending:
         value = pending["read_back"].result()
         assert isinstance(value, Documents) and len(value.documents) == 1

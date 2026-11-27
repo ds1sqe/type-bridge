@@ -57,7 +57,7 @@ def ensure_supported(driver: str, server: str) -> None:
     try:
         _check_supported(driver, server)
     except type_bridge_core.VersionError as exc:
-        raise UnsupportedVersionError(str(exc)) from exc
+        raise UnsupportedVersionError(exc.message, exc.code, exc.category) from exc
 
 
 def ensure_runtime_supported(server: str) -> None:
@@ -90,7 +90,7 @@ def ensure_runtime_supported(server: str) -> None:
     except type_bridge_core.VersionError as exc:
         min_v = min_supported_version()
         raise UnsupportedVersionError(
-            f"TypeBridge's embedded runtime does not support server {server}: {exc} "
+            f"TypeBridge's embedded runtime does not support server {server}: {exc.message} "
             f"(minimum admitted version {min_v}; use a type-bridge release "
             f"with a compatible embedded protocol driver)"
         ) from exc

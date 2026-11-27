@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import type_bridge_core
+from type_bridge_core import TypeBridgeError
 
 import type_bridge.typedb_driver as typedb_driver
 from type_bridge.session import Database
@@ -186,8 +187,8 @@ def test_python_custom_root_fifo_rejects_without_blocking(tmp_path: Path) -> Non
     worker.join(timeout=2)
     assert not worker.is_alive(), "opening a FIFO must not block the Python caller"
     assert len(outcome) == 1
-    assert isinstance(outcome[0], ValueError)
-    assert "tls_custom_root_ca_not_file" in str(outcome[0])
+    assert isinstance(outcome[0], TypeBridgeError)
+    assert outcome[0].code == "tls_custom_root_ca_not_file"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink contract")
@@ -245,7 +246,7 @@ def test_malformed_root_rejects_before_python_native_host_with_version_override(
         tls=True,
         tls_root_ca=invalid,
     )
-    with pytest.raises(ValueError, match="tls_custom_root_ca_invalid_pem"):
+    with pytest.raises(TypeBridgeError, match="tls_custom_root_ca_invalid_pem"):
         _ = database.driver
 
     options.assert_not_called()
@@ -268,7 +269,7 @@ def test_low_level_python_tls_configuration_errors_are_typed(tmp_path: Path) -> 
             server_version="3.13.6",
             tls=1,  # type: ignore[arg-type]
         )
-    with pytest.raises(ValueError, match="tls_custom_root_ca_unreadable"):
+    with pytest.raises(TypeBridgeError, match="tls_custom_root_ca_unreadable"):
         type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
@@ -930,7 +931,7 @@ def test_root_snapshot_failure_redacts_the_private_configured_path(tmp_path: Pat
     from type_bridge.session import _snapshot_tls_root_ca
 
     private = tmp_path / "password-private-secret-key.pem"
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(TypeBridgeError) as refused:
         _snapshot_tls_root_ca(str(private))
     assert "tls_custom_root_ca_unreadable" in str(refused.value)
     assert str(private) not in str(refused.value)

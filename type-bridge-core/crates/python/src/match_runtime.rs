@@ -7,15 +7,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyAny, PyDict, PyInt, PyString, PyType};
-use pythonize::pythonize;
+use pyo3::types::{PyAny, PyInt};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::id::{FunctionId, TypeId};
 use type_bridge_contract::limits::QueryLimits;
-use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticDetailValue, SdkExecutionDiagnostic};
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
     AnswerCancellation, BindingHandle, ComparisonOp, FieldHandle, FunctionArgumentHandle,
@@ -35,13 +33,6 @@ use crate::plan_model_remote_runtime::PyRemoteModelQueryContext;
 use crate::proxy_connection_runtime::PyProxyConnection;
 use crate::staged_transaction_runtime::{PyPending, PyStagedTransaction};
 use crate::validated_result_runtime::{MatchInvocation, PyValidatedMatchResultHandle};
-
-pyo3::create_exception!(
-    type_bridge_core,
-    MatchRequestError,
-    PyException,
-    "Structured canonical match-request validation or lineage failure."
-);
 
 #[pyclass(name = "MatchSessionHandle", frozen, from_py_object)]
 #[derive(Clone)]
@@ -2195,7 +2186,7 @@ fn diagnostic_from_request(
 }
 
 /// Parse `value` with the core enum's one parser. An unknown spelling raises
-/// `UnknownEnumValueError` carrying the `unknown_enum_value` diagnostic.
+/// a `TypeBridgeError` carrying the `unknown_enum_value` diagnostic.
 pub(crate) fn parse_enum<T>(value: &str) -> PyResult<T>
 where
     T: std::str::FromStr<Err = UnknownEnumValue>,
@@ -2204,107 +2195,8 @@ where
 }
 
 pub(crate) fn py_unknown_enum_value(error: UnknownEnumValue) -> PyErr {
-    py_value_error_diagnostic(
-        &UNKNOWN_ENUM_VALUE_ERROR,
-        &SdkExecutionDiagnostic::from(error),
-    )
+    py_sdk_diagnostic(SdkExecutionDiagnostic::from(error))
 }
-
-/// Raise a projected member-count refusal as `ProjectedCardinalityError`.
-pub(crate) fn py_projected_cardinality(diagnostic: SdkExecutionDiagnostic) -> PyErr {
-    py_value_error_diagnostic(&PROJECTED_CARDINALITY_ERROR, &diagnostic)
-}
-
-fn py_value_error_diagnostic(
-    error_type: &'static ValueErrorType,
-    diagnostic: &SdkExecutionDiagnostic,
-) -> PyErr {
-    Python::attach(|py| match error_type.get(py) {
-        Ok(error_type) => structured_py_error(
-            py,
-            PyErr::from_type(error_type.clone(), diagnostic.message().as_str()),
-            diagnostic,
-        ),
-        Err(error) => error,
-    })
-}
-
-/// A structured SDK diagnostic class deriving from both `MatchRequestError`
-/// and `ValueError`, so code that caught the earlier host `ValueError` still
-/// catches the core's refusal.
-struct ValueErrorType {
-    name: &'static str,
-    doc: &'static str,
-    cell: PyOnceLock<Py<PyType>>,
-}
-
-impl ValueErrorType {
-    const fn new(name: &'static str, doc: &'static str) -> Self {
-        Self {
-            name,
-            doc,
-            cell: PyOnceLock::new(),
-        }
-    }
-
-    fn get<'py>(&'static self, py: Python<'py>) -> PyResult<&'py Bound<'py, PyType>> {
-        self.cell
-            .get_or_try_init(py, || {
-                let namespace = PyDict::new(py);
-                namespace.set_item("__module__", "type_bridge_core")?;
-                namespace.set_item("__doc__", self.doc)?;
-                let bases = (
-                    py.get_type::<MatchRequestError>(),
-                    py.get_type::<PyValueError>(),
-                );
-                py.get_type::<PyType>()
-                    .call1((self.name, bases, namespace))?
-                    .cast_into::<PyType>()
-                    .map(Bound::unbind)
-                    .map_err(PyErr::from)
-            })
-            .map(|error_type| error_type.bind(py))
-    }
-}
-
-static UNKNOWN_ENUM_VALUE_ERROR: ValueErrorType = ValueErrorType::new(
-    "UnknownEnumValueError",
-    "A spelling no core enum parser accepts (code `unknown_enum_value`).",
-);
-
-static INVALID_QUERY_REQUEST_ERROR: ValueErrorType = ValueErrorType::new(
-    "InvalidQueryRequestError",
-    "A query composition refusal that type-bridge 2.2 raised as `ValueError`: \
-     a window, selection, reducer, or group-by cap, or reachability depth \
-     bounds (codes `zero_window_limit`, `window_overflow`, \
-     `selection_cap_exceeded`, `empty_reducers`, `reducer_cap_exceeded`, \
-     `field_group_tuple_cap_exceeded`, `reachable_bounds`, \
-     `reachable_depth_limit`).",
-);
-
-/// The structured class for `diagnostic` that also derives from
-/// `ValueError`, for the refusals 2.2 raised as `ValueError`.
-fn value_error_type(diagnostic: &SdkExecutionDiagnostic) -> Option<&'static ValueErrorType> {
-    matches!(
-        diagnostic.code().as_str(),
-        "zero_window_limit"
-            | "window_overflow"
-            | "selection_cap_exceeded"
-            | "empty_reducers"
-            | "reducer_cap_exceeded"
-            | "field_group_tuple_cap_exceeded"
-            | "reachable_bounds"
-            | "reachable_depth_limit"
-    )
-    .then_some(&INVALID_QUERY_REQUEST_ERROR)
-}
-
-static PROJECTED_CARDINALITY_ERROR: ValueErrorType = ValueErrorType::new(
-    "ProjectedCardinalityError",
-    "A generated model member holds a value count outside its projected \
-     cardinality (codes `missing_required_field`, `field_cardinality_violation`, \
-     `missing_required_role`, `role_cardinality_violation`).",
-);
 
 /// Check `value` against the core enum named by `kind`; return its canonical
 /// spelling.
@@ -2317,15 +2209,10 @@ pub(crate) fn py_match_orm_error(error: OrmError) -> PyErr {
     match error {
         OrmError::ExecutionDiagnostic(diagnostic) => py_sdk_diagnostic(*diagnostic),
         OrmError::Match(error) => py_match_error(error),
-        // Provider failures raised `RuntimeError` before typed failures; keep
-        // that class so `except RuntimeError` still matches.
-        other if other.failure().is_some() => {
-            crate::orm_runtime::py_provider_diagnostic(type_bridge_orm::lower_execution_error(
-                other,
-                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
-            ))
-        }
-        other => PyRuntimeError::new_err(other.to_string()),
+        other => py_sdk_diagnostic(type_bridge_orm::lower_execution_error(
+            other,
+            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+        )),
     }
 }
 
@@ -2333,81 +2220,13 @@ pub(crate) fn py_match_error(error: MatchError) -> PyErr {
     py_sdk_diagnostic(lower_match_error(&error))
 }
 
+/// The `TypeBridgeError` (or commit-failure subclass) for an SDK diagnostic.
 pub(crate) fn py_sdk_diagnostic(diagnostic: SdkExecutionDiagnostic) -> PyErr {
-    if diagnostic
-        .failure()
-        .and_then(crate::orm_runtime::commit_outcome_class)
-        .is_some()
-    {
-        return crate::orm_runtime::py_provider_diagnostic(diagnostic);
-    }
-    if let Some(error_type) = value_error_type(&diagnostic) {
-        return py_value_error_diagnostic(error_type, &diagnostic);
-    }
-    Python::attach(|py| {
-        let py_error = MatchRequestError::new_err(diagnostic.message().as_str());
-        structured_py_error(py, py_error, &diagnostic)
-    })
-}
-
-/// Set one attribute on `py_error` per key of the diagnostic's canonical host
-/// JSON form (`version`, `category`, `sdk_category`, `query_category`,
-/// `code`, `message`, `path`, `details`).
-///
-/// The JSON form carries `count`, `byte_count`, and `signed` detail values as
-/// decimal strings so JSON numbers never lose precision; Python ints do not,
-/// so the exception's `details` hold them as `int`.
-pub(crate) fn structured_py_error(
-    py: Python<'_>,
-    py_error: PyErr,
-    diagnostic: &SdkExecutionDiagnostic,
-) -> PyErr {
-    let attach = || -> PyResult<()> {
-        let value = py_error.value(py);
-        if let Some(failure) = diagnostic.failure() {
-            let kwargs = pythonize(py, &failure.host_json())?.cast_into::<PyDict>()?;
-            let frozen = py
-                .import("type_bridge.failure")?
-                .getattr("Failure")?
-                .call((), Some(&kwargs))?;
-            value.setattr("failure", frozen)?;
-        }
-        let form = pythonize(py, &diagnostic.host_json())?.cast_into::<PyDict>()?;
-        if let Some(details) = form.get_item("details")? {
-            let details = details.cast_into::<PyDict>()?;
-            for (name, detail) in diagnostic.details() {
-                let number = match detail {
-                    SdkDiagnosticDetailValue::Count(number)
-                    | SdkDiagnosticDetailValue::ByteCount(number) => {
-                        number.into_pyobject(py)?.into_any()
-                    }
-                    SdkDiagnosticDetailValue::Signed(number) => {
-                        number.into_pyobject(py)?.into_any()
-                    }
-                    _ => continue,
-                };
-                if let Some(tagged) = details.get_item(name.as_str())? {
-                    tagged.cast_into::<PyDict>()?.set_item("value", number)?;
-                }
-            }
-        }
-        for (key, item) in form.iter() {
-            value.setattr(key.cast_into::<PyString>()?, item)?;
-        }
-        Ok(())
-    };
-    match attach() {
-        Ok(()) => py_error,
-        Err(attribute_error) => attribute_error,
-    }
+    crate::errors::sdk_error(&diagnostic)
 }
 
 /// Register the native typed-match handle seam on the extension module.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add(
-        "MatchRequestError",
-        module.py().get_type::<MatchRequestError>(),
-    )?;
     module.add_class::<PyMatchSessionHandle>()?;
     module.add_class::<PyMatchBindingHandle>()?;
     module.add_class::<PyMatchFunctionHandle>()?;
@@ -2494,18 +2313,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyQueryCancellation>()?;
     crate::validated_result_runtime::register(module)?;
     module.add_function(wrap_pyfunction!(canonical_enum_spelling, module)?)?;
-    module.add(
-        "UnknownEnumValueError",
-        UNKNOWN_ENUM_VALUE_ERROR.get(module.py())?,
-    )?;
-    module.add(
-        "ProjectedCardinalityError",
-        PROJECTED_CARDINALITY_ERROR.get(module.py())?,
-    )?;
-    module.add(
-        "InvalidQueryRequestError",
-        INVALID_QUERY_REQUEST_ERROR.get(module.py())?,
-    )?;
     Ok(())
 }
 
@@ -2715,11 +2522,7 @@ mod tests {
         Python::attach(|py| {
             let value = error.value(py);
             (
-                value
-                    .getattr("sdk_category")
-                    .unwrap()
-                    .extract::<String>()
-                    .unwrap(),
+                value.getattr("category").unwrap().extract::<String>().unwrap(),
                 value.getattr("code").unwrap().extract::<String>().unwrap(),
             )
         })
@@ -2974,12 +2777,8 @@ mod tests {
         let error = parse_enum::<Reduction>("variance").unwrap_err();
         Python::attach(|py| {
             let value = error.value(py);
-            assert!(value.is_instance_of::<MatchRequestError>());
-            assert!(value.is_instance_of::<PyValueError>());
-            assert_eq!(
-                value.get_type().name().unwrap().to_string(),
-                "UnknownEnumValueError"
-            );
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
+            assert!(!value.is_instance_of::<PyValueError>());
             let text = |name: &str| value.getattr(name).unwrap().extract::<String>().unwrap();
             assert_eq!(text("category"), "invalid_input");
             assert_eq!(text("code"), "unknown_enum_value");
@@ -3020,7 +2819,7 @@ mod tests {
         let error = py_match_error(error);
         Python::attach(|py| {
             let value = error.value(py);
-            assert!(value.is_instance_of::<MatchRequestError>());
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
             assert_eq!(
                 value
                     .getattr("category")
@@ -3064,7 +2863,7 @@ mod tests {
                     message: "SECRET_SENTINEL".into(),
                 },
             );
-            let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
+            let expected = serde_json::to_value(diagnostic.error_json()).unwrap();
             let error = crate::orm_runtime::py_orm_error(OrmError::ExecutionDiagnostic(Box::new(
                 diagnostic,
             )));
@@ -3129,7 +2928,7 @@ mod tests {
             let error = py_match_orm_error(error);
             Python::attach(|py| {
                 let value = error.value(py);
-                assert!(value.is_instance_of::<MatchRequestError>());
+                assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
                 assert_eq!(
                     value
                         .getattr("category")
@@ -3288,7 +3087,6 @@ mod tests {
                 "MatchQueryHandle",
                 "QueryExecutionResourceLimits",
                 "QueryCancellation",
-                "MatchRequestError",
             ] {
                 assert!(
                     module.hasattr(name).unwrap(),

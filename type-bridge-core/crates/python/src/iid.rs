@@ -17,7 +17,7 @@ impl PyIid {
     fn new(value: String) -> PyResult<Self> {
         Ok(Self {
             inner: type_bridge_contract::id::Iid::new(value)
-                .map_err(|error| crate::plan_runtime::value_error(&error))?,
+                .map_err(|error| crate::errors::contract_error(&error))?,
         })
     }
 

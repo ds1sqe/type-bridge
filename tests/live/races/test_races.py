@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from type_bridge_core import PyDatabase
 
-from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected
+from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
 
 from . import driver
 from .driver import Outcome, Target

@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 from type_bridge_core import PlanAuthority, QueryLimits, plan_authority
 
-from type_bridge.plan import FieldToken, Handle, Plan, PlanError, Value, _match, literal
+from type_bridge import TypeBridgeError
+from type_bridge.plan import FieldToken, Handle, Plan, Value, _match, literal
 
 FIXTURE = json.loads(
     (Path(__file__).parents[2] / "fixtures/plan_builder/purchase.json").read_text()
@@ -108,7 +109,7 @@ def test_ignored_writes_do_not_select_a_result_for_deleted_bindings(
 
 
 def test_context_reset_on_nested_exception_and_after_exit(authority: PlanAuthority) -> None:
-    with pytest.raises(PlanError, match="plan_context_missing"):
+    with pytest.raises(TypeBridgeError, match="plan_context_missing"):
         item(authority)
     with Plan() as outer:
         bound = item(authority)
@@ -119,7 +120,7 @@ def test_context_reset_on_nested_exception_and_after_exit(authority: PlanAuthori
         result = outer.count()
         assert bound.stock is bound.stock
     assert result.canonical_bytes()
-    with pytest.raises(PlanError, match="plan_context_missing"):
+    with pytest.raises(TypeBridgeError, match="plan_context_missing"):
         bound.delete()
 
 
@@ -153,7 +154,7 @@ def test_an_aborted_context_cannot_be_reentered(authority: PlanAuthority) -> Non
         with plan:
             item(authority)
             raise RuntimeError("abort")
-    with pytest.raises(PlanError, match="plan_already_built"):
+    with pytest.raises(TypeBridgeError, match="plan_already_built"):
         with plan:
             pass
 
@@ -205,7 +206,7 @@ def test_empty_and_mixed_shape_bulk_are_not_a_single_wire_plan(authority: PlanAu
         with Plan():
             bulk = _bulk_insert(Item, authority, rows)
         assert bulk.writes()
-        with pytest.raises(PlanError, match="plan_batch_split"):
+        with pytest.raises(TypeBridgeError, match="plan_batch_split"):
             bulk.canonical_bytes()
 
 
@@ -260,7 +261,7 @@ def test_built_template_refuses_mutation(authority: PlanAuthority) -> None:
         lambda: template.optional_input("late", "integer"),
         lambda: template.row([]),
     ]:
-        with pytest.raises(PlanError, match="plan_already_built"):
+        with pytest.raises(TypeBridgeError, match="plan_already_built"):
             operation()
 
 
@@ -268,7 +269,7 @@ def test_built_template_refuses_mutation(authority: PlanAuthority) -> None:
 def test_recording_captures_selected_query_limits(authority: PlanAuthority, template: bool) -> None:
     limits = QueryLimits(canonical_bytes=512, canonical_string_bytes=512)
     recording = Plan.template(query_limits=limits) if template else Plan(query_limits=limits)
-    with pytest.raises(ValueError, match="canonical_json_too_large"):
+    with pytest.raises(TypeBridgeError, match="canonical_json_too_large"):
         with recording:
             item(authority)
 
@@ -292,7 +293,7 @@ def test_scalar_returning_uses_core_column_order_and_host_decoding(
         (7,)
     ]
     assert decoder(Rows([])) == []
-    with pytest.raises(PlanError):
+    with pytest.raises(TypeBridgeError):
         decoder(
             Rows([{name: {"category": "value", "value_type": "string", "value": "wrong domain"}}])
         )

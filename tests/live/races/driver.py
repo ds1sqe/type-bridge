@@ -114,7 +114,7 @@ class _Failure(Protocol):
 
 def classify(error: BaseException) -> Outcome:
     """Map an SDK commit error to an Outcome by its class and typed failure."""
-    from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected
+    from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
 
     failure: _Failure | None = getattr(error, "failure", None)
     if isinstance(error, CommitOutcomeUnknown):
@@ -130,7 +130,7 @@ def classify(error: BaseException) -> Outcome:
         code=failure.code if failure is not None else None,
         phase=failure.phase if failure is not None else None,
         error_class=type(error).__name__,
-        retry_safe=failure.retry_safe if failure is not None else None,
+        retry_safe=getattr(error, "retry_safe", None),
         detail=f"{type(error).__name__}: {error}",
     )
 

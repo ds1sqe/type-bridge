@@ -20,7 +20,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use pyo3::exceptions::{PyException, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use type_bridge_core_lib::version as core_version;
@@ -29,16 +29,17 @@ use type_bridge_core_lib::version as core_version;
 // Python exception
 // ---------------------------------------------------------------------------
 
-pyo3::create_exception!(
-    type_bridge_core,
-    VersionError,
-    PyException,
-    "Raised when a driver/server version pair is unsupported or undetectable."
-);
-
-/// Map a core [`core_version::VersionError`] to the Python `VersionError` exception.
-fn to_py_err(e: core_version::VersionError) -> PyErr {
-    VersionError::new_err(e.to_string())
+/// Map a core [`core_version::VersionError`] to the Python `VersionError`
+/// exception, keeping the gate's own text.
+pub(crate) fn to_py_err(e: core_version::VersionError) -> PyErr {
+    use type_bridge_contract::error_code::ErrorCode;
+    let code = match e {
+        core_version::VersionError::Probe(_) | core_version::VersionError::Parse(_) => {
+            ErrorCode::PROVIDER_OPERATION_FAILED
+        }
+        _ => ErrorCode::PROVIDER_VERSION_UNSUPPORTED,
+    };
+    crate::errors::version_error(code, &e.to_string())
 }
 
 /// Python-owned lifetime guard for one Rust-validated custom-root snapshot.
@@ -270,7 +271,6 @@ pub fn server_version(
 
 /// Register version gate symbols on the `type_bridge_core` Python module.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("VersionError", m.py().get_type::<VersionError>())?;
     m.add_class::<PyCustomRootCaSnapshot>()?;
     m.add_function(wrap_pyfunction!(min_supported_version, m)?)?;
     m.add_function(wrap_pyfunction!(max_supported_line, m)?)?;

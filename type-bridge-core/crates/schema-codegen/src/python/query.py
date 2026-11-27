@@ -30,7 +30,6 @@ from type_bridge_core import (
     MatchOrderHandle,
     MatchPredicateHandle,
     MatchQueryHandle,
-    MatchRequestError,
     MatchRoleHandle,
     MatchSelectionHandle,
     MatchSessionHandle,
@@ -44,6 +43,7 @@ from type_bridge_core import (
     QueryExecutionResourceLimits,
     QueryLimits,
     RemoteModelQueryContext,
+    TypeBridgeError,
     ValidatedMatchResultHandle,
     ValidatedMatchRowHandle,
     plan_authority_from_schema_authority,
@@ -534,7 +534,7 @@ class BoundField(_Frozen):
                     )
                 try:
                     value = wrap_attribute_input(self.__attribute_model, self.__scalar, value)
-                except (TypeError, ValueError, OverflowError, MatchRequestError) as error:
+                except (TypeError, ValueError, OverflowError, TypeBridgeError) as error:
                     raise TypeError(
                         f"{self.__attribute_label} received {type(value).__name__}: {error}"
                     ) from error

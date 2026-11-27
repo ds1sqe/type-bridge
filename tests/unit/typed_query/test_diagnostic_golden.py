@@ -6,10 +6,9 @@ from pathlib import Path
 
 import pytest
 from type_bridge_core import (
-    InvalidQueryRequestError,
-    MatchRequestError,
     MatchSessionHandle,
     ProxyConnection,
+    TypeBridgeError,
     _QueryDescriptorRegistry,
 )
 
@@ -180,7 +179,7 @@ def test_native_reachable_depth_rules_are_core_corpus_codes(
 ) -> None:
     session = MatchSessionHandle(_registry())
 
-    with pytest.raises(MatchRequestError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         _reachable(session, min_depth, max_depth)
     assert (raised.value.category, raised.value.code) == corpus_error(case_id)
 
@@ -192,7 +191,7 @@ def test_native_group_fields_are_capped_at_the_group_by_call() -> None:
     name = person.field("name")
 
     query.check_group_fields([name] * 16)
-    with pytest.raises(MatchRequestError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         query.check_group_fields([name] * 17)
     assert (raised.value.category, raised.value.code) == corpus_error(
         "aggregate.seventeen-group-keys"
@@ -240,19 +239,19 @@ def _value_error_calls() -> dict[str, Callable[[], object]]:
 
 
 @pytest.mark.parametrize("case_id", sorted(_value_error_calls()))
-def test_refusals_that_were_value_errors_stay_value_errors(case_id: str) -> None:
-    # type-bridge 2.2 raised ValueError for these; the core's refusal keeps
-    # that base beside MatchRequestError.
-    with pytest.raises(ValueError) as raised:
+def test_refusals_that_were_value_errors_are_type_bridge_errors(case_id: str) -> None:
+    # type-bridge 2.2 raised ValueError for these; 3.0 raises only
+    # TypeBridgeError, with the code's table category.
+    with pytest.raises(TypeBridgeError) as raised:
         _value_error_calls()[case_id]()
-    assert type(raised.value) is InvalidQueryRequestError
-    assert isinstance(raised.value, MatchRequestError)
-    assert (raised.value.category, raised.value.code) == corpus_error(case_id)
+    assert type(raised.value) is TypeBridgeError
+    assert not isinstance(raised.value, ValueError)
+    assert raised.value.code == corpus_error(case_id)[1]
 
 
 def test_other_plan_refusals_are_not_value_errors() -> None:
     session = MatchSessionHandle(_registry())
-    with pytest.raises(MatchRequestError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         session.exact("missing")
     assert raised.value.code == "unknown_descriptor"
     assert not isinstance(raised.value, ValueError)
@@ -262,7 +261,7 @@ def test_count_details_are_python_ints() -> None:
     session = MatchSessionHandle(_registry())
     person = session.exact("person")
     query = session.query(session.positional([person.one()]))
-    with pytest.raises(MatchRequestError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         query.execute_reduce_by_proxy(_closed_proxy(), person, None, ["count"] * 17, [None] * 17)
     assert raised.value.details["actual"] == {"kind": "count", "value": 17}
     assert raised.value.details["maximum"] == {"kind": "count", "value": 16}

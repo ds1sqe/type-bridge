@@ -8,7 +8,7 @@ from perf.released.python.scaling import NodeWorkloadError
 
 def test_explicit_allocation_limit_preserves_public_diagnostic():
     diagnostic = {
-        "error_type": "MatchRequestError",
+        "error_type": "TypeBridgeError",
         "code": "projected_batch_preparation_allocation_limit",
         "path": [{"kind": "argument", "value": "bytes"}],
         "details": {"actual_bytes": 33_215_560, "maximum_bytes": 32_016_652},
@@ -23,7 +23,7 @@ def test_explicit_allocation_limit_preserves_public_diagnostic():
 
 def test_remote_plan_limit_preserves_public_diagnostic():
     diagnostic = {
-        "error_type": "MatchRequestError",
+        "error_type": "TypeBridgeError",
         "code": "query_remote_plan_limit",
         "details": {},
     }
@@ -47,7 +47,7 @@ def test_processed_item_limit_preserves_public_count_and_source():
 
 def test_node_workload_error_preserves_native_fields():
     source = dict(
-        name="MatchRequestError",
+        name="TypeBridgeError",
         message="byte ceiling",
         code="projected_batch_preparation_allocation_limit",
         path=["limits", "bytes"],
@@ -84,7 +84,7 @@ def test_node_error_protocol_stays_responsive_for_cleanup(tmp_path):
         "export const ItemId={create:value=>({value})};"
         "export const Stock=ItemId,Price=ItemId;"
         "export const Item={create:value=>value,manager:()=>({insert(){"
-        "const error=new Error('byte ceiling');error.name='MatchRequestError';"
+        "const error=new Error('byte ceiling');error.name='TypeBridgeError';"
         "error.code='projected_batch_preparation_allocation_limit';"
         "error.details={actual_bytes:33215560n};throw error;}})};"
     )

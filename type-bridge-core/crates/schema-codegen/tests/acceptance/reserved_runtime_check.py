@@ -14,7 +14,7 @@ from generated_reserved import (
     Sample,
     Shared,
 )
-from type_bridge_core import MatchRequestError
+from type_bridge_core import TypeBridgeError
 
 from type_bridge.session import Database
 
@@ -131,7 +131,7 @@ def sent_patterns(query):
     before = len(requests)
     try:
         asyncio.run(query.rows(limit=1))
-    except MatchRequestError:
+    except TypeBridgeError:
         pass
     else:
         raise AssertionError("an empty exchange reply was accepted")

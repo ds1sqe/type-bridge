@@ -2,7 +2,7 @@
 
 import pytest
 
-from type_bridge import Iid
+from type_bridge import Iid, TypeBridgeError
 
 
 def test_iid_preserves_spelling_and_value_identity() -> None:
@@ -18,6 +18,6 @@ def test_iid_preserves_spelling_and_value_identity() -> None:
 
 @pytest.mark.parametrize("value", ["", "0x", "0X01", "0xgg", " 0x01", "0x" + "a" * 257])
 def test_iid_refuses_invalid_provider_spelling(value: str) -> None:
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(TypeBridgeError) as failure:
         Iid(value)
-    assert failure.value.code == "invalid_iid"  # type: ignore[attr-defined]
+    assert failure.value.code == "invalid_iid"

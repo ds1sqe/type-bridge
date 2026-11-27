@@ -11,7 +11,12 @@ from uuid import uuid4
 import pytest
 from type_bridge_core import PyDatabase
 
-from type_bridge import RawQueryError
+from type_bridge import (
+    CommitOutcomeUnknown,
+    CommitRejected,
+    RawQueryError,
+    TypeBridgeError,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -66,13 +71,13 @@ def _raw_provider_failure(db, case: str, container: str | None) -> None:
                 errors = [future.exception() for future in futures]
             assert sum(error is None for error in errors) == 1
             error = next(error for error in errors if error is not None)
-            assert isinstance(error, RawQueryError)
+            assert isinstance(error, TypeBridgeError)
             read = db.raw_transaction("read")
             contexts.append(read)
             assert read.execute_query(FIXTURE["stock_read"])["answers"] == [{"stock": 0}]
         elif case == "cnt5":
             tx.execute_query(FIXTURE["cnt5"])
-            with pytest.raises(RawQueryError) as caught:
+            with pytest.raises(TypeBridgeError) as caught:
                 tx.commit()
             error = caught.value
         elif case == "cnt9":
@@ -84,26 +89,29 @@ def _raw_provider_failure(db, case: str, container: str | None) -> None:
             assert container is not None
             subprocess.run(["docker", "pause", container], check=True)
             try:
-                with pytest.raises(RawQueryError) as caught:
+                with pytest.raises(TypeBridgeError) as caught:
                     tx.commit()
                 error = caught.value
             finally:
                 subprocess.run(["docker", "unpause", container], check=True)
-        assert isinstance(error, RawQueryError)
-        assert (
-            error.code
-            == {"stc2": "STC2", "cnt5": "CNT5", "cnt9": "CNT9", "paused": "commit_outcome_unknown"}[
-                case
-            ]
-        )
-        assert error.commit_outcome == (
-            "unknown" if case == "paused" else None if case == "cnt9" else "definitely_aborted"
-        )
+        # A raw commit failure is a typed commit outcome; a refused query is a
+        # RawQueryError. TypeDB's own code is the provider_code detail.
+        expected = {
+            "stc2": CommitRejected,
+            "cnt5": CommitRejected,
+            "cnt9": RawQueryError,
+            "paused": CommitOutcomeUnknown,
+        }[case]
+        assert type(error) is expected
+        provider = error.details.get("provider_code", {}).get("value")
         if case == "paused":
-            assert error.provider_code
+            assert error.code == "commit_outcome_unknown"
+            assert provider
         else:
-            assert error.provider_code is None
-        print(case, error.code, error.provider_code, error.commit_outcome)
+            assert error.code == "provider_operation_failed"
+            assert provider == {"stc2": "STC2", "cnt5": "CNT5", "cnt9": "CNT9"}[case]
+        assert error.retry_safe is (case != "paused")
+        print(case, type(error).__name__, error.code, provider)
     finally:
         for context in contexts:
             with suppress(RuntimeError):

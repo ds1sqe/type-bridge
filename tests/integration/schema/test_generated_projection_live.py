@@ -30,11 +30,10 @@ from urllib import request as urllib_request
 
 import pytest
 from type_bridge_core import (
-    MatchRequestError,
-    ProjectedCardinalityError,
+    JsonValue,
     QueryCancellation,
     QueryExecutionResourceLimits,
-    UnknownEnumValueError,
+    TypeBridgeError,
     blocking,
 )
 
@@ -177,14 +176,16 @@ async def _core_rule_refusals(
         ("reversed", "reachability.reversed-bounds", lambda: reachable(3, 2)),
         ("deep", "reachability.depth-ceiling", lambda: reachable(0, 65)),
     ]
-    refusals: dict[str, tuple[str, list[dict[str, object]], dict[str, object]]] = {}
+    refusals: dict[
+        str, tuple[str, list[dict[str, JsonValue]], dict[str, dict[str, JsonValue]]]
+    ] = {}
     try:
         for name, case_id, action in cases:
             try:
                 outcome = action()
                 if asyncio.iscoroutine(outcome):
                     await outcome
-            except MatchRequestError as error:
+            except TypeBridgeError as error:
                 assert (error.category, error.code) == _CORPUS_CODES[case_id], case_id
                 refusals[name] = (error.code, error.path, error.details)
             else:
@@ -234,8 +235,8 @@ async def _one_program(generated: ModuleType, connection: object) -> dict[str, o
     limited_employment = limited.exact(generated.Employment)
     try:
         await limited.select(limited_employment).one()
-    except MatchRequestError as error:
-        refusal = (error.sdk_category, error.code, error.path, error.details)
+    except TypeBridgeError as error:
+        refusal = (error.category, error.code, error.path, error.details)
     else:
         raise AssertionError("a zero role-player budget accepted a hydrated relation")
     finally:
@@ -1009,7 +1010,7 @@ def _sdk_queries_resource_limits(
         query = session.select(relation).where(relation.iid(membership_iid))
         try:
             asyncio.run(query.one())
-        except MatchRequestError as error:
+        except TypeBridgeError as error:
             errors.append(_sdk_queries_error_category(error))
         else:
             raise AssertionError("zero role-player budget accepted a hydrated relation")
@@ -1061,7 +1062,7 @@ def _sdk_queries_lifecycle(
         rejected = False
         try:
             await ancestor.one()
-        except MatchRequestError as error:
+        except TypeBridgeError as error:
             rejected = error.code == "query_resource_closed"
         post_close_io_count = len(remote_requests) - requests_before_rejection
         descendant_usable = _sdk_queries_key(await descendant.one()) == "query-ada"
@@ -1468,7 +1469,7 @@ def _run_sdk_queries_journey(
         }
         try:
             direct_query.one()
-        except MatchRequestError as error:
+        except TypeBridgeError as error:
             structured_query_diagnostic = _sdk_queries_cardinality_diagnostic(error)
         else:
             raise AssertionError("queries exactly-one query accepted two selected rows")
@@ -1902,7 +1903,7 @@ def _run_sdk_queries_journey(
         mark_plan("structured_query_diagnostic.one")
         try:
             asyncio.run(remote_query.one())
-        except MatchRequestError as error:
+        except TypeBridgeError as error:
             assert _sdk_queries_cardinality_diagnostic(error) == structured_query_diagnostic
         else:
             raise AssertionError("queries remote exactly-one query accepted two selected rows")
@@ -2793,7 +2794,7 @@ def sdk_models_data_model_runtime_live(
     filter_resource.close()
     filter_resource.close()
     assert filter_resource.is_closed
-    with pytest.raises(MatchRequestError) as closed_query:
+    with pytest.raises(TypeBridgeError) as closed_query:
         filter_resource.one()
     assert closed_query.value.code == "query_resource_closed"
     resource_session.close()
@@ -3216,7 +3217,7 @@ def test_sdk_serialization_live(
     assert remote_employment.encode_snapshot() == direct_employment_bytes
 
     detached = generated.Person.decode_snapshot(direct_person_bytes)
-    with pytest.raises(MatchRequestError) as detached_rejection:
+    with pytest.raises(TypeBridgeError) as detached_rejection:
         employment_manager.insert(generated.Employment(employee=detached))
     assert detached_rejection.value.code == "projected_snapshot_detached"
     rebound = person_manager.filter(identifier=generated.Identifier("v5-live-person")).first()
@@ -3555,7 +3556,7 @@ def test_rejected_generated_query_releases_owned_transaction_before_close_live(
             session = generated_package.Person.query(database)
             person = session.exact(generated_package.Person)
             try:
-                with pytest.raises(MatchRequestError) as refused:
+                with pytest.raises(TypeBridgeError) as refused:
                     await session.select(person).one()
                 assert refused.value.code == "no_result"
                 # Exercise the native close as well: the facade logs and masks
@@ -3596,7 +3597,7 @@ def test_generated_filter_reads_uncommitted_writes_live(
         )
     assert people.get_by_iid(pending.iid) is not None
     with clean_db.transaction("schema") as transaction:
-        with pytest.raises(MatchRequestError) as refused:
+        with pytest.raises(TypeBridgeError) as refused:
             generated.Person.manager(transaction).where().all()
         assert refused.value.code == "borrowed_target_not_read_only"
 
@@ -3669,9 +3670,9 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
     assert people.count() == 1
     assert people.get_by_iid(stored.iid).score.value == 3
     # Identity-strict first refuses a field selection the same way when explained.
-    with pytest.raises(MatchRequestError) as executed_first:
+    with pytest.raises(TypeBridgeError) as executed_first:
         selection.first()
-    with pytest.raises(MatchRequestError) as explained_first:
+    with pytest.raises(TypeBridgeError) as explained_first:
         selection.explain.first()
     assert explained_first.value.code == executed_first.value.code
     # The delete redirects explain the redirect's program.
@@ -3695,9 +3696,9 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
     ):
         assert program.provisional is None
         assert program.read_statements["min"] > 0
-    with pytest.raises(MatchRequestError) as executed:
+    with pytest.raises(TypeBridgeError) as executed:
         asyncio.run(query.rows(limit=0))
-    with pytest.raises(MatchRequestError) as explained:
+    with pytest.raises(TypeBridgeError) as explained:
         view.rows(limit=0)
     assert explained.value.code == executed.value.code
     session.close()
@@ -3713,9 +3714,9 @@ def test_explain_refuses_what_its_terminal_refuses_live(
     generated.Person.manager(clean_db).insert(_make_generated_person(generated, "explain-limit", 1))
 
     def same_refusal(query: Any, explained: Callable[[], object], code: str) -> None:
-        with pytest.raises(MatchRequestError) as executed:
+        with pytest.raises(TypeBridgeError) as executed:
             asyncio.run(query)
-        with pytest.raises(MatchRequestError) as refused:
+        with pytest.raises(TypeBridgeError) as refused:
             explained()
         assert executed.value.code == code
         assert refused.value.code == code
@@ -4077,7 +4078,7 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     key_mutation.identifier = generated.Identifier("parity-key-mutated")
     key_mutation.score = generated.Score(99)
     key_mutation.nickname = generated.Nickname("refused")
-    with pytest.raises(MatchRequestError) as key_change:
+    with pytest.raises(TypeBridgeError) as key_change:
         person_manager.update(key_mutation)
     assert key_change.value.code == "query_plan_key_update"
     assert snapshot_person(person_manager.get_by_iid(key_mutation.iid)) == before_key_change
@@ -4121,7 +4122,7 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     with pytest.raises(ValueError, match="require an attached TypeDB IID"):
         person_manager.delete(missing_delete)
     assert missing_delete.iid is None
-    with pytest.raises(MatchRequestError) as missing_batch:
+    with pytest.raises(TypeBridgeError) as missing_batch:
         person_manager.delete_many([missing_delete])
     assert missing_batch.value.code == "batch_iid_type_mismatch"
 
@@ -4147,7 +4148,7 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     assert cleared_ownerships.aliases == ()
 
     strict_missing = _make_generated_person(generated, "parity-strict-missing", 99)
-    with pytest.raises(MatchRequestError) as strict_batch:
+    with pytest.raises(TypeBridgeError) as strict_batch:
         person_manager.delete_many([batch_people[0], strict_missing], strict=True)
     assert strict_batch.value.code == "batch_iid_type_mismatch"
     assert strict_batch.value.path[1] == {"kind": "index", "value": 1}
@@ -4784,13 +4785,13 @@ def test_generated_projection_round_trips_live_models(
     )
     assert person_manager.put(person).item is person
     # The core checks the member count at assignment, with its own code.
-    with pytest.raises(ProjectedCardinalityError) as too_many_aliases:
+    with pytest.raises(TypeBridgeError) as too_many_aliases:
         person.aliases = [generated.Aliases(name) for name in ("a", "b", "c", "d")]
     assert isinstance(too_many_aliases.value, ValueError)
     assert too_many_aliases.value.code == "field_cardinality_violation"
     assert too_many_aliases.value.details["actual_count"] == {"kind": "count", "value": 4}
     assert too_many_aliases.value.details["maximum_count"] == {"kind": "count", "value": 3}
-    with pytest.raises(ProjectedCardinalityError) as missing_score:
+    with pytest.raises(TypeBridgeError) as missing_score:
         person.score = None
     assert missing_score.value.code == "missing_required_field"
     assert len(person.aliases) == 2
@@ -4986,7 +4987,7 @@ def test_generated_projection_round_trips_live_models(
         person_manager.filter(score__gte=generated.Identifier("wrong-wrapper"))
     with pytest.raises(ValueError, match="unsupported generated manager lookup"):
         person_manager.filter(score__contains=generated.Score(3))
-    with pytest.raises(UnknownEnumValueError) as unknown_lookup:
+    with pytest.raises(TypeBridgeError) as unknown_lookup:
         person_manager.filter(score__iexact=generated.Score(3))
     assert unknown_lookup.value.code == "unknown_enum_value"
     kind_detail = unknown_lookup.value.details["kind"]
@@ -5153,7 +5154,7 @@ def test_generated_projection_round_trips_live_models(
         (True, 9, (1, 9)),
     ]
     with pytest.raises(
-        MatchRequestError,
+        TypeBridgeError,
         match="The typed query plan does not satisfy the generated query contract",
     ) as non_numeric_reducer_error:
         all_people_query.reduce(
@@ -5431,7 +5432,7 @@ def test_generated_projection_round_trips_live_models(
         generated.Identifier,
         lookup="present",
     )
-    with pytest.raises(UnknownEnumValueError) as unknown_owner_lookup:
+    with pytest.raises(TypeBridgeError) as unknown_owner_lookup:
         generated.Party.has(clean_db, generated.Identifier, lookup="like")  # pyright: ignore[reportArgumentType]
     kind_detail = unknown_owner_lookup.value.details["kind"]
     assert isinstance(kind_detail, dict)
@@ -6005,11 +6006,11 @@ def test_generated_projection_round_trips_live_models(
         ):
             ceiling_session = generated.QuerySession(ceilinged)
             ceiling_employment = ceiling_session.exact(generated.Employment)
-            with pytest.raises(MatchRequestError) as ceiling_refusal:
+            with pytest.raises(TypeBridgeError) as ceiling_refusal:
                 asyncio.run(ceiling_session.select(ceiling_employment).one())
             ceiling_session.close()
             assert (
-                ceiling_refusal.value.sdk_category,
+                ceiling_refusal.value.category,
                 ceiling_refusal.value.code,
                 ceiling_refusal.value.path,
                 ceiling_refusal.value.details,
@@ -6145,11 +6146,11 @@ def test_generated_direct_terminals_run_under_the_connection_answer_ceiling(
     )
     asked_counter = asking.exact("counter")
     asked = asking.query(asking.positional([asked_counter.one()]))
-    with pytest.raises(MatchRequestError) as session_refusal:
+    with pytest.raises(TypeBridgeError) as session_refusal:
         asked.execute_fetch_rows_owned(unbounded, [], 0, 10, "bounded_many")
     unbounded.close()
     one_item = connect(QueryExecutionResourceLimits(items=1))
-    with pytest.raises(MatchRequestError) as ceiling_refusal:
+    with pytest.raises(TypeBridgeError) as ceiling_refusal:
         query.execute_fetch_rows_owned(one_item, [], 0, 10, "bounded_many")
     one_item.close()
     assert (ceiling_refusal.value.category, ceiling_refusal.value.code) == (

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from type_bridge_core import PlanAuthority, PlanError, plan_authority
+from type_bridge_core import PlanAuthority, TypeBridgeError, plan_authority
 
 from type_bridge.plan import Plan
 
@@ -113,7 +113,7 @@ def test_downloaded_bytes_build_the_package_purchase_without_a_package() -> None
     ],
 )
 def test_bytes_that_the_fingerprint_does_not_name_are_refused(fingerprint: str, code: str) -> None:
-    with pytest.raises(PlanError) as error:
+    with pytest.raises(TypeBridgeError) as error:
         PlanAuthority.from_schema_authority(
             bytearray.fromhex(AUTHORITY["authority_hex"]), fingerprint
         )
@@ -123,6 +123,6 @@ def test_bytes_that_the_fingerprint_does_not_name_are_refused(fingerprint: str, 
 @pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-9.9.9/v1"])
 def test_a_profile_no_generated_package_connects_with_is_refused(profile: str) -> None:
     # The retired 3.12.1 profile only replays migration history.
-    with pytest.raises(PlanError) as error:
+    with pytest.raises(TypeBridgeError) as error:
         PlanAuthority(bytes.fromhex(PURCHASE["declared_hex"]), AUTHORITY["scope"], profile)
     assert error.value.code == "unsupported_semantic_profile"

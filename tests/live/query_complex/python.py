@@ -29,10 +29,10 @@ from complex_models import (
     query as open_query,
 )
 from queries import queries
-from type_bridge_core import MatchRequestError, QueryExecutionResourceLimits
+from type_bridge_core import QueryExecutionResourceLimits, TypeBridgeError
 
 from type_bridge import Database, debug
-from type_bridge.plan import Count, ExecutionProgramExplanation, Plan, PlanError
+from type_bridge.plan import Count, ExecutionProgramExplanation, Plan
 
 programs: list[dict[str, Any]] = []
 provider_statements: list[str] = []
@@ -104,7 +104,7 @@ async def main() -> None:
         unsafe.where(getattr(value, comparison)(value)).count()
         try:
             unsafe.build(schema_authority())
-        except PlanError as error:
+        except TypeBridgeError as error:
             assert error.code == "query_plan_attribute_self_comparison", error
         else:
             raise AssertionError("attribute self-comparison reached execution")
@@ -115,7 +115,7 @@ async def main() -> None:
     duration.where(left.lt(right)).count()
     try:
         duration.build(schema_authority())
-    except PlanError as error:
+    except TypeBridgeError as error:
         assert error.code == "query_plan_duration_range", error
     else:
         raise AssertionError("duration range reached execution")
@@ -134,7 +134,7 @@ async def main() -> None:
             plan.where(plan.field(item, token).gt(value)).count()
             try:
                 plan.build(schema_authority())
-            except PlanError as error:
+            except TypeBridgeError as error:
                 assert error.code == "query_plan_value_type_mismatch", error
             else:
                 raise AssertionError("ill-typed comparison built successfully")
@@ -143,7 +143,7 @@ async def main() -> None:
         plan.where(plan.field(left, Party.score).ge(plan.field(right, Company.identifier))).count()
         try:
             plan.build(schema_authority())
-        except PlanError as error:
+        except TypeBridgeError as error:
             assert error.code == "query_plan_value_type_mismatch", error
         else:
             raise AssertionError("incompatible field domains built successfully")
@@ -152,7 +152,7 @@ async def main() -> None:
         abstract_plan.count()
         try:
             abstract_plan.build(schema_authority())
-        except PlanError as error:
+        except TypeBridgeError as error:
             assert error.code == "query_plan_abstract_exact_read", error
             assert "party" in str(error) and "subtypes" in str(error)
         else:
@@ -342,7 +342,7 @@ async def main() -> None:
                 pair = limited.select(person, employment).where(employment.worker.links(person))
                 try:
                     await pair.sort(person.identifier.asc()).rows(limit=2)
-                except MatchRequestError as error:
+                except TypeBridgeError as error:
                     assert error.code == "statement_count_limit", error
                 else:
                     raise AssertionError("one statement cannot hydrate a nonempty tuple")

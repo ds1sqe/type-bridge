@@ -13,7 +13,7 @@ import time
 
 from type_bridge_core import ProxyConnection
 
-from type_bridge import CommitConflict, Database
+from type_bridge import CommitConflict, CommitOutcomeUnknown, Database
 from type_bridge.plan import Exists, Matched, Plan
 
 
@@ -47,9 +47,7 @@ def buy_over_proxy(proxy: ProxyConnection, plan: Plan, placed: Plan) -> bool:
         bought = tx.stage(plan)
         try:
             tx.commit()
-        except Exception as error:
-            if getattr(error, "code", None) != "commit_outcome_unknown":
-                raise
+        except CommitOutcomeUnknown:
             # The reply was lost and the purchase may have applied: the
             # database decides, by whether the order now exists.
             with proxy.transaction("read") as check:

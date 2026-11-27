@@ -9,11 +9,10 @@ use type_bridge_orm::plan_scalar::{
 
 use std::sync::Arc;
 
-use pyo3::exceptions::{PyTypeError, PyUnicodeEncodeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyUnicodeEncodeError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyInt, PyString};
-use pythonize::pythonize;
+use pyo3::types::{PyAny, PyByteArray, PyBytes, PyInt, PyString};
 use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::fingerprint::{Fingerprint, MAX_FINGERPRINT_IDENTIFIER_BYTES};
@@ -24,37 +23,6 @@ use type_bridge_schema::{
     MAX_SCHEMA_AUTHORITY_BYTES, SchemaAuthorityError, SchemaAuthorityErrorCode,
     decode_schema_authority, schema_authority_capability_vocabulary,
 };
-
-pyo3::create_exception!(
-    type_bridge_core,
-    PlanError,
-    PyValueError,
-    "Structured canonical plan diagnostic."
-);
-
-pub(crate) fn value_error(diagnostic: &Diagnostic) -> PyErr {
-    Python::attach(|py| {
-        let py_error = PlanError::new_err(format!(
-            "{}: {}",
-            diagnostic.code().as_str(),
-            diagnostic.message(),
-        ));
-        // One attribute per key of the diagnostic's serde form, the same JSON
-        // Node and the C ABI emit.
-        let attach = || -> PyResult<()> {
-            let value = py_error.value(py);
-            let form = pythonize(py, diagnostic)?.cast_into::<PyDict>()?;
-            for (key, item) in form.iter() {
-                value.setattr(key.cast_into::<PyString>()?, item)?;
-            }
-            Ok(())
-        };
-        match attach() {
-            Ok(()) => py_error,
-            Err(attribute_error) => attribute_error,
-        }
-    })
-}
 
 fn binding_diagnostic(
     category: DiagnosticCategory,
@@ -106,7 +74,7 @@ impl PyPlanAuthority {
             .bounded_snapshot(MAX_FINGERPRINT_IDENTIFIER_BYTES)?;
         let authority = py
             .detach(move || QueryAuthority::from_schema_authority(&schema_authority, &fingerprint))
-            .map_err(|diagnostic| value_error(&diagnostic))?;
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))?;
         Ok(Self {
             authority: Arc::new(authority),
         })
@@ -203,7 +171,7 @@ impl<'py> PythonString<'py> {
 
         let value = self.0.to_str().map_err(|error| {
             if error.is_instance_of::<PyUnicodeEncodeError>(self.0.py()) {
-                value_error(&invalid_unicode())
+                crate::errors::contract_error(&invalid_unicode())
             } else {
                 error
             }
@@ -230,7 +198,7 @@ fn build_plan_authority(
     let profile = profile.bounded_snapshot(MAX_FINGERPRINT_IDENTIFIER_BYTES)?;
     let authority = py
         .detach(move || QueryAuthority::from_declared_bytes(&declared_schema, &scope, &profile))
-        .map_err(|diagnostic| value_error(&diagnostic))?;
+        .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))?;
     Ok(PyPlanAuthority {
         authority: Arc::new(authority),
     })
@@ -334,12 +302,11 @@ pub fn plan_authority_from_schema_authority(
     py.detach(move || {
         build_plan_authority_from_schema_authority(&schema_authority, &semantic_fingerprint)
     })
-    .map_err(|diagnostic| value_error(&diagnostic))
+    .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
 }
 
 /// Register shared plan authority and diagnostics on the native module.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("PlanError", m.py().get_type::<PlanError>())?;
     m.add_class::<PyPlanAuthority>()?;
     m.add_function(wrap_pyfunction!(plan_authority, m)?)?;
     m.add_function(wrap_pyfunction!(plan_authority_from_schema_authority, m)?)?;
@@ -358,7 +325,7 @@ pub(crate) fn python_scalar(
         | ValueTypeTag::Decimal
         | ValueTypeTag::Duration => {
             let value = PythonString::extract(value, "value")
-                .map_err(|_| value_error(&plan_scalar_host_type_error()))?
+                .map_err(|_| crate::errors::contract_error(&plan_scalar_host_type_error()))?
                 .bounded_snapshot_with_unicode_error(
                     MAX_CANONICAL_STRING_BYTES,
                     plan_scalar_unicode_error,
@@ -368,26 +335,26 @@ pub(crate) fn python_scalar(
         ValueTypeTag::Long => {
             let integer = value
                 .cast_exact::<PyInt>()
-                .map_err(|_| value_error(&plan_scalar_host_type_error()))?;
+                .map_err(|_| crate::errors::contract_error(&plan_scalar_host_type_error()))?;
             let integer = integer
                 .extract::<i64>()
-                .map_err(|_| value_error(&plan_scalar_integer_range_error()))?;
+                .map_err(|_| crate::errors::contract_error(&plan_scalar_integer_range_error()))?;
             PlanScalarInput::Long(integer)
         }
         ValueTypeTag::Double => {
             let number = value
                 .cast_exact::<PyFloat>()
-                .map_err(|_| value_error(&plan_scalar_host_type_error()))?;
+                .map_err(|_| crate::errors::contract_error(&plan_scalar_host_type_error()))?;
             PlanScalarInput::Double(number.extract::<f64>()?)
         }
         ValueTypeTag::Boolean => {
             let boolean = value
                 .cast_exact::<PyBool>()
-                .map_err(|_| value_error(&plan_scalar_host_type_error()))?;
+                .map_err(|_| crate::errors::contract_error(&plan_scalar_host_type_error()))?;
             PlanScalarInput::Boolean(boolean.extract::<bool>()?)
         }
     };
-    plan_scalar(value_type, input).map_err(|error| value_error(&error))
+    plan_scalar(value_type, input).map_err(|error| crate::errors::contract_error(&error))
 }
 
 #[cfg(test)]
@@ -397,8 +364,8 @@ mod tests {
     use pythonize::depythonize;
 
     use super::{
-        MAX_FINGERPRINT_IDENTIFIER_BYTES, PlanError, PyPlanAuthority, PythonBytes, PythonString,
-        build_plan_authority_from_schema_authority, value_error,
+        MAX_FINGERPRINT_IDENTIFIER_BYTES, PyPlanAuthority, PythonBytes, PythonString,
+        build_plan_authority_from_schema_authority,
     };
     use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
     use type_bridge_contract::codec::{FormatVersion, to_canonical_json};
@@ -516,9 +483,9 @@ mod tests {
         .with_detail("text_list", vec!["a".to_owned(), "b".to_owned()]);
 
         Python::initialize();
-        let error = value_error(&diagnostic);
+        let error = crate::errors::contract_error(&diagnostic);
         Python::attach(|py| {
-            assert!(error.is_instance_of::<PlanError>(py));
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
             let value = error.value(py);
             assert_eq!(
                 value
@@ -560,7 +527,7 @@ mod tests {
                 details,
                 serde_json::json!({
                     "boolean": {"kind": "boolean", "value": true},
-                    "long": {"kind": "long", "value": "-9223372036854775808"},
+                    "long": {"kind": "long", "value": i64::MIN},
                     "text": {"kind": "text", "value": "context"},
                     "text_list": {"kind": "text_list", "value": ["a", "b"]},
                 }),

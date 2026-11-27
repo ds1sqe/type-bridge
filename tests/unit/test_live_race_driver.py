@@ -2,21 +2,31 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 from live.races import driver
 from live.races.driver import Outcome
 
-from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected, Failure
+from type_bridge import (
+    CommitConflict,
+    CommitOutcomeUnknown,
+    CommitRejected,
+    Failure,
+    TypeBridgeError,
+)
 
 
-def _failure(code: str, *, phase: str = "commit", retry_safe: bool = True) -> Failure:
-    return Failure(phase, None, None, None, None, retry_safe, code)
+def _failure(code: str, *, phase: Literal["query", "commit"] = "commit") -> Failure:
+    return Failure(phase, None, None, None, None, code)
 
 
-def _raised(error: BaseException, failure: Failure | None) -> BaseException:
-    if failure is not None:
-        error.failure = failure  # type: ignore[attr-defined]
-    return error
+def _raised(
+    error_type: type[TypeBridgeError], failure: Failure, *, retry_safe: bool = True
+) -> TypeBridgeError:
+    return error_type(
+        "transaction", "commit_definitely_aborted", "lost", failure=failure, retry_safe=retry_safe
+    )
 
 
 def test_rounds_default_and_override() -> None:
@@ -27,18 +37,16 @@ def test_rounds_default_and_override() -> None:
 
 
 def test_classify_reads_the_class_and_the_typed_failure() -> None:
-    conflict = driver.classify(_raised(CommitConflict("lost"), _failure("STC2")))
+    conflict = driver.classify(_raised(CommitConflict, _failure("STC2")))
     assert (conflict.kind, conflict.code, conflict.phase) == ("conflict", "STC2", "commit")
     assert conflict.error_class == "CommitConflict" and conflict.retry_safe is True
-    rejected = driver.classify(_raised(CommitRejected("card"), _failure("CNT5")))
+    rejected = driver.classify(_raised(CommitRejected, _failure("CNT5")))
     assert rejected.label == "rejected:CNT5"
-    unknown = driver.classify(
-        _raised(CommitOutcomeUnknown("gone"), _failure("CXN06", retry_safe=False))
-    )
+    unknown = driver.classify(_raised(CommitOutcomeUnknown, _failure("CXN06"), retry_safe=False))
     assert unknown.label == "unknown:CXN06" and unknown.retry_safe is False
     # A typed query-phase failure outside the commit classes is still a rejection.
-    query = driver.classify(_raised(RuntimeError("key"), _failure("CNT9", phase="query")))
-    assert (query.kind, query.phase, query.error_class) == ("rejected", "query", "RuntimeError")
+    query = driver.classify(_raised(TypeBridgeError, _failure("CNT9", phase="query")))
+    assert (query.kind, query.phase, query.error_class) == ("rejected", "query", "TypeBridgeError")
     untyped = driver.classify(RuntimeError("closed"))
     assert untyped.label == "error:None" and untyped.detail == "RuntimeError: closed"
 

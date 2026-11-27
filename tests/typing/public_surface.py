@@ -29,6 +29,8 @@ from type_bridge import (
     CommitRejected,
     Connection,
     Database,
+    ErrorCategory,
+    ErrorCode,
     ExecutionProgramExplanation,
     Failure,
     Iid,
@@ -39,6 +41,7 @@ from type_bridge import (
     StagedPlan,
     StagedResultRef,
     TransactionContext,
+    TypeBridgeError,
     WriteResult,
     debug,
 )
@@ -57,6 +60,7 @@ async def public_surface(
     connection: Connection,
     rejected: CommitRejected | CommitOutcomeUnknown | CommitConflict,
     raw: RawQueryError,
+    error: TypeBridgeError,
 ) -> None:
     assert_type(Database(address="localhost:1729", database="typing"), Database)
     assert_type(db.connect(), None)
@@ -69,9 +73,12 @@ async def public_surface(
     assert_type(Plan.builder(), PlanBuilder)
     assert_type(plan.explain(), PlanExplanation)
     assert_type(plan.explain_program(), ExecutionProgramExplanation)
-    assert_type(rejected.failure, Failure)
-    assert_type(raw.code, str)
-    assert_type(raw.details, dict[str, str | int | bool] | None)
+    assert_type(rejected.failure, Failure | None)
+    assert_type(error.category, ErrorCategory)
+    assert_type(error.code, ErrorCode)
+    assert_type(error.message, str)
+    assert_type(error.retry_safe, bool)
+    assert_type(raw.code, ErrorCode)
     assert_type(db.raw_transaction().execute_query("match $x isa thing;"), dict[str, JsonValue])
     assert_type(db.plan_database_delete(), PyManagedDatabaseDeletionPlan)
     catalog = open_migration_catalog()

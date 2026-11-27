@@ -20,7 +20,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from type_bridge_core import MatchRequestError
+from type_bridge_core import TypeBridgeError
 
 from type_bridge import Database
 
@@ -381,22 +381,22 @@ def _expect_diagnostic(
 ) -> dict[str, object]:
     try:
         operation()
-    except MatchRequestError as error:
-        if error.sdk_category != category or error.code != code:
+    except TypeBridgeError as error:
+        if error.category != category or error.code != code:
             raise ProducerError(
                 "diagnostic_mismatch",
-                f"{kind} returned {error.sdk_category!r}/{error.code!r}",
+                f"{kind} returned {error.category!r}/{error.code!r}",
             ) from error
         return {
             "kind": kind,
-            "category": error.sdk_category,
+            "category": error.category,
             "code": error.code,
             "rejected_before_provider_io": True,
         }
     except BaseException as error:
         raise ProducerError(
             "diagnostic_type_mismatch",
-            f"{kind} raised {type(error).__name__} instead of MatchRequestError",
+            f"{kind} raised {type(error).__name__} instead of TypeBridgeError",
         ) from error
     raise ProducerError("missing_rejection", f"{kind} unexpectedly succeeded")
 
@@ -446,7 +446,7 @@ def _pre_io_rejections(
                 package.ValBool(True),
             ),
             kind="boolean_ordering",
-            category="invalid_input",
+            category="invalid_plan",
             code="invalid_operator_for_type",
         ),
     ]

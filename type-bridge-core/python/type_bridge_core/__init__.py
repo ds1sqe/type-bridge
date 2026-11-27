@@ -4,6 +4,15 @@
 
 from . import type_bridge_core
 from ._blocking import blocking as blocking
+from ._errors import CommitConflict as CommitConflict
+from ._errors import CommitOutcomeUnknown as CommitOutcomeUnknown
+from ._errors import CommitRejected as CommitRejected
+from ._errors import Failure as Failure
+from ._errors import RawQueryError as RawQueryError
+from ._errors import TypeBridgeError as TypeBridgeError
+from ._errors import VersionError as VersionError
+from .error_codes import ErrorCategory as ErrorCategory
+from .error_codes import ErrorCode as ErrorCode
 from .json_types import JsonValue as JsonValue
 from .type_bridge_core import *  # noqa: F403  (re-export the compiled extension's public API)
 from .write_result import BatchWriteResult as BatchWriteResult
@@ -23,6 +32,8 @@ _typeql_queries_equivalent = type_bridge_core._typeql_queries_equivalent
 _derived_journal_database_name = type_bridge_core._derived_journal_database_name
 # The debug-record queue's barrier; `type_bridge.debug.flush` is its public surface.
 _debug_flush = type_bridge_core._debug_flush
+# The error for a table code, raised by host code.
+_error = type_bridge_core._error
 # The plan builder's native seam; `type_bridge.plan` is its public surface.
 _PlanBuilderCore = type_bridge_core._PlanBuilderCore
 _Plan = type_bridge_core._Plan
@@ -34,6 +45,9 @@ if hasattr(type_bridge_core, "_perf_stages"):
 __doc__ = type_bridge_core.__doc__
 __all__ = [
     "BatchWriteResult",
+    "CommitConflict",
+    "CommitOutcomeUnknown",
+    "CommitRejected",
     "Count",
     "DEFAULT_DIRECT_QUERY_ATTRIBUTE_VALUES",
     "DEFAULT_DIRECT_QUERY_BYTES",
@@ -55,9 +69,11 @@ __all__ = [
     "Documents",
     "DynamicExpr",
     "DynamicValue",
+    "ErrorCategory",
+    "ErrorCode",
     "Exists",
+    "Failure",
     "Iid",
-    "InvalidQueryRequestError",
     "JsonValue",
     "MatchBindingHandle",
     "MatchFieldHandle",
@@ -68,7 +84,6 @@ __all__ = [
     "MatchOrderHandle",
     "MatchPredicateHandle",
     "MatchQueryHandle",
-    "MatchRequestError",
     "MatchRoleHandle",
     "MatchSelectionHandle",
     "MatchSessionHandle",
@@ -92,8 +107,6 @@ __all__ = [
     "PendingRemoteModelQuery",
     "PlanAnswer",
     "PlanAuthority",
-    "PlanError",
-    "ProjectedCardinalityError",
     "ProxyConnection",
     "PyDatabase",
     "PyManagedDatabaseDeletionPlan",
@@ -110,7 +123,7 @@ __all__ = [
     "Rows",
     "StagedPlan",
     "Transaction",
-    "UnknownEnumValueError",
+    "TypeBridgeError",
     "ValidatedMatchAttributeHandle",
     "ValidatedMatchResultHandle",
     "ValidatedMatchRoleHandle",

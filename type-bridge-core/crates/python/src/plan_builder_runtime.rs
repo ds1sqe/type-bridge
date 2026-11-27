@@ -25,7 +25,7 @@ use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use type_bridge_orm::plan_scalar::plan_value_type;
 
 use crate::plan_runtime::python_scalar;
-use crate::plan_runtime::{PyPlanAuthority, value_error};
+use crate::plan_runtime::PyPlanAuthority;
 
 type ModelBulkCell<'py> = Option<(String, Bound<'py, PyAny>)>;
 
@@ -39,11 +39,11 @@ fn plan_scalar(value_type: ValueTypeTag, value: &Bound<'_, PyAny>) -> PyResult<C
                 iid.get().inner.as_str().to_owned(),
             ),
         )
-        .map_err(|diagnostic| value_error(&diagnostic));
+        .map_err(|diagnostic| crate::errors::contract_error(&diagnostic));
     }
     if value_type == ValueTypeTag::Decimal && !value.is_instance_of::<pyo3::types::PyString>() {
         return crate::runtime_projection::canonical_plan_decimal(value.py(), value).map_err(
-            |_| value_error(&type_bridge_orm::plan_scalar::plan_scalar_host_type_error()),
+            |_| crate::errors::contract_error(&type_bridge_orm::plan_scalar::plan_scalar_host_type_error()),
         );
     }
     if value_type == ValueTypeTag::Duration && !value.is_instance_of::<pyo3::types::PyString>() {
@@ -61,12 +61,12 @@ fn invocation_rows(
         let mut values = vec![None; inputs.len()];
         let mut seen = std::collections::BTreeSet::new();
         for (column, value) in cells {
-            let column = usize::try_from(column).map_err(|_| value_error(&handle_error()))?;
+            let column = usize::try_from(column).map_err(|_| crate::errors::contract_error(&handle_error()))?;
             let input = inputs
                 .get(column)
-                .ok_or_else(|| value_error(&handle_error()))?;
+                .ok_or_else(|| crate::errors::contract_error(&handle_error()))?;
             if !seen.insert(column) {
-                return Err(value_error(&invalid(
+                return Err(crate::errors::contract_error(&invalid(
                     "plan_input_duplicate",
                     "an input row gives one column twice",
                 )));
@@ -175,7 +175,7 @@ impl PyPlanBuilderCore {
                 plans: Some(Arc::new(PyPlanProgram::Raw(Box::new(plan)))),
                 decoder: None,
             })
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
     }
 
     fn fail(&mut self, error: PyErr) {
@@ -188,7 +188,7 @@ impl PyPlanBuilderCore {
         match result {
             Ok(value) => Some(value),
             Err(diagnostic) => {
-                self.fail(value_error(&diagnostic));
+                self.fail(crate::errors::contract_error(&diagnostic));
                 None
             }
         }
@@ -378,7 +378,7 @@ impl PyPlanBuilderCore {
     ) -> u32 {
         let owner = self.binding(owner);
         let value = plan_value_type(value_type)
-            .map_err(|error| value_error(&error))
+            .map_err(|error| crate::errors::contract_error(&error))
             .and_then(|value_type| plan_scalar(value_type, value));
         match value {
             Ok(value) => match self.core.bind_value(Site::new(owner, field), value) {
@@ -455,7 +455,7 @@ impl PyPlanBuilderCore {
                     None => None,
                     Some((value_type, value)) => {
                         let value = plan_value_type(&value_type)
-                            .map_err(|error| value_error(&error))
+                            .map_err(|error| crate::errors::contract_error(&error))
                             .and_then(|kind| plan_scalar(kind, &value));
                         match value {
                             Ok(value) => Some(value),
@@ -476,7 +476,7 @@ impl PyPlanBuilderCore {
     /// Register one canonical literal of `value_type`; returns its index.
     fn literal(&mut self, value_type: &str, value: &Bound<'_, PyAny>) -> u32 {
         let literal = plan_value_type(value_type)
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
             .and_then(|value_type| plan_scalar(value_type, value));
         let literal = literal.unwrap_or_else(|error| {
             self.fail(error);
@@ -735,7 +735,7 @@ impl PyPlanBuilderCore {
         let authority = authority.authority();
         let rows = invocation_rows(self.core.input_columns(), rows)?;
         let refs: Vec<StagedResultRef> = serde_json::from_str(references).map_err(|_| {
-            value_error(&invalid(
+            crate::errors::contract_error(&invalid(
                 "query_stage_result_ref_input",
                 "result references are malformed",
             ))
@@ -752,7 +752,7 @@ impl PyPlanBuilderCore {
                 rows,
                 refs,
             )
-            .map_err(|error| value_error(&error))?;
+            .map_err(|error| crate::errors::contract_error(&error))?;
         Ok(PyStagedPlan { entry, authority })
     }
 
@@ -781,20 +781,20 @@ impl PyPlanBuilderCore {
             u16::try_from(value)
                 .ok()
                 .and_then(|value| BindingId::new(value).ok())
-                .ok_or_else(|| value_error(&handle_error()))
+                .ok_or_else(|| crate::errors::contract_error(&handle_error()))
         };
         let columns = columns
             .into_iter()
             .map(binding)
             .collect::<PyResult<Vec<_>>>()?;
         let document = if kind == "models" {
-            let thing = binding(thing.ok_or_else(|| value_error(&handle_error()))?)?;
+            let thing = binding(thing.ok_or_else(|| crate::errors::contract_error(&handle_error()))?)?;
             let roles = roles
                 .into_iter()
                 .map(|(role, required)| {
                     serde_json::from_str(&role)
                         .map(|role| DocumentRole::new(role, required))
-                        .map_err(|_| value_error(&identity_error("invalid_role_identity")))
+                        .map_err(|_| crate::errors::contract_error(&identity_error("invalid_role_identity")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             Some(ThingDocument::new(thing, roles))
@@ -812,7 +812,7 @@ impl PyPlanBuilderCore {
                     .expect("model selection creates a document"),
             ),
             _ => {
-                return Err(value_error(&invalid(
+                return Err(crate::errors::contract_error(&invalid(
                     "plan_result_selection_unknown",
                     "the result selection is unknown",
                 )));
@@ -830,7 +830,7 @@ impl PyPlanBuilderCore {
             };
             let model = if kind == "models" {
                 let declared = declared
-                    .ok_or_else(|| value_error(&identity_error("invalid_model_identity")))?;
+                    .ok_or_else(|| crate::errors::contract_error(&identity_error("invalid_model_identity")))?;
                 projection.prepare_authored_plan(
                     *plans,
                     document.as_ref().expect("model document").thing,
@@ -900,7 +900,7 @@ pub(crate) struct PyPlan {
 impl PyPlan {
     pub(crate) fn built(&self) -> PyResult<&Arc<PyPlanProgram>> {
         self.plans.as_ref().ok_or_else(|| {
-            value_error(&invalid(
+            crate::errors::contract_error(&invalid(
                 "plan_not_built",
                 "the plan context must finish before the plan is used",
             ))
@@ -910,7 +910,7 @@ impl PyPlan {
     pub(crate) fn inner(&self) -> PyResult<&QueryPlan> {
         match self.built()?.plans() {
             [plan] => Ok(plan),
-            _ => Err(value_error(&invalid(
+            _ => Err(crate::errors::contract_error(&invalid(
                 "plan_batch_split",
                 "a split or empty bulk has no single wire plan",
             ))),
@@ -940,7 +940,7 @@ impl PyPlan {
         decoder: Option<Py<PyAny>>,
     ) -> PyResult<()> {
         if self.plans.is_some() {
-            return Err(value_error(&invalid(
+            return Err(crate::errors::contract_error(&invalid(
                 "plan_already_built",
                 "a built plan is immutable",
             )));
@@ -968,7 +968,7 @@ impl PyPlan {
         decoder_factory: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         if self.built()?.is_bulk() {
-            return Err(value_error(&invalid(
+            return Err(crate::errors::contract_error(&invalid(
                 "plan_builder_mixed_inputs",
                 "bulk plans are rebuilt from their Values rows",
             )));
@@ -981,7 +981,7 @@ impl PyPlan {
                 .managed_state()
                 .managed_semantic_schema()
         {
-            return Err(value_error(&invalid(
+            return Err(crate::errors::contract_error(&invalid(
                 "plan_schema_mismatch",
                 "binding requires the plan's schema authority",
             )));
@@ -989,7 +989,7 @@ impl PyPlan {
         let bound = invocation_rows(plan.inputs(), rows)?;
         let plan = plan
             .with_given_rows(bound, authority.declared())
-            .map_err(|error| value_error(&error))?;
+            .map_err(|error| crate::errors::contract_error(&error))?;
         let rebound = BuiltPlans::single(plan);
         let plans = Arc::new(match self.built()?.as_ref() {
             PyPlanProgram::Raw(_) => PyPlanProgram::Raw(Box::new(rebound)),
@@ -1013,7 +1013,7 @@ impl PyPlan {
             }
         } else {
             if self.decoder.is_some() {
-                return Err(value_error(&invalid(
+                return Err(crate::errors::contract_error(&invalid(
                     "plan_result_decoder_required",
                     "a typed template needs its result decoder",
                 )));
@@ -1035,7 +1035,7 @@ impl PyPlan {
         let rows: Vec<serde_json::Value> = pythonize::depythonize(rows.rows.bind(py))?;
         let rows = type_bridge_orm::session::staged::PlanAnswer::Rows(rows)
             .scalar_rows(self.inner()?)
-            .map_err(|error| value_error(&error))?;
+            .map_err(|error| crate::errors::contract_error(&error))?;
         crate::runtime_projection::canonical_plan_scalar_rows(py, &rows)
     }
 
@@ -1044,7 +1044,7 @@ impl PyPlan {
         self.inner()?
             .canonical_bytes()
             .map(|bytes| PyBytes::new(py, &bytes))
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
     }
 
     /// Canonical explanation JSON; transported input values are omitted.
@@ -1052,7 +1052,7 @@ impl PyPlan {
         type_bridge_orm::plan_explain::explain(self.inner()?)
             .and_then(|explanation| explanation.canonical_bytes())
             .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
     }
 
     /// Canonical execution-program JSON over every staged plan, in order.
@@ -1061,7 +1061,7 @@ impl PyPlan {
             .explain()
             .and_then(|program| program.canonical_bytes())
             .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
     }
 
     /// The plan fingerprint digest in hex.
@@ -1069,7 +1069,7 @@ impl PyPlan {
         self.inner()?
             .fingerprint()
             .map(|fingerprint| fingerprint.as_fingerprint().digest().to_hex())
-            .map_err(|diagnostic| value_error(&diagnostic))
+            .map_err(|diagnostic| crate::errors::contract_error(&diagnostic))
     }
 
     /// Whether the plan writes, which makes an inferred kind `write`.

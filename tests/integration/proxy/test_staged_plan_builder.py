@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from type_bridge_core import PlanAuthority, ProxyConnection, PyDatabase, plan_authority
+from type_bridge_core import (
+    PlanAuthority,
+    ProxyConnection,
+    PyDatabase,
+    TypeBridgeError,
+    plan_authority,
+)
 
 from type_bridge.plan import Matched, Plan, PlanAnswer
 
@@ -112,7 +118,7 @@ def test_the_python_purchase_commits_directly_and_over_the_proxy(live: dict[str,
         connection = ProxyConnection.connect(authority, live["proxies"]["purchase"]["endpoint"])
         remote = connection.transaction()
         remote_answers = [remote.stage(plan) for plan in plans]
-        with pytest.raises(RuntimeError, match="not committed"):
+        with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
             remote_answers[0].result()
         remote.commit()
         expected = [Matched(1), Matched(0)]
@@ -120,7 +126,7 @@ def test_the_python_purchase_commits_directly_and_over_the_proxy(live: dict[str,
         assert [answer.result() for answer in remote_answers] == expected
         direct.close()
         remote.close()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             direct.stage(plans[0])
     finally:
         db.close()
@@ -135,11 +141,11 @@ def test_with_discards_on_an_exception_and_commits_on_a_clean_exit(live: dict[st
         with pytest.raises(LookupError), tx:
             raise LookupError("abandon")
         # The exit closed it without committing.
-        with pytest.raises(RuntimeError, match="closed"):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             discarded.result()
         with db.staged_transaction(commit_on_exit=False) as tx:
             kept = tx.stage(_purchase(authority, "O-uncommitted"))
-        with pytest.raises(RuntimeError, match="closed"):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             kept.result()
         # Nothing was bought: the next purchase still finds the stock.
         with db.staged_transaction("write") as tx:
@@ -153,7 +159,7 @@ def test_a_read_transaction_refuses_a_write_plan(live: dict[str, Any]) -> None:
     db = _connect(live["direct_database"])
     try:
         tx = db.staged_transaction("read")
-        with pytest.raises(Exception, match="Read transaction cannot stage a write"):
+        with pytest.raises(TypeBridgeError, match="transaction_read_only"):
             tx.stage(_purchase(_authority(live), "O-read"))
         tx.close()
     finally:

@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 from type_bridge_core import Exists, Matched
@@ -118,26 +118,33 @@ def test_the_guide_purchase_matches_the_explicit_core_schedule(program: ModuleTy
     assert built.canonical_bytes() == oracle.canonical_bytes()
 
 
-def _failure(phase: str, reason: str | None, *, retry_safe: bool, code: str) -> Failure:
-    return Failure(phase, reason, None, None, 0, retry_safe, code)
+def _failure(reason: Literal["conflict", "cardinality"] | None, code: str) -> Failure:
+    return Failure("commit", reason, None, None, 0, code)
 
 
 def _conflict() -> CommitConflict:
-    error = CommitConflict("conflict")
-    error.failure = _failure("commit", "conflict", retry_safe=True, code="STC2")
-    return error
+    return CommitConflict(
+        "transaction", "commit_definitely_aborted", "conflict", failure=_failure("conflict", "STC2")
+    )
 
 
 def _rejected() -> CommitRejected:
-    error = CommitRejected("rejected")
-    error.failure = _failure("commit", "cardinality", retry_safe=True, code="CNT5")
-    return error
+    return CommitRejected(
+        "transaction",
+        "commit_definitely_aborted",
+        "rejected",
+        failure=_failure("cardinality", "CNT5"),
+    )
 
 
 def _unknown() -> CommitOutcomeUnknown:
-    error = CommitOutcomeUnknown("unknown")
-    error.failure = _failure("commit", None, retry_safe=False, code="STC1")
-    return error
+    return CommitOutcomeUnknown(
+        "transaction",
+        "commit_outcome_unknown",
+        "unknown",
+        failure=_failure(None, "STC1"),
+        retry_safe=False,
+    )
 
 
 class Transaction:
@@ -225,10 +232,13 @@ def _proxy(tx: Transaction, check: Transaction | None = None) -> Any:
     return SimpleNamespace(transaction=lambda kind: tx if kind == "write" else check)
 
 
-def _lost_reply() -> RuntimeError:
-    error = RuntimeError("the proxy reply was not received")
-    error.code = "commit_outcome_unknown"  # type: ignore[attr-defined]
-    return error
+def _lost_reply() -> CommitOutcomeUnknown:
+    return CommitOutcomeUnknown(
+        "transaction",
+        "commit_outcome_unknown",
+        "the proxy reply was not received",
+        retry_safe=False,
+    )
 
 
 @pytest.mark.parametrize("applied", [True, False])

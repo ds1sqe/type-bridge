@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use crate::iid::PyIid;
 use crate::match_runtime::{PyQueryLimits, py_sdk_diagnostic};
 use crate::migration_catalog_runtime::PyMigrationCancellation;
-use crate::version::VersionError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList};
 use pythonize::{depythonize, pythonize};
@@ -692,7 +691,7 @@ impl PyDatabase {
         let tls_mode = python_tls_mode(exact_optional_tls(tls)?, tls_root_ca)?;
         let server_version: Option<core_version::Version> =
             server_version.map(str::parse).transpose().map_err(
-                |error: core_version::VersionError| VersionError::new_err(error.to_string()),
+                crate::version::to_py_err,
             )?;
         let options = {
             let mut options = type_bridge_orm::SecureConnectOptions::default();
@@ -1103,67 +1102,18 @@ fn dynamic_exprs_from_list(expressions: &Bound<'_, PyList>) -> PyResult<Vec<Dyna
 }
 
 pub(crate) fn py_orm_error(error: OrmError) -> PyErr {
-    if error.failure().is_some() {
-        return py_provider_diagnostic(type_bridge_orm::lower_execution_error(
-            error,
-            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-        ));
-    }
-    match error {
-        OrmError::ExecutionDiagnostic(diagnostic) => {
-            crate::match_runtime::py_sdk_diagnostic(*diagnostic)
-        }
-        OrmError::UnsupportedVersion(error) => VersionError::new_err(error.to_string()),
-        OrmError::DescriptorValidation { .. } | OrmError::DescriptorConflict { .. } => {
-            py_value_error(error.to_string())
-        }
-        OrmError::DescriptorNotFound(_) | OrmError::NotFound(_) => {
-            pyo3::exceptions::PyLookupError::new_err(error.to_string())
-        }
-        OrmError::Connection(_) | OrmError::QueryExecution(_) | OrmError::Transaction(_) => {
-            py_runtime_error(error.to_string())
-        }
-        _ => py_runtime_error(error.to_string()),
-    }
-}
-
-/// The `type_bridge.failure` class a commit-phase failure raises, or `None`
-/// for a failure before commit.
-pub(crate) fn commit_outcome_class(
-    failure: &type_bridge_contract::failure::Failure,
-) -> Option<&'static str> {
-    use type_bridge_contract::failure::{Failure, Phase, Reason};
-    match failure {
-        Failure::Indeterminate { .. } => Some("CommitOutcomeUnknown"),
-        Failure::Rejected {
-            phase: Phase::Commit,
-            reason,
-            ..
-        } => Some(match reason {
-            Reason::Conflict { .. } => "CommitConflict",
-            _ => "CommitRejected",
-        }),
+    let version = match &error {
+        OrmError::UnsupportedVersion(version) => Some(version.to_string()),
         _ => None,
+    };
+    let diagnostic = type_bridge_orm::lower_execution_error(
+        error,
+        type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
+    );
+    match version {
+        Some(message) => crate::errors::sdk_version_error(&diagnostic, &message),
+        None => crate::errors::sdk_error(&diagnostic),
     }
-}
-
-pub(crate) fn py_provider_diagnostic(
-    diagnostic: type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic,
-) -> PyErr {
-    Python::attach(|py| {
-        let error = match diagnostic.failure().and_then(commit_outcome_class) {
-            Some(class) => match py
-                .import("type_bridge.failure")
-                .and_then(|module| module.getattr(class))
-                .and_then(|class| class.call1((diagnostic.message().as_str(),)))
-            {
-                Ok(value) => PyErr::from_value(value),
-                Err(error) => return error,
-            },
-            None => py_runtime_error(diagnostic.message().as_str()),
-        };
-        crate::match_runtime::structured_py_error(py, error, &diagnostic)
-    })
 }
 
 pub(crate) fn py_secure_connect_error(error: type_bridge_orm::SecureConnectError) -> PyErr {
@@ -1178,15 +1128,11 @@ pub(crate) fn py_secure_connect_error(error: type_bridge_orm::SecureConnectError
         .then(|| error.credential_safe_diagnostic())
         .flatten();
     let diagnostic = type_bridge_orm::lower_secure_connect_error(error);
-    let message = format!("{}: {}", diagnostic.code(), diagnostic.message());
-    let error = if configuration {
-        py_value_error(message)
-    } else if version {
-        VersionError::new_err(safe_version.unwrap_or(message))
-    } else {
-        py_runtime_error(message)
-    };
-    Python::attach(|py| crate::match_runtime::structured_py_error(py, error, &diagnostic))
+    if version && !configuration {
+        let message = safe_version.unwrap_or_else(|| diagnostic.message().as_str().to_owned());
+        return crate::errors::sdk_version_error(&diagnostic, &message);
+    }
+    crate::errors::sdk_error(&diagnostic)
 }
 
 fn py_value_error(message: impl Into<String>) -> PyErr {
@@ -1235,7 +1181,7 @@ mod provider_wait_tests {
         let tls = options.prepare_transport().unwrap_err();
         Python::attach(|py| {
             let error = py_secure_connect_error(tls);
-            assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
             assert!(!error.to_string().contains(missing.to_str().unwrap()));
             assert_eq!(
                 error
@@ -1252,7 +1198,7 @@ mod provider_wait_tests {
                 )
                 .into(),
             ));
-            assert!(error.is_instance_of::<VersionError>(py));
+            assert!(crate::errors::is_instance(py, &error, "VersionError"));
             assert!(!error.to_string().contains("private-secret"));
             assert!(!error.to_string().contains("/private/key.pem"));
         });
@@ -1581,45 +1527,6 @@ mod administration_tests {
             assert_eq!(plan.execute(py).unwrap(), "deleted_standalone_managed");
         });
         assert!(databases.lock().unwrap().is_empty());
-    }
-}
-
-#[cfg(test)]
-mod commit_outcome_tests {
-    use type_bridge_contract::failure::{Failure, LockKind, Phase, Reason};
-
-    use super::commit_outcome_class;
-
-    fn rejected(phase: Phase, reason: Reason) -> Failure {
-        Failure::Rejected {
-            phase,
-            reason,
-            op_index: Some(1),
-        }
-    }
-
-    #[test]
-    fn commit_failures_pick_the_shared_commit_classes() {
-        let conflict = Reason::Conflict {
-            lock: LockKind::Exclusive,
-        };
-        assert_eq!(
-            commit_outcome_class(&rejected(Phase::Commit, conflict)),
-            Some("CommitConflict")
-        );
-        assert_eq!(
-            commit_outcome_class(&rejected(Phase::Commit, Reason::Cardinality)),
-            Some("CommitRejected")
-        );
-        assert_eq!(
-            commit_outcome_class(&Failure::Indeterminate { code: None }),
-            Some("CommitOutcomeUnknown")
-        );
-        // A rejected query is not a commit outcome; it keeps its own class.
-        assert_eq!(
-            commit_outcome_class(&rejected(Phase::Query, Reason::Unique)),
-            None
-        );
     }
 }
 

@@ -29,6 +29,15 @@ from typing import (
     runtime_checkable,
 )
 
+from ._errors import CommitConflict as CommitConflict
+from ._errors import CommitOutcomeUnknown as CommitOutcomeUnknown
+from ._errors import CommitRejected as CommitRejected
+from ._errors import Failure as Failure
+from ._errors import RawQueryError as RawQueryError
+from ._errors import TypeBridgeError as TypeBridgeError
+from ._errors import VersionError as VersionError
+from .error_codes import ErrorCategory as ErrorCategory
+from .error_codes import ErrorCode as ErrorCode
 from .json_types import JsonValue as JsonValue
 from .write_result import BatchWriteResult as BatchWriteResult
 from .write_result import WriteResult as WriteResult
@@ -133,41 +142,10 @@ class PlanAuthority:
     def authority_fingerprint(self) -> str | None: ...
     def with_query_limits(self, query_limits: QueryLimits) -> PlanAuthority: ...
 
-class _PlanErrorTextPathSegment(TypedDict):
-    kind: Literal["field", "identifier"]
-    value: str
-
-class _PlanErrorIndexPathSegment(TypedDict):
-    kind: Literal["index"]
-    value: int
-
-type _PlanErrorPathSegment = _PlanErrorTextPathSegment | _PlanErrorIndexPathSegment
-
-class _PlanErrorTextDetail(TypedDict):
-    kind: Literal["text", "long"]
-    value: str
-
-class _PlanErrorBooleanDetail(TypedDict):
-    kind: Literal["boolean"]
-    value: bool
-
-class _PlanErrorTextListDetail(TypedDict):
-    kind: Literal["text_list"]
-    value: list[str]
-
-type _PlanErrorDetail = _PlanErrorTextDetail | _PlanErrorBooleanDetail | _PlanErrorTextListDetail
-
-class PlanError(ValueError):
-    category: Literal[
-        "invalid_contract",
-        "unsupported_capability",
-        "resource_limit",
-        "integrity",
-    ]
-    code: str
-    message: str
-    path: list[_PlanErrorPathSegment]
-    details: Mapping[str, _PlanErrorDetail]
+def _error(code: ErrorCode, message: str | None = None) -> TypeBridgeError:
+    """The error for a table code, for host code to raise; ``message``
+    replaces the table text when the site has a more specific one."""
+    ...
 
 def plan_authority(declared_schema: bytes, scope: str, profile: str) -> PlanAuthority: ...
 def plan_authority_from_schema_authority(
@@ -176,11 +154,6 @@ def plan_authority_from_schema_authority(
 ) -> PlanAuthority: ...
 
 # Version gate — SSOT in crates/core/src/version.rs, re-exported here.
-class VersionError(Exception):
-    """Raised for TypeDB version window violations, band mismatches, probe failures, or parse errors."""
-
-    ...
-
 def min_supported_version() -> str:
     """Return the minimum supported TypeDB version as ``"3.13.0"``."""
     ...
@@ -1379,21 +1352,6 @@ def plan_prepare_remote_model_reduce_by_fields(
     reducers: Sequence[Literal["count", "sum", "min", "max", "mean", "median", "std"]],
     inputs: Sequence[MatchFieldHandle | None],
 ) -> PendingRemoteModelQuery: ...
-
-class MatchRequestError(Exception):
-    version: int
-    category: str
-    sdk_category: str
-    query_category: str | None
-    code: str
-    message: str
-    path: list[dict[str, object]]
-    details: dict[str, object]
-
-class UnknownEnumValueError(MatchRequestError, ValueError): ...
-class ProjectedCardinalityError(MatchRequestError, ValueError): ...
-class InvalidQueryRequestError(MatchRequestError, ValueError): ...
-
 def canonical_enum_spelling(kind: str, value: str) -> str: ...
 
 @final
@@ -1629,14 +1587,6 @@ class DynamicExpr:
     def not_(expression: DynamicExpr) -> DynamicExpr: ...
     @staticmethod
     def role_player(role_name: str, expression: DynamicExpr) -> DynamicExpr: ...
-
-class RawQueryError(RuntimeError):
-    details: dict[str, str | int | bool] | None
-    code: str
-    message: str
-    status: int
-    provider_code: str | None
-    commit_outcome: Literal["definitely_aborted", "unknown"] | None
 
 @final
 class RawTransaction:

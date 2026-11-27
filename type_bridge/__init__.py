@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from type_bridge_core import Iid, RawQueryError, RawTransaction
+from type_bridge_core import (
+    CommitConflict,
+    CommitOutcomeUnknown,
+    CommitRejected,
+    ErrorCategory,
+    ErrorCode,
+    Failure,
+    Iid,
+    RawQueryError,
+    RawTransaction,
+    TypeBridgeError,
+)
 
 from type_bridge import debug
-from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected, Failure
 from type_bridge.plan import (
     ExecutionProgramExplanation,
     Plan,
@@ -29,10 +39,13 @@ __all__ = [
     "RawTransaction",
     "BatchWriteResult",
     "WriteResult",
-    "Failure",
-    "CommitConflict",
+    "TypeBridgeError",
     "CommitRejected",
+    "CommitConflict",
     "CommitOutcomeUnknown",
+    "Failure",
+    "ErrorCategory",
+    "ErrorCode",
     # Database and session
     "Connection",
     "Database",

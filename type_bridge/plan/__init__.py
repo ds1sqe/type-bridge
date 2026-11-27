@@ -17,7 +17,7 @@ same canonical bytes as the same plan built in Rust, TypeScript or C::
 
 Plan authoring uses ``where`` for conditions and ``let`` for value bindings.
 Calls never fail on content: the first invalid call is raised by
-``build`` as a ``PlanError`` with ``.code``. A handle from another
+``build`` as a ``TypeBridgeError`` with ``.code``. A handle from another
 builder raises ``TypeError`` at once.
 """
 
@@ -35,6 +35,7 @@ from weakref import ReferenceType, ref
 from type_bridge_core import (
     Count,
     Documents,
+    ErrorCode,
     Exists,
     Iid,
     JsonValue,
@@ -42,12 +43,13 @@ from type_bridge_core import (
     Pending,
     PlanAnswer,
     PlanAuthority,
-    PlanError,
     PyRuntimeProjection,
     QueryLimits,
     Rows,
     StagedPlan,
     Transaction,
+    TypeBridgeError,
+    _error,
     _Plan,
     _PlanBuilderCore,
 )
@@ -66,7 +68,6 @@ __all__ = [
     "Pending",
     "Plan",
     "PlanExplanation",
-    "PlanError",
     "PlanBuilder",
     "PlanCondition",
     "PlanExpr",
@@ -925,14 +926,8 @@ def _bad_answer() -> Never:
     raise TypeError("the plan answer does not match its selected result")
 
 
-def _context_error(code: str, message: str) -> PlanError:
-    error = PlanError(f"{code}: {message}")
-    error.code = code
-    error.message = message
-    error.category = "invalid_contract"
-    error.path = []
-    error.details = {}
-    return error
+def _context_error(code: ErrorCode, message: str) -> TypeBridgeError:
+    return _error(code, message)
 
 
 _T = TypeVar("_T")

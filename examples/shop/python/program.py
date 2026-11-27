@@ -29,10 +29,9 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from type_bridge_core import MatchRequestError, ProxyConnection
+from type_bridge_core import ProxyConnection
 
-from type_bridge import CommitRejected, Database
-from type_bridge.failure import Failure
+from type_bridge import Database, TypeBridgeError
 from type_bridge.plan import Count, Exists, Matched, Plan, PlanAnswer, Rows
 
 models: Any = importlib.import_module(
@@ -199,10 +198,10 @@ def run(transaction: Any, plans: dict[str, Plan], names: tuple[str, ...]) -> dic
 # --8<-- [end:stage]
 
 
-def lost_race(error: Exception) -> bool:
+def lost_race(error: TypeBridgeError) -> bool:
     """True for a retry-safe conflict: another commit won and nothing was stored."""
-    failure = getattr(error, "failure", None)
-    return isinstance(failure, Failure) and failure.reason == "conflict" and failure.retry_safe
+    conflict = error.failure is not None and error.failure.reason == "conflict"
+    return conflict and error.retry_safe
 
 
 # --8<-- [start:race]
@@ -229,10 +228,9 @@ def race(open_transaction: Callable[[], Any], plan: Plan) -> list[Any]:
                             ready.wait()
                     _, matched[index] = answer(bought.result())
                     return
-                except (CommitRejected, MatchRequestError) as error:
-                    # A lost race is a typed conflict: CommitConflict on a
-                    # direct commit, a MatchRequestError carrying the same
-                    # failure through the proxy.
+                except TypeBridgeError as error:
+                    # A lost race is a typed conflict: CommitConflict at commit,
+                    # or the same failure on a plan the commit was running.
                     if not lost_race(error) or attempt + 1 == ATTEMPTS:
                         raise
                     conflicts.append(index)

@@ -1,57 +1,16 @@
 //! Python marshalling for the shared unchecked-query lifecycle.
 
 use crate::orm_runtime::provider_block_on;
-use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 use type_bridge_orm::session::raw::{RawQueryError as CoreRawError, RawTransaction};
-use type_bridge_orm::{CommitFailureCertainty, ProviderRuntimeOwner};
-
-pyo3::create_exception!(type_bridge_core, RawQueryError, PyRuntimeError);
+use type_bridge_orm::ProviderRuntimeOwner;
 
 pub(crate) fn raw_error(error: CoreRawError) -> PyErr {
-    Python::attach(|py| {
-        let exception = RawQueryError::new_err(error.to_string());
-        let value = exception.value(py);
-        let attributes = (|| -> PyResult<()> {
-            value.setattr("code", error.code)?;
-            value.setattr("message", error.message)?;
-            value.setattr("status", error.status)?;
-            if let Some(measure) = error.details {
-                let details = pyo3::types::PyDict::new(py);
-                details.set_item(
-                    "scope",
-                    match measure.scope {
-                        type_bridge_contract::execution_limits::RawByteScope::HttpRequest => {
-                            type_bridge_contract::execution_limits::scope::HTTP_REQUEST
-                        }
-                        type_bridge_contract::execution_limits::RawByteScope::RawReply => {
-                            type_bridge_contract::execution_limits::scope::RAW_REPLY
-                        }
-                    },
-                )?;
-                details.set_item("actual", measure.actual)?;
-                details.set_item("maximum", measure.maximum)?;
-                details.set_item("actual_is_lower_bound", measure.actual_is_lower_bound)?;
-                value.setattr("details", details)?;
-            } else {
-                value.setattr("details", py.None())?;
-            }
-            value.setattr("provider_code", error.provider_code)?;
-            value.setattr(
-                "commit_outcome",
-                error.commit_outcome.map(|outcome| match outcome {
-                    CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
-                    CommitFailureCertainty::Unknown => "unknown",
-                }),
-            )?;
-            Ok(())
-        })();
-        attributes.err().unwrap_or(exception)
-    })
+    crate::errors::raw_error(&error)
 }
 
 /// Explicit eager direct or single-query proxy raw context.
@@ -194,7 +153,6 @@ impl PyRawTransaction {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRawTransaction>()?;
-    module.add("RawQueryError", module.py().get_type::<RawQueryError>())?;
     Ok(())
 }
 
@@ -213,24 +171,32 @@ mod tests {
                 status: 503,
                 details: None,
                 provider_code: Some("CONNECTION".into()),
-                commit_outcome: Some(CommitFailureCertainty::Unknown),
+                commit_outcome: Some(type_bridge_orm::CommitFailureCertainty::Unknown),
             });
-            assert!(error.is_instance_of::<RawQueryError>(py));
+            assert!(crate::errors::is_instance(py, &error, "CommitOutcomeUnknown"));
             let value = error.value(py);
-            for (field, expected) in [
-                ("code", "commit_outcome_unknown"),
-                ("message", "exact provider message"),
-                ("provider_code", "CONNECTION"),
-                ("commit_outcome", "unknown"),
-            ] {
-                assert_eq!(
-                    value.getattr(field).unwrap().extract::<String>().unwrap(),
-                    expected
-                );
-            }
+            let text = |field: &str| value.getattr(field).unwrap().extract::<String>().unwrap();
+            assert_eq!(text("code"), "commit_outcome_unknown");
+            assert_eq!(text("message"), "exact provider message");
+            assert!(!value.getattr("retry_safe").unwrap().extract::<bool>().unwrap());
+            let details = value.getattr("details").unwrap();
+            let detail = |name: &str| details.get_item(name).unwrap().get_item("value").unwrap();
+            assert_eq!(detail("provider_code").extract::<String>().unwrap(), "CONNECTION");
+            assert_eq!(detail("status").extract::<u16>().unwrap(), 503);
+
+            let provider = raw_error(CoreRawError {
+                code: "INF2".into(),
+                message: "provider text".into(),
+                status: 400,
+                details: None,
+                provider_code: None,
+                commit_outcome: None,
+            });
+            assert!(crate::errors::is_instance(py, &provider, "RawQueryError"));
+            let value = provider.value(py);
             assert_eq!(
-                value.getattr("status").unwrap().extract::<u16>().unwrap(),
-                503
+                value.getattr("code").unwrap().extract::<String>().unwrap(),
+                "provider_operation_failed"
             );
         });
     }

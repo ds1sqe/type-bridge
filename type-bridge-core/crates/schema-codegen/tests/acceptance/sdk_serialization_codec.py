@@ -165,7 +165,7 @@ def main() -> None:
         lambda: generated.encode_archive([foreign_record]),
         "projected_record_schema_mismatch",
     )
-    if getattr(foreign_error, "sdk_category", None) != "invalid_input":
+    if getattr(foreign_error, "category", None) != "invalid_input":
         raise AssertionError("foreign-schema diagnostic category drifted")
     if getattr(foreign_error, "path", None) != [
         {"kind": "contract_field", "value": "declared_schema_identity"}
@@ -187,7 +187,7 @@ def main() -> None:
             "cancellation": {"code": cancellation_error.code, "partial_output": False},
             "deadline": {"code": deadline_error.code, "partial_output": False},
             "diagnostic": {
-                "category": foreign_error.sdk_category,
+                "category": foreign_error.category,
                 "code": foreign_error.code,
                 "path": ["declared_schema_identity"],
                 "payload_absent": True,
