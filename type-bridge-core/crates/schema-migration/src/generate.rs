@@ -549,6 +549,8 @@ pub fn write_generated_migration_under_lock(
             })
             .cloned()
             .collect::<Vec<_>>();
+        // Best effort: the error already reports the failed sync.
+        let _ = sync_authoring_directory(directory);
         if leftover.is_empty() {
             error
         } else {
