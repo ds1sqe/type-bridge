@@ -10,14 +10,16 @@ use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::reserved::{JOURNAL_CONTROL_SCHEMA_TYPEQL, MANAGED_FENCE_SCHEMA_TYPEQL};
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact};
 use type_bridge_schema::ManagedDeltaContext;
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
-    MigrationMergeRequest, VerifiedSchemaMigrationManifest, decode_verified_manifest,
-    encode_verified_manifest, generate_merge_migration, generate_next_migration,
-    migration_runtime_capability_vocabulary, select_merge_heads, verified_manifest_digest,
+    MigrationMergeRequest, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
+    decode_verified_manifest, encode_verified_manifest, encode_verified_migration_history_bundle,
+    generate_merge_migration, generate_next_migration, migration_runtime_capability_vocabulary,
+    select_merge_heads, verified_manifest_digest,
 };
 
 fn root() -> PathBuf {
@@ -52,11 +54,16 @@ fn schema(text: &str) -> DeclaredSchema {
     .unwrap()
 }
 
+/// The merged example schema: the join's target and its parents'.
+const MERGED: &str = "entity person; entity company; entity team;";
+
 /// `0001_person`, two branches `0002_company` and `0002_team`, and the merge
-/// `0003_sync` of both, as `make` and `merge` author them.
+/// `0003_sync` of both, as `make` and `merge` author them: the first
+/// manifest, the join, and the whole history.
 fn example_history() -> (
     VerifiedSchemaMigrationManifest,
     VerifiedSchemaMigrationManifest,
+    MigrationHistoryGraph,
 ) {
     let make = |manifests: &[VerifiedSchemaMigrationManifest], name: &str, target: &str| {
         let graph = MigrationHistoryGraph::from_verified(manifests.to_vec()).unwrap();
@@ -86,7 +93,8 @@ fn example_history() -> (
         "team",
         "entity person; entity team;",
     );
-    let graph = MigrationHistoryGraph::from_verified([person.clone(), company, team]).unwrap();
+    let mut manifests = vec![person.clone(), company, team];
+    let graph = MigrationHistoryGraph::from_verified(manifests.clone()).unwrap();
     let heads = select_merge_heads(&graph, None).unwrap();
     let merge = generate_merge_migration(
         &graph,
@@ -95,13 +103,16 @@ fn example_history() -> (
             base_name: "sync",
             heads: &heads,
             genesis_source: &schema(""),
-            desired: &schema("entity person; entity company; entity team;"),
+            desired: &schema(MERGED),
             accepted_drops: &BTreeSet::new(),
             context: &context(),
         },
     )
     .unwrap();
-    (person, merge.join().manifest().clone())
+    manifests.extend(merge.arms().iter().map(|arm| arm.manifest().clone()));
+    manifests.push(merge.join().manifest().clone());
+    let history = MigrationHistoryGraph::from_verified(manifests).unwrap();
+    (person, merge.join().manifest().clone(), history)
 }
 
 /// Return each `<!-- migration-example: NAME -->` block of the reference with
@@ -127,7 +138,7 @@ fn documented() -> Vec<(String, String, Option<String>)> {
 
 #[test]
 fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
-    let (person, join) = example_history();
+    let (person, join, _) = example_history();
     for (name, manifest) in [("manifest-v1.json", &person), ("join-v2.json", &join)] {
         let bytes = fs::read(fixtures().join(name)).unwrap();
         assert_eq!(bytes, encode_verified_manifest(manifest).unwrap(), "{name}");
@@ -138,6 +149,16 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
     )
     .unwrap();
     assert_eq!(decoded, person);
+    // A join decodes from its parents' target, the merged schema.
+    let decoded = decode_verified_manifest(
+        &fs::read(fixtures().join("join-v2.json")).unwrap(),
+        (&schema(MERGED), &context()),
+    )
+    .unwrap();
+    assert_eq!(
+        encode_verified_manifest(&decoded).unwrap(),
+        encode_verified_manifest(&join).unwrap()
+    );
 
     let examples = documented();
     let names = examples
@@ -183,7 +204,7 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
 #[test]
 #[ignore = "rewrites committed fixtures; run explicitly and review the diff"]
 fn regenerate_migration_reference_manifests() {
-    let (person, join) = example_history();
+    let (person, join, _) = example_history();
     fs::create_dir_all(fixtures()).unwrap();
     for (name, manifest) in [("manifest-v1.json", &person), ("join-v2.json", &join)] {
         fs::write(
@@ -196,4 +217,69 @@ fn regenerate_migration_reference_manifests() {
             verified_manifest_digest(manifest).unwrap().to_hex()
         );
     }
+}
+
+/// The text after `<!-- MARKER -->` in a fenced block of the reference.
+fn fenced(marker: &str) -> String {
+    let document = fs::read_to_string(root().join("docs/reference/migrations.md")).unwrap();
+    let (_, rest) = document
+        .split_once(&format!("<!-- {marker} -->\n"))
+        .unwrap_or_else(|| panic!("{marker} is in the reference"));
+    let (_, rest) = rest.split_once('\n').unwrap();
+    let (block, _) = rest.split_once("\n```").unwrap();
+    format!("{block}\n")
+}
+
+#[test]
+fn documented_control_schemas_are_the_frozen_ones() {
+    assert_eq!(
+        fenced("migration-control-schema: journal"),
+        JOURNAL_CONTROL_SCHEMA_TYPEQL
+    );
+    assert_eq!(
+        fenced("migration-control-schema: managed"),
+        MANAGED_FENCE_SCHEMA_TYPEQL
+    );
+}
+
+#[test]
+fn documented_bundle_shape_is_the_encoded_one() {
+    let (_, _, history) = example_history();
+    let bundle = encode_verified_migration_history_bundle(
+        &VerifiedMigrationHistoryBundle::from_graph(&history).unwrap(),
+    )
+    .unwrap();
+    let bundle: serde_json::Value = serde_json::from_slice(&bundle).unwrap();
+    let keys = |value: &serde_json::Value| {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&bundle), ["content", "fingerprint", "format"]);
+    assert_eq!(bundle["format"], "typebridge.migration-history-bundle/v1");
+    assert_eq!(keys(&bundle["content"]), ["entries", "heads"]);
+    let entries = bundle["content"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 6);
+    for entry in entries {
+        assert_eq!(
+            keys(entry),
+            [
+                "manifest",
+                "manifest_digest",
+                "source_schema",
+                "target_schema"
+            ]
+        );
+    }
+    assert_eq!(
+        bundle["content"]["heads"],
+        serde_json::json!([{"app_label": "example", "name": "0003_sync"}])
+    );
+    let document = fs::read_to_string(root().join("docs/reference/migrations.md")).unwrap();
+    assert!(document.contains(
+        r#"{"content":{"entries":[{"manifest":MANIFEST,"manifest_digest":H,"source_schema":DECLARED,"target_schema":DECLARED}],"heads":[ID]},"fingerprint":F,"format":"typebridge.migration-history-bundle/v1"}"#
+    ));
 }

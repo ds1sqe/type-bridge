@@ -222,26 +222,35 @@ The report lists every key a head changed, with the workspace's value:
 - `kept`, `overridden`, `workspace_only`: the workspace keeps, replaces or adds
   the value;
 - `conflict add_add | modify_modify | modify_delete`: the heads disagree and
-  the workspace's value resolves it;
-- `structural`: the workspace keeps the base value because the change
-  provably cannot return beside the other side's changes (the validator code
-  says why);
+  the workspace's value (one side's, or a third) resolves it;
+- `unresolved`: the heads disagree and the workspace kept the base value,
+  so neither change survives;
+- `structural`: the workspace keeps the base value and the change provably
+  cannot return, because something it needs is gone or something kept needs
+  what it removes (the validator code says why);
 - `dropped`: the workspace lost a change it could have kept;
-- `undecided`: the workspace lost a change, and the merge could neither find
-  a schema that keeps it nor prove that none exists;
-- `accepted`: a dropped or undecided change you dropped on purpose;
+- `undecided`: the workspace lost a change, and the merge could not tell
+  whether it could have kept it;
+- `accepted`: a dropped, undecided or unresolved change you gave up on
+  purpose, with the outcome it had;
 - `opaque transplant`: a TypeQL or user program copied onto a schema it was
   not written for. Review it.
 
-A dropped or undecided entry refuses the merge
-(`migration_merge_dropped_change`). Restore the change in the Split-YAML and
-rerun, or, when you drop it on purpose, name its key exactly as the report
+A merge or rebase never succeeds while it loses a change you did not accept,
+unless the change is `structural`. So `dropped`, `undecided` and `unresolved`
+entries refuse the merge (`migration_merge_dropped_change`). Restore the
+change in the Split-YAML (or resolve the conflict with a value) and rerun,
+or, when you give it up on purpose, name its key exactly as the report
 prints it after the outcome:
 
 ```bash
 type-bridge migration merge --name sync \
   --accept-drop '{"kind":"annotation","value":{"kind":{"kind":"range"},"subject":{"kind":"value","value":"age"}}}'
 ```
+
+Expect accepts for collisions: when the other side's change makes yours
+invalid (a `@key` beside its `@card`, say), the merge usually cannot prove
+it, so the entry is `undecided` until you accept it.
 
 Repeat `--accept-drop` per change; there is no flag that accepts them all.
 
@@ -258,7 +267,8 @@ instead and keep a linear history:
 
 ```bash
 type-bridge migration rollback --environment local \
-  --remove application/0005_team --remove application/0004_crew --execute
+  --remove application/0005_team --remove application/0004_crew \
+  --approve application/0005_team --approve application/0004_crew --execute
 type-bridge migration rebase --onto application/0004_company \
   --environment local --environment staging
 type-bridge migration plan

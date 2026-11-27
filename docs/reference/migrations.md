@@ -328,16 +328,16 @@ join's preview is comments only:
 -- theirs: app/H2
 -- arm app/J-arm-1 brings app/H1 to the merged schema
 -- head app/H2 is already at the merged schema
--- report:
---   <the merge report's text form, indented>
 ```
 
-`base:` is `genesis` without a common ancestor. A parent named `J-arm-<n>`
-with one parent is an arm whose parent is a merged head; any other parent is
-itself a merged head. With two merged heads (ours the smaller identity) the
-report is recomputed from history, with the join's target as the workspace
-schema; an empty report is `-- report: no key changed`. A preview ends with
-one newline. `migration plan` and `migration regenerate-previews` re-render
+`base:` is `genesis` without a common ancestor, and the line is left out when
+history does not determine one base. A parent named `J-arm-<n>` with one
+parent is an arm whose parent is a merged head; any other parent is itself a
+merged head. The `base`, `ours` and `theirs` lines appear with two merged
+heads (ours the smaller identity); the parent lines follow in the join's
+parent order. A preview ends with one newline. The join preview reads only
+what history records and never re-runs the merge classification: the merge
+report is printed by `migration merge`, not stored. `migration plan` and `migration regenerate-previews` re-render
 every preview and refuse a missing, stale or edited one
 (`workspace_migration_preview_mismatch`).
 
@@ -538,27 +538,32 @@ For base value `b`, ours `o` and theirs `t`:
 | changed | the merged value | `kept` (side) |
 | changed | `b` | a drop candidate: `dropped` (side), `structural` or `undecided` (side, cause) |
 | changed | another value | `overridden` (side) |
-| conflict | any | `conflict` (kind) |
+| conflict | `b` | `unresolved` (kind) |
+| conflict | any other | `conflict` (kind) |
 | unchanged | not `b` | `workspace_only` |
 
 Unchanged keys are not reported. `W` must validate under the same pipeline as
 any candidate below, else the merge is a contract error with that validator's
 diagnostic.
 
-A drop candidate is tried by re-applying it, with a set of other candidates
-of its side (candidates of both heads alike count for either side; any
-candidate when both heads made the change), to `W` and validating the result.
-Validation runs, in order: the fact assembler and declared-schema checks; the
-managed state (capabilities, scope, resolver); dependency completeness;
-function-body references. The workspaces considered are exactly these: `W`
-with some set of the candidate's side re-applied. A candidate is:
+The normative rule: a merge or rebase never succeeds while a dropped or
+conflicting change that `W` did not keep is unaccepted, unless the
+infeasibility rule proves it impossible. A drop candidate is a changed key
+`W` left at `b`; it is tried by re-applying it, with a set of other drop
+candidates (of either head), to `W` and validating the result. Validation
+runs, in order: the fact assembler and declared-schema checks; the managed
+state (capabilities, scope, resolver); dependency completeness; function-body
+references. Outcomes:
 
-- **dropped** when a tried set validates. Exact: that workspace keeps the
+- **structural** (reported, not blocking): the infeasibility rule proves the
+  change cannot be kept. This is the only way to lose a change without an
+  accept.
+- **dropped** (blocking): a tried set validates, so that workspace keeps the
   change.
-- **structural** when no considered workspace keeps it, proven by
-  infeasibility (step 2) or by trying every set (step 3). Exact.
-- **undecided** otherwise: the search found no valid set and proved none
-  impossible.
+- **undecided** (blocking): neither.
+- **unresolved** (blocking): a conflict `W` left at `b`, keeping neither
+  head's change. A conflict `W` resolves with one side's or a third value is
+  `conflict` and does not block.
 
 The cause of a structural or undecided entry is the code of its connected
 set's validation.
@@ -573,46 +578,45 @@ prerequisite edge pulls in by identity alone. An **intrinsic prerequisite** is
 one every schema requires: every dependency edge except an ownership's
 value-type path, a specialization's subtype path and function references.
 
-The decision, per candidate:
+**Infeasibility rule.** Over the drop candidates of both heads, remove to a
+fixed point every candidate that is unsupported: an intrinsic prerequisite of
+its changed fact (in its head) is neither in `W` with the same fact identity
+nor the changed fact of a remaining candidate; or `W` keeps an intrinsic
+dependent of the fact it removes that no remaining candidate removes or
+changes to a value whose prerequisites, in that candidate's head, no longer
+include the removed fact (a `relates` redefinition can drop `as`). A
+candidate removed this way is structural; no workspace formed by re-applying
+drop candidates can keep it.
+
+**Search** (it only tells dropped from undecided, for the report), per
+remaining candidate:
 
 1. Its connected set validates: dropped.
-2. It is infeasible: structural. A candidate is infeasible when an intrinsic
-   prerequisite of its changed fact is neither in `W` (same fact identity)
-   nor the changed fact of a feasible candidate, or when `W` keeps an
-   intrinsic dependent of the fact it removes that no feasible candidate
-   removes. Feasibility is decided to a fixed point for each side's pool;
-   only feasible candidates are tried below.
-3. Its reduced connected set, or all feasible candidates of its pool
-   together, validate: dropped. Otherwise, with at most two feasible
-   candidates in the pool, the candidate alone is tried; those were every set
-   holding it, so it is dropped or structural.
-4. A bounded search: the candidate with every candidate whose connected set
-   validates; then all feasible candidates less one failing candidate (not
-   in the root's reduced connected set) and every candidate whose reduced
-   connected set holds it. Any valid set: dropped; otherwise undecided.
+2. Its reduced connected set, or all remaining candidates together,
+   validate: dropped.
+3. The candidate with every candidate whose connected set lies within the
+   remaining candidates and validates; then all remaining candidates less one
+   failing candidate (not in the root's reduced connected set) and every
+   candidate whose reduced connected set holds it. Any valid set: dropped;
+   otherwise undecided.
 
-For `N` candidates the classification validates at most `6N + 4` schemas.
-Step 4 can miss a valid set that leaves out two or more colliding candidates
-at once; that candidate is then undecided, never structural. A workspace
-equal to the base, beside another head equal to the base, reports every
-candidate dropped.
+For `N` candidates the classification validates at most `4N + 2` schemas. A
+workspace equal to the base, beside another head equal to the base, reports
+every candidate dropped.
 
-**Blocking and accepting.** Dropped and undecided entries block: the merge
-refuses with `migration_merge_dropped_change` (details `dropped` and
-`undecided`, the counts) and the full report, unless each of them is
-accepted. A developer who drops a change on purpose names its key, exactly
-as the text report prints it (`declaration L`, `sub {TYPE}`, a fact identity's
-canonical JSON, or `capability ID`), with `--accept-drop <key>` (repeatable;
-`migration merge` and `migration rebase`); the entry is reported as
-`accepted` and no longer blocks. A key that names no dropped or undecided
-entry is `migration_merge_unknown_accepted_drop`. There is no way to accept
-every entry at once. So a merge never succeeds while a dropped change that
-some considered workspace keeps is unaccepted. Conflicts, structural,
-accepted, overridden and workspace-only entries never block; they are
-reported, never applied silently. The join preview re-derives the report of
-a committed join and prints each entry its merge accepted as `accepted`.
+**Blocking and accepting.** Dropped, undecided and unresolved entries block:
+the merge refuses with `migration_merge_dropped_change` (details `dropped`,
+`undecided` and `unresolved`, the counts) and the full report, unless each of
+them is accepted. A developer who loses a change on purpose names its key,
+exactly as the text report prints it, with `--accept-drop <key>`
+(repeatable; `migration merge` and `migration rebase`); the entry is
+reported as `accepted`, holding the outcome it had, and no longer blocks. A
+key that names no blocking entry is `migration_merge_unknown_accepted_drop`.
+There is no way to accept every entry at once. Kept, overridden, conflict,
+structural, accepted and workspace-only entries never block; they are
+reported, never applied silently.
 
-Typical structural causes (the set is not closed): `unknown_schema_fact_reference`
+Typical causes of structural and undecided entries (the set is not closed): `unknown_schema_fact_reference`
 (one side removed a type, role, value or annotation subject the other's
 addition uses), `schema_delta_missing_dependency` (an ownership's value type
 or a specialization's subtype path), `schema_inheritance_cycle`,
@@ -637,13 +641,22 @@ A report is the array of entries in key order. Each entry is
 an absent value being `null`. `KEY` is `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`
 (a label, a type, a fact identity or a capability id); `ITEM` is
 `{"kind":"fact","value":FACT}` or `{"kind":"capability","value":ID}`;
-`OUTCOME` is `{"kind":"kept"|"dropped"|"accepted"|"overridden","value":SIDE}`,
+`OUTCOME` is `{"kind":"kept"|"dropped"|"overridden","value":SIDE}`,
 `{"kind":"structural"|"undecided","value":{"cause":CODE,"side":SIDE}}`,
-`{"kind":"conflict","value":"add_add"|"modify_modify"|"modify_delete"}` or
-`{"kind":"workspace_only"}`, with `SIDE` `ours`, `theirs` or `both`. The text
-form prints each entry as `<outcome> <side>: <key>` followed by indented
-`base:`, `ours:`, `theirs:` and `workspace:` lines (`absent`, the fact's
-canonical JSON, or `required`).
+`{"kind":"conflict"|"unresolved","value":"add_add"|"modify_modify"|"modify_delete"}`,
+`{"kind":"accepted","value":OUTCOME}` (the outcome it was accepted from) or
+`{"kind":"workspace_only"}`, with `SIDE` `ours`, `theirs` or `both`.
+
+The text form prints each entry as `OUTCOME_TEXT: KEY_TEXT`, then four lines
+`  base: V`, `  ours: V`, `  theirs: V` and `  workspace: V`, where `V` is
+`absent`, the fact's canonical JSON, or `required` for a capability.
+Entries are separated by one newline. `OUTCOME_TEXT` is `kept SIDE`,
+`dropped SIDE`, `overridden SIDE`, `structural SIDE (CODE)`,
+`undecided SIDE (CODE)`, `conflict KIND`, `unresolved KIND`,
+`accepted OUTCOME_TEXT` or `workspace_only`. `KEY_TEXT`, the spelling
+`--accept-drop` takes, is `declaration L`, `sub TYPE` (the subtype's canonical
+JSON), the fact identity's canonical JSON, or `capability ID`. The CLI
+prints the report under `report:` with each line indented by two spaces.
 
 ## Transplanting a branch
 
@@ -847,6 +860,7 @@ scope and journal rows; any other fact is
 compared by declared identity (`migration_typedb_control_schema_mismatch`).
 There is no version attribute: the labels are the version.
 
+<!-- migration-control-schema: journal -->
 ```typeql
 define
 attribute typebridge-internal-journal-owner-key, value string;
@@ -886,8 +900,38 @@ state is `held` or `free`. The owner row has key `typebridge-journal-owner/v1`
 and names the managed database and scope
 (`migration_typedb_journal_owner_mismatch`). The managed database carries its
 own reserved partition: a fence mirror, the legacy-cutover anchor and
-data-step completion markers, which must match the frozen partition exactly
-when present.
+data-step completion markers. When any reserved fact is present, the
+partition must equal exactly:
+
+<!-- migration-control-schema: managed -->
+```typeql
+define
+attribute typebridge-internal-control-scope, value string;
+attribute typebridge-internal-lease-holder, value string;
+attribute typebridge-internal-lease-fence, value string;
+attribute typebridge-internal-lease-state, value string;
+attribute typebridge-internal-legacy-cutover-key, value string;
+attribute typebridge-internal-legacy-cutover-scope, value string;
+attribute typebridge-internal-legacy-cutover-fingerprint, value string;
+entity typebridge-internal-migration-control,
+    owns typebridge-internal-control-scope @key,
+    owns typebridge-internal-lease-holder @card(0..1),
+    owns typebridge-internal-lease-fence @card(1..1),
+    owns typebridge-internal-lease-state @card(1..1);
+entity typebridge-internal-legacy-cutover,
+    owns typebridge-internal-legacy-cutover-key @key,
+    owns typebridge-internal-legacy-cutover-scope @card(1..1),
+    owns typebridge-internal-legacy-cutover-fingerprint @card(1..1);
+attribute typebridge-internal-data-step-key, value string;
+attribute typebridge-internal-data-step-scope, value string;
+attribute typebridge-internal-data-step-migration, value string;
+attribute typebridge-internal-data-step-id, value string;
+entity typebridge-internal-data-step,
+    owns typebridge-internal-data-step-key @key,
+    owns typebridge-internal-data-step-scope @card(1..1),
+    owns typebridge-internal-data-step-migration @card(1..1),
+    owns typebridge-internal-data-step-id @card(1..1);
+```
 
 ### Rows
 
