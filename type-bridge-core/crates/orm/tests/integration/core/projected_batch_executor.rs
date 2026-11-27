@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::common::rust_binding::{server_supports_conformance, setup_db, unique_label};
 use crate::common::typedb::connect_options_from_env;
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
@@ -2497,8 +2498,8 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                     .await
                 };
                 assert_eq!(
-                    result.unwrap_err().code().as_str(),
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    result.unwrap_err().code(),
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
                 );
                 let observed = log.lock().unwrap();
                 assert!(observed.statements.is_empty());
@@ -4111,13 +4112,13 @@ async fn wide_relation_missing_player_refuses_before_allocation_live() {
     let assert_missing =
         |diagnostic: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic| {
             use type_bridge_contract::sdk_diagnostic::{
-                SdkDiagnosticCategory, SdkDiagnosticName, SdkDiagnosticPathSegment as Path,
+                SdkDiagnosticName, SdkDiagnosticPathSegment as Path,
             };
             assert_eq!(
                 diagnostic.code().as_str(),
                 "projected_batch_reference_missing"
             );
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+            assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
             assert_eq!(
                 diagnostic.path(),
                 &[
@@ -4664,10 +4665,7 @@ async fn explicit_wide_updates_keep_invocation_start_key_references_live() {
                 .await
                 .unwrap_err();
             assert_eq!(failure.code().as_str(), "projected_batch_reference_missing");
-            assert_eq!(
-                failure.category(),
-                type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Integrity
-            );
+            assert_eq!(failure.category(), ErrorCategory::Integrity);
             assert_eq!(raw.count().await.unwrap(), 2);
             let observed = log.lock().unwrap();
             assert_eq!(observed.opened, [TxType::Write]);

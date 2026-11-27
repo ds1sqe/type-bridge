@@ -17,7 +17,7 @@ use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use super::*;
 use crate::interceptor::{StagedWriteAuthority, CommitOutcome, PolicyPlan};
 use crate::transport::staged::{
-    create_router, STAGED_WRITE_NOT_AUTHORIZED, StagedExecutor, StagedOutcome, StagedOutcomeKind,
+    create_router, StagedExecutor, StagedOutcome, StagedOutcomeKind,
 };
 use type_bridge_orm::session::backend::BoundedAnswerLimits;
 
@@ -379,7 +379,7 @@ async fn unauthenticated_staged_write_is_refused_before_anything_opens() {
     let request = staged(&fixture, &[insert_plan(&fixture.declared)], TEST_NONCE);
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
     assert!(!reply.committed());
-    assert_eq!(failure_code(&reply), STAGED_WRITE_NOT_AUTHORIZED);
+    assert_eq!(failure_code(&reply), type_bridge_contract::error_code::ErrorCode::STAGED_WRITE_NOT_AUTHORIZED.as_str());
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.metrics.schema_exports.load(Ordering::SeqCst), 0);
 }
@@ -1082,7 +1082,7 @@ async fn staged_reads_enforce_the_advertised_answer_ceilings() {
     assert!(request.limits().max_items > 2);
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
     assert!(!reply.committed());
-    assert_eq!(failure_code(&reply), type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT);
+    assert_eq!(failure_code(&reply), type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str());
 
     // The request's own tighter budget binds below the ceiling too.
     let fixture = staged_fixture(default_pipeline(), false);
@@ -1094,7 +1094,7 @@ async fn staged_reads_enforce_the_advertised_answer_ceilings() {
     let plans = [rows_plan(&fixture.declared)];
     let request = staged_with(&fixture, &plans, TEST_NONCE, limits, now_ms());
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
-    assert_eq!(failure_code(&reply), type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT);
+    assert_eq!(failure_code(&reply), type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str());
 }
 
 /// Poll `done` until it holds, failing after five seconds.
@@ -1168,7 +1168,7 @@ async fn malformed_staged_requests_are_refused_before_anything_opens() {
     let reply = call(&fixture.router, "POST", "/v3/staged", oversized).await;
     assert_eq!(
         unbound_code(&fixture, &reply),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 0);
 }
@@ -1265,12 +1265,12 @@ async fn sdk_refused_write_keeps_its_code_and_applied_nothing() {
     );
     assert_eq!(
         error.diagnostic().code().as_str(),
-        STAGED_WRITE_NOT_AUTHORIZED
+        type_bridge_contract::error_code::ErrorCode::STAGED_WRITE_NOT_AUTHORIZED.as_str()
     );
     let Err(PendingError::Refused { diagnostic, .. }) = inserted.get() else {
         panic!("the handle keeps the refusal");
     };
-    assert_eq!(diagnostic.code().as_str(), STAGED_WRITE_NOT_AUTHORIZED);
+    assert_eq!(diagnostic.code().as_str(), type_bridge_contract::error_code::ErrorCode::STAGED_WRITE_NOT_AUTHORIZED.as_str());
     // The transaction stays usable: an empty commit is a no-op.
     tx.commit().await.expect("empty commit");
     assert_eq!(sent.lock().unwrap().len(), 1);
@@ -1381,8 +1381,8 @@ async fn staged_fetch_documents_are_validated_and_metered_before_signing() {
     let document = serde_json::json!({"_iid":"0x01", "_type":"transport-person", "attributes":{"transport-name":"Ada"}});
     for (max_items, max_bytes, expected) in [
         (10, 4096, None),
-        (0, 4096, Some(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT)),
-        (10, 1, Some(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT)),
+        (0, 4096, Some(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT)),
+        (10, 1, Some(type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT)),
     ] {
         let fixture = configured_staged_fixture(
             default_pipeline(),
@@ -1403,7 +1403,7 @@ async fn staged_fetch_documents_are_validated_and_metered_before_signing() {
         let request = staged(&fixture, &[plan], TEST_NONCE);
         let reply = verify(&fixture, &request, &post(&fixture, &request).await);
         match expected {
-            Some(code) => assert_eq!(failure_code(&reply), code),
+            Some(code) => assert_eq!(failure_code(&reply), code.as_str()),
             None => {
                 assert!(reply.committed());
                 assert!(
@@ -1640,6 +1640,7 @@ async fn staged_router_preserves_health_and_names_removed_routes() {
 
 #[cfg(feature = "typedb")]
 mod raw_tests {
+    use type_bridge_contract::error_code::ErrorCode;
     use super::*;
     use crate::transport::raw::RawQueryExecutor;
     use type_bridge_orm::session::staged::TransactionKind;
@@ -1668,7 +1669,7 @@ mod raw_tests {
             Box::pin(async move {
                 if let Some(gate) = &self.gate { gate.acquire().await.unwrap().forget(); }
                 if let Some(code) = self.precommit_refusal {
-                    return Err(RawQueryError { details: None, code: code.into(), message: "host bound refused before commit".into(), status: if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT { 413 } else { 504 }, commit_outcome: None });
+                    return Err(RawQueryError { details: None, code: code.into(), message: "host bound refused before commit".into(), status: if code == type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str() { 413 } else { 504 }, commit_outcome: None });
                 }
                 if self.oversized_answer { return Ok(vec![b' '; type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES + 1]); }
                 if self.drop_commit_reply {
@@ -1877,7 +1878,7 @@ mod raw_tests {
         for kind in ["write", "schema"] {
             let (status, body) = raw(&fixture, request("unchecked", kind, &format!("raw-unvouched-{kind}"))).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({"error": STAGED_WRITE_NOT_AUTHORIZED}));
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({"error": type_bridge_contract::error_code::ErrorCode::STAGED_WRITE_NOT_AUTHORIZED.as_str()}));
         }
         assert!(host.queries.lock().unwrap().is_empty());
         assert!(host.commits.lock().unwrap().is_empty());
@@ -1925,7 +1926,7 @@ mod raw_tests {
         let (status, body) = raw(&fixture, request("read huge", "read", "raw-answer-too-large")).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["error"], type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT);
+        assert_eq!(body["error"], type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str());
         assert_eq!(body["details"]["scope"], "raw_reply");
     }
     #[tokio::test]
@@ -1943,16 +1944,16 @@ mod raw_tests {
     }
     #[tokio::test]
     async fn raw_execution_bounds_have_typed_refusals_without_commit_observation() {
-        for (code, status) in [(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT, StatusCode::PAYLOAD_TOO_LARGE), ("transaction_deadline_exceeded", StatusCode::GATEWAY_TIMEOUT)] {
-            let host = Arc::new(RawHost { precommit_refusal: Some(code), ..Default::default() });
+        for (code, status) in [(type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT, StatusCode::PAYLOAD_TOO_LARGE), (ErrorCode::TRANSACTION_DEADLINE_EXCEEDED, StatusCode::GATEWAY_TIMEOUT)] {
+            let host = Arc::new(RawHost { precommit_refusal: Some(code.as_str()), ..Default::default() });
             let fixture = fixture(Arc::clone(&host), None);
             let (actual, body) = raw(&fixture, request("write rolled back", "write", "raw-bounded-precommit")).await;
             assert_eq!(actual, status);
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(body["error"], code);
-            if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
+            assert_eq!(body["error"], code.as_str());
+            if code == type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT {
                 assert_eq!(body["details"]["actual_is_lower_bound"], true);
-            } else { assert_eq!(body, serde_json::json!({"error": code})); }
+            } else { assert_eq!(body, serde_json::json!({"error": code.as_str()})); }
             assert!(host.commits.lock().unwrap().is_empty());
             assert_eq!(host.durable_writes.load(Ordering::SeqCst), 0);
         }

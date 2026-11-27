@@ -8,6 +8,7 @@ use crate::projected_batch_executor::{ExecutionLedger, native_request_bytes};
 use crate::query_plan_exec::PlanAnswer;
 use crate::session::staged::bounded;
 use crate::{QueryTarget, QueryTargetError, TxType};
+use type_bridge_contract::error_code::ErrorCode;
 
 enum FilteredUpdateInput {
     Iid(crate::ProjectedBatch),
@@ -29,7 +30,7 @@ impl ProjectedManagerFilter {
     fn require_exact_mutation(&self) -> Result<(), SdkExecutionDiagnostic> {
         if self.match_mode != MatchMode::Exact {
             return Err(invalid_input(
-                "manager_filter_write_requires_exact_model",
+                ErrorCode::MANAGER_FILTER_WRITE_REQUIRES_EXACT_MODEL,
                 "Filtered mutations require an exact model scope",
                 type_path(self.model()),
             ));
@@ -472,7 +473,7 @@ impl ProjectedManagerFilterExecutor<'_> {
             && transaction.tx_type() != TxType::Write
         {
             return Err(invalid_input(
-                "transaction_type_mismatch",
+                ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Filtered mutations require a borrowed write transaction",
                 type_path(filter.model()),
             )
@@ -663,7 +664,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                                 .any(|iid| item.iid().eq_ignore_ascii_case(iid.as_str()))
                             {
                                 return Err(crate::projected_batch_executor::integrity_at_row(
-                                    "projected_batch_update_identity_changed",
+                                    ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                                     "A projected update returned a different exact target IID",
                                     filter.model(),
                                     0,

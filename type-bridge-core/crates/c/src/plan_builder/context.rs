@@ -3,6 +3,7 @@ use super::*;
 use crate::generated_preflight::GENERATED_INPUT_PLAN_OPTIONS;
 use crate::projected_token::{TypeBridgeProjectedTokenV1, resolve_model_token, validate_token};
 use crate::query::TypeBridgeQueryLimitOverrideV1;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticName, SdkDiagnosticPathSegment};
 
@@ -173,7 +174,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_type_token(
             });
             builder.fail(
                 invalid(
-                    "plan_context_missing",
+                    ErrorCode::PLAN_CONTEXT_MISSING,
                     "The raw builder is unbound; use the generated package_plan_open constructor",
                 )
                 .try_with_path_prefix([SdkDiagnosticPathSegment::Argument(operation)])
@@ -318,10 +319,11 @@ pub unsafe extern "C" fn type_bridge_plan_builder_new_with_layout(
             target_pointer_width = "64",
             target_endian = "little"
         )) {
-            use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
+            use type_bridge_contract::error_code::ErrorCode;
+            use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
             return return_execution_error(
-                SdkExecutionDiagnostic::unsupported_capability(
-                    SdkDiagnosticCode::new("c_plan_view_abi_unsupported").expect("static code"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::C_PLAN_VIEW_ABI_UNSUPPORTED,
                     SdkDiagnosticMessage::new(
                         "Generated model views require the supported Linux x86_64 C ABI",
                     )
@@ -347,7 +349,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_new_with_layout(
         if unsafe { std::slice::from_raw_parts(digest.data, 32) } != layouts.digest() {
             return return_execution_error(
                 invalid(
-                    "c_plan_view_layout_mismatch",
+                    ErrorCode::C_PLAN_VIEW_LAYOUT_MISMATCH,
                     "The generated header and native runtime disagree on model-view layouts",
                 ),
                 out_diagnostics,

@@ -246,7 +246,7 @@ async fn raw_answers_match_typedb_http_and_host_refusal_writes_nothing() {
         .unwrap_err();
     assert_eq!(
         bounded.code,
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
     );
     assert_eq!(bounded.commit_outcome, None);
     let mut held = direct

@@ -5,9 +5,7 @@ use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
 use type_bridge_contract::id::{RoleId, StructId, TypeId, TypeKind};
 use type_bridge_contract::projection::{FieldTokenProjection, ProjectedTokenIdentity};
 use type_bridge_contract::schema::OwnsFactId;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_contract::value::CanonicalValue;
 use type_bridge_orm::{
     AttributeValue, InstalledRuntimeProjection, ProjectedAttributeValue, ProjectedCreate,
@@ -89,9 +87,8 @@ where
     ) {
         Ok(value) => value,
         Err(_) if installed_token_exists(installed, owns_identity, metadata) => {
-            return Err(manager_filter_error(SdkExecutionDiagnostic::integrity(
-                SdkDiagnosticCode::new("field_owner_mismatch")
-                    .expect("static manager-filter diagnostic code is valid"),
+            return Err(manager_filter_error(SdkExecutionDiagnostic::new(
+                ErrorCode::FIELD_OWNER_MISMATCH,
                 SdkDiagnosticMessage::new(
                     "The generated field token belongs to a different exact model owner",
                 )
@@ -1163,13 +1160,14 @@ fn model_error(
 
 #[cfg(test)]
 mod tests {
+    use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, TypeKind};
     use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
     use type_bridge_contract::schema::DocumentId;
     use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCategory, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+        SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
     };
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
     use type_bridge_schema_codegen::RustEmitter;
@@ -1288,7 +1286,7 @@ mod tests {
         .unwrap_err();
         assert_manager_adapter_error(
             &owner_error,
-            SdkDiagnosticCategory::Integrity,
+            ErrorCategory::Integrity,
             "field_owner_mismatch",
         );
 
@@ -1304,7 +1302,7 @@ mod tests {
         .unwrap_err();
         assert_manager_adapter_error(
             &package_error,
-            SdkDiagnosticCategory::Integrity,
+            ErrorCategory::Integrity,
             "generated_token_package_mismatch",
         );
 
@@ -1326,7 +1324,7 @@ mod tests {
             .unwrap_err();
         assert_manager_adapter_error(
             &manager_filter_error(scalar_error),
-            SdkDiagnosticCategory::InvalidInput,
+            ErrorCategory::InvalidInput,
             "wrong_scalar_domain",
         );
 
@@ -1348,12 +1346,12 @@ mod tests {
             .unwrap_err();
         assert_manager_adapter_error(
             &manager_filter_error(operator_error),
-            SdkDiagnosticCategory::InvalidInput,
+            ErrorCategory::InvalidPlan,
             "invalid_operator_for_type",
         );
     }
 
-    fn assert_manager_adapter_error(error: &Error, category: SdkDiagnosticCategory, code: &str) {
+    fn assert_manager_adapter_error(error: &Error, category: ErrorCategory, code: &str) {
         assert_eq!(error.rule(), code);
         let diagnostic = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
@@ -1680,7 +1678,7 @@ entities:
         let diagnostic = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
             .expect("common hydration validation retains its SDK diagnostic");
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
         assert_eq!(diagnostic.path(), path);
     }
 

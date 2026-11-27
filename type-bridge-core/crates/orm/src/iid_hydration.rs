@@ -213,7 +213,7 @@ pub(crate) fn check_statement_size(
 ) -> Result<(), type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic> {
     if query.typeql.len() > plan.limits().codec.max_bytes {
         return Err(crate::projected_batch_executor::resource_limit(
-            type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT,
             "One hydration IID exceeds the provider statement size ceiling",
             "plan_bytes",
             query.typeql.len() as u64,
@@ -300,12 +300,12 @@ async fn execute(
                 u32::try_from(*read_count).unwrap_or(u32::MAX),
             )
             .map_err(|diagnostic| {
-                if diagnostic.code().as_str()
-                    == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                if diagnostic.code()
+                    == type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
                 {
                     crate::match_request::MatchError::new(
                         crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
                         "Model hydration exceeds the provider statement ceiling",
                     )
                     .measurement(

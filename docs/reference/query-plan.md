@@ -1050,7 +1050,7 @@ execution does not try to commit a TypeDB read transaction.
 
 The public authoring outcome is non-exhaustive and uses the existing
 `SdkExecutionDiagnostic`, not a second failure model. Failure details follow the
-SDK diagnostic vocabulary: version, category, sdk_category, query_category,
+SDK diagnostic vocabulary: version, category (the code's table category),
 code, message, path and typed details. Typed failure details (`retry_safe`,
 `phase`, `code`, `rejection`, `lock_kind`, `annotation`, and the staged index in
 the path) join this same vocabulary when present; the released codes stay as

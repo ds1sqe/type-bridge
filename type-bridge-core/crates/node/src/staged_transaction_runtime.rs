@@ -6,6 +6,7 @@
 //! host JSON, so a proxy commit raises the same typed failure as a direct one.
 
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use napi::bindgen_prelude::{ClassInstance, Env, Object, Unknown};
 use napi_derive::napi;
@@ -47,12 +48,10 @@ pub(crate) fn staged_options(
     Ok(options.with_kind(kind))
 }
 
-fn lifecycle_error(code: &'static str, message: &'static str) -> napi::Error {
-    use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-    };
-    crate::match_runtime::napi_sdk_diagnostic(SdkExecutionDiagnostic::transaction_failure(
-        SdkDiagnosticCode::new(code).expect("static lifecycle code"),
+fn lifecycle_error(code: ErrorCode, message: &'static str) -> napi::Error {
+    use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
+    crate::match_runtime::napi_sdk_diagnostic(SdkExecutionDiagnostic::new(
+        code,
         SdkDiagnosticMessage::new(message).expect("static lifecycle message"),
     ))
 }
@@ -64,7 +63,7 @@ fn pending_error(error: &PendingError) -> napi::Error {
         }
         (_, Some(diagnostic)) => crate::match_runtime::napi_sdk_diagnostic(diagnostic),
         (_, None) => lifecycle_error(
-            "transaction_invalid_state",
+            ErrorCode::TRANSACTION_INVALID_STATE,
             "The transaction lifecycle operation is invalid",
         ),
     }
@@ -312,7 +311,7 @@ impl NodeStagedTransaction {
     fn lock(&self) -> napi::Result<tokio::sync::MutexGuard<'_, Transaction>> {
         self.inner.try_lock().map_err(|_| {
             lifecycle_error(
-                "transaction_busy",
+                ErrorCode::TRANSACTION_BUSY,
                 "A commit on this transaction is still running",
             )
         })

@@ -1300,7 +1300,7 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
     );
     assert_eq!(
         failure_code(&refused),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
 
     let large_name = "x".repeat(10_000);
@@ -1334,7 +1334,7 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
     );
     assert_eq!(
         failure_code(&reply),
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
     );
     let remote_failure = reply.diagnostic().unwrap().host_json().unwrap();
     let direct_failure = serde_json::to_value(direct_failure.host_json()).unwrap();
@@ -2352,7 +2352,7 @@ async fn generated_manager_filter_targets_share_answers_and_one_staged_exchange(
         .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
     assert_eq!(
         diagnostic.code().as_str(),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
     );
     {
         let captured = bounded_requests.lock().unwrap();

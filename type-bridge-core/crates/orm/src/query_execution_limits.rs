@@ -5,13 +5,13 @@ pub use type_bridge_contract::limits::QueryTimeout;
 
 use std::collections::BTreeMap;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{
     ANSWER_LIMIT_FIELDS, LIMIT_SOURCE_CONFIGURED, LIMIT_SOURCE_DEFAULT, answer_limit_field,
 };
 use type_bridge_contract::query_model_limits::RemoteModelLimits;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-    SdkQueryDiagnosticCategory, SdkQueryDiagnosticPathKind,
+    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkQueryDiagnosticPathKind,
 };
 
 use crate::match_request::MatchExecutionLimits;
@@ -189,24 +189,18 @@ impl QueryExecutionDeadline {
     /// returning the canonical redacted SDK diagnostic on interruption.
     #[doc(hidden)]
     pub fn check(self, cancellation: &AnswerCancellation) -> Result<(), SdkExecutionDiagnostic> {
-        let (category, code) = if cancellation.is_cancelled() {
-            (SdkQueryDiagnosticCategory::Cancelled, "provider_cancelled")
+        let code = if cancellation.is_cancelled() {
+            ErrorCode::PROVIDER_CANCELLED
         } else if self.is_expired() {
-            (
-                SdkQueryDiagnosticCategory::ResourceLimit,
-                "transaction_deadline_exceeded",
-            )
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED
         } else {
             return Ok(());
         };
-        let diagnostic = SdkExecutionDiagnostic::query_failure(
-            category,
-            SdkDiagnosticCode::new(code).expect("static query interruption code is canonical"),
-        )
-        .try_at(SdkDiagnosticPathSegment::Query(
-            SdkQueryDiagnosticPathKind::ProviderEvidence,
-        ))
-        .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
+        let diagnostic = SdkExecutionDiagnostic::from_code(code)
+            .try_at(SdkDiagnosticPathSegment::Query(
+                SdkQueryDiagnosticPathKind::ProviderEvidence,
+            ))
+            .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
         Err(diagnostic)
     }
 }
@@ -215,11 +209,11 @@ impl QueryExecutionDeadline {
 const DIMENSION_BY_REFUSAL_CODE: [(&str, &str); 8] = [
     ("transaction_deadline_exceeded", "timeout_milliseconds"),
     (
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
         "items",
     ),
     (
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
         "bytes",
     ),
     ("hydrated_thing_limit", "graph_nodes"),
@@ -227,7 +221,7 @@ const DIMENSION_BY_REFUSAL_CODE: [(&str, &str); 8] = [
     ("collected_concept_limit", "collection_members"),
     ("hydrated_role_player_limit", "role_players"),
     (
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
         "statements",
     ),
 ];
@@ -782,14 +776,14 @@ mod tests {
         assert_eq!(
             explicit.refusal_details(
                 AnswerTransport::Direct,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
             ),
             Some(("statements", 3, LIMIT_SOURCE_CONFIGURED))
         );
         assert_eq!(
             unset.refusal_details(
                 AnswerTransport::Direct,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
             ),
             Some(("statements", 3, LIMIT_SOURCE_DEFAULT))
         );
@@ -1039,22 +1033,22 @@ mod tests {
     fn refusals_name_the_default_of_their_own_transport() {
         let direct = QueryExecutionResourceLimits::default_for(AnswerTransport::Direct);
         let proxy = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
-        let code = type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT;
+        let code = type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT;
         assert_eq!(
-            direct.refusal_details(AnswerTransport::Direct, code),
+            direct.refusal_details(AnswerTransport::Direct, code.as_str()),
             Some(("items", 100_000, LIMIT_SOURCE_DEFAULT))
         );
         assert_eq!(
-            proxy.refusal_details(AnswerTransport::Proxy, code),
+            proxy.refusal_details(AnswerTransport::Proxy, code.as_str()),
             Some(("items", 65_536, LIMIT_SOURCE_DEFAULT))
         );
         assert_eq!(
-            proxy.refusal_details(AnswerTransport::Direct, code),
+            proxy.refusal_details(AnswerTransport::Direct, code.as_str()),
             Some(("items", 65_536, LIMIT_SOURCE_CONFIGURED)),
             "the proxy default is a configured value on a direct session"
         );
         assert_eq!(
-            direct.refusal_details(AnswerTransport::Proxy, code),
+            direct.refusal_details(AnswerTransport::Proxy, code.as_str()),
             Some(("items", 100_000, LIMIT_SOURCE_CONFIGURED)),
             "the direct default is a configured value on a proxy connection"
         );

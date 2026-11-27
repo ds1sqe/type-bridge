@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::limits::{
     CodecLimits, MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_DEPTH,
@@ -16,9 +17,7 @@ use type_bridge_contract::projected_record::{
     MAX_PROJECTED_ARCHIVE_BYTES, MAX_PROJECTED_ARCHIVE_RECORDS, MAX_PROJECTED_DECODED_WEIGHT,
     MAX_PROJECTED_RECORD_BYTES, ProjectedArchive, ProjectedRecord,
 };
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_contract::value::CanonicalValue;
 
 use crate::abi::{
@@ -315,24 +314,20 @@ impl TypeBridgeProjectedStruct {
     }
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C canonical archive code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C canonical archive message is valid")
 }
 
 fn invalid_record() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_INVALID,
         message("Canonical record bytes are invalid for the installed schema package"),
     )
 }
 
 fn invalid_archive() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_archive_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_ARCHIVE_INVALID,
         message("Canonical archive bytes are invalid for the installed schema package"),
     )
 }
@@ -364,29 +359,29 @@ fn canonical_decode_error(
 }
 
 fn invalid_value() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_value_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_VALUE_INVALID,
         message("Projected value cannot be encoded by this installed schema package"),
     )
 }
 
 fn wrong_record_kind() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_kind_mismatch"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_KIND_MISMATCH,
         message("Canonical record kind differs from the requested generated result kind"),
     )
 }
 
 fn wrong_record_type() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_type_mismatch"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_TYPE_MISMATCH,
         message("Canonical record type differs from the requested generated token"),
     )
 }
 
 fn invalid_struct_member() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_struct_member_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_STRUCT_MEMBER_INVALID,
         message("Projected struct member index is outside the exact generated declaration"),
     )
 }

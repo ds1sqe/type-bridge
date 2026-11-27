@@ -6,9 +6,10 @@ use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_orm::projected_batch::ProjectedBatchConstructionControl;
 use type_bridge_orm::{
@@ -85,102 +86,98 @@ pub struct TypeBridgeProjectedBatchResult {
     things: Vec<Arc<ProjectedThing>>,
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-batch code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-batch message is canonical")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
+fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value))
 }
 
-fn integrity(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(code(code_value), message(message_value))
+fn integrity(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
 fn invalid_operation() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_operation_invalid",
+        ErrorCode::C_PROJECTED_BATCH_OPERATION_INVALID,
         "The projected batch operation tag is outside the closed operation set",
     )
 }
 
 fn invalid_row_form() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_row_form_invalid",
+        ErrorCode::C_PROJECTED_BATCH_ROW_FORM_INVALID,
         "The IID and projected create inputs do not match the batch operation",
     )
 }
 
 fn invalid_iid() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_iid_invalid",
+        ErrorCode::C_PROJECTED_BATCH_IID_INVALID,
         "The projected batch IID is not canonical TypeDB identity text",
     )
 }
 
 fn create_model_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_create_model_mismatch",
+        ErrorCode::C_PROJECTED_BATCH_CREATE_MODEL_MISMATCH,
         "The projected create value does not match the batch model",
     )
 }
 
 fn batch_package_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_package_mismatch",
+        ErrorCode::C_PROJECTED_BATCH_PACKAGE_MISMATCH,
         "The projected batch and execution target retain different packages",
     )
 }
 
 fn result_model_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_result_model_mismatch",
+        ErrorCode::C_PROJECTED_BATCH_RESULT_MODEL_MISMATCH,
         "The expected generated model does not match the projected batch result",
     )
 }
 
 fn result_operation_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_result_operation_mismatch",
+        ErrorCode::C_PROJECTED_BATCH_RESULT_OPERATION_MISMATCH,
         "The expected operation does not match the projected batch result",
     )
 }
 
 fn delete_result_has_no_thing() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_delete_result_has_no_thing",
+        ErrorCode::C_PROJECTED_BATCH_DELETE_RESULT_HAS_NO_THING,
         "Delete batch results do not expose projected things",
     )
 }
 
 fn result_index_out_of_bounds() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_result_index_out_of_bounds",
+        ErrorCode::C_PROJECTED_BATCH_RESULT_INDEX_OUT_OF_BOUNDS,
         "The projected batch result index is outside the input sequence",
     )
 }
 
 fn inactive_transaction() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_batch_transaction_inactive",
+        ErrorCode::C_PROJECTED_BATCH_TRANSACTION_INACTIVE,
         "Projected batch execution requires an active write transaction",
     )
 }
 
 fn result_shape_invalid() -> SdkExecutionDiagnostic {
     integrity(
-        "c_projected_batch_result_shape_invalid",
+        ErrorCode::C_PROJECTED_BATCH_RESULT_SHAPE_INVALID,
         "The projected batch executor returned an incompatible result shape",
     )
 }
 
 fn result_thing_model_mismatch() -> SdkExecutionDiagnostic {
     integrity(
-        "c_projected_batch_result_thing_model_mismatch",
+        ErrorCode::C_PROJECTED_BATCH_RESULT_THING_MODEL_MISMATCH,
         "The projected batch executor returned a thing for a different model",
     )
 }
@@ -3252,7 +3249,7 @@ plays:
             assert!(result.is_null());
             assert_eq!(
                 diagnostic_code(diagnostics),
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
             );
             close_diagnostics(&mut diagnostics);
             let state = state.lock().unwrap();

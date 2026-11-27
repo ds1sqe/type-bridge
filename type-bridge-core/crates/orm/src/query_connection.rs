@@ -1419,9 +1419,8 @@ impl QueryTarget<'_> {
 }
 
 fn caller_owned_exchange() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new("proxy_exchange_caller_owned")
-            .expect("static proxy diagnostic code is canonical"),
+    SdkExecutionDiagnostic::new(
+        type_bridge_contract::error_code::ErrorCode::PROXY_EXCHANGE_CALLER_OWNED,
         type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
             "This proxy connection's exchange is performed by the caller",
         )
@@ -1469,16 +1468,14 @@ pub fn authority_route_reply(
 /// Returns `proxy_authority_response_invalid` for any other body.
 pub fn decode_authority_fingerprint_reply(body: &[u8]) -> Result<String, SdkExecutionDiagnostic> {
     crate::plan_authority::decode_authority_fingerprint(body).ok_or_else(|| {
-        SdkExecutionDiagnostic::integrity(
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-                "proxy_authority_response_invalid",
-            )
-            .expect("static code"),
+        SdkExecutionDiagnostic::new(
+            type_bridge_contract::error_code::ErrorCode::PROXY_AUTHORITY_RESPONSE_INVALID,
             type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
                 "The proxy did not answer with its schema authority",
             )
             .expect("static message"),
         )
+        .stored_value()
     })
 }
 
@@ -1574,10 +1571,14 @@ pub(crate) mod policy_tests {
                 )
                 .unwrap();
                 let (outcome, answers) = if self.mode == 1 {
-                    (StagedOutcome::Failed { diagnostic: SdkExecutionDiagnostic::query_failure(
-                        type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticCategory::InvalidPlan,
-                        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new("write_policy_refused").unwrap(),
-                    ) }, vec![])
+                    (
+                        StagedOutcome::Failed {
+                            diagnostic: SdkExecutionDiagnostic::from_code(
+                                type_bridge_contract::error_code::ErrorCode::WRITE_POLICY_REFUSED,
+                            ),
+                        },
+                        vec![],
+                    )
                 } else {
                     (
                         StagedOutcome::Committed,
@@ -1743,11 +1744,8 @@ pub(crate) mod policy_tests {
                             cancellation.cancel();
                             Ok(())
                         } else {
-                            Err(SdkExecutionDiagnostic::invalid_input(
-                                type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-                                    "mapper_rejected",
-                                )
-                                .unwrap(),
+                            Err(SdkExecutionDiagnostic::new(
+                                type_bridge_contract::error_code::ErrorCode::MAPPER_REJECTED,
                                 type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
                                     "private mapper input",
                                 )
@@ -1802,7 +1800,7 @@ pub(crate) mod policy_tests {
             .unwrap_err();
         assert_eq!(
             error.diagnostic().code().as_str(),
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         assert!(transport.seen.lock().unwrap().is_empty());
         let cancellation = AnswerCancellation::default();

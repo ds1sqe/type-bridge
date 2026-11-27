@@ -1283,7 +1283,7 @@ mod tests {
         };
         assert_eq!(
             error.code().as_str(),
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
         );
     }
 

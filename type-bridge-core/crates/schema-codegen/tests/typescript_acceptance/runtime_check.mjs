@@ -619,7 +619,8 @@ function remoteSignedReply(payload, advertisement) {
     const kinds = {long:"signed", text_list:"query_identity_list", text:"query_identity"};
     const details = Object.fromEntries(Object.entries(payload.details).map(([name,value]) => [name,{kind:kinds[value.kind]??value.kind,value:value.value}]));
     const pathKinds = {field:"contract_field",identifier:"contract_identity"};
-    const diagnostic = {version:1,category:"result_decode",sdk_category:"integrity",query_category:"result_decode",code:payload.code,message:"Typed query evidence does not match the validated request invocation",path:payload.path.map(item=>({kind:pathKinds[item.kind]??item.kind,value:item.value})),details};
+    // The SDK form carries the code's table category.
+    const diagnostic = {version:1,category:"provider",code:payload.code,message:"Typed query evidence does not match the validated request invocation",path:payload.path.map(item=>({kind:pathKinds[item.kind]??item.kind,value:item.value})),details};
     payload = {answers:[],format:"typebridge.query-remote-response/v3",nonce:payload.nonce,outcome:{kind:"failed",diagnostic},request:payload.request};
   }
 

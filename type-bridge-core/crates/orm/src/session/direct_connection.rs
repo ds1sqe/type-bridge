@@ -2,8 +2,9 @@
 
 use std::fmt;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_core_lib::version::{DEFAULT_HTTP_PORT, GeneratedPackageRelease};
 
@@ -142,34 +143,34 @@ pub(super) fn prepare_direct_connection(
     validate_noncredential_text(
         &policy.endpoint,
         MAX_ENDPOINT_BYTES,
-        "direct_connection_endpoint_limit_exceeded",
+        ErrorCode::DIRECT_CONNECTION_ENDPOINT_LIMIT_EXCEEDED,
         "The provider endpoint exceeds its stable byte ceiling",
-        "direct_connection_endpoint_empty",
+        ErrorCode::DIRECT_CONNECTION_ENDPOINT_EMPTY,
         "The provider endpoint is empty",
     )?;
     if !super::database::is_identity_safe_provider_address(&policy.endpoint) {
-        return Err(invalid_input(
-            "direct_connection_endpoint_invalid",
+        return Err(refusal(
+            ErrorCode::DIRECT_CONNECTION_ENDPOINT_INVALID,
             "The provider endpoint is not one canonical credential-free host and port",
         ));
     }
     if policy.endpoint.contains(',') {
-        return Err(unsupported(
-            "direct_connection_multi_endpoint_unsupported",
+        return Err(refusal(
+            ErrorCode::DIRECT_CONNECTION_MULTI_ENDPOINT_UNSUPPORTED,
             "Generated direct connections support exactly one provider endpoint",
         ));
     }
     validate_noncredential_text(
         &policy.database,
         MAX_DATABASE_BYTES,
-        "direct_connection_database_limit_exceeded",
+        ErrorCode::DIRECT_CONNECTION_DATABASE_LIMIT_EXCEEDED,
         "The database name exceeds its stable byte ceiling",
-        "direct_connection_database_empty",
+        ErrorCode::DIRECT_CONNECTION_DATABASE_EMPTY,
         "The database name is empty",
     )?;
     if policy.http_port == 0 {
-        return Err(invalid_input(
-            "direct_connection_http_port_invalid",
+        return Err(refusal(
+            ErrorCode::DIRECT_CONNECTION_HTTP_PORT_INVALID,
             "The authoritative HTTP probe port is invalid",
         ));
     }
@@ -195,18 +196,18 @@ pub(super) fn prepare_direct_connection(
         &policy.username,
         MAX_USERNAME_BYTES,
         false,
-        "direct_connection_username_limit_exceeded",
+        ErrorCode::DIRECT_CONNECTION_USERNAME_LIMIT_EXCEEDED,
         "The username exceeds its stable byte ceiling",
-        "direct_connection_username_empty",
+        ErrorCode::DIRECT_CONNECTION_USERNAME_EMPTY,
         "The username is empty",
     )?;
     validate_credential(
         &policy.password,
         MAX_PASSWORD_BYTES,
         true,
-        "direct_connection_password_limit_exceeded",
+        ErrorCode::DIRECT_CONNECTION_PASSWORD_LIMIT_EXCEEDED,
         "The password exceeds its stable byte ceiling",
-        "direct_connection_password_empty",
+        ErrorCode::DIRECT_CONNECTION_PASSWORD_EMPTY,
         "The password is empty",
     )?;
 
@@ -232,14 +233,11 @@ pub(super) fn prepare_direct_connection(
 /// Lower secure connection errors for bindings without retaining private causes.
 #[doc(hidden)]
 pub fn lower_secure_connect_error(error: SecureConnectError) -> SdkExecutionDiagnostic {
-    if let Some(code_value) = error.configuration_code() {
-        let code = code(code_value);
-        let message = message("The direct connection TLS policy is invalid");
-        return if code_value == "tls_custom_root_ca_too_large" {
-            SdkExecutionDiagnostic::resource_limit(code, message)
-        } else {
-            SdkExecutionDiagnostic::invalid_input(code, message)
-        };
+    if let Some(code) = error.configuration_code() {
+        return SdkExecutionDiagnostic::new(
+            code,
+            message("The direct connection TLS policy is invalid"),
+        );
     }
     let error: OrmError = error.into_runtime_error().into();
     lower_execution_error(error, SdkProviderOperation::Connect)
@@ -256,8 +254,8 @@ fn require_exact_package_profile(
         .semantic_profile()
         .and_then(|profile| GeneratedPackageRelease::for_profile(profile.as_str()))
         .ok_or_else(|| {
-            unsupported(
-                "direct_connection_semantic_profile_unsupported",
+            refusal(
+                ErrorCode::DIRECT_CONNECTION_SEMANTIC_PROFILE_UNSUPPORTED,
                 "The generated package semantic profile is unsupported for direct connection",
             )
         })
@@ -266,20 +264,20 @@ fn require_exact_package_profile(
 fn validate_noncredential_text(
     value: &str,
     maximum: usize,
-    limit_code: &'static str,
+    limit_code: ErrorCode,
     limit_message: &'static str,
-    empty_code: &'static str,
+    empty_code: ErrorCode,
     empty_message: &'static str,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if value.len() > maximum {
-        return Err(resource_limit(limit_code, limit_message));
+        return Err(refusal(limit_code, limit_message));
     }
     if value.is_empty() {
-        return Err(invalid_input(empty_code, empty_message));
+        return Err(refusal(empty_code, empty_message));
     }
     if value.as_bytes().contains(&0) {
-        return Err(invalid_input(
-            "direct_connection_text_nul_invalid",
+        return Err(refusal(
+            ErrorCode::DIRECT_CONNECTION_TEXT_NUL_INVALID,
             "A direct connection configuration value contains a NUL byte",
         ));
     }
@@ -291,20 +289,20 @@ fn validate_credential(
     value: &str,
     maximum: usize,
     allow_empty: bool,
-    limit_code: &'static str,
+    limit_code: ErrorCode,
     limit_message: &'static str,
-    empty_code: &'static str,
+    empty_code: ErrorCode,
     empty_message: &'static str,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if value.len() > maximum {
-        return Err(resource_limit(limit_code, limit_message));
+        return Err(refusal(limit_code, limit_message));
     }
     if value.is_empty() && !allow_empty {
-        return Err(invalid_input(empty_code, empty_message));
+        return Err(refusal(empty_code, empty_message));
     }
     if value.as_bytes().contains(&0) {
-        return Err(invalid_input(
-            "direct_connection_credential_nul_invalid",
+        return Err(refusal(
+            ErrorCode::DIRECT_CONNECTION_CREDENTIAL_NUL_INVALID,
             "A direct connection credential contains a NUL byte",
         ));
     }
@@ -328,20 +326,9 @@ fn lower_tls_configuration(error: SecureConnectError) -> SdkExecutionDiagnostic 
     lower_secure_connect_error(error)
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
-}
-
-fn unsupported(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::unsupported_capability(code(code_value), message(message_value))
-}
-
-fn resource_limit(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(code(code_value), message(message_value))
-}
-
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static direct connection diagnostic code is canonical")
+/// A refusal under `code`, whose table category it takes.
+fn refusal(code: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code, message(text))
 }
 
 fn message(value: &'static str) -> SdkDiagnosticMessage {

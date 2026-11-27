@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::{Fingerprint, SemanticProfileId};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
@@ -6,7 +7,7 @@ use type_bridge_contract::projection::{
 };
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
 };
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::{
@@ -269,9 +270,10 @@ fn complete_role_player(
         .unwrap()
 }
 
+#[track_caller]
 fn assert_code(
     diagnostic: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic,
-    category: SdkDiagnosticCategory,
+    category: ErrorCategory,
     code: &str,
 ) {
     assert_eq!(diagnostic.category(), category);
@@ -280,13 +282,14 @@ fn assert_code(
 
 /// A stored value that breaks an input rule is an integrity refusal naming
 /// the rule.
+#[track_caller]
 fn assert_stored(
     diagnostic: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic,
     rule: &str,
 ) {
     assert_code(
         diagnostic,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "stored_value_constraint_violation",
     );
     let rule_detail = diagnostic
@@ -306,7 +309,7 @@ fn assert_generated_token_package_mismatch(
 ) {
     assert_code(
         diagnostic,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "generated_token_package_mismatch",
     );
     assert_eq!(
@@ -403,7 +406,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
             .unwrap_err();
     assert_code(
         &wrong_domain,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "wrong_scalar_domain",
     );
     assert!(
@@ -431,7 +434,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
     .unwrap_err();
     assert_code(
         &regex,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "regex_constraint_violation",
     );
 
@@ -463,7 +466,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
     .unwrap_err();
     assert_code(
         &bad_alias,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "regex_constraint_violation",
     );
 
@@ -476,7 +479,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
     .unwrap_err();
     assert_code(
         &missing,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "missing_required_field",
     );
 
@@ -499,7 +502,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
     .unwrap_err();
     assert_code(
         &duplicate,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "duplicate_field_token",
     );
 
@@ -517,11 +520,7 @@ fn canonical_scalars_and_create_fields_use_exact_semantic_tokens() {
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &unknown,
-        SdkDiagnosticCategory::InvalidInput,
-        "field_not_creatable",
-    );
+    assert_code(&unknown, ErrorCategory::InvalidInput, "field_not_creatable");
 }
 
 #[test]
@@ -536,7 +535,7 @@ fn scalar_constraints_keep_stable_annotation_order_and_exact_long_bound_details(
     .unwrap_err();
     assert_code(
         &regex,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "regex_constraint_violation",
     );
     assert_eq!(
@@ -553,7 +552,7 @@ fn scalar_constraints_keep_stable_annotation_order_and_exact_long_bound_details(
     .unwrap_err();
     assert_code(
         &values,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "values_constraint_violation",
     );
     assert_eq!(values.path(), [SdkDiagnosticPathSegment::Type(nickname)],);
@@ -565,7 +564,7 @@ fn scalar_constraints_keep_stable_annotation_order_and_exact_long_bound_details(
             .unwrap_err();
     assert_code(
         &upper,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "range_constraint_violation",
     );
     assert_eq!(upper.path(), [SdkDiagnosticPathSegment::Type(constrained)],);
@@ -661,7 +660,7 @@ fn owner_long_ranges_preserve_exact_create_and_hydration_diagnostics() {
             .unwrap_err();
     assert_code(
         &create_lower,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "range_constraint_violation",
     );
     assert_eq!(
@@ -677,7 +676,7 @@ fn owner_long_ranges_preserve_exact_create_and_hydration_diagnostics() {
         ProjectedCreate::try_new(&installed, robot.clone(), robot_fields(51), vec![]).unwrap_err();
     assert_code(
         &create_upper,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "range_constraint_violation",
     );
     assert_eq!(
@@ -757,7 +756,7 @@ fn keys_and_unique_facts_keep_their_local_preflight_boundaries() {
     .unwrap_err();
     assert_code(
         &missing_key,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "missing_required_field",
     );
     assert_eq!(
@@ -847,7 +846,7 @@ fn references_preserve_iid_precedence_and_exactly_one_key_fallback() {
     .unwrap_err();
     assert_code(
         &ambiguous,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "ambiguous_reference_keys",
     );
 
@@ -856,7 +855,7 @@ fn references_preserve_iid_precedence_and_exactly_one_key_fallback() {
             .unwrap_err();
     assert_code(
         &invalid_iid,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "noncanonical_iid",
     );
 }
@@ -883,7 +882,7 @@ fn abstract_nominal_references_work_but_materialized_values_stay_concrete() {
         ProjectedCreate::try_new(&installed, actor.clone(), vec![], vec![]).unwrap_err();
     assert_code(
         &abstract_create,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "model_not_constructible",
     );
     let abstract_thing =
@@ -907,7 +906,7 @@ fn relation_roles_enforce_domain_duplicates_and_cardinality() {
         ProjectedCreate::try_new(&installed, membership.clone(), vec![], vec![]).unwrap_err();
     assert_code(
         &missing,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "missing_required_role",
     );
 
@@ -923,7 +922,7 @@ fn relation_roles_enforce_domain_duplicates_and_cardinality() {
     .unwrap_err();
     assert_code(
         &rejected,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "role_player_not_accepted",
     );
 
@@ -949,7 +948,7 @@ fn relation_roles_enforce_domain_duplicates_and_cardinality() {
     .unwrap_err();
     assert_code(
         &too_many,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "role_cardinality_violation",
     );
 
@@ -962,7 +961,7 @@ fn relation_roles_enforce_domain_duplicates_and_cardinality() {
     .unwrap_err();
     assert_code(
         &duplicate,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "duplicate_role_token",
     );
 }
@@ -1016,7 +1015,7 @@ fn ordered_distinct_construction_preserves_order_and_rejects_canonical_duplicate
     .unwrap_err();
     assert_code(
         &duplicate,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "ordered_distinct_duplicate",
     );
     assert_eq!(
@@ -1079,7 +1078,7 @@ fn ordered_distinct_players_preserve_order_and_reject_projected_identity_duplica
     .unwrap_err();
     assert_code(
         &duplicate,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "ordered_distinct_duplicate",
     );
     assert_eq!(
@@ -1292,7 +1291,7 @@ fn hydrated_things_are_complete_nonrecursive_and_classify_result_failures_as_int
     let missing_player_iid = ProjectedRolePlayer::try_new(&installed, key_only).unwrap_err();
     assert_code(
         &missing_player_iid,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_player_iid_missing",
     );
 
@@ -1381,7 +1380,7 @@ fn hydrated_things_are_complete_nonrecursive_and_classify_result_failures_as_int
     .unwrap_err();
     assert_code(
         &exact_hydration,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_role_player_not_accepted",
     );
 }
@@ -1493,7 +1492,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
     .unwrap_err();
     assert_code(
         &missing_complete_key,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_reference_key_mismatch",
     );
 
@@ -1532,7 +1531,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
     .unwrap_err();
     assert_code(
         &missing_reference_key,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_reference_key_mismatch",
     );
 
@@ -1555,7 +1554,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
     .unwrap_err();
     assert_code(
         &wrong_form,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_role_player_form_mismatch",
     );
 
@@ -1609,11 +1608,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
         ],
     )
     .unwrap_err();
-    assert_code(
-        &extra,
-        SdkDiagnosticCategory::Integrity,
-        "field_not_readable",
-    );
+    assert_code(&extra, ErrorCategory::Integrity, "field_not_readable");
 
     let organization = type_id(TypeKind::Entity, "organization");
     let outside_domain = ProjectedRolePlayer::try_new_complete_for_hydration(
@@ -1625,7 +1620,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
     .unwrap_err();
     assert_code(
         &outside_domain,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_role_player_not_accepted",
     );
 
@@ -1638,7 +1633,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
     .unwrap_err();
     assert_code(
         &complete_relation,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "complete_relation_role_player_unsupported",
     );
 
@@ -1763,7 +1758,7 @@ fn total_payload_bytes_are_bounded_before_a_create_value_is_returned() {
     let diagnostic = ProjectedCreate::try_new(&installed, person, fields, vec![]).unwrap_err();
     assert_code(
         &diagnostic,
-        SdkDiagnosticCategory::ResourceLimit,
+        ErrorCategory::ResourceLimit,
         "projected_model_byte_limit_exceeded",
     );
 }
@@ -1808,7 +1803,7 @@ fn eager_member_counts_refuse_exactly_as_encoding() {
         validate_projected_create_member_count(&projection, &membership, "member", 0).unwrap_err();
     assert_code(
         &missing,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "missing_required_role",
     );
 
@@ -1818,7 +1813,7 @@ fn eager_member_counts_refuse_exactly_as_encoding() {
         validate_projected_create_member_count(&constrained, &person, "handle", 3).unwrap_err();
     assert_code(
         &field_violation,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "field_cardinality_violation",
     );
     assert_eq!(
@@ -1833,7 +1828,7 @@ fn eager_member_counts_refuse_exactly_as_encoding() {
             .unwrap_err();
     assert_code(
         &unknown,
-        SdkDiagnosticCategory::InvalidInput,
+        ErrorCategory::InvalidInput,
         "projected_member_unknown",
     );
 }
@@ -1900,7 +1895,7 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
             .unwrap_err();
     assert_code(
         &unknown,
-        SdkDiagnosticCategory::Integrity,
+        ErrorCategory::Integrity,
         "hydrated_member_unknown",
     );
 }

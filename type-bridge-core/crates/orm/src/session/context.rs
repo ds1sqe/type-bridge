@@ -18,8 +18,9 @@ use crate::match_request::selected_result_executor::SelectedResultExecutor;
 use crate::match_request::{
     CapabilitySet, MatchExecutionLimits, ValidatedMatchRequest, ValidatedMatchResult,
 };
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_core_lib::version::Version;
 
@@ -1068,9 +1069,8 @@ fn consumed_error() -> OrmError {
 }
 
 fn transaction_rollback_only_diagnostic() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::transaction_failure(
-        SdkDiagnosticCode::new("transaction_rollback_only")
-            .expect("the rollback-only diagnostic code is canonical"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::TRANSACTION_ROLLBACK_ONLY,
         SdkDiagnosticMessage::new("The transaction is rollback-only and cannot be committed")
             .expect("the rollback-only diagnostic message is canonical"),
     )
@@ -1107,7 +1107,8 @@ mod tests {
     use std::future::pending;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::Notify;
-    use type_bridge_contract::sdk_diagnostic::{SdkCommitFailureOutcome, SdkDiagnosticCategory};
+    use type_bridge_contract::error_code::ErrorCategory;
+    use type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome;
 
     #[derive(Clone, Copy)]
     enum CommitResult {
@@ -1933,7 +1934,7 @@ mod tests {
             .await;
 
         let diagnostic = context.commit_sdk().await.unwrap_err();
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Transaction);
+        assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
         assert_eq!(diagnostic.code().as_str(), "transaction_rollback_only");
         assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
         assert_eq!(calls.classified_commits.load(Ordering::SeqCst), 0);
@@ -1955,7 +1956,7 @@ mod tests {
         // The second commit never reaches the provider, so it must not
         // claim an unknown durability outcome.
         let diagnostic = context.commit_sdk().await.unwrap_err();
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Transaction);
+        assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
         assert_eq!(diagnostic.code().as_str(), "transaction_state_invalid");
         assert!(diagnostic.failure().is_none());
         assert_eq!(calls.classified_commits.load(Ordering::SeqCst), 1);

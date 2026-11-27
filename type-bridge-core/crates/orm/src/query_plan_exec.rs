@@ -488,7 +488,7 @@ pub(crate) fn check_fixed_statements(
     if fixed_entries > policy.statement_limit() as usize {
         return Err(crate::match_request::MatchError::new(
             crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "plan stack exceeds the provider-statement ceiling",
         )
         .measurement(
@@ -547,7 +547,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         if statements > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
                 crate::match_request::MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
                 "plan stack exceeds the provider-statement ceiling",
             )
             .measurement(

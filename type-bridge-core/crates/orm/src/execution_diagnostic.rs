@@ -1,12 +1,11 @@
 //! Redacted lowering into the binding-neutral SDK execution diagnostic.
 
-use type_bridge_contract::diagnostic::{
-    Diagnostic, DiagnosticCategory, DiagnosticDetailValue, DiagnosticPathSegment,
-};
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue, DiagnosticPathSegment};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkCommitFailureOutcome, SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
-    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
-    SdkQueryDiagnosticCategory, SdkQueryDiagnosticIdentity, SdkQueryDiagnosticPathKind,
+    SdkCommitFailureOutcome, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
+    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkQueryDiagnosticIdentity, SdkQueryDiagnosticPathKind,
 };
 use type_bridge_core_lib::version::VersionError;
 
@@ -15,9 +14,7 @@ use crate::error::{ClassifiedCommitError, CommitFailureCertainty, OrmError};
 use crate::hooks::HookError;
 use crate::match_request::result_validation::exactly_one_cardinality_error;
 use crate::match_request::selected_result_executor::released_plan_execution_error;
-use crate::match_request::{
-    MatchError, MatchErrorCategory, MatchErrorDetailValue, MatchErrorPathSegment,
-};
+use crate::match_request::{MatchError, MatchErrorDetailValue, MatchErrorPathSegment};
 
 pub(crate) fn lower_orm_error(
     error: &OrmError,
@@ -50,34 +47,34 @@ fn lower_orm_error_base(
             VersionError::Unsupported { .. }
             | VersionError::BandMismatch { .. }
             | VersionError::EmbeddedUnavailable { .. }
-            | VersionError::FeatureUnsupported { .. } => unsupported(
-                "provider_version_unsupported",
+            | VersionError::FeatureUnsupported { .. } => refusal(
+                ErrorCode::PROVIDER_VERSION_UNSUPPORTED,
                 "The provider version is outside the supported execution window",
             ),
         },
         OrmError::Connection(_) | OrmError::QueryExecution(_) => {
             SdkExecutionDiagnostic::provider_failure(provider_operation)
         }
-        OrmError::Transaction(_) => transaction(
-            "transaction_state_invalid",
+        OrmError::Transaction(_) => refusal(
+            ErrorCode::TRANSACTION_STATE_INVALID,
             "The transaction state does not permit the requested operation",
         ),
         OrmError::Hydration { .. } => integrity(
-            "provider_hydration_failed",
+            ErrorCode::PROVIDER_HYDRATION_FAILED,
             "Provider evidence could not be hydrated as the projected model",
         ),
-        OrmError::NotFound(_) => invalid_input(
-            "thing_not_found",
+        OrmError::NotFound(_) => refusal(
+            ErrorCode::THING_NOT_FOUND,
             "No exact projected thing exists for the supplied identity",
         ),
-        OrmError::InvalidFilter(_) => invalid_input(
-            "invalid_operation_input",
+        OrmError::InvalidFilter(_) => refusal(
+            ErrorCode::INVALID_OPERATION_INPUT,
             "The operation input does not satisfy the projected model contract",
         ),
         OrmError::DescriptorValidation { .. }
         | OrmError::DescriptorConflict { .. }
         | OrmError::DescriptorNotFound(_) => integrity(
-            "runtime_projection_mismatch",
+            ErrorCode::RUNTIME_PROJECTION_MISMATCH,
             "Runtime descriptor state does not match the installed projection",
         ),
         OrmError::Compilation(_) | OrmError::Serialization(_) => {
@@ -85,13 +82,13 @@ fn lower_orm_error_base(
         }
         OrmError::Schema(error) => match error {
             SchemaError::Validation { .. } | SchemaError::Conflict { .. } => integrity(
-                "schema_authority_mismatch",
+                ErrorCode::SCHEMA_AUTHORITY_MISMATCH,
                 "Schema authority does not match the installed runtime projection",
             ),
         },
         OrmError::Hook(error) => match error {
-            HookError::Rejected { .. } => invalid_input(
-                "operation_rejected",
+            HookError::Rejected { .. } => refusal(
+                ErrorCode::OPERATION_REJECTED,
                 "The operation was rejected before provider completion",
             ),
             HookError::Internal { .. } => SdkExecutionDiagnostic::internal_failure(),
@@ -108,8 +105,8 @@ fn lower_orm_error_base(
 #[doc(hidden)]
 #[must_use]
 pub fn query_resource_closed_diagnostic() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "query_resource_closed",
+    refusal(
+        ErrorCode::QUERY_RESOURCE_CLOSED,
         "The generated query resource is closed",
     )
 }
@@ -166,23 +163,11 @@ pub fn lower_match_error(error: &MatchError) -> SdkExecutionDiagnostic {
     let mut diagnostic = if error.code().as_str() == "generated_token_package_mismatch" {
         SdkExecutionDiagnostic::generated_token_package_mismatch()
     } else {
-        let category = match error.category() {
-            MatchErrorCategory::InvalidPlan => SdkQueryDiagnosticCategory::InvalidPlan,
-            MatchErrorCategory::Cardinality => SdkQueryDiagnosticCategory::Cardinality,
-            MatchErrorCategory::UnsupportedCapability => {
-                SdkQueryDiagnosticCategory::UnsupportedCapability
-            }
-            MatchErrorCategory::StaleSchema => SdkQueryDiagnosticCategory::StaleSchema,
-            MatchErrorCategory::ResourceLimit => SdkQueryDiagnosticCategory::ResourceLimit,
-            MatchErrorCategory::Cancelled => SdkQueryDiagnosticCategory::Cancelled,
-            MatchErrorCategory::Provider => SdkQueryDiagnosticCategory::Provider,
-            MatchErrorCategory::ResultDecode => SdkQueryDiagnosticCategory::ResultDecode,
-        };
-        let code = SdkDiagnosticCode::new(error.code().as_str().to_owned()).unwrap_or_else(|_| {
-            SdkDiagnosticCode::new("invalid_query_diagnostic_code")
-                .expect("fallback typed query code is canonical")
-        });
-        SdkExecutionDiagnostic::query_failure(category, code)
+        // A query refusal reads its code's table text.
+        SdkExecutionDiagnostic::from_code(
+            ErrorCode::find(error.code().as_str())
+                .unwrap_or(ErrorCode::INVALID_QUERY_DIAGNOSTIC_CODE),
+        )
     };
     for segment in error.path().segments() {
         let Some(segment) = lower_match_path(segment) else {
@@ -218,7 +203,7 @@ pub fn lower_match_error(error: &MatchError) -> SdkExecutionDiagnostic {
 #[doc(hidden)]
 #[must_use]
 pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnostic {
-    if error.code().as_str() == PUT_AMBIGUOUS_MATCH {
+    if error.code().as_str() == "put_ambiguous_match" {
         return put_ambiguous_match();
     }
     if error.code().as_str() == "query_model_exactly_one" {
@@ -240,19 +225,10 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
         return lower_match_error(&released_plan_execution_error(&error));
     }
 
-    let category = match error.category() {
-        DiagnosticCategory::InvalidContract => SdkQueryDiagnosticCategory::InvalidPlan,
-        DiagnosticCategory::UnsupportedCapability => {
-            SdkQueryDiagnosticCategory::UnsupportedCapability
-        }
-        DiagnosticCategory::ResourceLimit => SdkQueryDiagnosticCategory::ResourceLimit,
-        DiagnosticCategory::Cancelled => SdkQueryDiagnosticCategory::Cancelled,
-        DiagnosticCategory::Integrity => SdkQueryDiagnosticCategory::ResultDecode,
-    };
-    let Ok(code) = SdkDiagnosticCode::new(error.code().as_str().to_owned()) else {
+    let Some(mut diagnostic) = SdkExecutionDiagnostic::from_remote_code(error.code().as_str())
+    else {
         return SdkExecutionDiagnostic::internal_failure();
     };
-    let mut diagnostic = SdkExecutionDiagnostic::query_failure(category, code);
     for segment in error.path().segments() {
         let segment = match segment {
             DiagnosticPathSegment::Field(value) => {
@@ -275,9 +251,6 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
         diagnostic = next;
     }
     for (key, value) in error.details() {
-        if key == "query_category" {
-            continue;
-        }
         let Ok(name) = SdkDiagnosticName::new(key.clone()) else {
             continue;
         };
@@ -495,12 +468,10 @@ fn is_admissible_query_identity_list_detail(key: &str) -> bool {
     )
 }
 
-pub(crate) const PUT_AMBIGUOUS_MATCH: &str = "put_ambiguous_match";
-
 /// A single-row put whose pattern matched several existing instances.
 pub(crate) fn put_ambiguous_match() -> SdkExecutionDiagnostic {
-    invalid_input(
-        PUT_AMBIGUOUS_MATCH,
+    refusal(
+        ErrorCode::PUT_AMBIGUOUS_MATCH,
         "The put pattern matched more than one existing instance",
     )
 }
@@ -508,7 +479,7 @@ pub(crate) fn put_ambiguous_match() -> SdkExecutionDiagnostic {
 /// Map a plan-answer diagnostic to its ORM error; an ambiguous put is
 /// invalid input, every other answer failure is a result-decode error.
 pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
-    if diagnostic.code().as_str() == PUT_AMBIGUOUS_MATCH {
+    if diagnostic.code().as_str() == "put_ambiguous_match" {
         return OrmError::ExecutionDiagnostic(Box::new(put_ambiguous_match()));
     }
     crate::match_request::MatchError::new(
@@ -519,24 +490,13 @@ pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
     .into()
 }
 
-fn invalid_input(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message))
+/// A refusal under `code`, whose table category it takes.
+fn refusal(code: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code, sdk_message(text))
 }
 
-fn unsupported(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::unsupported_capability(sdk_code(code), sdk_message(message))
-}
-
-fn integrity(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message))
-}
-
-fn transaction(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::transaction_failure(sdk_code(code), sdk_message(message))
-}
-
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static ORM SDK diagnostic code is canonical")
+fn integrity(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value()
 }
 
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
@@ -545,9 +505,11 @@ fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
 
 #[cfg(test)]
 mod tests {
+    use crate::match_request::MatchErrorCategory;
+    use type_bridge_contract::diagnostic::DiagnosticCategory;
+    use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkQueryDiagnosticCategory,
-        SdkQueryDiagnosticPathKind,
+        SdkDiagnosticDetailValue, SdkQueryDiagnosticPathKind,
     };
     use type_bridge_core_lib::version::Version;
 
@@ -560,7 +522,7 @@ mod tests {
             OrmError::Transaction(SECRET.to_owned()),
             SdkProviderOperation::Read,
         );
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Transaction);
+        assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
         assert_eq!(diagnostic.code().as_str(), "transaction_state_invalid");
         assert!(!format!("{diagnostic:?} {diagnostic}").contains(SECRET));
     }
@@ -576,7 +538,7 @@ mod tests {
                 OrmError::UnsupportedVersion(error),
                 SdkProviderOperation::Schema,
             );
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Provider);
+            assert_eq!(diagnostic.category(), ErrorCategory::Provider);
             assert_eq!(diagnostic.code().as_str(), "provider_operation_failed");
             assert_eq!(
                 diagnostic.details().values().next(),
@@ -597,28 +559,22 @@ mod tests {
             }),
             SdkProviderOperation::Connect,
         );
-        assert_eq!(
-            diagnostic.category(),
-            SdkDiagnosticCategory::UnsupportedCapability
-        );
+        assert_eq!(diagnostic.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(diagnostic.code().as_str(), "provider_version_unsupported");
     }
 
     #[test]
     fn budget_measurements_have_equal_native_and_proxy_types() {
-        use type_bridge_contract::execution_limits::*;
+        use type_bridge_contract::execution_limits::{diagnostic, scope};
         for code in [
-            REQUEST_BYTE_LIMIT,
-            RESPONSE_BYTE_LIMIT,
-            PROCESSED_ITEM_LIMIT,
-            STATEMENT_COUNT_LIMIT,
+            ErrorCode::REQUEST_BYTE_LIMIT,
+            ErrorCode::RESPONSE_BYTE_LIMIT,
+            ErrorCode::PROCESSED_ITEM_LIMIT,
+            ErrorCode::STATEMENT_COUNT_LIMIT,
         ] {
             let native = lower_match_error(
-                &MatchError::new(MatchErrorCategory::ResourceLimit, code, "limit").measurement(
-                    scope::ANSWER_STREAM,
-                    7,
-                    6,
-                ),
+                &MatchError::new(MatchErrorCategory::ResourceLimit, code.as_str(), "limit")
+                    .measurement(scope::ANSWER_STREAM, 7, 6),
             );
             let remote =
                 lower_remote_query_diagnostic(diagnostic(code, scope::ANSWER_STREAM, 7, 6));
@@ -630,64 +586,22 @@ mod tests {
     }
 
     #[test]
-    fn match_categories_retain_the_exact_query_category_and_stable_code() {
-        let cases = [
-            (
-                MatchErrorCategory::InvalidPlan,
-                SdkDiagnosticCategory::InvalidInput,
-                SdkQueryDiagnosticCategory::InvalidPlan,
-            ),
-            (
-                MatchErrorCategory::Cardinality,
-                SdkDiagnosticCategory::InvalidInput,
-                SdkQueryDiagnosticCategory::Cardinality,
-            ),
-            (
-                MatchErrorCategory::UnsupportedCapability,
-                SdkDiagnosticCategory::UnsupportedCapability,
-                SdkQueryDiagnosticCategory::UnsupportedCapability,
-            ),
-            (
-                MatchErrorCategory::StaleSchema,
-                SdkDiagnosticCategory::Integrity,
-                SdkQueryDiagnosticCategory::StaleSchema,
-            ),
-            (
-                MatchErrorCategory::ResourceLimit,
-                SdkDiagnosticCategory::ResourceLimit,
-                SdkQueryDiagnosticCategory::ResourceLimit,
-            ),
-            (
-                MatchErrorCategory::Cancelled,
-                SdkDiagnosticCategory::Cancelled,
-                SdkQueryDiagnosticCategory::Cancelled,
-            ),
-            (
-                MatchErrorCategory::Provider,
-                SdkDiagnosticCategory::Provider,
-                SdkQueryDiagnosticCategory::Provider,
-            ),
-            (
-                MatchErrorCategory::ResultDecode,
-                SdkDiagnosticCategory::Integrity,
-                SdkQueryDiagnosticCategory::ResultDecode,
-            ),
-        ];
-
-        for (match_category, sdk_category, query_category) in cases {
+    fn match_errors_take_the_code_table_category_and_text() {
+        for code in [
+            ErrorCode::QUERY_PLAN_DURATION_RANGE,
+            ErrorCode::NOT_UNIQUE,
+            ErrorCode::PROVIDER_CANCELLED,
+            ErrorCode::REQUEST_TOKEN_MISMATCH,
+        ] {
             let diagnostic = lower_match_error(&MatchError::new(
-                match_category,
-                "stable_query_code",
+                MatchErrorCategory::InvalidPlan,
+                code.as_str(),
                 "dynamic message is discarded",
             ));
-            assert_eq!(diagnostic.category(), sdk_category);
-            assert_eq!(diagnostic.code().as_str(), "stable_query_code");
-            assert_eq!(
-                diagnostic
-                    .details()
-                    .get(&SdkDiagnosticName::new("query_category").unwrap()),
-                Some(&SdkDiagnosticDetailValue::QueryCategory(query_category))
-            );
+            assert_eq!(diagnostic.code(), code);
+            assert_eq!(diagnostic.category(), code.category());
+            assert_eq!(diagnostic.message().as_str(), code.message());
+            assert!(diagnostic.details().is_empty());
         }
     }
 
@@ -703,10 +617,7 @@ mod tests {
             .with_detail("capability", "query.input.given-rows"),
         );
 
-        assert_eq!(
-            diagnostic.category(),
-            SdkDiagnosticCategory::UnsupportedCapability
-        );
+        assert_eq!(diagnostic.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(
             diagnostic.code().as_str(),
             "schema_function_given_rows_unsupported"
@@ -729,18 +640,16 @@ mod tests {
 
     #[test]
     fn in_flight_cancellation_is_cancelled_while_timeout_remains_resource_limit() {
-        for (category, code, sdk_category, query_category) in [
+        for (category, code, sdk_category) in [
             (
                 MatchErrorCategory::Cancelled,
                 "provider_cancelled",
-                SdkDiagnosticCategory::Cancelled,
-                SdkQueryDiagnosticCategory::Cancelled,
+                ErrorCategory::Cancelled,
             ),
             (
                 MatchErrorCategory::ResourceLimit,
                 "transaction_deadline_exceeded",
-                SdkDiagnosticCategory::ResourceLimit,
-                SdkQueryDiagnosticCategory::ResourceLimit,
+                ErrorCategory::ResourceLimit,
             ),
         ] {
             let diagnostic = lower_match_error(
@@ -754,12 +663,6 @@ mod tests {
                 &[SdkDiagnosticPathSegment::Query(
                     SdkQueryDiagnosticPathKind::ProviderEvidence
                 )]
-            );
-            assert_eq!(
-                diagnostic
-                    .details()
-                    .get(&SdkDiagnosticName::new("query_category").unwrap()),
-                Some(&SdkDiagnosticDetailValue::QueryCategory(query_category))
             );
         }
     }
@@ -776,7 +679,7 @@ mod tests {
             .with_detail("actual", actual);
 
             let diagnostic = lower_remote_query_diagnostic(error);
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+            assert_eq!(diagnostic.category(), ErrorCategory::Cardinality);
             assert_eq!(diagnostic.code().as_str(), code);
             assert_eq!(
                 diagnostic.message().as_str(),
@@ -796,14 +699,6 @@ mod tests {
                     .get(&SdkDiagnosticName::new("actual").unwrap()),
                 Some(&SdkDiagnosticDetailValue::Count(actual as u64))
             );
-            assert_eq!(
-                diagnostic
-                    .details()
-                    .get(&SdkDiagnosticName::new("query_category").unwrap()),
-                Some(&SdkDiagnosticDetailValue::QueryCategory(
-                    SdkQueryDiagnosticCategory::Cardinality
-                ))
-            );
         }
     }
 
@@ -817,21 +712,13 @@ mod tests {
         );
 
         let diagnostic = lower_remote_query_diagnostic(error);
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::ResourceLimit);
+        assert_eq!(diagnostic.category(), ErrorCategory::ResourceLimit);
         assert_eq!(diagnostic.code().as_str(), "hydrated_role_player_limit");
         assert_eq!(
             diagnostic.path(),
             &[SdkDiagnosticPathSegment::Query(
                 SdkQueryDiagnosticPathKind::ProviderEvidence
             )]
-        );
-        assert_eq!(
-            diagnostic
-                .details()
-                .get(&SdkDiagnosticName::new("query_category").unwrap()),
-            Some(&SdkDiagnosticDetailValue::QueryCategory(
-                SdkQueryDiagnosticCategory::ResourceLimit
-            ))
         );
     }
 
@@ -853,7 +740,7 @@ mod tests {
             .with_detail("actual", 1_i64),
         ] {
             let diagnostic = lower_remote_query_diagnostic(error);
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Internal);
+            assert_eq!(diagnostic.category(), ErrorCategory::Internal);
             assert_eq!(diagnostic.code().as_str(), "internal_failure");
         }
     }
@@ -881,7 +768,7 @@ mod tests {
         .with_detail("cause", SECRET);
 
         let diagnostic = lower_remote_query_diagnostic(error);
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
         assert_eq!(diagnostic.code().as_str(), "query_remote_evidence_mismatch");
         assert_eq!(
             diagnostic.path(),

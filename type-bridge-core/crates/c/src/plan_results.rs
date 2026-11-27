@@ -7,6 +7,7 @@ use std::ffi::CString;
 use std::mem::size_of;
 use std::ptr;
 use std::sync::{Arc, OnceLock};
+use type_bridge_contract::error_code::ErrorCode;
 
 use crate::abi::{SchemaPackageState, TypeBridgeStatus, guarded};
 use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
@@ -75,7 +76,7 @@ impl Scalar {
 fn c_string(bytes: &[u8]) -> Result<CString, SdkExecutionDiagnostic> {
     CString::new(bytes).map_err(|_| {
         invalid(
-            "c_plan_view_embedded_nul",
+            ErrorCode::C_PLAN_VIEW_EMBEDDED_NUL,
             "A C model-view string contains an embedded NUL",
         )
     })
@@ -250,7 +251,7 @@ impl AuthoredPending {
     fn model_result(&self) -> Result<Arc<ModelResultState>, SdkExecutionDiagnostic> {
         let AuthoredAnswers::Models(pending) = &self.answers else {
             return Err(invalid(
-                "plan_result_not_models",
+                ErrorCode::PLAN_RESULT_NOT_MODELS,
                 "This terminal does not select models",
             ));
         };
@@ -307,7 +308,7 @@ pub unsafe extern "C" fn type_bridge_pending_plan_result(
         if pending.source.model.is_none() {
             return return_execution_error(
                 invalid(
-                    "plan_result_not_models",
+                    ErrorCode::PLAN_RESULT_NOT_MODELS,
                     "This terminal does not select a model list",
                 ),
                 out_diagnostics,

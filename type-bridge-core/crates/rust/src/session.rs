@@ -147,11 +147,8 @@ impl ConnectionOptions {
                 Ok((username, password))
             }
             _ => Err(Error::from_sdk(
-                type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::invalid_input(
-                    type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-                        "connection_credentials_invalid",
-                    )
-                    .expect("credential diagnostic code is canonical"),
+                type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::new(
+                    type_bridge_contract::error_code::ErrorCode::CONNECTION_CREDENTIALS_INVALID,
                     type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
                         "The username and password must both be nonempty when supplied",
                     )

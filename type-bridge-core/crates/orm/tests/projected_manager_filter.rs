@@ -1,12 +1,12 @@
 mod common;
 
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
     BindingTarget, ProjectedTokenIdentity, ProjectionConfig, ProjectionHandler,
 };
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
-use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
 use type_bridge_contract::value::{CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue};
 use type_bridge_orm::{
     AnswerCancellation, ComparisonOp, Database, InstalledRuntimeProjection,
@@ -271,7 +271,7 @@ fn token_package_owner_domain_and_boolean_order_fail_with_frozen_categories() {
             &string_value(&python, "identifier", "ada"),
         )
         .unwrap_err();
-    assert_eq!(wrong_owner.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(wrong_owner.category(), ErrorCategory::Integrity);
     assert_eq!(wrong_owner.code().as_str(), "field_owner_mismatch");
 
     let wrong_domain = filter
@@ -282,7 +282,7 @@ fn token_package_owner_domain_and_boolean_order_fail_with_frozen_categories() {
             &long_value(&python, "age", 42),
         )
         .unwrap_err();
-    assert_eq!(wrong_domain.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(wrong_domain.category(), ErrorCategory::InvalidInput);
     assert_eq!(wrong_domain.code().as_str(), "wrong_scalar_domain");
     assert!(
         wrong_domain
@@ -305,7 +305,7 @@ fn token_package_owner_domain_and_boolean_order_fail_with_frozen_categories() {
             &string_value(&rust, "identifier", "ada"),
         )
         .unwrap_err();
-    assert_eq!(wrong_package.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(wrong_package.category(), ErrorCategory::Integrity);
     assert_eq!(
         wrong_package.code().as_str(),
         "generated_token_package_mismatch"
@@ -319,10 +319,7 @@ fn token_package_owner_domain_and_boolean_order_fail_with_frozen_categories() {
             &boolean_value(&python, "enabled", false),
         )
         .unwrap_err();
-    assert_eq!(
-        boolean_order.category(),
-        SdkDiagnosticCategory::InvalidInput
-    );
+    assert_eq!(boolean_order.category(), ErrorCategory::InvalidPlan);
     assert_eq!(boolean_order.code().as_str(), "invalid_operator_for_type");
 }
 
@@ -354,7 +351,7 @@ async fn first_requires_every_effective_key_before_opening_a_transaction() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(error.category(), ErrorCategory::InvalidInput);
     assert_eq!(error.code().as_str(), "manager_first_requires_identity");
 
     let no_keys = ProjectedManagerFilter::try_new(&installed, unkeyed).unwrap();
@@ -391,10 +388,7 @@ async fn all_admits_a_model_without_a_stable_key() {
         )
         .await
         .unwrap_err();
-    assert_eq!(
-        error.category(),
-        SdkDiagnosticCategory::UnsupportedCapability
-    );
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(error.code().as_str(), "missing_provider_capability");
     assert!(queries.lock().unwrap().is_empty());
 }
@@ -436,10 +430,7 @@ async fn first_accepts_repeated_semantically_equal_duration_key_evidence() {
         )
         .await
         .unwrap_err();
-    assert_eq!(
-        error.category(),
-        SdkDiagnosticCategory::UnsupportedCapability
-    );
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(error.code().as_str(), "missing_provider_capability");
     assert!(queries.lock().unwrap().is_empty());
 }
@@ -505,7 +496,7 @@ fn validated_exact_count_query_converts_but_richer_predicates_do_not() {
         .unwrap();
     let error =
         ProjectedManagerFilter::try_from_validated_exact_query(&installed, &rich).unwrap_err();
-    assert_eq!(error.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(error.category(), ErrorCategory::InvalidPlan);
     assert_eq!(error.code().as_str(), "manager_filter_query_shape_invalid");
 }
 
@@ -714,7 +705,7 @@ async fn filtered_update_hydrates_all_matches_and_refuses_input_limits_before_io
         error
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
             .category(),
-        SdkDiagnosticCategory::ResourceLimit
+        ErrorCategory::ResourceLimit
     );
     assert_eq!(queries.lock().unwrap().len(), 1);
     let backend = MockBackend::new(vec![QueryResult::Documents(documents)]);

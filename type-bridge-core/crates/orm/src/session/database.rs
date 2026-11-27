@@ -1342,7 +1342,7 @@ mod tests {
             error,
             super::super::real_driver::SecureConnectError::Runtime(
                 type_bridge_typedb_runtime::RuntimeError::AnswerLimit {
-                    code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    code: type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                     ..
                 }
             )

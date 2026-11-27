@@ -60,11 +60,8 @@ pub trait StagedTransport: Send + Sync + 'static {
 
 /// The connection's route cannot reach the on-demand authority routes.
 pub(crate) fn authority_route_unsupported() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::unsupported_capability(
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-            "proxy_authority_route_unsupported",
-        )
-        .expect("static code"),
+    SdkExecutionDiagnostic::new(
+        type_bridge_contract::error_code::ErrorCode::PROXY_AUTHORITY_ROUTE_UNSUPPORTED,
         type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
             "The proxy route does not reach the schema authority endpoints",
         )

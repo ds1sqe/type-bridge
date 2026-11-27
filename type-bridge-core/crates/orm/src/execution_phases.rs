@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use type_bridge_contract::error_code::ErrorCategory;
 
 use type_bridge_contract::execution_timeline::{
     ExecutionPhase, ExecutionPhaseStamp, ExecutionTimeline,
@@ -139,8 +140,7 @@ impl ExecutionPhases {
     /// Attach phase and elapsed facts to deadline or cancellation diagnostics.
     pub fn diagnostic(&self, mut diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnostic {
         if diagnostic.code().as_str() != "transaction_deadline_exceeded"
-            && diagnostic.category()
-                != type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Cancelled
+            && diagnostic.category() != ErrorCategory::Cancelled
         {
             return diagnostic;
         }
@@ -444,11 +444,8 @@ mod tests {
     use super::*;
 
     fn deadline_error() -> SdkExecutionDiagnostic {
-        SdkExecutionDiagnostic::resource_limit(
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(
-                "transaction_deadline_exceeded",
-            )
-            .unwrap(),
+        SdkExecutionDiagnostic::new(
+            type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
                 "Execution deadline elapsed",
             )

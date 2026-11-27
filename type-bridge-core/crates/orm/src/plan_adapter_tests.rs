@@ -594,7 +594,7 @@ async fn native_typed_read_stacks_match_live_rows_pages_counts_and_subtype_roles
             if stack.plans.len() > 3 {
                 let strict = QueryExecutionResourceLimits { statements: Some(3), ..Default::default() };
                 let error = db.execute_plans(&stack.plans, &strict, &AnswerCancellation::default(), QueryExecutionDeadline::for_limits(strict)).await.unwrap_err();
-                assert!(matches!(error, crate::OrmError::Match(error) if error.code().as_str() == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT));
+                assert!(matches!(error, crate::OrmError::Match(error) if error.code().as_str() == type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()));
             }
             let answers = db.execute_plans(&stack.plans, &policy, &AnswerCancellation::default(), QueryExecutionDeadline::for_limits(policy)).await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
             let result = crate::match_request::result_validation::validated_match_result_from_plan_stack(&registry, &request, &stack, &answers, policy).unwrap_or_else(|error| panic!("{label}: {error:?}"));

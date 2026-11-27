@@ -3,9 +3,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 #[derive(Clone)]
 pub(crate) enum TlsPolicyKind {
@@ -47,7 +46,7 @@ impl TlsPolicy {
         let path = path.as_ref();
         if path.as_os_str().is_empty() {
             return Err(invalid_input(
-                "direct_tls_custom_root_path_empty",
+                ErrorCode::DIRECT_TLS_CUSTOM_ROOT_PATH_EMPTY,
                 "Custom-root TLS requires a nonempty trust path",
             ));
         }
@@ -69,9 +68,9 @@ impl fmt::Debug for TlsPolicy {
     }
 }
 
-fn invalid_input(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new(code).expect("static TLS policy diagnostic code is canonical"),
+fn invalid_input(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(
+        code,
         SdkDiagnosticMessage::new(message).expect("static TLS policy diagnostic message is valid"),
     )
 }

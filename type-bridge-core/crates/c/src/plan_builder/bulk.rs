@@ -1,5 +1,6 @@
 //! One ownership table and directly consumed scalar cells for generated bulk calls.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 
 /// One registered ownership and canonical scalar domain, shared by every row.
 #[repr(C)]
@@ -237,7 +238,7 @@ fn host_layout(domain: ValueTypeTag) -> (usize, usize) {
 
 fn host_rows_layout_invalid(builder: &mut TypeBridgePlanBuilder) -> TypeBridgeStatus {
     builder.fail(invalid(
-        "c_plan_bulk_layout_invalid",
+        ErrorCode::C_PLAN_BULK_LAYOUT_INVALID,
         "The generated bulk row layout or extent is invalid",
     ));
     TypeBridgeStatus::InvalidArgument

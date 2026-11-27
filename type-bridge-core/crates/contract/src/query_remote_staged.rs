@@ -4,10 +4,8 @@
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
 use crate::diagnostic::{Diagnostic, DiagnosticCategory};
-use crate::execution_limits::{
-    PROCESSED_ITEM_LIMIT, REQUEST_BYTE_LIMIT, RESPONSE_BYTE_LIMIT, STATEMENT_COUNT_LIMIT,
-    diagnostic as execution_limit,
-};
+use crate::error_code::{ErrorCategory, ErrorCode};
+use crate::execution_limits::diagnostic as execution_limit;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::limits::{
     DEFAULT_STAGED_READ_STATEMENTS, DEFAULT_STAGED_WRITE_STATEMENTS, MAX_REMOTE_ENVELOPE_BYTES,
@@ -391,7 +389,7 @@ impl StagedPlan {
         // The outer codec bounds the string before the embedded bytes are allocated.
         if wire.plan_bytes.len() > limits.codec.max_bytes.saturating_mul(2) {
             return Err(execution_limit(
-                REQUEST_BYTE_LIMIT,
+                ErrorCode::REQUEST_BYTE_LIMIT,
                 crate::execution_limits::scope::EMBEDDED_PLAN_HEX,
                 wire.plan_bytes.len() as u64,
                 limits.codec.max_bytes.saturating_mul(2) as u64,
@@ -665,7 +663,7 @@ impl StagedRequest {
                 )
             };
             return Err(execution_limit(
-                STATEMENT_COUNT_LIMIT,
+                ErrorCode::STATEMENT_COUNT_LIMIT,
                 scope,
                 actual as u64,
                 u64::from(maximum),
@@ -675,7 +673,7 @@ impl StagedRequest {
             && reads.saturating_add(writes) as u64 > *maximum
         {
             return Err(execution_limit(
-                STATEMENT_COUNT_LIMIT,
+                ErrorCode::STATEMENT_COUNT_LIMIT,
                 crate::execution_limits::scope::PROVIDER_STATEMENT,
                 reads.saturating_add(writes) as u64,
                 *maximum,
@@ -742,7 +740,7 @@ impl StagedRequest {
         let request_ceiling = limits.remote_request_bytes.min(MAX_REMOTE_ENVELOPE_BYTES);
         if bytes.len() > request_ceiling {
             return Err(execution_limit(
-                REQUEST_BYTE_LIMIT,
+                ErrorCode::REQUEST_BYTE_LIMIT,
                 crate::execution_limits::scope::STAGED_REQUEST,
                 bytes.len() as u64,
                 request_ceiling as u64,
@@ -1028,8 +1026,6 @@ pub enum StagedOutcome {
 pub struct SdkDiagnosticProjection {
     version: u16,
     category: String,
-    sdk_category: String,
-    query_category: Option<String>,
     code: String,
     message: String,
     path: Vec<serde_json::Value>,
@@ -1042,8 +1038,6 @@ impl<'de> Deserialize<'de> for SdkDiagnosticProjection {
         struct Wire {
             version: u16,
             category: String,
-            sdk_category: String,
-            query_category: Option<String>,
             code: String,
             message: String,
             path: Vec<serde_json::Value>,
@@ -1053,8 +1047,6 @@ impl<'de> Deserialize<'de> for SdkDiagnosticProjection {
         let projection = Self {
             version: wire.version,
             category: wire.category,
-            sdk_category: wire.sdk_category,
-            query_category: wire.query_category,
             code: wire.code,
             message: wire.message,
             path: wire.path,
@@ -1082,16 +1074,6 @@ impl SdkDiagnosticProjection {
     pub fn to_query_diagnostic(&self) -> Result<SdkExecutionDiagnostic, Diagnostic> {
         use crate::sdk_diagnostic::*;
         self.validate()?;
-        let category = match self.query_category.as_deref().unwrap_or(&self.sdk_category) {
-            "invalid_plan" | "invalid_input" => SdkQueryDiagnosticCategory::InvalidPlan,
-            "cardinality" => SdkQueryDiagnosticCategory::Cardinality,
-            "unsupported_capability" => SdkQueryDiagnosticCategory::UnsupportedCapability,
-            "stale_schema" => SdkQueryDiagnosticCategory::StaleSchema,
-            "resource_limit" => SdkQueryDiagnosticCategory::ResourceLimit,
-            "cancelled" => SdkQueryDiagnosticCategory::Cancelled,
-            "provider" | "transaction" => SdkQueryDiagnosticCategory::Provider,
-            _ => SdkQueryDiagnosticCategory::ResultDecode,
-        };
         let identity = |value: &serde_json::Value| {
             SdkQueryDiagnosticIdentity::new(value.as_str().ok_or_else(bad_diagnostic)?)
                 .map_err(|_| bad_diagnostic())
@@ -1106,10 +1088,9 @@ impl SdkDiagnosticProjection {
             )
             .map_err(|_| bad_diagnostic())
         };
-        let mut diagnostic = SdkExecutionDiagnostic::query_failure(
-            category,
-            SdkDiagnosticCode::new(self.code.clone()).map_err(|_| bad_diagnostic())?,
-        );
+        // The code's table text replaces the server's.
+        let mut diagnostic =
+            SdkExecutionDiagnostic::from_remote_code(&self.code).ok_or_else(bad_diagnostic)?;
         for segment in &self.path {
             let (kind, value) = tagged(segment)?;
             let value = value.unwrap_or(&serde_json::Value::Null);
@@ -1166,9 +1147,6 @@ impl SdkDiagnosticProjection {
             diagnostic = diagnostic.try_at(path).map_err(|_| bad_diagnostic())?;
         }
         for (name, detail) in &self.details {
-            if name == "query_category" {
-                continue;
-            }
             let (kind, value) = tagged(detail)?;
             let value = value.ok_or_else(bad_diagnostic)?;
             let detail = match kind {
@@ -1201,10 +1179,8 @@ impl SdkDiagnosticProjection {
                 ),
                 "query_identity" => SdkDiagnosticDetailValue::QueryIdentity(identity(value)?),
                 "code" => SdkDiagnosticDetailValue::Code(
-                    crate::sdk_diagnostic::SdkDiagnosticCode::new(
-                        value.as_str().ok_or_else(bad_diagnostic)?,
-                    )
-                    .map_err(|_| bad_diagnostic())?,
+                    ErrorCode::find(value.as_str().ok_or_else(bad_diagnostic)?)
+                        .ok_or_else(bad_diagnostic)?,
                 ),
                 "query_identity_list" => SdkDiagnosticDetailValue::QueryIdentityList(
                     value
@@ -1261,32 +1237,14 @@ impl SdkDiagnosticProjection {
     }
     fn validate(&self) -> Result<(), Diagnostic> {
         use crate::sdk_diagnostic::*;
+        // A known code carries its table category; an unknown one any of
+        // the thirteen.
+        let category_valid = match ErrorCode::find(&self.code) {
+            Some(code) => code.category().as_str() == self.category,
+            None => self.category.parse::<ErrorCategory>().is_ok(),
+        };
         if self.version != 1
-            || !matches!(
-                self.sdk_category.as_str(),
-                "invalid_input"
-                    | "unsupported_capability"
-                    | "resource_limit"
-                    | "integrity"
-                    | "provider"
-                    | "transaction"
-                    | "cancelled"
-                    | "internal"
-            )
-            || self.query_category.as_deref().is_some_and(|q| {
-                !matches!(
-                    q,
-                    "invalid_plan"
-                        | "cardinality"
-                        | "unsupported_capability"
-                        | "stale_schema"
-                        | "resource_limit"
-                        | "cancelled"
-                        | "provider"
-                        | "result_decode"
-                )
-            })
-            || self.category != self.query_category.as_deref().unwrap_or(&self.sdk_category)
+            || !category_valid
             || self.message.is_empty()
             || self.message.len() > MAX_SDK_DIAGNOSTIC_MESSAGE_BYTES
             || self.message.trim() != self.message
@@ -1299,17 +1257,8 @@ impl SdkDiagnosticProjection {
         {
             return Err(bad_diagnostic());
         }
-        if let Some(query) = self.query_category.as_deref() {
-            let expected = match query {
-                "invalid_plan" | "cardinality" => "invalid_input",
-                "stale_schema" | "result_decode" => "integrity",
-                other => other,
-            };
-            if self.sdk_category != expected {
-                return Err(bad_diagnostic());
-            }
-        }
-        SdkDiagnosticCode::new(self.code.clone()).map_err(|_| bad_diagnostic())?;
+        // A code has the shape of a name.
+        SdkDiagnosticName::new(self.code.clone()).map_err(|_| bad_diagnostic())?;
         for segment in &self.path {
             validate_sdk_segment(segment)?;
         }
@@ -1437,9 +1386,7 @@ fn validate_sdk_detail(value: &serde_json::Value) -> Result<(), Diagnostic> {
             .as_str()
             .is_some_and(|s| s.parse::<i64>().is_ok_and(|v| v.to_string() == s)),
         "query_identity" => query_identity(payload).is_ok(),
-        "code" => payload
-            .as_str()
-            .is_some_and(|s| crate::sdk_diagnostic::SdkDiagnosticCode::new(s).is_ok()),
+        "code" => payload.as_str().and_then(ErrorCode::find).is_some(),
         "query_identity_list" => payload.as_array().is_some_and(|v| {
             v.len() <= crate::sdk_diagnostic::MAX_SDK_QUERY_DIAGNOSTIC_IDENTITY_LIST
                 && v.iter().all(|x| query_identity(x).is_ok())
@@ -1526,7 +1473,7 @@ impl StagedReply {
             && bytes.len() as u64 > request.limits().max_bytes
         {
             return Err(execution_limit(
-                RESPONSE_BYTE_LIMIT,
+                ErrorCode::RESPONSE_BYTE_LIMIT,
                 crate::execution_limits::scope::SIGNED_REPLY,
                 bytes.len() as u64,
                 request.limits().max_bytes,
@@ -1597,7 +1544,7 @@ impl VerifiedStagedReply {
             && bytes.len() as u64 > request.limits().max_bytes
         {
             return Err(execution_limit(
-                RESPONSE_BYTE_LIMIT,
+                ErrorCode::RESPONSE_BYTE_LIMIT,
                 crate::execution_limits::scope::SIGNED_REPLY,
                 bytes.len() as u64,
                 request.limits().max_bytes,
@@ -1728,7 +1675,7 @@ fn validate_reply(
         }
         if items > request.limits().max_items {
             return Err(execution_limit(
-                PROCESSED_ITEM_LIMIT,
+                ErrorCode::PROCESSED_ITEM_LIMIT,
                 crate::execution_limits::scope::ANSWER_STREAM,
                 items,
                 request.limits().max_items,
@@ -2103,7 +2050,7 @@ fn preflight_reply_payload(
     })?;
     match outcome.kind {
         "committed" if envelope_bytes as u64 > request.limits().max_bytes => Err(execution_limit(
-            RESPONSE_BYTE_LIMIT,
+            ErrorCode::RESPONSE_BYTE_LIMIT,
             crate::execution_limits::scope::SIGNED_REPLY,
             envelope_bytes as u64,
             request.limits().max_bytes,
@@ -2244,14 +2191,15 @@ mod execution_timeline_preflight_tests {
 #[cfg(test)]
 mod stored_value_tests {
     use super::*;
+    use crate::error_code::ErrorCode;
     use crate::sdk_diagnostic::{
-        SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
+        SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
     };
 
     #[test]
     fn a_stored_value_refusal_crosses_the_remote_wire_with_its_rule() {
-        let input = SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("regex_constraint_violation").unwrap(),
+        let input = SdkExecutionDiagnostic::new(
+            ErrorCode::REGEX_CONSTRAINT_VIOLATION,
             SdkDiagnosticMessage::new(
                 "The canonical scalar violates a projected regular expression",
             )
@@ -2281,17 +2229,18 @@ mod stored_value_tests {
                 .details()
                 .get(&SdkDiagnosticName::new("rule").unwrap()),
             Some(&SdkDiagnosticDetailValue::Code(
-                SdkDiagnosticCode::new("regex_constraint_violation").unwrap()
+                ErrorCode::REGEX_CONSTRAINT_VIOLATION
             ))
         );
     }
 
     #[test]
     fn an_integrity_refusal_under_an_input_code_is_a_stored_value() {
-        let integrity = SdkExecutionDiagnostic::integrity(
-            SdkDiagnosticCode::new("duplicate_reference_key").unwrap(),
+        let integrity = SdkExecutionDiagnostic::new(
+            ErrorCode::DUPLICATE_REFERENCE_KEY,
             SdkDiagnosticMessage::new("two rows share a reference key").unwrap(),
-        );
+        )
+        .stored_value();
         // The constructor itself turns an input code into a stored value.
         let stored = integrity;
         assert_eq!(stored.code().as_str(), "stored_value_constraint_violation");
@@ -2300,8 +2249,8 @@ mod stored_value_tests {
             form["details"]["rule"],
             serde_json::json!({"kind": "code", "value": "duplicate_reference_key"})
         );
-        let other = SdkExecutionDiagnostic::integrity(
-            SdkDiagnosticCode::new("hydrated_member_unknown").unwrap(),
+        let other = SdkExecutionDiagnostic::new(
+            ErrorCode::HYDRATED_MEMBER_UNKNOWN,
             SdkDiagnosticMessage::new("unknown member").unwrap(),
         );
         assert_eq!(other.code().as_str(), "hydrated_member_unknown");

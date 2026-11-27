@@ -682,10 +682,11 @@ impl PendingError {
     /// [`Self::NotAllowedInKind`], which carry a contract diagnostic.
     #[must_use]
     pub fn sdk_diagnostic(&self) -> Option<SdkExecutionDiagnostic> {
-        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
-        let lifecycle = |code: &'static str, message: &'static str| {
-            SdkExecutionDiagnostic::transaction_failure(
-                SdkDiagnosticCode::new(code).expect("static lifecycle code"),
+        use type_bridge_contract::error_code::ErrorCode;
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
+        let lifecycle = |code: ErrorCode, message: &'static str| {
+            SdkExecutionDiagnostic::new(
+                code,
                 SdkDiagnosticMessage::new(message).expect("static lifecycle message"),
             )
         };
@@ -695,16 +696,16 @@ impl PendingError {
             }
             Self::InvalidPlan(_) | Self::NotAllowedInKind(_) => return None,
             Self::NotCommitted => lifecycle(
-                "transaction_not_committed",
+                ErrorCode::TRANSACTION_NOT_COMMITTED,
                 "The transaction has not committed",
             ),
-            Self::Closed => lifecycle("transaction_closed", "The transaction is closed"),
+            Self::Closed => lifecycle(ErrorCode::TRANSACTION_CLOSED, "The transaction is closed"),
             Self::RolledBack => lifecycle(
-                "transaction_rolled_back",
+                ErrorCode::TRANSACTION_ROLLED_BACK,
                 "The staged query was rolled back",
             ),
             Self::ReadOnly => lifecycle(
-                "transaction_read_only",
+                ErrorCode::TRANSACTION_READ_ONLY,
                 "A read transaction cannot stage writes",
             ),
         })
@@ -1425,7 +1426,6 @@ fn annotate_match_limit(
 
 pub(crate) fn proxy_failure(projection: &SdkDiagnosticProjection) -> CommitError {
     let json = projection.host_json().unwrap_or_default();
-    let field = |key: &str| json.get(key).and_then(serde_json::Value::as_str);
     // The server signs `commit_outcome_unknown` for anything that may have
     // committed, so every other signed failure applied nothing.
     let unknown = projection.code() == "commit_outcome_unknown";
@@ -1451,7 +1451,7 @@ pub(crate) fn proxy_failure(projection: &SdkDiagnosticProjection) -> CommitError
         .and_then(|index| usize::try_from(index).ok());
     let mut commit = CommitError::new(error, op_index, Default::default());
     if !unknown && projection.code() != "commit_definitely_aborted" {
-        commit.remote = remote_refusal(projection.code(), field("sdk_category")).map(Box::new);
+        commit.remote = SdkExecutionDiagnostic::from_remote_code(projection.code()).map(Box::new);
     }
     // Retain the server's clock and phase facts instead of reconstructing a
     // client-side timeline when the authenticated failure crosses the proxy.
@@ -1479,31 +1479,6 @@ pub(crate) fn proxy_failure(projection: &SdkDiagnosticProjection) -> CommitError
         commit.failure = Some(Box::new(failure));
     }
     commit
-}
-
-/// Keep a server refusal's stable code in the SDK diagnostic. Server text
-/// stays out: SDK messages are implementation-owned static text.
-fn remote_refusal(code: &str, sdk_category: Option<&str>) -> Option<SdkExecutionDiagnostic> {
-    use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
-    let code = SdkDiagnosticCode::new(code).ok()?;
-    let message = type_bridge_contract::error_code::ErrorCode::find(code.as_str())
-        .map_or("The server refused the staged transaction", |known| {
-            known.message()
-        });
-    let message = SdkDiagnosticMessage::new(message).ok()?;
-    Some(match sdk_category {
-        Some("invalid_input") => SdkExecutionDiagnostic::invalid_input(code, message),
-        Some("unsupported_capability") => {
-            SdkExecutionDiagnostic::unsupported_capability(code, message)
-        }
-        Some("resource_limit") => SdkExecutionDiagnostic::resource_limit(code, message),
-        Some("integrity") => SdkExecutionDiagnostic::integrity(code, message),
-        Some("cancelled") => SdkExecutionDiagnostic::query_failure(
-            type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticCategory::Cancelled,
-            code,
-        ),
-        _ => SdkExecutionDiagnostic::transaction_failure(code, message),
-    })
 }
 
 fn provider_consumed() -> OrmError {
@@ -1701,7 +1676,7 @@ impl Transaction {
         if need > execution_limits.statement_limit() as usize {
             return Err(PendingError::InvalidPlan(Box::new(
                 type_bridge_contract::execution_limits::diagnostic(
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                     type_bridge_contract::execution_limits::scope::MODEL_FETCH_GROUP,
                     need as u64,
                     u64::from(execution_limits.statement_limit()),
@@ -2482,7 +2457,8 @@ impl Transaction {
                     OrmError::from(
                         MatchError::new(
                             MatchErrorCategory::ResourceLimit,
-                            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
+                                .as_str(),
                             "Statement count limit exceeded",
                         )
                         .measurement(
@@ -2497,7 +2473,7 @@ impl Transaction {
                 );
                 annotate_match_limit(
                     &mut error,
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
                     policy.expect("match policy"),
                     &origins,
                 );
@@ -2803,6 +2779,7 @@ impl Transaction {
 
 #[cfg(test)]
 mod tests {
+
     use super::super::backend::{BoxFuture, TransactionOps};
     use super::*;
     use type_bridge_contract::query_plan::Operation;
@@ -2856,7 +2833,7 @@ mod tests {
             let diagnostic = error.sdk_diagnostic().expect("a lifecycle diagnostic");
             assert_eq!(diagnostic.code().as_str(), code);
             assert_eq!(
-                diagnostic.error_category(),
+                diagnostic.category(),
                 type_bridge_contract::error_code::ErrorCategory::Transaction
             );
         }
@@ -2866,14 +2843,19 @@ mod tests {
 
     #[test]
     fn a_server_refusal_keeps_its_code_and_the_code_text() {
-        let known = remote_refusal("request_byte_limit", Some("resource_limit")).unwrap();
+        use type_bridge_contract::sdk_diagnostic::{
+            SdkDiagnosticDetailValue, SdkDiagnosticName, SdkQueryDiagnosticIdentity,
+        };
+        let known = SdkExecutionDiagnostic::from_remote_code("request_byte_limit").unwrap();
         assert_eq!(known.code().as_str(), "request_byte_limit");
         assert_eq!(known.message().as_str(), "Request byte limit exceeded");
-        let other = remote_refusal("server_future_refusal", Some("invalid_input")).unwrap();
-        assert_eq!(other.code().as_str(), "server_future_refusal");
+        let other = SdkExecutionDiagnostic::from_remote_code("server_future_refusal").unwrap();
+        assert_eq!(other.code().as_str(), "remote_code_unknown");
         assert_eq!(
-            other.message().as_str(),
-            "The server refused the staged transaction"
+            other.details()[&SdkDiagnosticName::new("remote_code").unwrap()],
+            SdkDiagnosticDetailValue::QueryIdentity(
+                SdkQueryDiagnosticIdentity::new("server_future_refusal").unwrap()
+            )
         );
     }
 
@@ -2965,28 +2947,29 @@ mod tests {
 
     #[test]
     fn proxy_cancellation_keeps_its_typed_category_and_code() {
-        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
+        use type_bridge_contract::error_code::ErrorCategory;
         let projection = signed(&SdkExecutionDiagnostic::data_operation_cancelled());
         let commit = proxy_failure(&projection);
         for diagnostic in [
             commit.diagnostic(),
             commit.pending().diagnostic().unwrap().clone(),
         ] {
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Cancelled);
+            assert_eq!(diagnostic.category(), ErrorCategory::Cancelled);
             assert_eq!(diagnostic.code().as_str(), "provider_cancelled");
         }
     }
 
     #[test]
     fn signed_proxy_failure_messages_never_reach_public_errors() {
-        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
+        use type_bridge_contract::error_code::ErrorCode;
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
         for code in [
-            "provider_operation_failed",
-            "commit_definitely_aborted",
-            "commit_outcome_unknown",
+            ErrorCode::PROVIDER_OPERATION_FAILED,
+            ErrorCode::COMMIT_DEFINITELY_ABORTED,
+            ErrorCode::COMMIT_OUTCOME_UNKNOWN,
         ] {
-            let diagnostic = SdkExecutionDiagnostic::transaction_failure(
-                SdkDiagnosticCode::new(code).unwrap(),
+            let diagnostic = SdkExecutionDiagnostic::new(
+                code,
                 SdkDiagnosticMessage::new("signed-server-secret").unwrap(),
             );
             let projection = signed(&diagnostic);
@@ -3000,7 +2983,7 @@ mod tests {
             ] {
                 assert!(!rendered.contains("signed-server-secret"), "{rendered}");
             }
-            assert_eq!(error.diagnostic().code().as_str(), code);
+            assert_eq!(error.diagnostic().code(), code);
         }
     }
 
@@ -3094,7 +3077,14 @@ mod tests {
                 let (outcome, answers) = if request.plans().len() as u64
                     > request.limits().max_items
                 {
-                    (StagedOutcome::Failed { diagnostic:SdkExecutionDiagnostic::query_failure(type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticCategory::ResourceLimit,type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT).unwrap()) },vec![])
+                    (
+                        StagedOutcome::Failed {
+                            diagnostic: SdkExecutionDiagnostic::from_code(
+                                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
+                            ),
+                        },
+                        vec![],
+                    )
                 } else {
                     *committed.lock().unwrap() += 1;
                     (
@@ -3452,7 +3442,7 @@ mod tests {
         let host = serde_json::to_value(error.diagnostic().host_json()).unwrap();
         assert_eq!(
             host["code"],
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         assert_eq!(host["details"]["limit_scope"]["value"], "program");
         assert_eq!(host["details"]["program_index"]["value"], "0");
@@ -3865,7 +3855,7 @@ mod tests {
         let error = tx.commit().await.unwrap_err();
         assert_eq!(
             error.diagnostic().code().as_str(),
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
             "{error:?}"
         );
         assert!(state.lock().unwrap().snapshot_batches.is_empty());
@@ -4223,14 +4213,14 @@ mod tests {
             if fail {
                 assert_eq!(
                     outcome.unwrap_err().diagnostic().code().as_str(),
-                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
                 );
                 assert_eq!(&events[3..], ["rollback", "close"]);
                 for pending in [&first, &second] {
                     let error = pending.get().err().unwrap();
                     assert_eq!(
                         error.diagnostic().unwrap().code().as_str(),
-                        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+                        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
                     );
                 }
                 assert!(write.get().is_err());
@@ -4694,7 +4684,7 @@ mod tests {
         let error = tx.commit().await.unwrap_err();
         assert_eq!(
             error.diagnostic().code().as_str(),
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
         );
         assert_eq!(*committed.lock().unwrap(), 0);
         assert!(first.get().is_err());
@@ -4707,7 +4697,7 @@ mod tests {
                 .unwrap()
                 .code()
                 .as_str(),
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
         );
     }
 
@@ -4741,7 +4731,7 @@ mod tests {
             } else {
                 assert_eq!(
                     outcome.unwrap_err().diagnostic().code().as_str(),
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                 );
                 assert_eq!(*committed.lock().unwrap(), 0);
                 for answer in pending {
@@ -4754,7 +4744,7 @@ mod tests {
                             .unwrap()
                             .code()
                             .as_str(),
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                     );
                 }
             }
@@ -5498,9 +5488,8 @@ mod tests {
         transaction.commit().await.unwrap();
         assert_eq!(
             PendingError::Failed {
-                diagnostic: Box::new(SdkExecutionDiagnostic::transaction_failure(
-                    type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new("test_failure")
-                        .unwrap(),
+                diagnostic: Box::new(SdkExecutionDiagnostic::new(
+                    type_bridge_contract::error_code::ErrorCode::TEST_FAILURE,
                     type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new("failure")
                         .unwrap(),
                 )),

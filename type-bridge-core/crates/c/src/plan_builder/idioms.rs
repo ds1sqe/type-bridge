@@ -1,6 +1,7 @@
 //! Typed C values over the existing core recorder.
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::Site;
 
 const NULL: u32 = 0;
@@ -111,7 +112,7 @@ const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
 ];
 fn constructor_error(id: u32) -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_constructor_missing_builder",
+        ErrorCode::C_PLAN_CONSTRUCTOR_MISSING_BUILDER,
         CONSTRUCTOR_MESSAGES
             .get(id as usize)
             .copied()
@@ -280,7 +281,7 @@ impl TypeBridgePlanBuilder {
     pub(super) fn column_binding(&mut self, base: ValueBase) -> Option<BindingId> {
         if !matches!(base.kind, FIELD | BINDING | EXPRESSION) {
             self.fail(invalid(
-                "c_plan_column_requires_binding",
+                ErrorCode::C_PLAN_COLUMN_REQUIRES_BINDING,
                 "A scalar result column requires a builder-bound value",
             ));
             return None;
@@ -365,7 +366,7 @@ fn arithmetic(left: OperandValue, right: OperandValue, op: ArithOp, constructor:
             || (!right.base.builder.is_null() && right.base.builder != source.builder)
         {
             builder.fail(invalid(
-                "plan_context_missing",
+                ErrorCode::PLAN_CONTEXT_MISSING,
                 "the operands belong to different builders",
             ));
             return ValueBase::poison(constructor);
@@ -420,7 +421,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_check_handle(
         let recorder = unsafe { &mut *builder };
         if !ptr::eq(builder.cast_const(), recording) {
             recorder.fail(invalid(
-                "c_plan_builder_foreign_handle",
+                ErrorCode::C_PLAN_BUILDER_FOREIGN_HANDLE,
                 "the generated handle belongs to another plan builder",
             ));
             return TypeBridgeStatus::InvalidArgument;
@@ -609,7 +610,7 @@ fn comparison(
             || (!right.base.builder.is_null() && right.base.builder != source.builder)
         {
             builder.fail(invalid(
-                "plan_context_missing",
+                ErrorCode::PLAN_CONTEXT_MISSING,
                 "the operands belong to different builders",
             ));
             return TypeBridgePlanCondition::poison(constructor);

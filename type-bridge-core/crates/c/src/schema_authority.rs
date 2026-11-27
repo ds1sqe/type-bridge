@@ -8,9 +8,8 @@
 use std::mem::size_of;
 
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 use crate::abi::{TypeBridgeByteView, TypeBridgeStatus, borrowed_view, close_box, guarded};
 use crate::allocation::{AllocationSite, allocation_exhausted, try_box};
@@ -28,25 +27,24 @@ pub struct TypeBridgeSchemaAuthority {
 
 /// Lower a verification refusal, keeping its stable code.
 pub(crate) fn authority_diagnostic(diagnostic: &Diagnostic) -> SdkExecutionDiagnostic {
-    let code = SdkDiagnosticCode::new(diagnostic.code().as_str().to_owned())
-        .unwrap_or_else(|_| SdkDiagnosticCode::new("schema_authority_invalid").expect("static"));
+    let code =
+        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::SCHEMA_AUTHORITY_INVALID);
     let message = |text: &'static str| SdkDiagnosticMessage::new(text).expect("static message");
     match diagnostic.category() {
-        DiagnosticCategory::Integrity => SdkExecutionDiagnostic::integrity(
+        DiagnosticCategory::Integrity => SdkExecutionDiagnostic::new(
             code,
             message("The schema authority bytes do not match the expected fingerprint"),
-        ),
-        DiagnosticCategory::ResourceLimit => SdkExecutionDiagnostic::resource_limit(
+        )
+        .stored_value(),
+        DiagnosticCategory::ResourceLimit => SdkExecutionDiagnostic::new(
             code,
             message("The schema authority exceeds the canonical byte ceiling"),
         ),
-        DiagnosticCategory::UnsupportedCapability => {
-            SdkExecutionDiagnostic::unsupported_capability(
-                code,
-                message("The schema authority requires an unsupported capability"),
-            )
-        }
-        _ => SdkExecutionDiagnostic::invalid_input(
+        DiagnosticCategory::UnsupportedCapability => SdkExecutionDiagnostic::new(
+            code,
+            message("The schema authority requires an unsupported capability"),
+        ),
+        _ => SdkExecutionDiagnostic::new(
             code,
             message("The schema authority or its fingerprint is invalid"),
         ),
@@ -240,9 +238,8 @@ pub unsafe extern "C" fn type_bridge_schema_authority_decode_plan(
         };
         if plan.managed_semantics() != &authority.semantics {
             return return_execution_error(
-                SdkExecutionDiagnostic::integrity(
-                    SdkDiagnosticCode::new("query_plan_managed_semantic_mismatch")
-                        .expect("static code"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::QUERY_PLAN_MANAGED_SEMANTIC_MISMATCH,
                     SdkDiagnosticMessage::new("The plan was built under another schema authority")
                         .expect("static message"),
                 ),

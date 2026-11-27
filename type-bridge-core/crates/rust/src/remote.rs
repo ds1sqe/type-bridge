@@ -235,7 +235,9 @@ struct RemoteRuntime {
 /// outcome survive the round trip back to the caller.
 fn raw_query_error(error: Error) -> type_bridge_orm::session::raw::RawQueryError {
     let text = |name: &str| match error.details().get(name) {
-        Some(crate::ErrorDetail::Text(value)) => Some(value.clone()),
+        Some(crate::ErrorDetail::Text(value) | crate::ErrorDetail::QueryIdentity(value)) => {
+            Some(value.clone())
+        }
         _ => None,
     };
     let status = match error.details().get("status") {
@@ -922,14 +924,14 @@ fn connect_error(error: type_bridge_contract::sdk_diagnostic::SdkExecutionDiagno
 }
 
 fn remote_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    Error::from_remote_sdk(lower_remote_query_diagnostic(error))
+    Error::from_sdk(lower_remote_query_diagnostic(error))
 }
 
 fn remote_model_input_error(error: RemoteModelQueryError) -> Error {
     match error {
         RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
         RemoteModelQueryError::Diagnostic(error) => {
-            Error::from_remote_sdk(lower_remote_query_diagnostic(error))
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
         RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
@@ -939,7 +941,7 @@ fn remote_model_hydration_error(error: RemoteModelQueryError) -> Error {
     match error {
         RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
         RemoteModelQueryError::Diagnostic(error) => {
-            Error::from_remote_sdk(lower_remote_query_diagnostic(error))
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
         RemoteModelQueryError::Match(error) => Error::from_match(error),
     }

@@ -49,7 +49,7 @@ impl AnswerMeter {
             })?;
         if items > self.max_items {
             return Err(limit(
-                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
                 "provider answer exceeded the processed-item ceiling",
                 items,
                 self.max_items,
@@ -77,7 +77,7 @@ impl AnswerMeter {
             })?;
         if bytes > self.max_bytes {
             return Err(limit(
-                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
                 "provider answer exceeded the response-byte ceiling",
                 bytes,
                 self.max_bytes,

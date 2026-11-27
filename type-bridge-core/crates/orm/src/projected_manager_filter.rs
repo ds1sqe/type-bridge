@@ -4,13 +4,13 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{Iid, TypeId, TypeKind};
 use type_bridge_contract::projection::ProjectedTokenIdentity;
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
-    SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkProviderOperation, SdkQueryDiagnosticPathKind,
 };
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 
@@ -202,7 +202,7 @@ impl ProjectedManagerFilter {
         let index = self.predicates.len();
         if self.measure.items >= MAX_MANAGER_FILTER_PREDICATES {
             return Err(resource_limit(
-                "manager_filter_predicate_limit",
+                ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
                 "The manager filter exceeds the canonical predicate ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(self.measure.items.saturating_add(1)).unwrap_or(u64::MAX),
@@ -217,7 +217,7 @@ impl ProjectedManagerFilter {
             | ProjectedTokenIdentity::Function(_)
             | _ => {
                 return Err(invalid_input(
-                    "manager_filter_requires_field_token",
+                    ErrorCode::MANAGER_FILTER_REQUIRES_FIELD_TOKEN,
                     "A manager predicate requires one generated field token",
                     indexed_predicate_path(&self.model, index),
                 ));
@@ -226,7 +226,7 @@ impl ProjectedManagerFilter {
         let path = indexed_field_path(&self.model, index, field_id);
         if owner != &self.model || field_id.owner() != owner {
             return Err(integrity(
-                "field_owner_mismatch",
+                ErrorCode::FIELD_OWNER_MISMATCH,
                 "The generated field token belongs to a different exact model owner",
                 path,
             ));
@@ -237,7 +237,7 @@ impl ProjectedManagerFilter {
             .is_none()
         {
             return Err(integrity(
-                "field_not_projected",
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the installed projection",
                 path,
             ));
@@ -249,7 +249,7 @@ impl ProjectedManagerFilter {
             .expect("the filter model was revalidated");
         let field_projection = model.query_tokens().fields().get(field_id).ok_or_else(|| {
             integrity(
-                "field_not_projected",
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the selected exact model",
                 indexed_field_path(&self.model, index, field_id),
             )
@@ -271,14 +271,14 @@ impl ProjectedManagerFilter {
         .map_err(|_| SdkExecutionDiagnostic::internal_failure())?;
         if value.attribute_type() != &expected_attribute {
             return Err(invalid_input(
-                "wrong_scalar_domain",
+                ErrorCode::WRONG_SCALAR_DOMAIN,
                 "Manager filter literals require the field attribute and the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics",
                 indexed_field_path(&self.model, index, field_id),
             ));
         }
         if !comparison.admits(value.value().value_type()) {
             return Err(invalid_input(
-                "invalid_operator_for_type",
+                ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                 "The manager comparison operator is invalid for this scalar domain",
                 indexed_field_path(&self.model, index, field_id),
             ));
@@ -293,7 +293,7 @@ impl ProjectedManagerFilter {
             .and_then(|bytes| bytes.checked_add(value.resource_measure().bytes()))
             .ok_or_else(|| {
                 resource_limit(
-                    type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                     "The manager filter byte counter overflowed",
                     predicate_collection_path(&self.model),
                     u64::MAX,
@@ -303,7 +303,7 @@ impl ProjectedManagerFilter {
             })?;
         if u64::try_from(next_bytes).unwrap_or(u64::MAX) > DEFAULT_PROXY_QUERY_BYTES {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the canonical byte ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(next_bytes).unwrap_or(u64::MAX),
@@ -316,7 +316,7 @@ impl ProjectedManagerFilter {
             > DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES
         {
             return Err(resource_limit(
-                "manager_filter_attribute_value_limit",
+                ErrorCode::MANAGER_FILTER_ATTRIBUTE_VALUE_LIMIT,
                 "The manager filter exceeds the canonical literal ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(next_attribute_values).unwrap_or(u64::MAX),
@@ -329,7 +329,7 @@ impl ProjectedManagerFilter {
             .try_reserve_exact(index.saturating_add(1))
             .map_err(|_| {
                 resource_exhausted(
-                    "manager_filter_allocation_exhausted",
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager filter could not reserve bounded predicate storage",
                     predicate_collection_path(&self.model),
                 )
@@ -430,7 +430,7 @@ impl ProjectedManagerFilter {
         });
         if bytes as u64 > byte_ceiling {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Request byte limit exceeded",
                 predicate_collection_path(&self.model),
                 bytes as u64,
@@ -443,7 +443,7 @@ impl ProjectedManagerFilter {
             .try_reserve_exact(self.predicates.len() + 1)
             .map_err(|_| {
                 resource_exhausted(
-                    "manager_filter_allocation_exhausted",
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager filter could not reserve bounded predicate storage",
                     predicate_collection_path(&self.model),
                 )
@@ -523,14 +523,14 @@ impl ProjectedManagerFilter {
                 .is_none()
             {
                 return Err(integrity(
-                    "field_not_projected",
+                    ErrorCode::FIELD_NOT_PROJECTED,
                     "The manager filter contains a field absent from the installed projection",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
             }
             if predicate.field.owner() != &self.model {
                 return Err(integrity(
-                    "field_owner_mismatch",
+                    ErrorCode::FIELD_OWNER_MISMATCH,
                     "The manager filter contains a field owned by a different exact model",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
@@ -541,7 +541,7 @@ impl ProjectedManagerFilter {
                 .admits(predicate.value.value().value_type())
             {
                 return Err(invalid_input(
-                    "invalid_operator_for_type",
+                    ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                     "The manager comparison operator is invalid for this scalar domain",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
@@ -611,7 +611,7 @@ impl ProjectedManagerFilter {
         let keys = model.reference_read().key_fields();
         if keys.is_empty() {
             return Err(invalid_input(
-                "manager_first_requires_identity",
+                ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                 "Manager first requires equality evidence for every reference-key field",
                 type_path(&self.model),
             ));
@@ -629,7 +629,7 @@ impl ProjectedManagerFilter {
                 if let Some((value, _)) = selected {
                     if !manager_values_semantically_equal(value, predicate.value.value()) {
                         return Err(invalid_input(
-                            "manager_first_requires_identity",
+                            ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                             "Manager first has conflicting equality values for one reference key",
                             indexed_field_path(&self.model, index, key),
                         ));
@@ -640,7 +640,7 @@ impl ProjectedManagerFilter {
             }
             if selected.is_none() {
                 return Err(invalid_input(
-                    "manager_first_requires_identity",
+                    ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                     "Manager first is missing equality evidence for one reference key",
                     vec![
                         SdkDiagnosticPathSegment::Type(self.model.clone()),
@@ -654,7 +654,7 @@ impl ProjectedManagerFilter {
 
     fn boolean_predicate_limit(&self, items: usize) -> SdkExecutionDiagnostic {
         resource_limit(
-            "manager_filter_predicate_limit",
+            ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
             "The IID filter exceeds the canonical predicate ceiling",
             predicate_collection_path(&self.model),
             items as u64,
@@ -678,7 +678,7 @@ impl ProjectedManagerFilter {
         let items = u64::try_from(self.measure.items).unwrap_or(u64::MAX);
         if items > limits.items {
             return Err(resource_limit(
-                "manager_filter_predicate_limit",
+                ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
                 "The manager filter exceeds the captured item ceiling",
                 predicate_collection_path(&self.model),
                 items,
@@ -689,7 +689,7 @@ impl ProjectedManagerFilter {
         let bytes = u64::try_from(self.measure.bytes).unwrap_or(u64::MAX);
         if bytes > limits.bytes {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the captured byte ceiling",
                 predicate_collection_path(&self.model),
                 bytes,
@@ -700,7 +700,7 @@ impl ProjectedManagerFilter {
         let values = u64::try_from(self.measure.attribute_values).unwrap_or(u64::MAX);
         if values > limits.attribute_values {
             return Err(resource_limit(
-                "manager_filter_attribute_value_limit",
+                ErrorCode::MANAGER_FILTER_ATTRIBUTE_VALUE_LIMIT,
                 "The manager filter exceeds the captured attribute-value ceiling",
                 predicate_collection_path(&self.model),
                 values,
@@ -1127,7 +1127,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             .await?;
         if values.len() > 1 {
             return Err(integrity(
-                "manager_iid_cardinality_invalid",
+                ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
                 "A manager IID lookup returned multiple roots",
                 type_path(model),
             )
@@ -1189,7 +1189,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         match answer {
             crate::query_plan_exec::PlanAnswer::Count(count) => Ok(count),
             _ => Err(integrity(
-                "provider_count_cardinality_invalid",
+                ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
                 "The provider count query did not return one nonnegative integer",
                 type_path(model),
             )
@@ -1268,7 +1268,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         let bytes = type_id_bytes(model) as u64;
         if bytes > control.limits.bytes {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the captured byte ceiling",
                 predicate_collection_path(model),
                 bytes,
@@ -1617,7 +1617,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     .await?;
                 if values.len() > 1 {
                     return Err(integrity(
-                        "manager_iid_cardinality_invalid",
+                        ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
                         "A manager IID lookup returned multiple roots",
                         type_path(filter.model()),
                     )
@@ -1991,7 +1991,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             .try_reserve_exact(filter.predicates.len())
             .map_err(|_| {
                 resource_exhausted(
-                    "manager_filter_allocation_exhausted",
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager terminal could not reserve bounded predicate storage",
                     predicate_collection_path(filter.model()),
                 )
@@ -2136,7 +2136,7 @@ fn lower_manager_first(error: crate::OrmError, model: &TypeId) -> SdkExecutionDi
         && match_error.code().as_str() == "row_window_exceeded"
     {
         return integrity(
-            "manager_first_identity_not_unique",
+            ErrorCode::MANAGER_FIRST_IDENTITY_NOT_UNIQUE,
             "Identity-proven manager first matched multiple exact-model IIDs",
             vec![
                 SdkDiagnosticPathSegment::Type(model.clone()),
@@ -2175,14 +2175,14 @@ fn require_manager_model(
 ) -> Result<(), SdkExecutionDiagnostic> {
     if !matches!(model.kind(), TypeKind::Entity | TypeKind::Relation) {
         return Err(invalid_input(
-            "wrong_model_kind",
+            ErrorCode::WRONG_MODEL_KIND,
             "Generated managers require an entity or relation model",
             type_path(model),
         ));
     }
     if !installed.projection().models().contains_key(model) {
         return Err(invalid_input(
-            "model_not_projected",
+            ErrorCode::MODEL_NOT_PROJECTED,
             "The manager model is absent from the installed runtime projection",
             type_path(model),
         ));
@@ -2267,7 +2267,7 @@ fn indexed_field_path(
 
 fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
     invalid_input(
-        "manager_filter_query_shape_invalid",
+        ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
         "Only one exact selected model and an authored conjunction of field literals can become a manager filter",
         vec![SdkDiagnosticPathSegment::Query(
             SdkQueryDiagnosticPathKind::Plan,
@@ -2276,40 +2276,40 @@ fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
 }
 
 fn invalid_input(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
 fn integrity(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
-        SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
         path,
     )
 }
 
 fn resource_exhausted(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
-        SdkExecutionDiagnostic::resource_limit(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
 fn resource_limit(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
     actual: u64,
@@ -2357,10 +2357,6 @@ fn at_path(
         };
     }
     diagnostic
-}
-
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static manager-filter code is canonical")
 }
 
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {

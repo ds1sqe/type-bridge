@@ -1035,8 +1035,10 @@ generated query contract", should match the `code` instead.
 
 Generated packages raise `TypeBridgeError` too; regenerate them with this
 release. Client and server must run the same release: a remote reply now
-carries details of kind `code` (the `rule` above), which an older peer
-rejects as malformed.
+carries details of kind `code` (the `rule` above) and no `sdk_category` or
+`query_category` field, which an older peer rejects as malformed. A server
+refusal under a code this release does not know is `remote_code_unknown`,
+with the received code in the `remote_code` detail, in every SDK.
 
 ```python
 # before
@@ -1146,7 +1148,14 @@ view's `category` is the code's category from the same table: values 1-8
 keep their meaning and `TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT`
 (9), `_INVALID_PLAN` (10), `_CARDINALITY` (11), `_STALE_SCHEMA` (12) and
 `_RESULT_DECODE` (13) are new. The `query_category` text detail is gone, so
-a query refusal has one detail fewer. A stored-value refusal carries its
+a query refusal has one detail fewer. The status follows the category:
+`INVALID_PLAN`, `CARDINALITY` and `INVALID_CONTRACT` return
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`, and `STALE_SCHEMA` and
+`RESULT_DECODE` return `TYPE_BRIDGE_STATUS_EXECUTION_FAILED`, as the
+`INVALID_INPUT` and `INTEGRITY` they replace did. A code whose table
+category differs from the one its call site chose returns that category's
+status: `tls_native_roots_unavailable` is `UNSUPPORTED`, not
+`INVALID_ARGUMENT`. A stored-value refusal carries its
 `rule` as a `TEXT` detail. Contract diagnostics JSON
 (`type_bridge_diagnostics_json`) spells the same thirteen categories.
 

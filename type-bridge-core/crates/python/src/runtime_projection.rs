@@ -14,6 +14,7 @@ use pyo3::types::{
 };
 use pythonize::pythonize;
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{Iid, TypeId, TypeKind};
 use type_bridge_contract::limits::{
     CodecLimits, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_DEPTH, MAX_CANONICAL_STRING_BYTES,
@@ -30,8 +31,8 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::projection_wire::decode_runtime_projection_verified;
 use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
 };
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime,
@@ -2939,9 +2940,8 @@ impl PyProjectedModelManager {
                 .map_err(py_sdk_diagnostic)?
         } else {
             self.compatibility_filter.clone().ok_or_else(|| {
-                py_sdk_diagnostic(SdkExecutionDiagnostic::invalid_input(
-                    SdkDiagnosticCode::new("unsupported_manager_filter")
-                        .expect("the static filter code is canonical"),
+                py_sdk_diagnostic(SdkExecutionDiagnostic::new(
+                    ErrorCode::UNSUPPORTED_MANAGER_FILTER,
                     SdkDiagnosticMessage::new(
                         "This keyword filter cannot enter the canonical filter path; use instances = manager.filter(...).all() then manager.delete_many(instances) or per-instance update",
                     )
@@ -3708,7 +3708,7 @@ impl PyProjectedModelManager {
                     BatchHydrationPool::try_new(&staged_facades).map_err(py_sdk_diagnostic)?;
                 package.validate_batch_hydration_layouts(py).map_err(|_| {
                     py_sdk_diagnostic(batch_input_shape_diagnostic(
-                        "generated_model_layout_mismatch",
+                        ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                         "An installed successor hydration class changed before execution",
                         &[SdkDiagnosticPathSegment::Argument(
                             SdkDiagnosticName::new("rows")
@@ -4000,7 +4000,7 @@ fn facade_is_deleted(package: &InstalledPackage, value: &Bound<'_, PyAny>) -> bo
 fn require_live_facade(package: &InstalledPackage, value: &Bound<'_, PyAny>) -> PyResult<()> {
     if facade_is_deleted(package, value) {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "thing_deleted",
+            ErrorCode::THING_DELETED,
             "A deleted snapshot cannot be mutated",
             &[],
         )));
@@ -4032,7 +4032,7 @@ fn ensure_batch_instance_at(
 fn bounded_projected_facades(values: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>> {
     if !supports_python_iteration(values) {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "batch_rows_not_iterable",
+            ErrorCode::BATCH_ROWS_NOT_ITERABLE,
             "Successor batch rows must be an iterable of exact generated model objects",
             &projected_batch_rows_path(),
         )));
@@ -4054,7 +4054,7 @@ fn bounded_projected_facades(values: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny
 fn bounded_projected_iids(values: &Bound<'_, PyAny>) -> PyResult<Vec<Iid>> {
     if !supports_python_iteration(values) {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "batch_rows_not_iterable",
+            ErrorCode::BATCH_ROWS_NOT_ITERABLE,
             "Successor delete rows must be an iterable of Iid values",
             &projected_batch_rows_path(),
         )));
@@ -4068,7 +4068,7 @@ fn bounded_projected_iids(values: &Bound<'_, PyAny>) -> PyResult<Vec<Iid>> {
         let path = projected_batch_iid_path(ordinal);
         let value = value.cast::<PyIid>().map_err(|_| {
             py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "batch_iid_type_mismatch",
+                ErrorCode::BATCH_IID_TYPE_MISMATCH,
                 "Successor delete rows require Iid values",
                 &path,
             ))
@@ -4130,7 +4130,7 @@ fn lower_projected_batch(
         ensure_batch_instance_at(py, package, type_id, instance, ordinal)?;
         let snapshot = slots.snapshot(py, instance).map_err(|_| {
             py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "generated_model_layout_mismatch",
+                ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                 "The exact generated model no longer has its installed runtime slots",
                 &projected_batch_row_path(ordinal),
             ))
@@ -4191,9 +4191,8 @@ fn reject_duplicate_batch_facades(identities: &mut [(usize, usize)]) -> PyResult
     let Some((first, duplicate)) = conflict else {
         return Ok(());
     };
-    let diagnostic = SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new("duplicate_batch_input_identity")
-            .expect("the static duplicate-facade code is canonical"),
+    let diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::DUPLICATE_BATCH_INPUT_IDENTITY,
         SdkDiagnosticMessage::new(
             "The same generated Python model object appears more than once in the batch",
         )
@@ -4224,7 +4223,7 @@ fn validate_staged_batch_facades_after_lowering(
     for (ordinal, facade) in facades.iter().enumerate() {
         let current = slots.snapshot(py, facade.instance.bind(py)).map_err(|_| {
             py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "generated_model_layout_mismatch",
+                ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                 "The generated model layout changed during successor batch lowering",
                 &projected_batch_row_path(ordinal),
             ))
@@ -4233,7 +4232,7 @@ fn validate_staged_batch_facades_after_lowering(
             || !current.iid.bind(py).is(facade.snapshot.iid.bind(py))
         {
             return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "generated_model_changed_during_batch",
+                ErrorCode::GENERATED_MODEL_CHANGED_DURING_BATCH,
                 "A generated model changed during successor batch lowering",
                 &projected_batch_row_path(ordinal),
             )));
@@ -4264,13 +4263,13 @@ fn projected_batch_iid_path(ordinal: usize) -> [SdkDiagnosticPathSegment; 3] {
 }
 
 fn batch_input_shape_diagnostic(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: &[SdkDiagnosticPathSegment],
 ) -> SdkExecutionDiagnostic {
     path.iter().cloned().fold(
-        SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new(code).expect("the static batch-shape code is canonical"),
+        SdkExecutionDiagnostic::new(
+            code,
             SdkDiagnosticMessage::new(message)
                 .expect("the static batch-shape message is canonical"),
         ),
@@ -4587,7 +4586,7 @@ fn materialize_projected_batch_with_output<'py>(
             .snapshot_after_fence(py, facade.instance.bind(py))
             .map_err(|_| {
                 let error = py_sdk_diagnostic(batch_input_shape_diagnostic(
-                    "generated_model_layout_mismatch",
+                    ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                     "The generated model layout changed while its successor batch was executing",
                     &projected_batch_row_path(ordinal),
                 ));
@@ -4600,7 +4599,7 @@ fn materialize_projected_batch_with_output<'py>(
             record_binding_materialization_error(
                 binding_error,
                 py_sdk_diagnostic(batch_input_shape_diagnostic(
-                    "generated_model_changed_during_batch",
+                    ErrorCode::GENERATED_MODEL_CHANGED_DURING_BATCH,
                     "A generated model changed while its successor batch was executing",
                     &projected_batch_row_path(ordinal),
                 )),
@@ -6276,7 +6275,7 @@ fn project_create_from_snapshot_at(
         .cast_exact::<PyDict>()
         .map_err(|_| {
             py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "generated_model_values_type_mismatch",
+                ErrorCode::GENERATED_MODEL_VALUES_TYPE_MISMATCH,
                 "The generated model runtime values slot must contain an exact dictionary",
                 &values_path,
             ))
@@ -6453,7 +6452,7 @@ fn project_attribute_value(
     })?;
     if attribute_id.kind() != TypeKind::Attribute || form != ProjectedModelForm::Complete {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "projected_field_value_form_mismatch",
+            ErrorCode::PROJECTED_FIELD_VALUE_FORM_MISMATCH,
             "Projected field values must use an exact complete attribute wrapper",
             operation_path,
         )));
@@ -6476,7 +6475,7 @@ fn project_attribute_value(
         .get(py, value)
         .map_err(|_| {
             py_sdk_diagnostic(batch_input_shape_diagnostic(
-                "projected_attribute_value_slot_uninitialized",
+                ErrorCode::PROJECTED_ATTRIBUTE_VALUE_SLOT_UNINITIALIZED,
                 "Projected field attribute storage is not initialized",
                 operation_path,
             ))
@@ -6514,7 +6513,7 @@ fn project_reference(
     })?;
     if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "projected_role_player_kind_mismatch",
+            ErrorCode::PROJECTED_ROLE_PLAYER_KIND_MISMATCH,
             "Projected role players must use an exact entity or relation model",
             operation_path,
         )));
@@ -6524,7 +6523,7 @@ fn project_reference(
         .any(|player| player.id() == &id && player.form() == form)
     {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "projected_role_player_form_mismatch",
+            ErrorCode::PROJECTED_ROLE_PLAYER_FORM_MISMATCH,
             "Projected role player uses a generated model form outside this exact role",
             operation_path,
         )));
@@ -6540,7 +6539,7 @@ fn project_reference(
         extended_projected_path(operation_path, [SdkDiagnosticPathSegment::Type(id.clone())])?;
     let values = slots.values.get(py, value).map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "projected_role_player_values_slot_uninitialized",
+            ErrorCode::PROJECTED_ROLE_PLAYER_VALUES_SLOT_UNINITIALIZED,
             "Projected role-player runtime values storage is not initialized",
             &values_path,
         ))
@@ -6548,7 +6547,7 @@ fn project_reference(
     let values = values.bind(py);
     let values = values.cast_exact::<PyDict>().map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "projected_role_player_values_type_mismatch",
+            ErrorCode::PROJECTED_ROLE_PLAYER_VALUES_TYPE_MISMATCH,
             "Projected role-player runtime values must be an exact dictionary",
             &values_path,
         ))
@@ -6636,7 +6635,7 @@ fn projected_reference_iid(
     )?;
     let iid = slots.iid.get(py, value).map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "reference_iid_slot_uninitialized",
+            ErrorCode::REFERENCE_IID_SLOT_UNINITIALIZED,
             "Projected role-player IID storage is not initialized",
             &iid_path,
         ))
@@ -6647,7 +6646,7 @@ fn projected_reference_iid(
     }
     let iid = iid.cast::<PyIid>().map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "reference_iid_type_mismatch",
+            ErrorCode::REFERENCE_IID_TYPE_MISMATCH,
             "Projected role-player IIDs must be Iid values",
             &iid_path,
         ))
@@ -6944,7 +6943,7 @@ fn visit_projected_items<'py>(
         Some(value) => {
             let values = value.cast_exact::<PyTuple>().map_err(|_| {
                 py_sdk_diagnostic(batch_input_shape_diagnostic(
-                    "projected_collection_container_mismatch",
+                    ErrorCode::PROJECTED_COLLECTION_CONTAINER_MISMATCH,
                     "Projected sequence input must use the generated exact tuple container",
                     path,
                 ))
@@ -6974,9 +6973,8 @@ fn facade_projection_evidence_mismatch(
     path: &[SdkDiagnosticPathSegment],
 ) -> SdkExecutionDiagnostic {
     path.iter().cloned().fold(
-        SdkExecutionDiagnostic::integrity(
-            SdkDiagnosticCode::new("hydrated_facade_evidence_mismatch")
-                .expect("static hydrated-facade code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::HYDRATED_FACADE_EVIDENCE_MISMATCH,
             SdkDiagnosticMessage::new(
                 "The hydrated facade no longer matches its retained projection evidence",
             )
@@ -7324,7 +7322,7 @@ fn projected_iid_from_snapshot(
     }
     let iid = iid.cast::<PyIid>().map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
-            "batch_iid_type_mismatch",
+            ErrorCode::BATCH_IID_TYPE_MISMATCH,
             "Successor update rows require an Iid slot",
             &projected_batch_iid_path(ordinal),
         ))
@@ -7877,9 +7875,8 @@ fn allocate_projected_reference_callback_free(
 }
 
 fn projected_role_player_form_missing(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(
-        SdkDiagnosticCode::new("hydrated_role_player_form_missing")
-            .expect("static projected-role code is canonical"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::HYDRATED_ROLE_PLAYER_FORM_MISSING,
         SdkDiagnosticMessage::new(
             "Successor hydration requires exact complete-or-reference role-player evidence",
         )
@@ -8831,9 +8828,8 @@ fn canonical_attribute_value_from_py_at(
 
 fn wrong_scalar_diagnostic(operation_path: &[SdkDiagnosticPathSegment]) -> SdkExecutionDiagnostic {
     prefix_projected_diagnostic(
-        SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("wrong_scalar_domain")
-                .expect("static projected-value code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::WRONG_SCALAR_DOMAIN,
             SdkDiagnosticMessage::new("projected scalar has the wrong canonical domain")
                 .expect("static projected-value message is canonical"),
         ),
@@ -9310,6 +9306,7 @@ fn explained(
 
 #[cfg(test)]
 mod tests {
+    use type_bridge_contract::error_code::ErrorCode;
     mod native_batch_answer_item {
         pub use type_bridge_orm::session::backend::{AnswerItem, QueryResult};
     }
@@ -11449,7 +11446,7 @@ class StructBase:
                     ensure_batch_instance_at(py, package.as_ref(), &type_id, instance, ordinal)?;
                     let snapshot = slots.snapshot(py, instance).map_err(|_| {
                         py_sdk_diagnostic(batch_input_shape_diagnostic(
-                            "generated_model_layout_mismatch",
+                            ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                             "The exact generated model no longer has its installed runtime slots",
                             &projected_batch_row_path(ordinal),
                         ))
@@ -11477,7 +11474,7 @@ class StructBase:
                     BatchHydrationPool::try_new(&staged_facades).map_err(py_sdk_diagnostic)?;
                 package.validate_batch_hydration_layouts(py).map_err(|_| {
                     py_sdk_diagnostic(batch_input_shape_diagnostic(
-                        "generated_model_layout_mismatch",
+                        ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                         "An installed successor hydration class changed before execution",
                         &projected_batch_rows_path(),
                     ))

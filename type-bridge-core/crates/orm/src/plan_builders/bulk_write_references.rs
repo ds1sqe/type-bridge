@@ -1,5 +1,6 @@
 //! Freeze mutable reference identities before an explicit batch's forced pieces.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 
 pub(crate) struct ResolutionStep {
     pub(crate) ordinals: Vec<usize>,
@@ -39,7 +40,7 @@ impl GuardContext {
         use crate::projected_batch_executor::{integrity_at_reference, integrity_at_row};
         let malformed = || {
             integrity_at_row(
-                "provider_identity_mismatch",
+                ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                 "Reference guard returned repeated or foreign identity evidence",
                 &self.relation,
                 self.row,
@@ -69,7 +70,7 @@ impl GuardContext {
             let (reference, requested_type) = requested_reference(role, *reference)
                 .unwrap_or_else(|| (*reference, player.clone()));
             return Err(integrity_at_reference(
-                "projected_batch_reference_missing",
+                ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &self.relation,
                 role,
@@ -946,6 +947,7 @@ pub(in crate::plan_builders::bulk_write) fn resolve_references(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::schema::DocumentId;
     use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
@@ -1201,7 +1203,7 @@ mod tests {
         assert_eq!(
             error,
             crate::projected_batch_executor::integrity_at_reference(
-                "projected_batch_reference_missing",
+                ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &model,
                 &role,

@@ -9,14 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
-    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-    SdkQueryDiagnosticCategory, SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkQueryDiagnosticPathKind,
 };
 use type_bridge_contract::temporal::CanonicalDuration;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -666,10 +667,7 @@ async fn empty_and_missing_given_transport_reject_without_transaction_or_provide
         .execute(&database, &batch, control())
         .await
         .unwrap_err();
-    assert_eq!(
-        diagnostic.category(),
-        SdkDiagnosticCategory::UnsupportedCapability
-    );
+    assert_eq!(diagnostic.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         diagnostic.code().as_str(),
         "projected_batch_transport_unsupported"
@@ -742,7 +740,7 @@ async fn keyless_put_plans_over_the_statement_limit_refuse_before_provider_work(
         .unwrap_err();
     assert_eq!(
         diagnostic.code().as_str(),
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
     );
     let state = state.lock().unwrap();
     assert!(state.calls.is_empty());
@@ -870,7 +868,7 @@ async fn first_middle_and_last_mapper_failures_roll_back_owned_execution_once() 
             diagnostic.code().as_str(),
             "generated_model_materialization_failed"
         );
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
         assert!(matches!(
             diagnostic.path(),
             [SdkDiagnosticPathSegment::Argument(argument), SdkDiagnosticPathSegment::Index(index)]
@@ -965,7 +963,7 @@ async fn borrowed_mapper_failure_latches_the_exact_cause_and_rejects_commit() {
         diagnostic.code().as_str(),
         "generated_model_materialization_failed"
     );
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
     assert!(matches!(
         diagnostic.path(),
         [SdkDiagnosticPathSegment::Argument(argument), SdkDiagnosticPathSegment::Index(1)]
@@ -1029,7 +1027,7 @@ async fn borrowed_mapper_panic_poisons_before_resuming_the_original_panic() {
         .rollback_only_cause()
         .await
         .expect("mapper panic must record a redacted rollback-only cause");
-    assert_eq!(cause.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(cause.category(), ErrorCategory::Integrity);
     assert_eq!(
         cause.code().as_str(),
         "generated_model_materialization_failed"
@@ -1815,7 +1813,7 @@ async fn deterministic_item_limit_failure_precedes_first_mutation_dispatch() {
         )
         .await
         .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::ResourceLimit);
+    assert_eq!(diagnostic.category(), ErrorCategory::ResourceLimit);
     assert_eq!(diagnostic.code().as_str(), "batch_item_limit");
     let state = state.lock().unwrap();
     assert!(state.calls.is_empty());
@@ -2074,7 +2072,7 @@ async fn provider_temporal_preflight_keeps_the_exact_batch_field_path() {
         .execute(&database, &batch, control())
         .await
         .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "provider_duration_out_of_range");
     assert_eq!(
         diagnostic.path(),
@@ -2111,7 +2109,7 @@ fn first_middle_last_validation_rejects_entity_and_relation_rows_without_io() {
             entity_rows,
         )
         .unwrap_err();
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+        assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
         assert!(
             diagnostic
                 .path()
@@ -2177,7 +2175,7 @@ async fn first_middle_last_provider_failures_roll_back_entity_and_relation_batch
                 .execute(&database, &batch, control())
                 .await
                 .unwrap_err();
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Provider);
+            assert_eq!(diagnostic.category(), ErrorCategory::Provider);
             assert_owned_atomic_failure(&state, 1);
         }
     }
@@ -2208,7 +2206,13 @@ async fn first_middle_last_hydration_failures_publish_nothing_and_roll_back() {
                 .execute(&database, &batch, control())
                 .await
                 .unwrap_err();
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+            // A malformed iid is a document value; a foreign role fails
+            // the typed result decoding.
+            let expected = match kind {
+                BatchKind::Entity => ErrorCategory::Integrity,
+                BatchKind::Relation => ErrorCategory::ResultDecode,
+            };
+            assert_eq!(diagnostic.category(), expected);
             assert_owned_atomic_failure(&state, 1);
         }
     }
@@ -2370,7 +2374,7 @@ async fn local_reply_accounting_defeats_underreported_provider_stats() {
         )
         .await
         .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::ResourceLimit);
+    assert_eq!(diagnostic.category(), ErrorCategory::ResourceLimit);
     assert_owned_atomic_failure(&state, 1);
 }
 
@@ -2406,7 +2410,7 @@ async fn reply_bytes_and_projected_structure_are_bounded_before_publication() {
         )
         .await
         .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::ResourceLimit);
+    assert_eq!(diagnostic.category(), ErrorCategory::ResourceLimit);
     assert_owned_atomic_failure(&state, 1);
 
     let relation_batch = ProjectedBatch::try_new(
@@ -3370,7 +3374,7 @@ async fn missing_wide_player_rolls_back_before_allocation() {
         .await
         .unwrap_err();
     assert_eq!(error.code().as_str(), "projected_batch_reference_missing");
-    assert_eq!(error.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(error.category(), ErrorCategory::Integrity);
     assert_eq!(
         error.path(),
         &[
@@ -4393,7 +4397,7 @@ async fn native_single_inspection_matches_request_byte_admission() {
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
         assert_eq!(
             executed.code().as_str(),
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
         );
         assert_eq!(
             inspected
@@ -4480,7 +4484,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
         assert_eq!(
             executed.code().as_str(),
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
         );
         if version == Version::new(3, 14, 0) {
             use type_bridge_contract::sdk_diagnostic::{
@@ -4702,7 +4706,7 @@ async fn execution_diagnostic_matrix() {
                     } else if version == Version::new(3, 11, 0) {
                         "projected_batch_transport_unsupported"
                     } else {
-                        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
                     };
                     assert_eq!(code, expected);
                     {
@@ -4864,7 +4868,9 @@ async fn execution_diagnostic_matrix_additional_paths() {
                         .map(|error| error.into_diagnostic(SdkProviderOperation::Write));
                     let expected = match case {
                         "batch-empty" => "ok",
-                        _ => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                        _ => {
+                            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
+                        }
                     };
                     assert_eq!(
                         error.as_ref().map_or("ok", |error| error.code().as_str()),
@@ -5112,18 +5118,17 @@ async fn execution_diagnostic_matrix_native_budgets() {
     );
 }
 
-fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
+fn expected_call_limit(code: ErrorCode, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
     let (dimension, message) = match code {
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
-        | type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT => (
+        ErrorCode::REQUEST_BYTE_LIMIT | ErrorCode::RESPONSE_BYTE_LIMIT => (
             "bytes",
             "Projected batch cumulative bytes exceed the captured ceiling",
         ),
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
+        ErrorCode::STATEMENT_COUNT_LIMIT => (
             "statements",
             "Raise the provider statement count ceiling to admit this batch",
         ),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT => (
+        ErrorCode::PROCESSED_ITEM_LIMIT => (
             "items",
             "Projected batch cumulative provider answers exceed the item ceiling",
         ),
@@ -5135,69 +5140,67 @@ fn expected_call_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDia
         } else {
             ("actual", "maximum", SdkDiagnosticDetailValue::Count)
         };
-    SdkExecutionDiagnostic::resource_limit(
-        SdkDiagnosticCode::new(code).unwrap(),
-        SdkDiagnosticMessage::new(message).unwrap(),
-    )
-    .try_at(SdkDiagnosticPathSegment::Argument(
-        SdkDiagnosticName::new("limits").unwrap(),
-    ))
-    .unwrap()
-    .try_at(SdkDiagnosticPathSegment::Argument(
-        SdkDiagnosticName::new(dimension).unwrap(),
-    ))
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("scope").unwrap(),
-        SdkDiagnosticDetailValue::QueryIdentity(
-            type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
-                "batch_execution",
-            )
-            .unwrap(),
-        ),
-    )
-    .unwrap()
-    .try_with_detail(SdkDiagnosticName::new(actual_name).unwrap(), detail(actual))
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new(maximum_name).unwrap(),
-        detail(maximum),
-    )
-    .unwrap()
+    SdkExecutionDiagnostic::new(code, SdkDiagnosticMessage::new(message).unwrap())
+        .try_at(SdkDiagnosticPathSegment::Argument(
+            SdkDiagnosticName::new("limits").unwrap(),
+        ))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::Argument(
+            SdkDiagnosticName::new(dimension).unwrap(),
+        ))
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("scope").unwrap(),
+            SdkDiagnosticDetailValue::QueryIdentity(
+                type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
+                    "batch_execution",
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap()
+        .try_with_detail(SdkDiagnosticName::new(actual_name).unwrap(), detail(actual))
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new(maximum_name).unwrap(),
+            detail(maximum),
+        )
+        .unwrap()
 }
 
-fn expected_meter_limit(code: &str, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::ResourceLimit,
-        SdkDiagnosticCode::new(code).unwrap(),
-    )
-    .try_at(SdkDiagnosticPathSegment::Query(
-        SdkQueryDiagnosticPathKind::ProviderEvidence,
-    ))
-    .unwrap()
-    .try_at(SdkDiagnosticPathSegment::Type(type_id(
-        TypeKind::Entity,
-        "person",
-    )))
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("scope").unwrap(),
-        SdkDiagnosticDetailValue::QueryIdentity(
-            type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new("answer_stream")
+fn expected_meter_limit(code: ErrorCode, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::from_code(code)
+        .try_at(SdkDiagnosticPathSegment::Query(
+            SdkQueryDiagnosticPathKind::ProviderEvidence,
+        ))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::Type(type_id(
+            TypeKind::Entity,
+            "person",
+        )))
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("scope").unwrap(),
+            SdkDiagnosticDetailValue::QueryIdentity(
+                type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
+                    "answer_stream",
+                )
                 .unwrap(),
-        ),
-    )
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("actual").unwrap(),
-        type_bridge_contract::execution_limits::measurement_value(code, actual).unwrap(),
-    )
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("maximum").unwrap(),
-        type_bridge_contract::execution_limits::measurement_value(code, maximum).unwrap(),
-    )
-    .unwrap()
+            ),
+        )
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("actual").unwrap(),
+            type_bridge_contract::execution_limits::measurement_value(code.as_str(), actual)
+                .unwrap(),
+        )
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("maximum").unwrap(),
+            type_bridge_contract::execution_limits::measurement_value(code.as_str(), maximum)
+                .unwrap(),
+        )
+        .unwrap()
 }
 
 #[tokio::test]
@@ -5217,7 +5220,7 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
                 response_bytes: u64::MAX,
                 ..Default::default()
             },
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
             limits.bytes,
         ),
         (
@@ -5225,7 +5228,7 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
                 processed_items: u64::MAX,
                 ..Default::default()
             },
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
             limits.items,
         ),
     ] {
@@ -5317,7 +5320,7 @@ async fn conditional_batch_proof_request_and_reply_exact_byte_boundaries() {
             assert_eq!(
                 result.unwrap_err(),
                 expected_call_limit(
-                    type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                     request_end,
                     bytes
                 )
@@ -5327,7 +5330,7 @@ async fn conditional_batch_proof_request_and_reply_exact_byte_boundaries() {
             assert_eq!(
                 result.unwrap_err(),
                 expected_meter_limit(
-                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                     reply_bytes,
                     bytes - request_end
                 )
@@ -5447,7 +5450,7 @@ async fn conditional_key_proofs_charge_the_actual_chunk_count() {
             assert_eq!(
                 err,
                 expected_call_limit(
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                     4,
                     statements as u64
                 )
@@ -5499,7 +5502,7 @@ async fn conditional_key_proofs_charge_the_actual_chunk_count() {
     assert_eq!(
         result.unwrap_err(),
         expected_meter_limit(
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
             2,
             1
         )
@@ -5606,7 +5609,7 @@ async fn conditional_inline_and_filtered_key_reads_add_to_the_write() {
                 assert_eq!(
                     error,
                     expected_call_limit(
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                         2,
                         1
                     )

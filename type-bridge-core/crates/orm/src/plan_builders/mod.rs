@@ -341,6 +341,7 @@ impl BuiltPlan {
 mod tests {
     use super::{BuiltPlan, ValueTransport};
     use type_bridge_contract::diagnostic::Diagnostic;
+    use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::schema::OwnsFactId;
@@ -936,10 +937,7 @@ mod tests {
                 if missing {
                     let error = result.unwrap_err();
                     assert_eq!(error.code().as_str(), "projected_batch_reference_missing");
-                    assert_eq!(
-                        error.category(),
-                        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Integrity
-                    );
+                    assert_eq!(error.category(), ErrorCategory::Integrity);
                     use type_bridge_contract::sdk_diagnostic::{
                         SdkDiagnosticName, SdkDiagnosticPathSegment as Path,
                     };
@@ -2013,10 +2011,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         assert_eq!(error.code().as_str(), "put_ambiguous_match");
         let mapped = crate::execution_diagnostic::lower_remote_query_diagnostic(error);
         assert_eq!(mapped.code().as_str(), "put_ambiguous_match");
-        assert_eq!(
-            mapped.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::InvalidInput
-        );
+        assert_eq!(mapped.category(), ErrorCategory::InvalidInput);
 
         // A batch row answers its ordinal and stays a single-row put.
         let row = keyless_purchase(&keyed_authority(), "account-id", Some(3)).unwrap();
@@ -2192,10 +2187,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
         let refused = crate::projected_crud::keyless_put_build_failure(&error, &purchase);
         assert_eq!(refused.code().as_str(), error.code().as_str());
-        assert_eq!(
-            refused.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::ResourceLimit
-        );
+        assert_eq!(refused.category(), ErrorCategory::ResourceLimit);
     }
 
     fn balance_rows(values: &[i64]) -> (TypeId, Vec<Vec<(OwnsFactId, CanonicalValue)>>) {

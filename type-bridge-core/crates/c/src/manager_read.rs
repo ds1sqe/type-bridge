@@ -5,9 +5,10 @@ use std::mem::size_of;
 use std::ptr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_orm::{
     ProjectedManagerFilterExecutor, ProjectedManagerReadTerminal, ProjectedThing,
@@ -409,8 +410,8 @@ reads!(
 );
 
 fn invalid_result() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new("c_manager_result_invalid").unwrap(),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_MANAGER_RESULT_INVALID,
         SdkDiagnosticMessage::new("The manager result model or index does not match this access")
             .unwrap(),
     )

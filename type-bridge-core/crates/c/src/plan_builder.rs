@@ -28,6 +28,7 @@ use std::mem::size_of;
 use std::ptr;
 use std::str::FromStr;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
@@ -103,35 +104,35 @@ struct CachedRawPlan {
 
 fn label_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_builder_label_invalid",
+        ErrorCode::C_PLAN_BUILDER_LABEL_INVALID,
         "a type, attribute, role or name argument is not a valid label",
     )
 }
 
 fn constant_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_builder_constant_invalid",
+        ErrorCode::C_PLAN_BUILDER_CONSTANT_INVALID,
         "a kind, comparator, operator or function constant is unknown",
     )
 }
 
 fn id_unknown() -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_builder_id_unknown",
+        ErrorCode::C_PLAN_BUILDER_ID_UNKNOWN,
         "an id does not name an identity, value or expression of this builder",
     )
 }
 
 fn operand_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_builder_operand_invalid",
+        ErrorCode::C_PLAN_BUILDER_OPERAND_INVALID,
         "a plain binding, input or value operand is required here",
     )
 }
 
 fn value_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_plan_builder_value_invalid",
+        ErrorCode::C_PLAN_BUILDER_VALUE_INVALID,
         "a value argument is not in its canonical form",
     )
 }
@@ -216,7 +217,7 @@ impl TypeBridgePlanBuilder {
             return Ok(());
         }
         self.last_rejected = Some(invalid(
-            "plan_already_built",
+            ErrorCode::PLAN_ALREADY_BUILT,
             "The plan recording is frozen after its first typed stage",
         ));
         Err(TypeBridgeStatus::InvalidArgument)

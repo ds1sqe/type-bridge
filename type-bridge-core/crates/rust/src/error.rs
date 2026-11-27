@@ -311,32 +311,24 @@ impl Error {
 
     /// The error for a core execution diagnostic, as every SDK reports it.
     pub(crate) fn from_sdk(diagnostic: SdkExecutionDiagnostic) -> Self {
-        Self::from_sdk_with_path(diagnostic, typed_sdk_path, known_code)
-    }
-
-    /// A server's refusal: a code the table lacks is `remote_code_unknown`,
-    /// as for [`Self::remote`].
-    pub(crate) fn from_remote_sdk(diagnostic: SdkExecutionDiagnostic) -> Self {
-        Self::from_sdk_with_path(diagnostic, typed_sdk_path, remote_code)
+        Self::from_sdk_with_path(diagnostic, typed_sdk_path)
     }
 
     /// A projected batch diagnostic; its argument segments stay arguments.
     pub(crate) fn from_projected_batch(diagnostic: SdkExecutionDiagnostic) -> Self {
-        Self::from_sdk_with_path(diagnostic, typed_projected_batch_path, known_code)
+        Self::from_sdk_with_path(diagnostic, typed_projected_batch_path)
     }
 
     fn from_sdk_with_path(
         diagnostic: SdkExecutionDiagnostic,
         path: fn(&SdkDiagnosticPathSegment) -> ErrorPathSegment,
-        table_code: fn(&str, &mut BTreeMap<String, ErrorDetail>) -> ErrorCode,
     ) -> Self {
-        let mut details: BTreeMap<String, ErrorDetail> = diagnostic
+        let details: BTreeMap<String, ErrorDetail> = diagnostic
             .error_details()
             .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
             .collect();
-        let raw_code = diagnostic.code().as_str().to_owned();
         Self(Box::new(Inner {
-            code: table_code(&raw_code, &mut details),
+            code: diagnostic.code(),
             message: diagnostic.error_message().to_owned(),
             path: diagnostic.path().iter().map(path).collect(),
             details,
@@ -433,11 +425,7 @@ impl Error {
 
     /// A failed commit, naming how it ended.
     pub(crate) fn from_commit(error: type_bridge_orm::session::staged::CommitError) -> Self {
-        let mut commit = if error.remote_refusal().is_some() {
-            Self::from_remote_sdk(error.diagnostic())
-        } else {
-            Self::from_sdk(error.diagnostic())
-        };
+        let mut commit = Self::from_sdk(error.diagnostic());
         commit.0.source = Some(Box::new(error));
         commit
     }
@@ -449,8 +437,6 @@ impl Error {
             PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
                 Self::from_contract_diagnostic(*diagnostic)
             }
-            // A refused pending answer carries the server's refusal.
-            PendingError::Refused { diagnostic, .. } => Self::from_remote_sdk(*diagnostic),
             error => Self::from_sdk(
                 error
                     .sdk_diagnostic()
@@ -521,7 +507,9 @@ impl Error {
             self.0.details.get("remote_code"),
             self.0.details.get("code"),
         ) {
-            (Some(ErrorDetail::Text(code)), _) | (_, Some(ErrorDetail::Text(code))) => code,
+            (Some(ErrorDetail::QueryIdentity(code)), _) | (_, Some(ErrorDetail::Text(code))) => {
+                code
+            }
             _ => self.0.code.as_str(),
         }
     }
@@ -595,7 +583,10 @@ fn known_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorC
 /// `remote_code`.
 fn remote_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorCode {
     ErrorCode::find(code).unwrap_or_else(|| {
-        details.insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
+        details.insert(
+            "remote_code".into(),
+            ErrorDetail::QueryIdentity(code.to_owned()),
+        );
         ErrorCode::REMOTE_CODE_UNKNOWN
     })
 }
@@ -937,7 +928,7 @@ mod tests {
         assert_eq!(unknown.category(), ErrorCategory::Provider);
         assert_eq!(
             unknown.details().get("remote_code"),
-            Some(&ErrorDetail::Text("remote_transport".into()))
+            Some(&ErrorDetail::QueryIdentity("remote_transport".into()))
         );
         assert_eq!(unknown.message(), "connection reset");
         assert_eq!(unknown.to_string(), "remote_code_unknown: connection reset");
@@ -952,22 +943,19 @@ mod tests {
 
     #[test]
     fn a_server_refusal_under_an_unknown_code_is_remote_code_unknown() {
-        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
-        let refusal = SdkExecutionDiagnostic::transaction_failure(
-            SdkDiagnosticCode::new("application_policy_refusal").unwrap(),
-            SdkDiagnosticMessage::new("The server refused the staged transaction").unwrap(),
-        );
+        let refusal =
+            SdkExecutionDiagnostic::from_remote_code("application_policy_refusal").unwrap();
         let error = Error::from_pending(type_bridge_orm::session::staged::PendingError::Refused {
             op_index: None,
-            diagnostic: Box::new(refusal.clone()),
+            diagnostic: Box::new(refusal),
         });
         assert_eq!(error.code(), ErrorCode::REMOTE_CODE_UNKNOWN);
         assert_eq!(
             error.details().get("remote_code"),
-            Some(&ErrorDetail::Text("application_policy_refusal".into()))
+            Some(&ErrorDetail::QueryIdentity(
+                "application_policy_refusal".into()
+            ))
         );
-        // The same unknown code raised locally is a TypeBridge bug.
-        assert_eq!(Error::from_sdk(refusal).code(), ErrorCode::INTERNAL_FAILURE);
     }
 
     #[test]
@@ -999,17 +987,15 @@ mod tests {
 
     #[test]
     fn an_sdk_refusal_keeps_its_own_text_and_a_query_refusal_its_code_text() {
-        use type_bridge_contract::sdk_diagnostic::{
-            SdkDiagnosticCode, SdkDiagnosticMessage, SdkQueryDiagnosticCategory,
-        };
-        let own = Error::from_sdk(SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("thing_deleted").unwrap(),
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
+
+        let own = Error::from_sdk(SdkExecutionDiagnostic::new(
+            ErrorCode::THING_DELETED,
             SdkDiagnosticMessage::new("A deleted snapshot, as the site words it").unwrap(),
         ));
         assert_eq!(own.message(), "A deleted snapshot, as the site words it");
-        let query = Error::from_sdk(SdkExecutionDiagnostic::query_failure(
-            SdkQueryDiagnosticCategory::InvalidPlan,
-            SdkDiagnosticCode::new("query_plan_duration_range").unwrap(),
+        let query = Error::from_sdk(SdkExecutionDiagnostic::from_code(
+            ErrorCode::QUERY_PLAN_DURATION_RANGE,
         ));
         assert_eq!(
             query.message(),

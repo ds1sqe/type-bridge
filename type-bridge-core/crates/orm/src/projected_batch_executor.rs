@@ -6,12 +6,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use serde_json::Value;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::projection::{ModelProjection, ProjectedModelForm, ReadRoleProjection};
 use type_bridge_contract::schema::{AnnotationKindId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
-    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_contract::split::SplitLimits;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
@@ -94,7 +95,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         use crate::projected_crud::ProjectedWriteTarget as Target;
         if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
             return Err(invalid_at_type(
-                "delete_returning_operation",
+                ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
             ));
@@ -118,7 +119,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             && transaction.tx_type() != TxType::Write
         {
             return Err(invalid_at_type(
-                "transaction_type_mismatch",
+                ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
             ));
@@ -176,8 +177,8 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     #[doc(hidden)]
     #[must_use]
     pub fn binding_materialization_failure(ordinal: u64) -> SdkExecutionDiagnostic {
-        SdkExecutionDiagnostic::integrity(
-            code("generated_model_materialization_failed"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::GENERATED_MODEL_MATERIALIZATION_FAILED,
             message("The generated model could not materialize validated projected evidence"),
         )
         .try_at(SdkDiagnosticPathSegment::Argument(name("rows")))
@@ -186,8 +187,8 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     }
 
     fn binding_materialization_panic() -> SdkExecutionDiagnostic {
-        SdkExecutionDiagnostic::integrity(
-            code("generated_model_materialization_failed"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::GENERATED_MODEL_MATERIALIZATION_FAILED,
             message("The generated model could not materialize validated projected evidence"),
         )
         .try_at(SdkDiagnosticPathSegment::Argument(name("rows")))
@@ -455,7 +456,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
             ledger.charge_bytes(
                 native_request_bytes(&query)?,
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
             )?;
             let limits = ledger.remaining_answer_limits(limits.clone());
             let (answer, stats) = lease
@@ -597,8 +598,8 @@ pub(crate) fn require_native_provider(
     {
         Ok(())
     } else {
-        Err(SdkExecutionDiagnostic::unsupported_capability(
-            code("projected_batch_transport_unsupported"),
+        Err(SdkExecutionDiagnostic::new(
+            ErrorCode::PROJECTED_BATCH_TRANSPORT_UNSUPPORTED,
             message("Projected batch execution requires TypeDB 3.12 or newer"),
         ))
     }
@@ -704,7 +705,7 @@ impl<'a> BatchPlan<'a> {
         let batch = prepared.batch();
         if return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
             return Err(invalid_at_type(
-                "delete_returning_operation",
+                ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
             ));
@@ -715,7 +716,7 @@ impl<'a> BatchPlan<'a> {
             .get(batch.model())
             .ok_or_else(|| {
                 integrity_at_type(
-                    "runtime_projection_mismatch",
+                    ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "The projected batch model disappeared from the installed projection",
                     batch.model(),
                 )
@@ -903,7 +904,7 @@ fn preflight_route_shape(
         let actual = u64::try_from(actual).unwrap_or(u64::MAX);
         if actual > COMPILER_CARDINALITY_MAX {
             return Err(resource_limit(
-                "projected_batch_compilation_complexity_limit",
+                ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
                 "Projected batch schema routing exceeds the provider compiler cardinality",
                 dimension,
                 actual,
@@ -1006,7 +1007,7 @@ fn preflight_route_shape(
         .saturating_sub(prepared.batch().resource_measure().bytes());
     if actual > ceiling {
         return Err(resource_limit(
-            "projected_batch_preparation_allocation_limit",
+            ErrorCode::PROJECTED_BATCH_PREPARATION_ALLOCATION_LIMIT,
             "Projected batch GivenRows preparation exceeds the captured byte ceiling",
             "bytes",
             actual,
@@ -1155,7 +1156,7 @@ fn concrete_role_candidates(
     candidates.sort();
     if candidates.is_empty() {
         return Err(integrity_at_reference(
-            "projected_role_candidate_missing",
+            ErrorCode::PROJECTED_ROLE_CANDIDATE_MISSING,
             "A validated projected role reference has no concrete provider candidate",
             relation.id(),
             role,
@@ -1186,7 +1187,7 @@ fn validate_provider_role_descriptor(
         .filter(|candidate| candidate.role_name == token.role().label().as_str());
     let Some(found) = matches.next() else {
         return Err(integrity_at_role(
-            "projected_role_descriptor_mismatch",
+            ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role has no exact provider descriptor",
             model.id(),
             role,
@@ -1204,7 +1205,7 @@ fn validate_provider_role_descriptor(
         })
     {
         return Err(integrity_at_role(
-            "projected_role_descriptor_mismatch",
+            ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role does not match one exact provider descriptor",
             model.id(),
             role,
@@ -1294,7 +1295,7 @@ impl DeleteIdentityConsumer {
                     .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                 if !is_canonical_thing_iid(returned) || !returned.eq_ignore_ascii_case(expected) {
                     return Err(integrity_at_row(
-                        "projected_batch_delete_identity_changed",
+                        ErrorCode::PROJECTED_BATCH_DELETE_IDENTITY_CHANGED,
                         "A projected delete returned a different or malformed target IID",
                         plan.model.id(),
                         ordinal,
@@ -1318,7 +1319,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
         let result = (|| {
             let AnswerItem::Document(document) = item else {
                 return Err(integrity(
-                    "projected_batch_answer_kind_invalid",
+                    ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                     "A projected batch mutation returned rows instead of documents",
                 ));
             };
@@ -1331,7 +1332,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
                     .map(str::to_owned)
                     .ok_or_else(|| {
                         integrity(
-                            "projected_batch_mutation_identity_invalid",
+                            ErrorCode::PROJECTED_BATCH_MUTATION_IDENTITY_INVALID,
                             "A projected batch mutation returned a malformed IID field",
                         )
                     })?,
@@ -1339,7 +1340,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
             value.make_ascii_lowercase();
             if self.slots[ordinal].replace(value).is_some() {
                 return Err(integrity(
-                    "projected_batch_mutation_result_duplicate",
+                    ErrorCode::PROJECTED_BATCH_MUTATION_RESULT_DUPLICATE,
                     "A projected batch mutation repeated one input ordinal",
                 ));
             }
@@ -1441,7 +1442,7 @@ impl ExecutionLedger {
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         if statements > self.limits.statement_limit() {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                 "Raise the provider statement count ceiling to admit this batch",
                 "statements",
                 u64::from(statements),
@@ -1450,7 +1451,7 @@ impl ExecutionLedger {
         }
         let total = self.bytes.checked_add(request_bytes).ok_or_else(|| {
             resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Projected batch transport byte accounting overflowed",
                 "bytes",
                 u64::MAX,
@@ -1459,7 +1460,7 @@ impl ExecutionLedger {
         })?;
         if total > self.limits.bytes {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Projected batch request transport exceeds the byte ceiling",
                 "bytes",
                 total,
@@ -1478,7 +1479,7 @@ impl ExecutionLedger {
         let items = self.items.saturating_add(stats.processed_items);
         if items > self.limits.items {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 "Projected batch cumulative provider answers exceed the item ceiling",
                 "items",
                 items,
@@ -1488,7 +1489,7 @@ impl ExecutionLedger {
         self.items = items;
         self.charge_bytes(
             stats.response_bytes,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
         )
     }
 
@@ -1555,7 +1556,7 @@ impl ExecutionLedger {
         ] {
             if actual > ceiling {
                 return Err(resource_limit(
-                    "projected_batch_output_resource_limit",
+                    ErrorCode::PROJECTED_BATCH_OUTPUT_RESOURCE_LIMIT,
                     "Projected batch output exceeds a captured resource ceiling",
                     name,
                     actual,
@@ -1563,13 +1564,13 @@ impl ExecutionLedger {
                 ));
             }
         }
-        self.charge_bytes(bytes, "projected_batch_output_byte_limit")
+        self.charge_bytes(bytes, ErrorCode::PROJECTED_BATCH_OUTPUT_BYTE_LIMIT)
     }
 
     fn charge_bytes(
         &mut self,
         amount: u64,
-        code_value: &'static str,
+        code_value: ErrorCode,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         let actual = self.bytes.saturating_add(amount);
         if actual > self.limits.bytes {
@@ -1660,7 +1661,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 integrity_at_row(
-                    "projected_batch_hydration_target_missing",
+                    ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
                     "Provider hydration omitted its mutation identity",
                     self.plan.model.id(),
                     ordinal,
@@ -1680,7 +1681,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                 })
         {
             return Err(integrity_at_row(
-                "projected_batch_hydration_duplicate",
+                ErrorCode::PROJECTED_BATCH_HYDRATION_DUPLICATE,
                 "Provider hydration repeated one root within its input row",
                 self.plan.model.id(),
                 ordinal,
@@ -1692,7 +1693,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                 .map(String::as_str)
                 .ok_or_else(|| {
                     integrity_at_row(
-                        "projected_batch_hydration_target_missing",
+                        ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
                         "Provider hydration arrived before its mutation identity",
                         self.plan.model.id(),
                         ordinal,
@@ -1705,7 +1706,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             && !returned_iid.eq_ignore_ascii_case(expected)
         {
             return Err(integrity_at_row(
-                "projected_batch_update_identity_changed",
+                ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                 "A projected update returned a different exact target IID",
                 self.plan.model.id(),
                 ordinal,
@@ -1835,7 +1836,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                 for thing in result.items() {
                     if !thing.iid().eq_ignore_ascii_case(expected) {
                         return Err(integrity_at_row(
-                            "projected_batch_update_identity_changed",
+                            ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                             "A projected update returned a different exact target IID",
                             type_id,
                             0,
@@ -1896,7 +1897,7 @@ fn document_reference_snapshots(
                 .filter(|iid| type_bridge_contract::id::is_canonical_thing_iid(iid))
                 .ok_or_else(|| {
                     integrity_at_row(
-                        "provider_identity_mismatch",
+                        ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                         "Reference snapshot did not carry a canonical IID",
                         plan.model.id(),
                         ordinal,
@@ -1938,7 +1939,7 @@ fn validate_written_role_identities(
             && plan.model.reference_read().key_fields().is_empty();
         if !plan.single_input && !keyless_put && requested.len() != returned.len() {
             return Err(integrity_at_row(
-                "provider_identity_mismatch",
+                ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                 "Returned role players differ from the write input",
                 plan.model.id(),
                 ordinal,
@@ -1962,7 +1963,7 @@ fn validate_written_role_identities(
             };
             if !matches {
                 return Err(integrity_at_row(
-                    "provider_identity_mismatch",
+                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                     "Returned role players differ from the invocation reference IIDs",
                     plan.model.id(),
                     ordinal,
@@ -1996,7 +1997,7 @@ fn validate_written_role_identities(
             });
             if !found {
                 return Err(integrity_at_row(
-                    "provider_identity_mismatch",
+                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                     "Returned role player contradicts its requested IID or key",
                     plan.model.id(),
                     ordinal,
@@ -2015,7 +2016,7 @@ impl AnswerConsumer for HydrationConsumer<'_, '_, '_> {
         let result = match item {
             AnswerItem::Document(document) => self.accept_document(document),
             AnswerItem::Row(_) => Err(integrity_at_type(
-                "projected_batch_answer_kind_invalid",
+                ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                 "Projected batch hydration returned rows instead of documents",
                 self.plan.model.id(),
             )),
@@ -2092,9 +2093,9 @@ impl ProjectedBatchExecutor<'_> {
             let [field] = candidates else {
                 return Err(integrity_at_type(
                     if candidates.is_empty() {
-                        "unexpected_provider_attribute"
+                        ErrorCode::UNEXPECTED_PROVIDER_ATTRIBUTE
                     } else {
-                        "ambiguous_provider_attribute"
+                        ErrorCode::AMBIGUOUS_PROVIDER_ATTRIBUTE
                     },
                     if candidates.is_empty() {
                         "The provider row contains an unprojected ownership"
@@ -2161,9 +2162,9 @@ impl ProjectedBatchExecutor<'_> {
             let [role] = candidates else {
                 return Err(integrity_at_type(
                     if candidates.is_empty() {
-                        "unexpected_provider_role"
+                        ErrorCode::UNEXPECTED_PROVIDER_ROLE
                     } else {
-                        "ambiguous_provider_role"
+                        ErrorCode::AMBIGUOUS_PROVIDER_ROLE
                     },
                     if candidates.is_empty() {
                         "The provider row contains an unprojected active role"
@@ -2193,7 +2194,7 @@ impl ProjectedBatchExecutor<'_> {
                 && let Some((first, duplicate)) = first_player_duplicate(&players)
             {
                 return Err(integrity_at_role_with_indices(
-                    "ordered_distinct_duplicate",
+                    ErrorCode::ORDERED_DISTINCT_DUPLICATE,
                     "The provider repeated a player in a distinct projected role",
                     relation_type,
                     role,
@@ -2234,7 +2235,7 @@ impl ProjectedBatchExecutor<'_> {
     ) -> std::result::Result<ProjectedRolePlayer, SdkExecutionDiagnostic> {
         let iid = player.player_iid.as_deref().ok_or_else(|| {
             integrity_at_role(
-                "hydrated_player_iid_missing",
+                ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A provider role player omitted its canonical IID",
                 relation_type,
                 role,
@@ -2242,7 +2243,7 @@ impl ProjectedBatchExecutor<'_> {
         })?;
         if !is_canonical_thing_iid(iid) {
             return Err(integrity_at_role(
-                "hydrated_player_iid_invalid",
+                ErrorCode::HYDRATED_PLAYER_IID_INVALID,
                 "A provider role player returned a noncanonical IID",
                 relation_type,
                 role,
@@ -2250,7 +2251,7 @@ impl ProjectedBatchExecutor<'_> {
         }
         let label = player.player_type_name.as_deref().ok_or_else(|| {
             integrity_at_role(
-                "hydrated_player_type_missing",
+                ErrorCode::HYDRATED_PLAYER_TYPE_MISSING,
                 "A provider role player omitted its exact concrete type",
                 relation_type,
                 role,
@@ -2278,9 +2279,9 @@ impl ProjectedBatchExecutor<'_> {
         let [player_type] = candidates.as_slice() else {
             return Err(integrity_at_role(
                 if candidates.is_empty() {
-                    "hydrated_role_player_not_accepted"
+                    ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED
                 } else {
-                    "projected_player_type_ambiguous"
+                    ErrorCode::PROJECTED_PLAYER_TYPE_AMBIGUOUS
                 },
                 if candidates.is_empty() {
                     "The provider role player type is outside the projected role domain"
@@ -2382,7 +2383,7 @@ impl ProjectedBatchExecutor<'_> {
                 )),
                 [] => {
                     return Err(integrity_at_field(
-                        "hydrated_reference_key_mismatch",
+                        ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                         "The provider role player omitted a projected reference key",
                         player_type,
                         field,
@@ -2390,7 +2391,7 @@ impl ProjectedBatchExecutor<'_> {
                 }
                 _ => {
                     return Err(integrity_at_field(
-                        "duplicate_reference_key",
+                        ErrorCode::DUPLICATE_REFERENCE_KEY,
                         "The provider role player repeated a projected reference key",
                         player_type,
                         field,
@@ -2411,7 +2412,7 @@ impl ProjectedBatchExecutor<'_> {
             .get(type_id)
             .ok_or_else(|| {
                 integrity_at_type(
-                    "runtime_projection_mismatch",
+                    ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "Provider hydration refers to a model outside the installed projection",
                     type_id,
                 )
@@ -2456,7 +2457,7 @@ fn preflight_statement_complexity(source: &str) -> std::result::Result<(), SdkEx
     ] {
         if actual > COMPILER_CARDINALITY_MAX {
             return Err(resource_limit(
-                "projected_batch_compilation_complexity_limit",
+                ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
                 "Projected batch schema routing exceeds the provider compiler cardinality",
                 dimension,
                 actual,
@@ -2652,7 +2653,7 @@ fn field_typeql_type(
         .and_then(|model| model.declaration().value_type())
         .ok_or_else(|| {
             integrity_at_field(
-                "projected_attribute_domain_missing",
+                ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "A projected ownership has no canonical scalar domain",
                 field.owner(),
                 field,
@@ -2676,8 +2677,8 @@ fn given_from_canonical(
 ) -> std::result::Result<GivenValue, SdkExecutionDiagnostic> {
     use type_bridge_contract::temporal::TimeZoneDesignator;
     if let Err(error) = type_bridge_schema::validate_provider_temporal_value(&value) {
-        return Err(SdkExecutionDiagnostic::invalid_input(
-            code(error.code().as_str()),
+        return Err(SdkExecutionDiagnostic::new(
+            ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
             message("Projected temporal scalar is outside the exact provider transport domain"),
         ));
     }
@@ -2704,16 +2705,16 @@ fn given_from_canonical(
                 "provider temporal preflight rejects negative duration"
             );
             let months = u32::try_from(months).map_err(|_| {
-                SdkExecutionDiagnostic::invalid_input(
-                    code("provider_duration_out_of_range"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                     message(
                         "Projected temporal scalar is outside the exact provider transport domain",
                     ),
                 )
             })?;
             let days = u32::try_from(days).map_err(|_| {
-                SdkExecutionDiagnostic::invalid_input(
-                    code("provider_duration_out_of_range"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                     message(
                         "Projected temporal scalar is outside the exact provider transport domain",
                     ),
@@ -2723,8 +2724,8 @@ fn given_from_canonical(
                 .checked_mul(1_000_000_000)
                 .and_then(|seconds| seconds.checked_add(u64::from(nanosecond)))
                 .ok_or_else(|| {
-                    SdkExecutionDiagnostic::invalid_input(
-                        code("provider_duration_out_of_range"),
+                    SdkExecutionDiagnostic::new(
+                        ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                         message("Projected temporal scalar is outside the exact provider transport domain"),
                     )
                 })?;
@@ -2752,8 +2753,8 @@ fn validate_reference_origins(
                     .is_some_and(|identity| identity != expected)
                 {
                     return Err(append_path(
-                        SdkExecutionDiagnostic::invalid_input(
-                            code("reference_database_mismatch"),
+                        SdkExecutionDiagnostic::new(
+                            ErrorCode::REFERENCE_DATABASE_MISMATCH,
                             message(
                                 "The projected reference belongs to a different database execution identity",
                             ),
@@ -2799,8 +2800,9 @@ pub(crate) fn validate_provider_create_input(
             if let Err(error) = type_bridge_schema::validate_provider_temporal_value(value.value())
             {
                 return Err(append_path(
-                    SdkExecutionDiagnostic::invalid_input(
-                        code(error.code().as_str()),
+                    SdkExecutionDiagnostic::new(
+                        ErrorCode::find(error.code().as_str())
+                            .unwrap_or(ErrorCode::INTERNAL_FAILURE),
                         message(
                             "Projected temporal scalar is outside the exact provider transport domain",
                         ),
@@ -2821,8 +2823,9 @@ pub(crate) fn validate_provider_create_input(
                     type_bridge_schema::validate_provider_temporal_value(value.value())
                 {
                     return Err(append_path(
-                        SdkExecutionDiagnostic::invalid_input(
-                            code(error.code().as_str()),
+                        SdkExecutionDiagnostic::new(
+                            ErrorCode::find(error.code().as_str())
+                                .unwrap_or(ErrorCode::INTERNAL_FAILURE),
                             message(
                                 "Projected temporal scalar is outside the exact provider transport domain",
                             ),
@@ -2883,7 +2886,7 @@ fn document_integer(
         .and_then(Value::as_i64)
         .ok_or_else(|| {
             integrity(
-                "projected_batch_ordinal_invalid",
+                ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
                 "Provider evidence omitted a required integer correlation value",
             )
         })
@@ -2897,13 +2900,13 @@ fn document_index(
     let value = document_integer(document, key)?;
     let value = usize::try_from(value).map_err(|_| {
         integrity(
-            "projected_batch_ordinal_invalid",
+            ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         )
     })?;
     if value >= ceiling {
         return Err(integrity(
-            "projected_batch_ordinal_invalid",
+            ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         ));
     }
@@ -2922,7 +2925,7 @@ fn document_string(
         .map(str::to_owned)
         .ok_or_else(|| {
             integrity(
-                "projected_batch_provider_value_invalid",
+                ErrorCode::PROJECTED_BATCH_PROVIDER_VALUE_INVALID,
                 "Provider evidence omitted a required scalar string",
             )
         })
@@ -2936,21 +2939,21 @@ fn exact_row_identity(
 ) -> std::result::Result<String, SdkExecutionDiagnostic> {
     let mut iid = iid.ok_or_else(|| {
         integrity_at_type(
-            "hydrated_iid_missing",
+            ErrorCode::HYDRATED_IID_MISSING,
             "The provider row omitted its canonical IID",
             type_id,
         )
     })?;
     if !iid.eq_ignore_ascii_case(requested_iid) || !is_canonical_thing_iid(&iid) {
         return Err(integrity_at_type(
-            "hydrated_iid_mismatch",
+            ErrorCode::HYDRATED_IID_MISMATCH,
             "The provider row returned a different or noncanonical IID",
             type_id,
         ));
     }
     if concrete_type.as_deref() != Some(type_id.label().as_str()) {
         return Err(integrity_at_type(
-            "hydrated_type_mismatch",
+            ErrorCode::HYDRATED_TYPE_MISMATCH,
             "The provider row returned a different exact concrete type",
             type_id,
         ));
@@ -3004,7 +3007,7 @@ fn normalize_scoped_role_labels(
             .count();
         if projected_matches != 1 || descriptor_matches != 1 {
             return Err(integrity_at_type(
-                "provider_hydration_failed",
+                ErrorCode::PROVIDER_HYDRATION_FAILED,
                 "Provider relation evidence returned an unknown scoped role",
                 model.id(),
             ));
@@ -3082,25 +3085,7 @@ fn runtime_projection_error(error: OrmError, type_id: &TypeId) -> SdkExecutionDi
 }
 
 fn provider_integrity(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnostic {
-    if matches!(
-        diagnostic.category(),
-        SdkDiagnosticCategory::Integrity | SdkDiagnosticCategory::ResourceLimit
-    ) {
-        diagnostic
-    } else if diagnostic.category() == SdkDiagnosticCategory::InvalidInput {
-        diagnostic.stored_value()
-    } else {
-        let mut lowered = SdkExecutionDiagnostic::integrity(
-            code(diagnostic.code().as_str()),
-            message("Provider evidence violates the installed projected model"),
-        );
-        lowered = append_path(lowered, diagnostic.path().iter().cloned());
-        lowered
-    }
-}
-
-fn code(value: impl Into<String>) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("executor diagnostic code is canonical")
+    diagnostic.stored_value()
 }
 
 fn message(value: &'static str) -> SdkDiagnosticMessage {
@@ -3131,22 +3116,22 @@ fn at_type(diagnostic: SdkExecutionDiagnostic, type_id: &TypeId) -> SdkExecution
 }
 
 pub(crate) fn invalid_at_type(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
 ) -> SdkExecutionDiagnostic {
     at_type(
-        SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value)),
+        SdkExecutionDiagnostic::new(code_value, message(message_value)),
         type_id,
     )
 }
 
-fn integrity(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(code(code_value), message(message_value))
+fn integrity(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
 fn integrity_at_type(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
 ) -> SdkExecutionDiagnostic {
@@ -3154,7 +3139,7 @@ fn integrity_at_type(
 }
 
 fn integrity_at_field(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     field: &OwnsFactId,
@@ -3169,7 +3154,7 @@ fn integrity_at_field(
 }
 
 fn integrity_at_role(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     role: &RoleId,
@@ -3184,7 +3169,7 @@ fn integrity_at_role(
 }
 
 fn integrity_at_role_with_indices(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     role: &RoleId,
@@ -3205,7 +3190,7 @@ fn integrity_at_role_with_indices(
 }
 
 pub(crate) fn integrity_at_row(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     ordinal: usize,
@@ -3222,7 +3207,7 @@ pub(crate) fn integrity_at_row(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn integrity_at_reference(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     relation_type: &TypeId,
     role: &RoleId,
@@ -3244,14 +3229,14 @@ pub(crate) fn integrity_at_reference(
 }
 
 pub(crate) fn resource_limit(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
     dimension: &'static str,
     actual: u64,
     maximum: u64,
 ) -> SdkExecutionDiagnostic {
     let diagnostic = append_path(
-        SdkExecutionDiagnostic::resource_limit(code(code_value), message(message_value)),
+        SdkExecutionDiagnostic::new(code_value, message(message_value)),
         [
             SdkDiagnosticPathSegment::Argument(name("limits")),
             SdkDiagnosticPathSegment::Argument(name(dimension)),
@@ -3265,7 +3250,7 @@ pub(crate) fn resource_limit(
             maximum,
         );
     }
-    if code_value == type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT {
+    if code_value == type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT {
         let value = if dimension == "plan_bytes" {
             SdkDiagnosticDetailValue::ByteCount
         } else {
@@ -3311,7 +3296,7 @@ pub(crate) fn resource_limit(
 
 fn allocation_failure() -> SdkExecutionDiagnostic {
     resource_limit(
-        "projected_batch_allocation_failed",
+        ErrorCode::PROJECTED_BATCH_ALLOCATION_FAILED,
         "Projected batch executor could not reserve bounded owned storage",
         "bytes",
         u64::MAX,
@@ -3321,7 +3306,7 @@ fn allocation_failure() -> SdkExecutionDiagnostic {
 
 fn complexity_overflow() -> SdkExecutionDiagnostic {
     resource_limit(
-        "projected_batch_compilation_complexity_limit",
+        ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
         "Projected batch compiler complexity accounting overflowed",
         "variables",
         u64::MAX,
@@ -3337,6 +3322,7 @@ fn checked_add_u64(left: u64, right: u64) -> std::result::Result<u64, SdkExecuti
 mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use serde_json::json;
     use type_bridge_contract::fingerprint::SemanticProfileId;
@@ -3434,7 +3420,7 @@ mod tests {
                 .unwrap_err()
                 .code()
                 .as_str(),
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
         assert_eq!(
             ledger
@@ -3442,7 +3428,7 @@ mod tests {
                 .unwrap_err()
                 .code()
                 .as_str(),
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
         );
     }
 
@@ -4514,9 +4500,6 @@ plays:
             panic!("an over-budget keyless row must be refused");
         };
         assert_eq!(error.code().as_str(), "query_plan_binding_limit");
-        assert_eq!(
-            error.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::ResourceLimit
-        );
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     }
 }

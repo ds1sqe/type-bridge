@@ -1,5 +1,6 @@
 //! Split canonical input before plan validation, retaining each complete ordinal.
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{MAX_INPUT_BYTES, MAX_INPUT_ROWS};
 use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_contract::split::{SplitLimits, SplitRefusal, SplitUnit, split};
@@ -61,7 +62,7 @@ pub(crate) fn chunks_with_row_limit<R>(
                     if units[unit].bytes.saturating_add(2) > MAX_INPUT_BYTES =>
                 {
                     resource_limit(
-                        "projected_batch_input_unit_byte_limit",
+                        ErrorCode::PROJECTED_BATCH_INPUT_UNIT_BYTE_LIMIT,
                         "One complete input ordinal exceeds the canonical input ceiling",
                         "bytes",
                         units[unit].bytes.saturating_add(2) as u64,

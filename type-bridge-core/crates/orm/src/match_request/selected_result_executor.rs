@@ -767,7 +767,7 @@ fn zero_statement_budget(policy: QueryExecutionResourceLimits) -> Result<(), Orm
     if policy.statement_limit() == 0 {
         return Err(MatchError::new(
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "Statement count limit exceeded",
         )
         .at(MatchErrorPathSegment::ProviderEvidence)
@@ -791,7 +791,7 @@ fn fixed_statement_budget(
     {
         return Err(MatchError::new(
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "plan stack exceeds the provider-statement ceiling",
         )
         .measurement(
@@ -912,8 +912,8 @@ fn sanitized_provider_statement_error(error: MatchError) -> Option<OrmError> {
         "hydrated_role_player_limit",
         "hydrated_thing_limit",
         "processed_item_counter_overflow",
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
         "transaction_deadline_exceeded",
     ];
     const CANCELLED_CODES: &[&str] = &["provider_cancelled"];
@@ -999,6 +999,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::{Arc, Mutex};
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use std::collections::BTreeSet;
 
@@ -2180,10 +2181,7 @@ mod tests {
             &error,
             type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
         );
-        assert_eq!(
-            diagnostic.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Cancelled
-        );
+        assert_eq!(diagnostic.category(), ErrorCategory::Cancelled);
         let host = serde_json::to_value(diagnostic.host_json()).unwrap();
         assert_eq!(host["details"]["execution_phase"]["value"], "fired");
         assert!(host["details"].get("elapsed_milliseconds").is_some());
@@ -2370,10 +2368,7 @@ mod tests {
             type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
         );
         assert_eq!(diagnostic.code().as_str(), "provider_cancelled");
-        assert_eq!(
-            diagnostic.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Cancelled
-        );
+        assert_eq!(diagnostic.category(), ErrorCategory::Cancelled);
         let host = serde_json::to_value(diagnostic.host_json()).unwrap();
         assert_eq!(host["details"]["execution_phase"]["value"], "db_write");
         assert!(host["details"].get("elapsed_milliseconds").is_some());
@@ -3072,7 +3067,7 @@ mod tests {
             if limits.policy().statements == Some(1) {
                 assert_eq!(
                     error.code().as_str(),
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                 );
                 assert_eq!(
                     error.details()["scope"],
@@ -3262,7 +3257,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             match_code(&error),
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         assert_eq!(events.lock().unwrap().queries.len(), 3);
         assert_eq!(events.lock().unwrap().commits, 0);
@@ -3375,7 +3370,7 @@ mod tests {
                     };
                     assert_eq!(
                         match_code(&explained),
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                     );
                     assert_eq!(match_code(&executed), match_code(&explained));
                     assert_eq!(

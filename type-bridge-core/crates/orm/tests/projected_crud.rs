@@ -3,13 +3,13 @@ mod allocations;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
     BindingTarget, ProjectedModelForm, ProjectionConfig, ProjectionHandler,
 };
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
-use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, QueryResult, TransactionOps};
 use type_bridge_orm::{
@@ -556,7 +556,7 @@ async fn ordered_distinct_duplicates_fail_before_provider_io() {
     .await
     .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "ordered_distinct_duplicate");
 
     let person = type_id(TypeKind::Entity, "person");
@@ -580,7 +580,7 @@ async fn ordered_distinct_duplicates_fail_before_provider_io() {
     .await
     .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "ordered_distinct_duplicate");
     let state = state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -611,10 +611,7 @@ async fn nonempty_ordered_collections_are_refused_before_provider_io() {
                 .await
                 .unwrap_err()
         };
-        assert_eq!(
-            error.category(),
-            SdkDiagnosticCategory::UnsupportedCapability
-        );
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(
             error.code().as_str(),
             "query_plan_ordered_collection_unsupported"
@@ -887,7 +884,7 @@ async fn single_relation_writes_refuse_stale_ordered_players_and_preserve_transa
                 }
                 .unwrap_err()
             };
-            assert_eq!(failure.category(), SdkDiagnosticCategory::Integrity);
+            assert_eq!(failure.category(), ErrorCategory::ResultDecode);
             assert_eq!(
                 failure.code().as_str(),
                 "query_plan_hydration_ordered_role",
@@ -935,7 +932,7 @@ async fn populated_ordered_provider_role_is_refused_during_native_hydration() {
         .await
         .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(diagnostic.category(), ErrorCategory::ResultDecode);
     assert_eq!(
         diagnostic.code().as_str(),
         "query_plan_hydration_ordered_role"
@@ -997,7 +994,7 @@ async fn hydration_failure_after_insert_rolls_back_and_redacts_provider_shape() 
         .await
         .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
     assert_eq!(diagnostic.code().as_str(), "query_remote_document_value");
     let rendered = format!("{diagnostic:?} {diagnostic}");
     assert!(!rendered.contains("email"));
@@ -1152,7 +1149,7 @@ async fn provider_origin_reference_is_rejected_for_another_database_before_io() 
         .await
         .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "reference_database_mismatch");
     let state = target_state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -1212,7 +1209,7 @@ async fn retained_complete_entity_origin_accepts_same_database_and_fences_foreig
         .insert_relation(&foreign_database, &create)
         .await
         .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "reference_database_mismatch");
     let state = foreign_state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -1247,7 +1244,7 @@ async fn retained_relation_reference_facade_fences_foreign_database_before_io() 
         .await
         .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "reference_database_mismatch");
     let state = target_state.lock().unwrap();
     assert!(state.opens.is_empty());
@@ -1425,7 +1422,7 @@ async fn owned_keyless_put_matching_two_instances_is_refused_and_rolled_back() {
         .await
         .unwrap_err();
     assert_eq!(error.code().as_str(), "put_ambiguous_match");
-    assert_eq!(error.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(error.category(), ErrorCategory::InvalidInput);
     let state = state.lock().unwrap();
     assert_eq!(state.queries.len(), 1);
     assert!(state.queries[0].contains("put $root0 isa! membership"));
@@ -2305,7 +2302,7 @@ async fn classified_commit_outcomes_are_exact_and_provider_text_is_redacted() {
             .await
             .unwrap_err();
 
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Transaction);
+        assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
         assert_eq!(diagnostic.code().as_str(), expected_code);
         assert!(!format!("{diagnostic:?} {diagnostic}").contains(SECRET));
         let state = state.lock().unwrap();
@@ -2331,7 +2328,7 @@ async fn provider_query_text_is_never_copied_into_execution_diagnostics() {
         .await
         .unwrap_err();
 
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Provider);
+    assert_eq!(diagnostic.category(), ErrorCategory::Provider);
     assert!(!format!("{diagnostic:?} {diagnostic}").contains(SECRET));
     assert_eq!(state.lock().unwrap().rollbacks, 1);
 }
@@ -2684,7 +2681,7 @@ plays:
         vec![],
     )
     .unwrap_err();
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
     assert_eq!(diagnostic.code().as_str(), "relation_requires_player");
     assert_eq!(
         diagnostic.path(),
@@ -3364,10 +3361,11 @@ async fn registry_manager_single_and_bulk_commits_keep_certainty_and_redact_prov
                     "classified native manager commit relation={relation} bulk={bulk}: {error:?}"
                 );
             };
+            use type_bridge_contract::error_code::ErrorCategory;
             use type_bridge_contract::sdk_diagnostic::{
-                SdkCommitFailureOutcome, SdkDiagnosticCategory, SdkDiagnosticDetailValue,
+                SdkCommitFailureOutcome, SdkDiagnosticDetailValue,
             };
-            assert_eq!(error.category(), SdkDiagnosticCategory::Transaction);
+            assert_eq!(error.category(), ErrorCategory::Transaction);
             let outcome = match certainty {
                 CommitFailureCertainty::DefinitelyAborted => {
                     SdkCommitFailureOutcome::DefinitelyAborted
@@ -3730,7 +3728,7 @@ async fn controlled_single_update_preserves_captured_control_and_poison_after_di
             } else {
                 assert_eq!(
                     failure.category(),
-                    SdkDiagnosticCategory::ResourceLimit,
+                    ErrorCategory::ResourceLimit,
                     "{failure:?}"
                 );
             }
@@ -4372,7 +4370,7 @@ async fn compatibility_read_admission_checks_budget_and_cancellation_before_prov
         .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
     assert_eq!(
         diagnostic.code().as_str(),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
     let cancellation = AnswerCancellation::default();
     cancellation.cancel();
@@ -4675,7 +4673,7 @@ async fn subtype_manager_reads_share_native_origins_and_keep_exact_and_iid_fence
             .await
             .unwrap_err()
             .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read);
-        assert_eq!(wrong_exact.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(wrong_exact.category(), ErrorCategory::InvalidContract);
         let state = state.lock().unwrap();
         assert_eq!(state.queries.len(), 7);
         assert!(
@@ -4793,10 +4791,7 @@ async fn ordered_repeated_players_keep_positions_until_all_write_entrypoints_ref
             "query_plan_ordered_collection_unsupported",
             "{operation}"
         );
-        assert_eq!(
-            failure.category(),
-            SdkDiagnosticCategory::UnsupportedCapability
-        );
+        assert_eq!(failure.category(), ErrorCategory::UnsupportedCapability);
         assert_sequence(&input);
         let state = state.lock().unwrap();
         assert!(state.opens.is_empty(), "{operation}");
@@ -4902,7 +4897,7 @@ async fn keyword_and_iid_manager_reads_explain_the_statement_ceiling_execution_a
                     let executed = code(executed.unwrap_err());
                     assert_eq!(
                         executed,
-                        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
                         "{read}"
                     );
                     assert_eq!(code(explained.unwrap_err()), executed, "{read}");

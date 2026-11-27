@@ -6,9 +6,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{Iid, TypeId, TypeKind};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_orm::projected_crud::ProjectedCrudInvocationControl;
 use type_bridge_orm::{
@@ -125,16 +126,12 @@ fn outputs_alias(outputs: &[Option<MemoryRange>]) -> bool {
     })
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C thing CRUD code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C thing CRUD message is valid")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
+fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,11 +151,11 @@ impl CrudKind {
     fn invalid_iid(self) -> SdkExecutionDiagnostic {
         match self {
             Self::Entity => invalid_input(
-                "c_entity_iid_invalid",
+                ErrorCode::C_ENTITY_IID_INVALID,
                 "The entity IID is not canonical TypeDB identity text",
             ),
             Self::Relation => invalid_input(
-                "c_relation_iid_invalid",
+                ErrorCode::C_RELATION_IID_INVALID,
                 "The relation IID is not canonical TypeDB identity text",
             ),
         }
@@ -167,11 +164,11 @@ impl CrudKind {
     fn invalid_model_kind(self) -> SdkExecutionDiagnostic {
         match self {
             Self::Entity => invalid_input(
-                "c_entity_model_kind_invalid",
+                ErrorCode::C_ENTITY_MODEL_KIND_INVALID,
                 "The generated model token does not identify an entity",
             ),
             Self::Relation => invalid_input(
-                "c_relation_model_kind_invalid",
+                ErrorCode::C_RELATION_MODEL_KIND_INVALID,
                 "The generated model token does not identify a relation",
             ),
         }
@@ -180,11 +177,11 @@ impl CrudKind {
     fn create_model_mismatch(self) -> SdkExecutionDiagnostic {
         match self {
             Self::Entity => invalid_input(
-                "c_entity_create_model_mismatch",
+                ErrorCode::C_ENTITY_CREATE_MODEL_MISMATCH,
                 "The projected create value does not match the generated entity model token",
             ),
             Self::Relation => invalid_input(
-                "c_relation_create_model_mismatch",
+                ErrorCode::C_RELATION_CREATE_MODEL_MISMATCH,
                 "The projected create value does not match the generated relation model token",
             ),
         }
@@ -193,11 +190,11 @@ impl CrudKind {
     fn inactive_transaction(self) -> SdkExecutionDiagnostic {
         match self {
             Self::Entity => invalid_input(
-                "c_entity_transaction_inactive",
+                ErrorCode::C_ENTITY_TRANSACTION_INACTIVE,
                 "The entity CRUD operation requires an active transaction handle",
             ),
             Self::Relation => invalid_input(
-                "c_relation_transaction_inactive",
+                ErrorCode::C_RELATION_TRANSACTION_INACTIVE,
                 "The relation CRUD operation requires an active transaction handle",
             ),
         }

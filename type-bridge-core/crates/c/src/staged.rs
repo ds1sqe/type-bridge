@@ -19,11 +19,10 @@ use std::sync::{Arc, Weak};
 use tracing::Instrument as _;
 
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::{QueryPlan, decode_query_plan};
 use type_bridge_contract::schema::decode_declared_schema;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::session::staged::{
     PendingError, PlanAnswer, Transaction, TransactionKind, TransactionOptions,
 };
@@ -206,19 +205,19 @@ pub enum TypeBridgePlanAnswerKind {
 pub const TYPE_BRIDGE_TRANSACTION_READ: u32 = 1;
 pub const TYPE_BRIDGE_TRANSACTION_WRITE: u32 = 2;
 
-pub(crate) fn invalid(code: &str, message: &'static str) -> SdkExecutionDiagnostic {
-    let code = SdkDiagnosticCode::new(code)
-        .or_else(|_| SdkDiagnosticCode::new("invalid_plan"))
-        .expect("static diagnostic code is canonical");
+pub(crate) fn invalid(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
     let message = SdkDiagnosticMessage::new(message).expect("static message is canonical");
-    SdkExecutionDiagnostic::invalid_input(code, message)
+    SdkExecutionDiagnostic::new(code, message)
 }
 
 pub(crate) fn contract_error(
     diagnostic: &Diagnostic,
     message: &'static str,
 ) -> SdkExecutionDiagnostic {
-    invalid(diagnostic.code().as_str(), message)
+    invalid(
+        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
+        message,
+    )
 }
 
 pub(crate) fn pending_diagnostic(error: &PendingError) -> SdkExecutionDiagnostic {
@@ -234,15 +233,15 @@ pub(crate) fn pending_diagnostic(error: &PendingError) -> SdkExecutionDiagnostic
             "the plan is not allowed in this transaction kind",
         ),
         PendingError::ReadOnly => invalid(
-            "staged_read_only",
+            ErrorCode::STAGED_READ_ONLY,
             "a read transaction cannot stage a write plan",
         ),
         PendingError::NotCommitted => invalid(
-            "staged_not_committed",
+            ErrorCode::STAGED_NOT_COMMITTED,
             "the staged answer is read after commit",
         ),
         _ => invalid(
-            "staged_transaction_lifecycle",
+            ErrorCode::STAGED_TRANSACTION_LIFECYCLE,
             "the staged transaction is no longer usable",
         ),
     }

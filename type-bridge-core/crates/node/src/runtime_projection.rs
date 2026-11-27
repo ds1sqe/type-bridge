@@ -18,6 +18,8 @@ use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, Iid, RoleId, TypeId, TypeKind};
 use type_bridge_contract::limits::{
     CodecLimits, MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_DEPTH,
@@ -35,9 +37,9 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::projection_wire::decode_runtime_projection_verified;
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS, SdkDiagnosticCategory, SdkDiagnosticCode,
-    SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-    SdkProjectionEvidenceSlotPresence, SdkProviderOperation,
+    MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS, SdkDiagnosticMessage, SdkDiagnosticName,
+    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
+    SdkProviderOperation,
 };
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration,
@@ -831,7 +833,7 @@ fn raw_batch_create_row(
     };
     if raw_is_null(env, value)? || !raw_exact_own_properties(env, value, expected)? {
         return Err(napi_sdk_diagnostic(batch_input_shape_diagnostic(
-            "generated_model_layout_mismatch",
+            ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
             "The generated batch row no longer has its installed runtime shape",
             &row_path,
         )));
@@ -849,7 +851,7 @@ fn raw_batch_create_row(
         .map_err(|error| {
             raw_projected_binding_or_shape(error, || {
                 batch_input_shape_diagnostic(
-                    "batch_iid_type_mismatch",
+                    ErrorCode::BATCH_IID_TYPE_MISMATCH,
                     "Successor update rows require exact string IIDs",
                     &projected_batch_iid_path(ordinal),
                 )
@@ -864,7 +866,7 @@ fn raw_batch_create_row(
     .map_err(|error| {
         raw_projected_binding_or_shape(error, || {
             batch_input_shape_diagnostic(
-                "generated_model_layout_mismatch",
+                ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                 "The generated batch row instance wire is not a bounded UTF-8 string",
                 &row_path,
             )
@@ -879,7 +881,7 @@ fn raw_batch_create_row(
     .map_err(|error| {
         raw_projected_binding_or_shape(error, || {
             batch_input_shape_diagnostic(
-                "generated_model_layout_mismatch",
+                ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                 "The generated batch row proofs do not match the installed runtime shape",
                 &row_path,
             )
@@ -910,13 +912,13 @@ fn projected_batch_iid_path(ordinal: usize) -> [SdkDiagnosticPathSegment; 3] {
 }
 
 fn batch_input_shape_diagnostic(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: &[SdkDiagnosticPathSegment],
 ) -> SdkExecutionDiagnostic {
     path.iter().cloned().fold(
-        SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new(code).expect("the static batch-shape code is canonical"),
+        SdkExecutionDiagnostic::new(
+            code,
             SdkDiagnosticMessage::new(message)
                 .expect("the static batch-shape message is canonical"),
         ),
@@ -1030,7 +1032,7 @@ fn capture_projected_rows<T>(
                 .map_err(|error| {
                     raw_projected_binding_or_shape(error, || {
                         batch_input_shape_diagnostic(
-                            "batch_iid_type_mismatch",
+                            ErrorCode::BATCH_IID_TYPE_MISMATCH,
                             "Successor delete rows require exact string IIDs",
                             &projected_batch_iid_path(ordinal),
                         )
@@ -4144,8 +4146,8 @@ impl NodeProjectedModelManager {
                 .map_err(napi_sdk_diagnostic)?
         } else {
             self.closed_filter.clone().ok_or_else(|| {
-                napi_sdk_diagnostic(SdkExecutionDiagnostic::invalid_input(
-                    SdkDiagnosticCode::new("unsupported_manager_filter").expect("static code"),
+                napi_sdk_diagnostic(SdkExecutionDiagnostic::new(
+                    ErrorCode::UNSUPPORTED_MANAGER_FILTER,
                     SdkDiagnosticMessage::new("This keyword filter cannot enter the canonical filter path; read its matches then use explicit instance or IID batch operations").expect("static message"),
                 ))
             })?
@@ -5736,14 +5738,15 @@ fn rebase_sdk_diagnostic(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     let rebased = match diagnostic.category() {
-        SdkDiagnosticCategory::InvalidInput => {
-            SdkExecutionDiagnostic::invalid_input(diagnostic.code().clone(), diagnostic.message())
-        }
-        SdkDiagnosticCategory::ResourceLimit => {
-            SdkExecutionDiagnostic::resource_limit(diagnostic.code().clone(), diagnostic.message())
-        }
-        SdkDiagnosticCategory::Integrity => {
-            SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message())
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::InvalidContract
+        | ErrorCategory::Cardinality
+        | ErrorCategory::ResourceLimit
+        | ErrorCategory::Integrity
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode => {
+            SdkExecutionDiagnostic::new(diagnostic.code(), diagnostic.message())
         }
         _ => return malformed_projected_create_at(path),
     };
@@ -5763,11 +5766,11 @@ fn rebase_hydration_diagnostic(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     let rebased = match diagnostic.category() {
-        SdkDiagnosticCategory::ResourceLimit => {
-            SdkExecutionDiagnostic::resource_limit(diagnostic.code().clone(), diagnostic.message())
-        }
-        SdkDiagnosticCategory::Integrity => {
-            SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message())
+        ErrorCategory::ResourceLimit
+        | ErrorCategory::Integrity
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode => {
+            SdkExecutionDiagnostic::new(diagnostic.code(), diagnostic.message())
         }
         _ => return malformed_projected_hydration_at(path),
     };
@@ -5786,9 +5789,8 @@ fn wrong_scalar_domain_at(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_sdk_path(
-        SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("wrong_scalar_domain")
-                .expect("static projected-value code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::WRONG_SCALAR_DOMAIN,
             SdkDiagnosticMessage::new("projected scalar has the wrong canonical domain")
                 .expect("static projected-value message is canonical"),
         ),
@@ -5800,9 +5802,8 @@ fn malformed_projected_create_at(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_sdk_path(
-        SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("malformed_projected_create")
-                .expect("static generated-create code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::MALFORMED_PROJECTED_CREATE,
             SdkDiagnosticMessage::new("generated create payload has an invalid projected shape")
                 .expect("static generated-create message is canonical"),
         ),
@@ -5814,12 +5815,12 @@ fn wrong_hydrated_scalar_domain_at(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_sdk_path(
-        SdkExecutionDiagnostic::integrity(
-            SdkDiagnosticCode::new("wrong_scalar_domain")
-                .expect("static projected-value code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::WRONG_SCALAR_DOMAIN,
             SdkDiagnosticMessage::new("projected scalar has the wrong canonical domain")
                 .expect("static projected-value message is canonical"),
-        ),
+        )
+        .stored_value(),
         path,
     )
 }
@@ -5828,9 +5829,8 @@ fn malformed_projected_hydration_at(
     path: impl IntoIterator<Item = SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_sdk_path(
-        SdkExecutionDiagnostic::integrity(
-            SdkDiagnosticCode::new("malformed_projected_hydration")
-                .expect("static generated-hydration code is canonical"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::MALFORMED_PROJECTED_HYDRATION,
             SdkDiagnosticMessage::new("generated hydration payload has an invalid projected shape")
                 .expect("static generated-hydration message is canonical"),
         ),
@@ -7542,6 +7542,7 @@ mod tests {
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::{Path, PathBuf};
+    use type_bridge_contract::error_code::ErrorCode;
 
     #[cfg(feature = "contract-test-adapter")]
     use crate::contract_test_adapter::{
@@ -8388,7 +8389,7 @@ entities:
     fn projected_batch_ingress_reservation_failure_preserves_common_diagnostic() {
         let shape = || {
             batch_input_shape_diagnostic(
-                "generated_model_layout_mismatch",
+                ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
                 "The generated batch row no longer has its installed runtime shape",
                 &projected_batch_row_path(0),
             )
@@ -8474,7 +8475,7 @@ entities:
     #[test]
     fn projected_batch_shape_diagnostics_retain_exact_row_paths() {
         let row = batch_input_shape_diagnostic(
-            "generated_model_layout_mismatch",
+            ErrorCode::GENERATED_MODEL_LAYOUT_MISMATCH,
             "The generated batch row no longer has its installed runtime shape",
             &projected_batch_row_path(2),
         );
@@ -8486,7 +8487,7 @@ entities:
         ));
 
         let iid = batch_input_shape_diagnostic(
-            "batch_iid_type_mismatch",
+            ErrorCode::BATCH_IID_TYPE_MISMATCH,
             "Successor update rows require exact string IIDs",
             &projected_batch_iid_path(1),
         );
@@ -9112,7 +9113,7 @@ entities:
                             )
                             .unwrap_err();
                         if hydration_failure {
-                            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+                            assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
                             assert_eq!(
                                 diagnostic.code().as_str(),
                                 if relation {
@@ -9124,7 +9125,7 @@ entities:
                                 state.lock().unwrap().queries
                             );
                         } else {
-                            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Provider);
+                            assert_eq!(diagnostic.category(), ErrorCategory::Provider);
                         }
 
                         let state = state.lock().unwrap();

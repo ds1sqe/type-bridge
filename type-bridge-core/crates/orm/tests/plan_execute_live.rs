@@ -1,5 +1,6 @@
 //! Opt-in proof that `query-plan/v3` programs execute staged against TypeDB 3.13.6.
 #![cfg(feature = "typedb")]
+use type_bridge_contract::error_code::ErrorCategory;
 #[path = "support/live_database.rs"]
 mod live_database;
 #[path = "support/plan_race.rs"]
@@ -2206,12 +2207,12 @@ async fn fetch_documents_resolve_and_enforce_answer_limits_before_commit() {
         (
             0,
             4096,
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
         ),
         (
             10,
             1,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
         ),
     ] {
         let mut tx = db.transaction(TransactionOptions::default().with_answer_limits(
@@ -2222,10 +2223,7 @@ async fn fetch_documents_resolve_and_enforce_answer_limits_before_commit() {
             },
         ));
         tx.stage_plan(&race::touch_fetch()).unwrap();
-        assert_eq!(
-            tx.commit().await.unwrap_err().diagnostic().code().as_str(),
-            code
-        );
+        assert_eq!(tx.commit().await.unwrap_err().diagnostic().code(), code);
     }
     db.delete_database().await.unwrap();
 }
@@ -2261,7 +2259,7 @@ async fn deletion_snapshots_return_pre_images_and_rollback_with_the_stack() {
             .diagnostic()
             .code()
             .as_str(),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
     );
     let mut failed = db.transaction(TransactionOptions::default());
     let pending = failed.stage_plan(&plan).unwrap();
@@ -2631,7 +2629,7 @@ async fn native_batches_keep_key_identity_replace_players_and_collect_without_ca
             .diagnostic()
             .code()
             .as_str(),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
     );
     let put = things(
         executor
@@ -4050,10 +4048,7 @@ async fn keyless_put_is_typeql_put_on_the_exact_type_live() {
         .await
         .unwrap_err();
     assert_eq!(many.code().as_str(), "put_ambiguous_match");
-    assert_eq!(
-        many.category(),
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::InvalidInput
-    );
+    assert_eq!(many.category(), ErrorCategory::InvalidInput);
     assert_eq!(
         count("match $t isa tag, has title \"before\"; select $t;").await,
         0

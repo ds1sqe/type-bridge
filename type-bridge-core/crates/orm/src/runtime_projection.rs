@@ -2,16 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
+use type_bridge_contract::error_code::ErrorCategory;
 
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{ModelProjection, ProjectedAnnotation, RuntimeProjection};
 use type_bridge_contract::schema::{
     AnnotationKindId, DeclaredIdentityFingerprint, SchemaAnnotationValue,
 };
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic,
 };
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, TimeZoneDesignator,
@@ -350,7 +352,7 @@ impl InstalledRuntimeProjection {
             return Ok(());
         }
         let canonical = canonical_attribute_value(value)
-            .map_err(|code| projected_value_error(id, "value", code))?;
+            .map_err(|code| projected_value_error(id, "value", code.as_str()))?;
         self.validate_canonical_attribute_value(id, &canonical)
             .map_err(|diagnostic| projected_diagnostic_error(id, "value", diagnostic))
     }
@@ -389,7 +391,7 @@ impl InstalledRuntimeProjection {
             return Ok(());
         }
         let canonical = canonical_attribute_value(value)
-            .map_err(|code| projected_value_error(id, target_name, code))?;
+            .map_err(|code| projected_value_error(id, target_name, code.as_str()))?;
         self.validate_canonical_field_value(id, field.id(), &canonical)
             .map_err(|diagnostic| projected_diagnostic_error(id, target_name, diagnostic))
     }
@@ -403,28 +405,28 @@ impl InstalledRuntimeProjection {
         let path = vec![SdkDiagnosticPathSegment::Type(id.clone())];
         let model = self.projection.models().get(id).ok_or_else(|| {
             invalid_input(
-                "attribute_not_projected",
+                ErrorCode::ATTRIBUTE_NOT_PROJECTED,
                 "The attribute type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         if id.kind() != TypeKind::Attribute {
             return Err(invalid_input(
-                "wrong_attribute_kind",
+                ErrorCode::WRONG_ATTRIBUTE_KIND,
                 "Canonical scalar validation requires an attribute type",
                 path,
             ));
         }
         let expected = model.declaration().value_type().ok_or_else(|| {
             integrity(
-                "projected_attribute_domain_missing",
+                ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "The projected attribute omits its canonical scalar domain",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
             )
         })?;
         if value.value_type() != expected {
             return Err(invalid_input(
-                "wrong_scalar_domain",
+                ErrorCode::WRONG_SCALAR_DOMAIN,
                 "The canonical scalar must have the same scalar value type as its attribute, including numeric types; for cross-numeric-type comparisons use the generic Plan builder or raw TypeQL with TypeDB semantics",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
             )
@@ -459,21 +461,21 @@ impl InstalledRuntimeProjection {
         ];
         if field_id.owner() != owner {
             return Err(invalid_input(
-                "field_owner_mismatch",
+                ErrorCode::FIELD_OWNER_MISMATCH,
                 "The ownership token belongs to a different projected model",
                 path,
             ));
         }
         let model = self.projection.models().get(owner).ok_or_else(|| {
             invalid_input(
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 "The model type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         let field = model.query_tokens().fields().get(field_id).ok_or_else(|| {
             invalid_input(
-                "field_not_projected",
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The ownership token is absent from the selected projected model",
                 path.clone(),
             )
@@ -482,7 +484,7 @@ impl InstalledRuntimeProjection {
             TypeId::new(TypeKind::Attribute, field.id().attribute().label().as_str()).map_err(
                 |_| {
                     integrity(
-                        "projected_attribute_identity_invalid",
+                        ErrorCode::PROJECTED_ATTRIBUTE_IDENTITY_INVALID,
                         "The projected ownership has an invalid attribute identity",
                         path.clone(),
                     )
@@ -513,21 +515,21 @@ fn validate_canonical_annotations<'a>(
             SchemaAnnotationValue::Regex(pattern) => {
                 let CanonicalValue::String(text) = value else {
                     return Err(integrity(
-                        "projected_regex_domain_mismatch",
+                        ErrorCode::PROJECTED_REGEX_DOMAIN_MISMATCH,
                         "The installed regular-expression constraint has a different scalar domain",
                         path,
                     ));
                 };
                 let expression = regex::Regex::new(pattern.as_str()).map_err(|_| {
                     integrity(
-                        "invalid_projected_regex",
+                        ErrorCode::INVALID_PROJECTED_REGEX,
                         "The installed projection contains an invalid regular expression",
                         path.clone(),
                     )
                 })?;
                 if !expression.is_match(text.as_str()) {
                     return Err(invalid_input(
-                        "regex_constraint_violation",
+                        ErrorCode::REGEX_CONSTRAINT_VIOLATION,
                         "The canonical scalar violates a projected regular expression",
                         path,
                     ));
@@ -537,7 +539,7 @@ fn validate_canonical_annotations<'a>(
                 if let Some(lower) = range.lower() {
                     let ordering = value.semantic_cmp_same_domain(lower).ok_or_else(|| {
                         integrity(
-                            "projected_range_domain_mismatch",
+                            ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
                         )
@@ -549,7 +551,7 @@ fn validate_canonical_annotations<'a>(
                 if let Some(upper) = range.upper() {
                     let ordering = value.semantic_cmp_same_domain(upper).ok_or_else(|| {
                         integrity(
-                            "projected_range_domain_mismatch",
+                            ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
                         )
@@ -565,7 +567,7 @@ fn validate_canonical_annotations<'a>(
                     .any(|candidate| candidate.value_type() != value.value_type())
                 {
                     return Err(integrity(
-                        "projected_values_domain_mismatch",
+                        ErrorCode::PROJECTED_VALUES_DOMAIN_MISMATCH,
                         "The installed allowed-values constraint has a different scalar domain",
                         path,
                     ));
@@ -576,7 +578,7 @@ fn validate_canonical_annotations<'a>(
                 });
                 if !accepted {
                     return Err(invalid_input(
-                        "values_constraint_violation",
+                        ErrorCode::VALUES_CONSTRAINT_VIOLATION,
                         "The canonical scalar is absent from the projected allowed values",
                         path,
                     ));
@@ -598,7 +600,7 @@ fn range_violation(
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     let diagnostic = invalid_input(
-        "range_constraint_violation",
+        ErrorCode::RANGE_CONSTRAINT_VIOLATION,
         "The canonical scalar is outside a projected range",
         path,
     );
@@ -619,23 +621,23 @@ fn range_violation(
 }
 
 fn invalid_input(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     sdk_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
 fn integrity(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     sdk_path(
-        SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
         path,
     )
 }
@@ -645,11 +647,14 @@ fn replace_sdk_path(
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     let mut replaced = match diagnostic.category() {
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::InvalidInput => {
-            SdkExecutionDiagnostic::invalid_input(diagnostic.code().clone(), diagnostic.message())
-        }
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Integrity => {
-            SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message())
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::InvalidContract
+        | ErrorCategory::Cardinality
+        | ErrorCategory::Integrity
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode => {
+            SdkExecutionDiagnostic::new(diagnostic.code(), diagnostic.message())
         }
         _ => return diagnostic,
     };
@@ -673,10 +678,6 @@ fn sdk_path(
     diagnostic
 }
 
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static projected-value diagnostic code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static projected-value diagnostic message is valid")
 }
@@ -687,36 +688,36 @@ fn sdk_name(value: &'static str) -> SdkDiagnosticName {
 
 pub(crate) fn canonical_attribute_value(
     value: &AttributeValue,
-) -> std::result::Result<CanonicalValue, &'static str> {
+) -> std::result::Result<CanonicalValue, ErrorCode> {
     match value {
         AttributeValue::String(value) => CanonicalString::new(value.clone())
             .map(CanonicalValue::String)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Long(value) => Ok(CanonicalValue::Long(*value)),
         AttributeValue::Double(value) => CanonicalDouble::new(*value)
             .map(CanonicalValue::Double)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Boolean(value) => Ok(CanonicalValue::Boolean(*value)),
         AttributeValue::Date(value) => value
             .parse::<CanonicalDate>()
             .map(CanonicalValue::Date)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::DateTime(value) => value
             .parse::<CanonicalDateTime>()
             .map(CanonicalValue::DateTime)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::DateTimeTZ(value) => {
             type_bridge_schema::parse_provider_datetime_tz_evidence(value)
                 .map(CanonicalValue::DateTimeTz)
-                .map_err(|_| "wrong_scalar_domain")
+                .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN)
         }
         AttributeValue::Decimal(value) => DecimalValue::new(value)
             .map(CanonicalValue::Decimal)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Duration(value) => value
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
     }
 }
 

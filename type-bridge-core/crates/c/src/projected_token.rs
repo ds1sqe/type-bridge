@@ -1,9 +1,8 @@
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::{
     ProjectedTokenIdentity, ProjectedTokenKind, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 use crate::abi::SchemaPackageState;
 
@@ -25,17 +24,13 @@ pub struct TypeBridgeProjectedTokenV1 {
     pub reserved: [u64; 4],
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-token code is valid")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-token message is valid")
 }
 
 fn invalid_layout() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_projected_token_layout_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_TOKEN_LAYOUT_INVALID,
         message("The generated projection token layout is invalid"),
     )
 }
@@ -45,8 +40,8 @@ fn invalid_brand() -> SdkExecutionDiagnostic {
 }
 
 fn invalid_ordinal() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(
-        code("c_projected_token_ordinal_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_TOKEN_ORDINAL_INVALID,
         message("The generated projection token ordinal is unavailable"),
     )
 }

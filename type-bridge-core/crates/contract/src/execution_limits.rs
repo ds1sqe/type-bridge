@@ -1,29 +1,22 @@
 //! Stable execution budget dimensions shared by all transports and bindings.
 
-/// Bytes supplied to an execution request.
-pub const REQUEST_BYTE_LIMIT: &str = "request_byte_limit";
-/// Bytes consumed by an execution reply.
-pub const RESPONSE_BYTE_LIMIT: &str = "response_byte_limit";
-/// Items processed by execution.
-pub const PROCESSED_ITEM_LIMIT: &str = "processed_item_limit";
-/// Statements admitted for execution.
-pub const STATEMENT_COUNT_LIMIT: &str = "statement_count_limit";
-
-/// One indivisible input or plan cannot fit in a single statement.
-pub const STATEMENT_SIZE_LIMIT: &str = "statement_size_limit";
+// The five budget dimensions are the table codes `ErrorCode::REQUEST_BYTE_LIMIT`,
+// `RESPONSE_BYTE_LIMIT`, `PROCESSED_ITEM_LIMIT`, `STATEMENT_COUNT_LIMIT` and
+// `STATEMENT_SIZE_LIMIT`.
 
 use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::error_code::ErrorCode;
 use crate::sdk_diagnostic::{
     SdkDiagnosticDetailValue, SdkDiagnosticName, SdkExecutionDiagnostic, SdkQueryDiagnosticIdentity,
 };
 
 /// The public message for an execution budget code.
 pub fn message(code: &str) -> Option<&'static str> {
-    match code {
-        REQUEST_BYTE_LIMIT => Some("Request byte limit exceeded"),
-        RESPONSE_BYTE_LIMIT => Some("Response byte limit exceeded"),
-        PROCESSED_ITEM_LIMIT => Some("Processed item limit exceeded"),
-        STATEMENT_COUNT_LIMIT => Some("Statement count limit exceeded"),
+    match ErrorCode::find(code)? {
+        ErrorCode::REQUEST_BYTE_LIMIT => Some("Request byte limit exceeded"),
+        ErrorCode::RESPONSE_BYTE_LIMIT => Some("Response byte limit exceeded"),
+        ErrorCode::PROCESSED_ITEM_LIMIT => Some("Processed item limit exceeded"),
+        ErrorCode::STATEMENT_COUNT_LIMIT => Some("Statement count limit exceeded"),
         _ => None,
     }
 }
@@ -32,16 +25,11 @@ pub fn message(code: &str) -> Option<&'static str> {
 ///
 /// # Panics
 /// Panics if the code is not an execution-budget dimension.
-pub fn diagnostic(
-    code: &'static str,
-    scope: &'static str,
-    actual: u64,
-    maximum: u64,
-) -> Diagnostic {
+pub fn diagnostic(code: ErrorCode, scope: &'static str, actual: u64, maximum: u64) -> Diagnostic {
     Diagnostic::stable(
         DiagnosticCategory::ResourceLimit,
-        code,
-        message(code).expect("execution limit code"),
+        code.as_str(),
+        message(code.as_str()).expect("execution limit code"),
     )
     .with_detail("scope", scope)
     .with_detail("actual", i64::try_from(actual).unwrap_or(i64::MAX))
@@ -50,11 +38,11 @@ pub fn diagnostic(
 
 /// Typed counter shared by native and wire diagnostic adapters.
 pub fn measurement_value(code: &str, value: u64) -> Option<SdkDiagnosticDetailValue> {
-    match code {
-        REQUEST_BYTE_LIMIT | RESPONSE_BYTE_LIMIT => {
+    match ErrorCode::find(code)? {
+        ErrorCode::REQUEST_BYTE_LIMIT | ErrorCode::RESPONSE_BYTE_LIMIT => {
             Some(SdkDiagnosticDetailValue::ByteCount(value))
         }
-        PROCESSED_ITEM_LIMIT | STATEMENT_COUNT_LIMIT => {
+        ErrorCode::PROCESSED_ITEM_LIMIT | ErrorCode::STATEMENT_COUNT_LIMIT => {
             Some(SdkDiagnosticDetailValue::Count(value))
         }
         _ => None,

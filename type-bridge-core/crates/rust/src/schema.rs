@@ -1218,6 +1218,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use type_bridge_contract::codec::to_canonical_json;
+    use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::fingerprint::{
         CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
     };
@@ -1225,8 +1226,7 @@ mod tests {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
     use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
     use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticPathSegment,
-        SdkExecutionDiagnostic,
+        SdkDiagnosticDetailValue, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
     };
     use type_bridge_schema::{
         ManagedDeltaContext, SCHEMA_AUTHORITY_FINGERPRINT_CANONICALIZATION,
@@ -1435,7 +1435,7 @@ mod tests {
         let diagnostic = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
             .expect("the public Rust error retains the common SDK diagnostic");
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
         assert!(matches!(
             diagnostic.path(),
             [SdkDiagnosticPathSegment::Argument(name)]

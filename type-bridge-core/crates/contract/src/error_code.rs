@@ -122,38 +122,6 @@ impl From<crate::diagnostic::DiagnosticCategory> for ErrorCategory {
     }
 }
 
-impl From<crate::sdk_diagnostic::SdkDiagnosticCategory> for ErrorCategory {
-    fn from(value: crate::sdk_diagnostic::SdkDiagnosticCategory) -> Self {
-        use crate::sdk_diagnostic::SdkDiagnosticCategory;
-        match value {
-            SdkDiagnosticCategory::InvalidInput => Self::InvalidInput,
-            SdkDiagnosticCategory::UnsupportedCapability => Self::UnsupportedCapability,
-            SdkDiagnosticCategory::ResourceLimit => Self::ResourceLimit,
-            SdkDiagnosticCategory::Integrity => Self::Integrity,
-            SdkDiagnosticCategory::Provider => Self::Provider,
-            SdkDiagnosticCategory::Transaction => Self::Transaction,
-            SdkDiagnosticCategory::Cancelled => Self::Cancelled,
-            SdkDiagnosticCategory::Internal => Self::Internal,
-        }
-    }
-}
-
-impl From<crate::sdk_diagnostic::SdkQueryDiagnosticCategory> for ErrorCategory {
-    fn from(value: crate::sdk_diagnostic::SdkQueryDiagnosticCategory) -> Self {
-        use crate::sdk_diagnostic::SdkQueryDiagnosticCategory;
-        match value {
-            SdkQueryDiagnosticCategory::InvalidPlan => Self::InvalidPlan,
-            SdkQueryDiagnosticCategory::Cardinality => Self::Cardinality,
-            SdkQueryDiagnosticCategory::UnsupportedCapability => Self::UnsupportedCapability,
-            SdkQueryDiagnosticCategory::StaleSchema => Self::StaleSchema,
-            SdkQueryDiagnosticCategory::ResourceLimit => Self::ResourceLimit,
-            SdkQueryDiagnosticCategory::Cancelled => Self::Cancelled,
-            SdkQueryDiagnosticCategory::Provider => Self::Provider,
-            SdkQueryDiagnosticCategory::ResultDecode => Self::ResultDecode,
-        }
-    }
-}
-
 /// A stable code from the TypeBridge error code table.
 ///
 /// The associated constants are the table, one per code

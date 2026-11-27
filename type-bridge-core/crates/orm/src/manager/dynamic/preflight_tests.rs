@@ -816,12 +816,12 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
         .with_subscriber(dispatch)
         .await;
         let expected = if statements.is_some() {
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
         } else {
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT
         };
         assert!(
-            matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == expected),
+            matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == expected.as_str()),
             "{result:?}"
         );
         assert!(
@@ -899,7 +899,7 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
             .await;
         if changed {
             assert!(
-                matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT),
+                matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()),
                 "{result:?}"
             );
         } else {

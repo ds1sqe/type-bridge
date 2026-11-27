@@ -5,9 +5,8 @@ use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::{
     AnswerCancellation, AnswerTransport, ProjectedBatchInvocationControl,
     ProjectedManagerFilterInvocationControl, QueryTarget,
@@ -103,8 +102,8 @@ impl<'a> Target<'a> {
 
     pub(crate) fn query_target(self) -> Result<QueryTarget<'a>, SdkExecutionDiagnostic> {
         let inactive = || {
-            SdkExecutionDiagnostic::invalid_input(
-                SdkDiagnosticCode::new("c_manager_transaction_inactive").unwrap(),
+            SdkExecutionDiagnostic::new(
+                ErrorCode::C_MANAGER_TRANSACTION_INACTIVE,
                 SdkDiagnosticMessage::new("The manager transaction is no longer active").unwrap(),
             )
         };

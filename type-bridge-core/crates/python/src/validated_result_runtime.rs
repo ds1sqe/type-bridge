@@ -9,8 +9,9 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyIndexError, PyRuntimeError};
 use pyo3::prelude::*;
 use pythonize::pythonize;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticMessage, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
     SdkQueryDiagnosticPathKind,
 };
 use type_bridge_orm::_registry::DescriptorRegistry;
@@ -932,9 +933,8 @@ fn access_error(message: &'static str) -> PyErr {
 }
 
 fn projected_companion_mismatch() -> PyErr {
-    let diagnostic = SdkExecutionDiagnostic::integrity(
-        SdkDiagnosticCode::new("projected_query_result_mismatch")
-            .expect("static projected-query code is canonical"),
+    let diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::PROJECTED_QUERY_RESULT_MISMATCH,
         SdkDiagnosticMessage::new(
             "Typed query evidence cannot be projected as the validated result shape",
         )

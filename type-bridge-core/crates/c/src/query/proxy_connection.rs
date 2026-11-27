@@ -2,6 +2,7 @@
 //! through the same execute call shape as a database or read transaction.
 
 use std::path::PathBuf;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_orm::{ProxyEndpoint, ProxyQueryConnection, QueryTarget, TlsPolicy};
 
@@ -173,14 +174,14 @@ struct CopiedOptions {
     caller_item_limit: Option<u64>,
 }
 
-fn options_invalid(code_text: &'static str, text: &'static str) -> SdkExecutionDiagnostic {
+fn options_invalid(code_text: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
     invalid(code_text, text)
 }
 
 unsafe fn copied_text(
     view: TypeBridgeByteView,
     max: usize,
-    code_text: &'static str,
+    code_text: ErrorCode,
     text: &'static str,
 ) -> Result<String, SdkExecutionDiagnostic> {
     if view.length > max || (view.length != 0 && view.data.is_null()) {
@@ -216,7 +217,7 @@ unsafe fn copy_options(
         || options.reserved != [0; 4]
     {
         return Err(options_invalid(
-            "c_proxy_options_layout_invalid",
+            ErrorCode::C_PROXY_OPTIONS_LAYOUT_INVALID,
             "The proxy connection options layout is invalid",
         ));
     }
@@ -229,13 +230,13 @@ unsafe fn copy_options(
         copied_text(
             options.endpoint,
             PROXY_ENDPOINT_BYTES_MAX,
-            "c_proxy_endpoint_invalid",
+            ErrorCode::C_PROXY_ENDPOINT_INVALID,
             "The proxy endpoint must be bounded UTF-8",
         )
     }?;
     if url.is_empty() {
         return Err(options_invalid(
-            "c_proxy_endpoint_invalid",
+            ErrorCode::C_PROXY_ENDPOINT_INVALID,
             "The proxy endpoint must be bounded UTF-8",
         ));
     }
@@ -243,7 +244,7 @@ unsafe fn copy_options(
     let tls = match options.tls_mode {
         TLS_DISABLED | TLS_NATIVE_ROOTS if path_view.length != 0 || !path_view.data.is_null() => {
             return Err(options_invalid(
-                "c_proxy_custom_root_must_be_empty",
+                ErrorCode::C_PROXY_CUSTOM_ROOT_MUST_BE_EMPTY,
                 "The custom-root path must be empty outside custom-root TLS mode",
             ));
         }
@@ -255,7 +256,7 @@ unsafe fn copy_options(
                 copied_text(
                     path_view,
                     PROXY_CUSTOM_ROOT_PATH_BYTES_MAX,
-                    "c_proxy_custom_root_path_invalid",
+                    ErrorCode::C_PROXY_CUSTOM_ROOT_PATH_INVALID,
                     "The custom-root path must be bounded UTF-8",
                 )
             }?;
@@ -263,7 +264,7 @@ unsafe fn copy_options(
         }
         _ => {
             return Err(options_invalid(
-                "c_proxy_tls_mode_invalid",
+                ErrorCode::C_PROXY_TLS_MODE_INVALID,
                 "The proxy TLS mode is invalid",
             ));
         }
@@ -273,7 +274,7 @@ unsafe fn copy_options(
         || (options.header_count != 0 && options.headers.is_null())
     {
         return Err(options_invalid(
-            "c_proxy_headers_invalid",
+            ErrorCode::C_PROXY_HEADERS_INVALID,
             "The proxy header array is invalid",
         ));
     }
@@ -286,13 +287,13 @@ unsafe fn copy_options(
                 copied_text(
                     header.name,
                     PROXY_HEADER_BYTES_MAX,
-                    "c_proxy_headers_invalid",
+                    ErrorCode::C_PROXY_HEADERS_INVALID,
                     "The proxy header array is invalid",
                 )?,
                 copied_text(
                     header.value,
                     PROXY_HEADER_BYTES_MAX,
-                    "c_proxy_headers_invalid",
+                    ErrorCode::C_PROXY_HEADERS_INVALID,
                     "The proxy header array is invalid",
                 )?,
             )
@@ -370,8 +371,8 @@ fn proxy_runtime() -> Result<tokio::runtime::Runtime, SdkExecutionDiagnostic> {
         .enable_all()
         .build()
         .map_err(|_| {
-            SdkExecutionDiagnostic::resource_limit(
-                code("c_proxy_runtime_unavailable"),
+            SdkExecutionDiagnostic::new(
+                ErrorCode::C_PROXY_RUNTIME_UNAVAILABLE,
                 message("The proxy connection could not start its I/O runtime"),
             )
         })
@@ -491,7 +492,7 @@ unsafe fn proxy_connection_open_with_query_limits(
         let Some(options) = options else {
             return return_execution_error(
                 options_invalid(
-                    "c_proxy_options_missing",
+                    ErrorCode::C_PROXY_OPTIONS_MISSING,
                     "The proxy connection options are required",
                 ),
                 out_diagnostics,

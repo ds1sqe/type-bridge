@@ -182,7 +182,7 @@ pub(crate) fn prepare_deletion(
     if statement_count > policy.statement_limit() as usize {
         return Err(crate::match_request::MatchError::new(
             crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "Statement count limit exceeded",
         )
         .measurement(
@@ -449,7 +449,7 @@ fn charge_request(
     if bytes > remaining.bytes {
         return Err(crate::match_request::MatchError::new(
             crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
             "Deletion requests exceed the captured byte ceiling",
         )
         .measurement(

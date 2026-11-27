@@ -4,6 +4,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticPathSegment};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{
     MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES,
 };
@@ -11,8 +12,7 @@ use type_bridge_contract::projection::{
     RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR,
 };
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-    SdkProjectionEvidenceSlotPresence,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
 };
 use type_bridge_schema::VerifiedSchemaAuthority;
 
@@ -491,17 +491,13 @@ unsafe fn preflight_chunked_package_descriptor(
     Ok(())
 }
 
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C schema-package code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C schema-package message is valid")
 }
 
 fn schema_descriptor_null() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        sdk_code("c_schema_descriptor_null"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_NULL,
         sdk_message("The schema package descriptor pointer is null"),
     )
 }
@@ -509,35 +505,35 @@ fn schema_descriptor_null() -> SdkExecutionDiagnostic {
 fn schema_descriptor_layout_invalid(chunked: bool) -> SdkExecutionDiagnostic {
     let (code, message) = if chunked {
         (
-            "c_schema_chunked_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_CHUNKED_DESCRIPTOR_LAYOUT_MISMATCH,
             "The chunked schema package descriptor layout is invalid",
         )
     } else {
         (
-            "c_schema_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_DESCRIPTOR_LAYOUT_MISMATCH,
             "The schema package descriptor layout is invalid",
         )
     };
-    SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message))
+    SdkExecutionDiagnostic::new(code, sdk_message(message))
 }
 
 fn schema_descriptor_view_invalid() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        sdk_code("c_schema_descriptor_invalid_view"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_INVALID_VIEW,
         sdk_message("A schema package descriptor byte view is invalid"),
     )
 }
 
 fn schema_descriptor_abi_unsupported() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::unsupported_capability(
-        sdk_code("c_schema_descriptor_abi_unsupported"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_ABI_UNSUPPORTED,
         sdk_message("The schema package descriptor requires an unsupported ABI version"),
     )
 }
 
 fn schema_package_resource_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        sdk_code("c_schema_package_resource_limit"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_PACKAGE_RESOURCE_LIMIT,
         sdk_message("The schema package exceeds a stable admission resource limit"),
     )
 }

@@ -850,12 +850,11 @@ mod tests {
 
     #[test]
     fn shared_filter_target_preserves_input_and_hydration_phases() {
-        use type_bridge_contract::sdk_diagnostic::{
-            SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-        };
+        use type_bridge_contract::error_code::ErrorCode;
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
         for hydration in [false, true] {
-            let diagnostic = SdkExecutionDiagnostic::integrity(
-                SdkDiagnosticCode::new("invalid_provider_evidence").unwrap(),
+            let diagnostic = SdkExecutionDiagnostic::new(
+                ErrorCode::INVALID_PROVIDER_EVIDENCE,
                 SdkDiagnosticMessage::new("Invalid model evidence").unwrap(),
             );
             let error = type_bridge_orm::RemoteModelQueryError::Execution(diagnostic);

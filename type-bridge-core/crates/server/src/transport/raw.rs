@@ -13,6 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::execution_limits::{RawByteMeasurement, RawByteScope};
 use type_bridge_contract::sdk_diagnostic::{SdkCommitFailureOutcome, SdkExecutionDiagnostic};
 use type_bridge_orm::session::staged::TransactionKind;
@@ -115,10 +116,10 @@ pub(super) async fn handle_raw(
                 .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
             {
                 let maximum = state.query.body_limit_bytes();
-                let code = type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT;
+                let code = type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT;
                 let response = execution_byte_refusal(
                     StatusCode::BAD_REQUEST,
-                    code,
+                    code.as_str(),
                     RawByteMeasurement {
                         scope: RawByteScope::HttpRequest,
                         actual: maximum.saturating_add(1) as u64,
@@ -131,7 +132,7 @@ pub(super) async fn handle_raw(
                     &ctx,
                     deadline,
                     response,
-                    PolicyOutcome::new(false, code, 0),
+                    PolicyOutcome::new(false, code.as_str(), 0),
                     false,
                 )
                 .await;
@@ -247,7 +248,7 @@ pub(super) async fn handle_raw(
                     &ctx,
                     deadline,
                     StatusCode::FORBIDDEN,
-                    super::staged::STAGED_WRITE_NOT_AUTHORIZED,
+                    ErrorCode::STAGED_WRITE_NOT_AUTHORIZED.as_str(),
                 )
                 .await;
             }
@@ -394,7 +395,7 @@ pub(super) async fn handle_raw(
                 let code = if may_have_committed {
                     "commit_outcome_unknown"
                 } else {
-                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
                 };
                 (
                     if may_have_committed {
@@ -439,24 +440,22 @@ pub(super) async fn handle_raw(
             Err(error)
                 if matches!(
                     error.code.as_str(),
-                    "transaction_deadline_exceeded"
-                        | type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+                    "transaction_deadline_exceeded" | "response_byte_limit"
                 ) =>
             {
-                let code =
-                    if error.code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
-                        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
-                    } else {
-                        "transaction_deadline_exceeded"
-                    };
+                let code = if error.code == ErrorCode::RESPONSE_BYTE_LIMIT.as_str() {
+                    ErrorCode::RESPONSE_BYTE_LIMIT
+                } else {
+                    ErrorCode::TRANSACTION_DEADLINE_EXCEEDED
+                };
                 let status =
                     StatusCode::from_u16(error.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
                 (
-                    if code == type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT {
+                    if code == type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT {
                         let maximum = type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES;
                         execution_byte_refusal(
                             status,
-                            code,
+                            code.as_str(),
                             error.details.unwrap_or(RawByteMeasurement {
                                 scope: RawByteScope::RawReply,
                                 actual: maximum.saturating_add(1) as u64,
@@ -465,10 +464,10 @@ pub(super) async fn handle_raw(
                             }),
                         )
                     } else {
-                        refusal(status, code)
+                        refusal(status, code.as_str())
                     },
                     false,
-                    code,
+                    code.as_str(),
                     0,
                 )
             }

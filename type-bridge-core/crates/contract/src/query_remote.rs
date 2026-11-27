@@ -653,7 +653,7 @@ pub(crate) fn preflight_signed_reply_size(
         crate::execution_limits::scope::SIGNED_REPLY
     };
     Err(crate::execution_limits::diagnostic(
-        crate::execution_limits::RESPONSE_BYTE_LIMIT,
+        crate::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
         scope,
         bytes.len() as u64,
         caller_max_bytes,
@@ -748,7 +748,7 @@ fn encode_signed_reply_bounded(
     let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
     if encoded.len() > max_bytes {
         return Err(crate::execution_limits::diagnostic(
-            crate::execution_limits::RESPONSE_BYTE_LIMIT,
+            crate::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
             crate::execution_limits::scope::SIGNED_REPLY,
             encoded.len() as u64,
             max_bytes as u64,

@@ -1471,7 +1471,7 @@ impl ManagerPlans {
                 if bytes as u64 > ceiling {
                     return Err(OrmError::ExecutionDiagnostic(Box::new(
                         crate::projected_batch_executor::resource_limit(
-                            type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+                            type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT,
                             "Raise the statement byte ceiling to admit a single deletion identity",
                             "plan_bytes",
                             bytes as u64,

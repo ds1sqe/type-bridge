@@ -226,7 +226,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "close"],
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
         ),
         (
             QueryExecutionResourceLimits {
@@ -234,7 +234,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "query", "query", "close"],
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
         ),
         (
             QueryExecutionResourceLimits {
@@ -242,7 +242,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
                 ..Default::default()
             },
             vec!["open", "query", "close"],
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
         ),
     ] {
         let (db, state) = fixture(vec![row(), row()]);
@@ -255,7 +255,7 @@ async fn statement_and_aggregate_item_limits_refuse_without_partial_answers() {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains(code), "{error}");
+        assert!(error.to_string().contains(code.as_str()), "{error}");
         assert_eq!(state.lock().unwrap().events, events);
     }
 }

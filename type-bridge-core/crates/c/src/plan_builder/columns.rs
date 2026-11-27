@@ -3,6 +3,7 @@ use super::idioms::ValueBase;
 use super::selections::Selection;
 use super::terminals::TypeBridgeHeldPlan;
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 const MODEL: u32 = 6;
 
 /// A borrowed typed model or scalar column. Generated constructors set its private fields.
@@ -122,7 +123,7 @@ pub unsafe extern "C" fn type_bridge_plan_returning(
         }
         if count == 0 {
             builder_ref.fail(invalid(
-                "plan_returning_empty",
+                ErrorCode::PLAN_RETURNING_EMPTY,
                 "A rows plan requires at least one result column",
             ));
             return TypeBridgeStatus::InvalidArgument;
@@ -135,7 +136,7 @@ pub unsafe extern "C" fn type_bridge_plan_returning(
             let column = unsafe { columns.add(index).read_unaligned() };
             if column.value.builder != builder.cast() {
                 builder_ref.fail(invalid(
-                    "c_plan_builder_foreign_handle",
+                    ErrorCode::C_PLAN_BUILDER_FOREIGN_HANDLE,
                     "The result column belongs to another recording or is not builder-bound",
                 ));
                 return TypeBridgeStatus::InvalidArgument;

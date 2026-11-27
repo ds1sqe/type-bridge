@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
     BindingTarget, CodeResourceDigest, ProjectionConfig, ProjectionHandler,
 };
 use type_bridge_contract::schema::DocumentId;
-use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::session::backend::{
     BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TransactionOps, TxType,
@@ -233,7 +233,7 @@ fn assert_function_value_package_mismatch<T: Debug>(result: type_bridge_orm::Res
         "The generated token belongs to a different installed schema package",
     );
     let diagnostic = lower_match_error(&error);
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
     assert_eq!(
         diagnostic.code().as_str(),
         "generated_token_package_mismatch",

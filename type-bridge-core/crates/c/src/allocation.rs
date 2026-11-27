@@ -4,9 +4,8 @@ use std::alloc::{Layout, alloc, dealloc};
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::NonNull;
 
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AllocationSite {
@@ -95,9 +94,8 @@ pub(crate) enum AllocationSite {
 pub(crate) struct AllocationFailure;
 
 pub(crate) fn allocation_exhausted() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        SdkDiagnosticCode::new("c_allocation_exhausted")
-            .expect("static allocation diagnostic code is canonical"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_ALLOCATION_EXHAUSTED,
         SdkDiagnosticMessage::new("The C runtime could not allocate bounded projected storage")
             .expect("static allocation diagnostic message is valid"),
     )

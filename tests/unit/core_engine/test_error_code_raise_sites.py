@@ -7,9 +7,8 @@ code the table does not list. Test-only Rust items (``#[cfg(test)]`` and
 ``#[cfg(all(test, ..))]``) are cut out; everything else is scanned.
 
 It sees literal codes only; a code assembled at run time is outside it.
-An integrity refusal under an input code needs no scan:
-``SdkExecutionDiagnostic::integrity`` turns it into
-``stored_value_constraint_violation`` itself.
+A constructor taking an ``ErrorCode`` constant needs no scan: the compiler
+rejects a code the table lacks.
 """
 
 import json
@@ -53,7 +52,7 @@ NOT_RAISES = frozenset(
     }
 )
 EXPLICIT = re.compile(
-    r"\b(?:sdk_code|static_code|code|DiagnosticCode::new|SdkDiagnosticCode::new|refusal)"
+    r"\b(?:code|DiagnosticCode::new|refusal)"
     r'\(\s*"([a-z][a-z0-9_]*)"'
     # A native error whose whole reason is a code, and a generated-model
     # validation error after its path argument.

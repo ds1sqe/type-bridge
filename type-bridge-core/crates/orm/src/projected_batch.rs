@@ -4,12 +4,13 @@ use std::cmp::Ordering;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN;
 use type_bridge_contract::projection::ModelProjection;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic,
 };
 use type_bridge_contract::value::CanonicalValue;
 
@@ -197,7 +198,7 @@ impl ProjectedBatchBudgetState {
 
         let next_row_count = self.row_count.checked_add(1).ok_or_else(|| {
             saturated_limit_failure(limit_failure(
-                "batch_item_limit",
+                ErrorCode::BATCH_ITEM_LIMIT,
                 "items",
                 u64::MAX,
                 control.map_or(DEFAULT_DIRECT_QUERY_ITEMS, |control| control.limits.items),
@@ -462,8 +463,8 @@ impl ProjectedBatch {
     #[must_use]
     pub fn binding_allocation_failure() -> SdkExecutionDiagnostic {
         append_path(
-            SdkExecutionDiagnostic::resource_limit(
-                sdk_code("projected_batch_allocation_exhausted"),
+            SdkExecutionDiagnostic::new(
+                ErrorCode::PROJECTED_BATCH_ALLOCATION_EXHAUSTED,
                 sdk_message("The projected batch binding could not reserve bounded row storage"),
             ),
             [SdkDiagnosticPathSegment::Argument(name("rows"))],
@@ -1068,7 +1069,7 @@ fn require_batch_model<'a>(
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     if !matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) {
         return Err(invalid(
-            "wrong_model_kind",
+            ErrorCode::WRONG_MODEL_KIND,
             "Projected batches require an entity or relation model",
             type_path(type_id),
         ));
@@ -1079,21 +1080,21 @@ fn require_batch_model<'a>(
         .get(type_id)
         .ok_or_else(|| {
             invalid(
-                "model_not_projected",
+                ErrorCode::MODEL_NOT_PROJECTED,
                 "The batch model is absent from the installed runtime projection",
                 type_path(type_id),
             )
         })?;
     if model.declaration().is_abstract() || !model.declaration().is_constructible() {
         return Err(invalid(
-            "model_not_constructible",
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             "Projected batches require a concrete constructible model",
             type_path(type_id),
         ));
     }
     if !matches!(operation, ProjectedBatchOperation::Delete) && !model.create().enabled() {
         return Err(invalid(
-            "model_not_creatable",
+            ErrorCode::MODEL_NOT_CREATABLE,
             "The projected batch operation requires an enabled create facet",
             type_path(type_id),
         ));
@@ -1123,7 +1124,7 @@ fn validate_row(
     );
     if !form_matches {
         return Err(invalid(
-            "batch_row_operation_mismatch",
+            ErrorCode::BATCH_ROW_OPERATION_MISMATCH,
             "The batch row form does not match its operation",
             row_path(ordinal),
         ));
@@ -1135,7 +1136,7 @@ fn validate_row(
         && !is_canonical_thing_iid(iid)
     {
         return Err(invalid(
-            "noncanonical_iid",
+            ErrorCode::NONCANONICAL_IID,
             "The batch target IID is not canonical TypeDB identity text",
             iid_path(ordinal),
         ));
@@ -1155,7 +1156,7 @@ fn validate_create_input(
         .map_err(|error| prefix_row(error, ordinal))?;
     if create.type_id() != model {
         return Err(invalid(
-            "batch_row_model_mismatch",
+            ErrorCode::BATCH_ROW_MODEL_MISMATCH,
             "The batch row belongs to a different exact model",
             {
                 let mut path = row_path(ordinal);
@@ -1171,7 +1172,7 @@ fn validate_create_input(
         let mut path = row_path(ordinal);
         path.push(SdkDiagnosticPathSegment::Type(model.clone()));
         return Err(invalid(
-            "relation_requires_role_player",
+            ErrorCode::RELATION_REQUIRES_ROLE_PLAYER,
             "Projected relation writes require at least one final role player",
             path,
         ));
@@ -1230,7 +1231,7 @@ fn reject_duplicate_targets(
     }
     duplicate.map_or(Ok(()), |(first, second)| {
         Err(conflict(
-            "duplicate_batch_target",
+            ErrorCode::DUPLICATE_BATCH_TARGET,
             "The same exact IID appears more than once in the batch",
             iid_path(second),
             first,
@@ -1274,7 +1275,7 @@ fn reject_duplicate_keys(
         let mut path = row_path(second);
         path.push(SdkDiagnosticPathSegment::Field(key_fields[0].clone()));
         Err(conflict(
-            "duplicate_batch_key",
+            ErrorCode::DUPLICATE_BATCH_KEY,
             "The same semantic effective key appears more than once in the batch",
             path,
             first,
@@ -1337,40 +1338,45 @@ fn validate_limits(
 ) -> Result<(), SdkExecutionDiagnostic> {
     let limits = limits.for_adapter_statements(measure.statements as usize);
     for (name, code, actual, ceiling) in [
-        ("items", "batch_item_limit", measure.items, limits.items),
+        (
+            "items",
+            ErrorCode::BATCH_ITEM_LIMIT,
+            measure.items,
+            limits.items,
+        ),
         (
             "bytes",
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
             measure.bytes,
             limits.bytes,
         ),
         (
             "graph_nodes",
-            "batch_graph_node_limit",
+            ErrorCode::BATCH_GRAPH_NODE_LIMIT,
             measure.graph_nodes,
             limits.graph_nodes,
         ),
         (
             "attribute_values",
-            "batch_attribute_value_limit",
+            ErrorCode::BATCH_ATTRIBUTE_VALUE_LIMIT,
             measure.attribute_values,
             limits.attribute_values,
         ),
         (
             "collection_members",
-            "batch_collection_member_limit",
+            ErrorCode::BATCH_COLLECTION_MEMBER_LIMIT,
             measure.collection_members,
             limits.collection_members,
         ),
         (
             "role_players",
-            "batch_role_player_limit",
+            ErrorCode::BATCH_ROLE_PLAYER_LIMIT,
             measure.role_players,
             limits.role_players,
         ),
         (
             "statements",
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             u64::from(measure.statements),
             u64::from(limits.statement_limit()),
         ),
@@ -1487,24 +1493,24 @@ fn type_path(type_id: &TypeId) -> Vec<SdkDiagnosticPathSegment> {
 }
 
 fn invalid(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
 fn conflict(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
     first: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
     .try_with_detail(
@@ -1517,7 +1523,7 @@ fn conflict(
 }
 
 pub(crate) fn limit_failure(
-    code: &'static str,
+    code: ErrorCode,
     dimension: &'static str,
     actual: u64,
     ceiling: u64,
@@ -1527,8 +1533,8 @@ pub(crate) fn limit_failure(
         SdkDiagnosticPathSegment::Argument(name(dimension)),
     ];
     let diagnostic = append_path(
-        SdkExecutionDiagnostic::resource_limit(
-            sdk_code(code),
+        SdkExecutionDiagnostic::new(
+            code,
             sdk_message("The projected batch exceeds a binding neutral execution limit"),
         ),
         path,
@@ -1575,7 +1581,7 @@ fn with_limit_details(
 }
 
 fn limit_failure_at_row(
-    code: &'static str,
+    code: ErrorCode,
     dimension: &'static str,
     actual: u64,
     ceiling: u64,
@@ -1583,8 +1589,8 @@ fn limit_failure_at_row(
 ) -> SdkExecutionDiagnostic {
     saturated_limit_failure(with_limit_details(
         append_path(
-            SdkExecutionDiagnostic::resource_limit(
-                sdk_code(code),
+            SdkExecutionDiagnostic::new(
+                code,
                 sdk_message("The projected batch exceeds a binding neutral execution limit"),
             ),
             row_path(ordinal),
@@ -1604,16 +1610,16 @@ fn saturated_limit_failure(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDi
         .expect("batch overflow detail is bounded")
 }
 
-fn limit_code(dimension: &'static str) -> &'static str {
+fn limit_code(dimension: &'static str) -> ErrorCode {
     match dimension {
-        "items" => "batch_item_limit",
-        "bytes" => type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
-        "graph_nodes" => "batch_graph_node_limit",
-        "attribute_values" => "batch_attribute_value_limit",
-        "collection_members" => "batch_collection_member_limit",
-        "role_players" => "batch_role_player_limit",
-        "statements" => type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
-        _ => "batch_resource_limit",
+        "items" => ErrorCode::BATCH_ITEM_LIMIT,
+        "bytes" => type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
+        "graph_nodes" => ErrorCode::BATCH_GRAPH_NODE_LIMIT,
+        "attribute_values" => ErrorCode::BATCH_ATTRIBUTE_VALUE_LIMIT,
+        "collection_members" => ErrorCode::BATCH_COLLECTION_MEMBER_LIMIT,
+        "role_players" => ErrorCode::BATCH_ROLE_PLAYER_LIMIT,
+        "statements" => type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
+        _ => ErrorCode::BATCH_RESOURCE_LIMIT,
     }
 }
 
@@ -1622,7 +1628,7 @@ fn validate_row_count(row_count: usize, item_ceiling: u64) -> Result<u64, SdkExe
         Ok(item_count) => item_count,
         Err(_) => {
             return Err(saturated_limit_failure(limit_failure(
-                "batch_item_limit",
+                ErrorCode::BATCH_ITEM_LIMIT,
                 "items",
                 u64::MAX,
                 item_ceiling,
@@ -1631,7 +1637,7 @@ fn validate_row_count(row_count: usize, item_ceiling: u64) -> Result<u64, SdkExe
     };
     if item_count > item_ceiling {
         return Err(limit_failure(
-            "batch_item_limit",
+            ErrorCode::BATCH_ITEM_LIMIT,
             "items",
             item_count,
             item_ceiling,
@@ -1655,8 +1661,8 @@ fn hard_ceiling(dimension: &'static str) -> u64 {
 
 fn allocation_failure(_site: ProjectedBatchReservationSite) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::resource_limit(
-            sdk_code("projected_batch_allocation_exhausted"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::PROJECTED_BATCH_ALLOCATION_EXHAUSTED,
             sdk_message("The projected batch could not reserve bounded normalization storage"),
         ),
         [SdkDiagnosticPathSegment::Argument(name("rows"))],
@@ -1675,10 +1681,6 @@ fn append_path(
     diagnostic
 }
 
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static batch code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static batch message is valid")
 }
@@ -1690,6 +1692,7 @@ fn name(value: &'static str) -> SdkDiagnosticName {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, RoleId};
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
@@ -2410,7 +2413,7 @@ plays:
         assert_eq!(error.details().len(), 3);
 
         let items = saturated_limit_failure(limit_failure(
-            "batch_item_limit",
+            ErrorCode::BATCH_ITEM_LIMIT,
             "items",
             u64::MAX,
             DEFAULT_DIRECT_QUERY_ITEMS,

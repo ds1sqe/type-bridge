@@ -107,7 +107,7 @@ pub enum RuntimeError {
         /// Location that owns the counter.
         scope: &'static str,
         /// Stable resource code.
-        code: &'static str,
+        code: type_bridge_contract::error_code::ErrorCode,
         /// Human-readable diagnostic.
         message: &'static str,
         /// Counter including the refused item.
@@ -988,10 +988,12 @@ impl SecureConnectError {
     /// Return the stable TLS configuration code, or `None` for an ordinary
     /// version/connection/runtime failure.
     #[must_use]
-    pub fn configuration_code(&self) -> Option<&'static str> {
+    pub fn configuration_code(&self) -> Option<type_bridge_contract::error_code::ErrorCode> {
         match self {
             Self::TlsConfiguration(error) => Some(error.code()),
-            Self::DriverTlsConfiguration { .. } => Some("tls_driver_lowering_failed"),
+            Self::DriverTlsConfiguration { .. } => {
+                Some(type_bridge_contract::error_code::ErrorCode::TLS_DRIVER_LOWERING_FAILED)
+            }
             Self::Runtime(_) => None,
         }
     }
@@ -1257,7 +1259,7 @@ impl ConnectionMeter {
         {
             return Err(RuntimeError::AnswerLimit {
                 scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
-                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 message: "Processed item limit exceeded",
                 actual: 1,
                 maximum: 0,
@@ -1281,7 +1283,7 @@ impl ConnectionMeter {
         if next > control.max_statements {
             return Err(RuntimeError::AnswerLimit {
                 scope: type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                 message: "Statement count limit exceeded",
                 actual: u64::from(next),
                 maximum: u64::from(control.max_statements),
@@ -1314,7 +1316,7 @@ impl ConnectionMeter {
         if next > control.max_bytes {
             return Err(RuntimeError::AnswerLimit {
                 scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
-                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                 message: "Response byte limit exceeded",
                 actual: next,
                 maximum: control.max_bytes,
@@ -1338,7 +1340,7 @@ impl ConnectionMeter {
         if next > control.max_items {
             return Err(RuntimeError::AnswerLimit {
                 scope: type_bridge_contract::execution_limits::scope::PROVIDER_CONNECTION,
-                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 message: "Processed item limit exceeded",
                 actual: next,
                 maximum: control.max_items,
@@ -2581,7 +2583,7 @@ fn runtime_accept(
             scope: type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
             actual: next_items,
             maximum: limits.max_items,
-            code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
             message: "Processed item limit exceeded",
         });
     }
@@ -2610,7 +2612,7 @@ fn runtime_accept(
             scope: type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
             actual: next_bytes,
             maximum: limits.max_bytes,
-            code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
             message: "Response byte limit exceeded",
         });
     }
@@ -4703,7 +4705,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 ..
             }
         ));
@@ -4760,7 +4762,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 ..
             }
         ));
@@ -4899,7 +4901,7 @@ mod tests {
                 .charge_statement()
                 .and_then(|()| direct.charge_statement()),
             Err(RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                 ..
             })
         ));
@@ -4915,7 +4917,7 @@ mod tests {
         assert!(matches!(
             bytes.charge_version_evidence(version),
             Err(RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                 ..
             })
         ));
@@ -4930,7 +4932,7 @@ mod tests {
         assert!(matches!(
             items.admit_connection(),
             Err(RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 ..
             })
         ));
@@ -4956,11 +4958,11 @@ mod tests {
         for (control, expected_code) in [
             (
                 test_connection_control(0, 32, 3, RuntimeAnswerCancellation::default()),
-                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
             ),
             (
                 test_connection_control(1, 32, 0, RuntimeAnswerCancellation::default()),
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             ),
         ] {
             let probe_called = Arc::new(Mutex::new(false));
@@ -5015,7 +5017,7 @@ mod tests {
         assert!(matches!(
             error,
             SecureConnectError::Runtime(RuntimeError::AnswerLimit {
-                code: type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                 ..
             })
         ));
@@ -5515,7 +5517,7 @@ mod tests {
             .expect_err("preflight must validate trust material synchronously");
         assert_eq!(
             error.configuration_code(),
-            Some("tls_custom_root_ca_unreadable")
+            Some(type_bridge_contract::error_code::ErrorCode::TLS_CUSTOM_ROOT_CA_UNREADABLE)
         );
         assert!(matches!(
             error,

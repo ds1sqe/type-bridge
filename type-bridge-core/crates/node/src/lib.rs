@@ -583,13 +583,13 @@ fn connection_credentials(
             Ok((username, password))
         }
         _ => {
+            use type_bridge_contract::error_code::ErrorCode;
             use type_bridge_contract::sdk_diagnostic::{
-                SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
+                SdkDiagnosticMessage, SdkExecutionDiagnostic,
             };
             Err(match_runtime::napi_sdk_diagnostic(
-                SdkExecutionDiagnostic::invalid_input(
-                    SdkDiagnosticCode::new("connection_credentials_invalid")
-                        .expect("static credential code"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::CONNECTION_CREDENTIALS_INVALID,
                     SdkDiagnosticMessage::new(
                         "username and password must both be nonempty when supplied",
                     )

@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::common::dynamic_crud::{attr, setup_dynamic_typeql, unique_schema_suffix};
 use crate::internal::*;
 use type_bridge_contract::capability::CapabilityId;
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
 use type_bridge_contract::query_remote::{
     CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, StagedAnswer, StagedOutcome,
@@ -317,18 +318,11 @@ async fn default_answer_limits_follow_the_transport_live() {
     let QueryTargetError::Reply(RemoteModelQueryError::Execution(refusal)) = error else {
         panic!("expected an authenticated refusal, got {error:?}");
     };
-    assert!(
-        matches!(
-            refusal.code().as_str(),
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
-        ),
-        "item-limit refusal code: {}",
-        refusal.code().as_str()
-    );
     assert_eq!(
-        refusal.category(),
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::ResourceLimit
+        refusal.code(),
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT
     );
+    assert_eq!(refusal.category(), ErrorCategory::ResourceLimit);
     let detail = |name: &str| {
         refusal
             .details()

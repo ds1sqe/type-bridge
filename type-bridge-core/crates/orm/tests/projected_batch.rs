@@ -1,10 +1,10 @@
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
-    SdkExecutionDiagnostic,
+    SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
 };
 use type_bridge_contract::temporal::{CanonicalDateTimeTz, TimeZoneDesignator};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue, DecimalValue};
@@ -578,7 +578,7 @@ fn binding_budget_resource_crossing_precedes_duplicate_only_before_retention() {
     let crossing = budget.try_add_row(&installed, &row).unwrap_err();
     assert_eq!(
         crossing.code().as_str(),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
     assert_eq!(budget.len(), 1);
     assert_eq!(budget.resource_measure(), retained_measure);
@@ -629,7 +629,7 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
             ),
         ),
         (
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -745,7 +745,7 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
     .unwrap_err();
     assert_eq!(
         full_error.code().as_str(),
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
     );
     let incremental_control =
         ProjectedBatchInvocationControl::capture(statement_limits, AnswerCancellation::default());
@@ -902,7 +902,7 @@ fn relation_creates_refuse_playerless_values_before_any_batch_or_provider_work()
     let installed = installed(BindingTarget::Python);
     let membership = type_id(TypeKind::Relation, "membership");
     let error = roleless_membership_create(&installed, "empty").unwrap_err();
-    assert_eq!(error.category(), SdkDiagnosticCategory::InvalidInput);
+    assert_eq!(error.category(), ErrorCategory::InvalidInput);
     assert_eq!(error.code().as_str(), "relation_requires_player");
     assert_eq!(
         error.path(),
@@ -1482,7 +1482,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1547,7 +1547,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1562,13 +1562,11 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
     ];
     for (code, limits) in cases {
         let error = prepare(&installed, &batch, limits).unwrap_err();
-        assert_eq!(error.category(), SdkDiagnosticCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), code);
         let (dimension, actual, maximum) = match code {
             "batch_item_limit" => ("items", measure.items(), measure.items() - 1),
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT => {
-                ("bytes", measure.bytes(), measure.bytes() - 1)
-            }
+            "request_byte_limit" => ("bytes", measure.bytes(), measure.bytes() - 1),
             "batch_graph_node_limit" => (
                 "graph_nodes",
                 measure.graph_nodes(),
@@ -1589,7 +1587,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
                 measure.role_players(),
                 measure.role_players() - 1,
             ),
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
+            "statement_count_limit" => (
                 "statements",
                 u64::from(measure.statements()),
                 u64::from(measure.statements() - 1),
@@ -1607,7 +1605,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             error.details().len(),
             2 + usize::from(type_bridge_contract::execution_limits::message(code).is_some())
         );
-        if code == type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT {
+        if code == type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str() {
             assert_eq!(
                 error.details().get(&name("actual")),
                 Some(&SdkDiagnosticDetailValue::ByteCount(measure.bytes()))
@@ -1662,7 +1660,7 @@ async fn cancellation_and_deadline_diagnostics_are_exact() {
         ),
     )
     .unwrap_err();
-    assert_eq!(cancellation.category(), SdkDiagnosticCategory::Cancelled);
+    assert_eq!(cancellation.category(), ErrorCategory::Cancelled);
     assert_eq!(cancellation.code().as_str(), "provider_cancelled");
     assert!(cancellation.path().is_empty());
     assert!(cancellation.details().is_empty());
@@ -1682,7 +1680,7 @@ async fn cancellation_and_deadline_diagnostics_are_exact() {
     tokio::time::advance(std::time::Duration::from_millis(2)).await;
     let deadline =
         PreparedProjectedBatchInvocation::try_new(&installed, &batch, control).unwrap_err();
-    assert_eq!(deadline.category(), SdkDiagnosticCategory::ResourceLimit);
+    assert_eq!(deadline.category(), ErrorCategory::ResourceLimit);
     assert_eq!(deadline.code().as_str(), "transaction_deadline_exceeded");
     assert!(deadline.path().is_empty());
     assert!(deadline.details().is_empty());
@@ -1818,7 +1816,7 @@ fn plain_constructor_rejects_a_non_item_hard_limit() {
     .unwrap_err();
     assert_eq!(
         error.code().as_str(),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
     assert_eq!(
         error.path(),

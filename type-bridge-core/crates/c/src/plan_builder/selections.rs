@@ -1,5 +1,6 @@
 //! Borrowed terminals over one recording; only staged terminals are compiled.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::{BuildSelection, BuiltPlans, QueryPlan, ThingDocument};
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::match_request::{
@@ -93,7 +94,7 @@ impl TypeBridgePlanBuilder {
         }
         let package = self.package.as_ref().ok_or_else(|| {
             invalid(
-                "plan_context_missing",
+                ErrorCode::PLAN_CONTEXT_MISSING,
                 "Typed staging requires the generated package_plan_open constructor",
             )
         })?;
@@ -131,7 +132,7 @@ impl TypeBridgePlanBuilder {
                         .shared_match_registry()
                         .map_err(|_| {
                             invalid(
-                                "plan_model_registry_invalid",
+                                ErrorCode::PLAN_MODEL_REGISTRY_INVALID,
                                 "The captured model registry is invalid",
                             )
                         })
@@ -154,7 +155,7 @@ impl TypeBridgePlanBuilder {
             let stack = if matches!(selection, Selection::Rows { .. }) {
                 let [plan] = plans.plans() else {
                     return Err(invalid(
-                        "plan_batch_split",
+                        ErrorCode::PLAN_BATCH_SPLIT,
                         "Tuple model columns require one authored read selection",
                     ));
                 };
@@ -392,7 +393,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_selection_plan(
         let [plan] = AsRef::<[QueryPlan]>::as_ref(source.as_ref()) else {
             return return_execution_error(
                 invalid(
-                    "plan_batch_split",
+                    ErrorCode::PLAN_BATCH_SPLIT,
                     "A split, empty, or multi-plan selection has no single wire plan",
                 ),
                 out_diagnostics,

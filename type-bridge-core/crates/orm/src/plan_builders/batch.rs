@@ -112,7 +112,7 @@ pub(super) fn statement_size_refusal(
     };
     let name = |value| SdkDiagnosticName::new(value).expect("static detail");
     let diagnostic = resource_limit(
-        type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT,
         "One indivisible input or plan does not fit in a single statement",
         dimension,
         actual as u64,
@@ -215,7 +215,7 @@ mod tests {
             split_stage("insert", stage(&[9, 9, 9]), SplitLimits::new(2, usize::MAX)).unwrap_err();
         assert_eq!(
             error.code().as_str(),
-            type_bridge_contract::execution_limits::STATEMENT_SIZE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT.as_str()
         );
         for (key, count) in [("actual", 3), ("maximum", 2), ("input_ordinal", 9)] {
             assert_eq!(

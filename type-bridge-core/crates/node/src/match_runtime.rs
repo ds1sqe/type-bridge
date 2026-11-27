@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId};
 use type_bridge_contract::limits::QueryLimits;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticPathSegment, SdkExecutionDiagnostic};
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
     AnswerCancellation, BindingHandle, ComparisonOp, DescriptorId, FieldHandle,
@@ -58,11 +58,19 @@ pub(crate) fn napi_target_error(error: QueryTargetError) -> napi::Error {
 /// JSON form.
 pub(crate) fn napi_sdk_diagnostic(diagnostic: SdkExecutionDiagnostic) -> napi::Error {
     let status = match diagnostic.category() {
-        SdkDiagnosticCategory::InvalidInput | SdkDiagnosticCategory::ResourceLimit => {
-            Status::InvalidArg
-        }
-        SdkDiagnosticCategory::Cancelled => Status::Cancelled,
-        _ => Status::GenericFailure,
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::Cardinality
+        | ErrorCategory::InvalidContract
+        | ErrorCategory::ResourceLimit => Status::InvalidArg,
+        ErrorCategory::Cancelled => Status::Cancelled,
+        ErrorCategory::UnsupportedCapability
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode
+        | ErrorCategory::Integrity
+        | ErrorCategory::Provider
+        | ErrorCategory::Transaction
+        | ErrorCategory::Internal => Status::GenericFailure,
     };
     let reason =
         serde_json::to_string(&diagnostic.error_json()).expect("the SDK error form always encodes");
@@ -73,19 +81,14 @@ fn invalid_arg(message: impl Into<String>) -> napi::Error {
     Error::new(Status::InvalidArg, message.into())
 }
 
-fn result_decode_error(code: &'static str, _message: impl Into<String>) -> napi::Error {
-    use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCode, SdkQueryDiagnosticCategory, SdkQueryDiagnosticPathKind,
-    };
+fn result_decode_error(code: ErrorCode, _message: impl Into<String>) -> napi::Error {
+    use type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticPathKind;
 
-    let diagnostic = SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::ResultDecode,
-        SdkDiagnosticCode::new(code).expect("static result decode code is canonical"),
-    )
-    .try_at(SdkDiagnosticPathSegment::Query(
-        SdkQueryDiagnosticPathKind::Result,
-    ))
-    .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
+    let diagnostic = SdkExecutionDiagnostic::from_code(code)
+        .try_at(SdkDiagnosticPathSegment::Query(
+            SdkQueryDiagnosticPathKind::Result,
+        ))
+        .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
     napi_sdk_diagnostic(diagnostic)
 }
 
@@ -2112,7 +2115,7 @@ impl NodeValidatedMatchResultHandle {
         if !Arc::ptr_eq(&self.lineage, &query.lineage) || !Arc::ptr_eq(&self.output, &query.output)
         {
             return Err(result_decode_error(
-                "result_query_mismatch",
+                ErrorCode::RESULT_QUERY_MISMATCH,
                 "validated result belongs to a different immutable query lineage",
             ));
         }
@@ -2126,7 +2129,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Rows { rows } => Ok(rows),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a FetchRows result",
             )),
         }
@@ -2144,7 +2147,7 @@ impl NodeValidatedMatchResultHandle {
                 ..
             } => Ok((entries, *window, *total)),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a PageBy result",
             )),
         }
@@ -2160,7 +2163,7 @@ impl NodeValidatedMatchResultHandle {
             .get(entry_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_page_entry_out_of_bounds",
+                    ErrorCode::RESULT_PAGE_ENTRY_OUT_OF_BOUNDS,
                     "entry index is outside the validated page result",
                 )
             })
@@ -2178,7 +2181,7 @@ impl NodeValidatedMatchResultHandle {
             .copied()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_output_slot_out_of_bounds",
+                    ErrorCode::RESULT_OUTPUT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the native output shape",
                 )
             })
@@ -2197,7 +2200,7 @@ impl NodeValidatedMatchResultHandle {
         };
         if actual != expected {
             return Err(result_decode_error(
-                "result_slot_kind_mismatch",
+                ErrorCode::RESULT_SLOT_KIND_MISMATCH,
                 "validated result slot kind differs from its native output selection",
             ));
         }
@@ -2211,7 +2214,7 @@ impl NodeValidatedMatchResultHandle {
     ) -> Result<&'a type_bridge_orm::MatchRow> {
         self.rows(query)?.get(row_index as usize).ok_or_else(|| {
             result_decode_error(
-                "result_row_out_of_bounds",
+                ErrorCode::RESULT_ROW_OUT_OF_BOUNDS,
                 "row index is outside the validated result",
             )
         })
@@ -2223,7 +2226,7 @@ impl NodeValidatedMatchResultHandle {
             | MatchResult::FieldReduction { rows, .. }
             | MatchResult::FieldTupleReduction { rows, .. } => Ok(rows),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a ReduceBy result",
             )),
         }
@@ -2238,7 +2241,7 @@ impl NodeValidatedMatchResultHandle {
             .get(row_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_row_out_of_bounds",
+                    ErrorCode::RESULT_REDUCTION_ROW_OUT_OF_BOUNDS,
                     "row index is outside the validated reduction result",
                 )
             })
@@ -2255,7 +2258,7 @@ impl NodeValidatedMatchResultHandle {
             .get(value_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_value_out_of_bounds",
+                    ErrorCode::RESULT_REDUCTION_VALUE_OUT_OF_BOUNDS,
                     "value index is outside the validated reduction row",
                 )
             })
@@ -2349,7 +2352,7 @@ impl NodeValidatedMatchResultHandle {
 
 fn projected_companion_mismatch() -> napi::Error {
     result_decode_error(
-        "result_projected_companion_mismatch",
+        ErrorCode::RESULT_PROJECTED_COMPANION_MISMATCH,
         "projected companion differs from its validated result path",
     )
 }
@@ -2361,7 +2364,7 @@ impl NodeValidatedMatchResultHandle {
         self.result(query)?;
         u32::try_from(self.output.slots().len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated output slot count cannot be represented by the Node binding",
             )
         })
@@ -2380,7 +2383,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn row_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.rows(query)?.len()).map_err(|_| {
             result_decode_error(
-                "result_row_count_overflow",
+                ErrorCode::RESULT_ROW_COUNT_OVERFLOW,
                 "validated row count cannot be represented by the Node binding",
             )
         })
@@ -2392,13 +2395,13 @@ impl NodeValidatedMatchResultHandle {
         let expected = self.output.slots().len();
         if slots.len() != expected {
             return Err(result_decode_error(
-                "result_slot_count_mismatch",
+                ErrorCode::RESULT_SLOT_COUNT_MISMATCH,
                 "validated row slot count differs from its native output shape",
             ));
         }
         u32::try_from(slots.len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated slot count cannot be represented by the Node binding",
             )
         })
@@ -2423,7 +2426,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated row",
                 )
             })?;
@@ -2434,7 +2437,7 @@ impl NodeValidatedMatchResultHandle {
                 inner: NodeValidatedThing::Selected(thing.clone()),
             }),
             SlotValue::Many(_) => Err(result_decode_error(
-                "collection_in_fetch_rows_result",
+                ErrorCode::COLLECTION_IN_FETCH_ROWS_RESULT,
                 "FetchRows materialization cannot consume a collected slot",
             )),
         }
@@ -2444,7 +2447,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn page_entry_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.page(query)?.0.len()).map_err(|_| {
             result_decode_error(
-                "result_page_entry_count_overflow",
+                ErrorCode::RESULT_PAGE_ENTRY_COUNT_OVERFLOW,
                 "validated page entry count cannot be represented by the Node binding",
             )
         })
@@ -2455,13 +2458,13 @@ impl NodeValidatedMatchResultHandle {
         let slots = self.page_entry(query, entry_index)?.slots();
         if slots.len() != self.output.slots().len() {
             return Err(result_decode_error(
-                "result_slot_count_mismatch",
+                ErrorCode::RESULT_SLOT_COUNT_MISMATCH,
                 "validated page row slot count differs from its native output shape",
             ));
         }
         u32::try_from(slots.len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated page slot count cannot be represented by the Node binding",
             )
         })
@@ -2480,7 +2483,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated page row",
                 )
             })?;
@@ -2491,7 +2494,7 @@ impl NodeValidatedMatchResultHandle {
         };
         u32::try_from(count).map_err(|_| {
             result_decode_error(
-                "result_slot_value_count_overflow",
+                ErrorCode::RESULT_SLOT_VALUE_COUNT_OVERFLOW,
                 "validated page slot value count cannot be represented by the Node binding",
             )
         })
@@ -2511,7 +2514,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated page row",
                 )
             })?;
@@ -2520,13 +2523,13 @@ impl NodeValidatedMatchResultHandle {
             SlotValue::One(thing) if value_index == 0 => thing,
             SlotValue::One(_) => {
                 return Err(result_decode_error(
-                    "result_slot_value_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_VALUE_OUT_OF_BOUNDS,
                     "singular page slot accepts only value index zero",
                 ));
             }
             SlotValue::Many(things) => things.get(value_index as usize).ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_value_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_VALUE_OUT_OF_BOUNDS,
                     "value index is outside the validated collected slot",
                 )
             })?,
@@ -2563,7 +2566,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Count { value, .. } => Ok(u64_bigint(*value)),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a CountBy result",
             )),
         }
@@ -2574,7 +2577,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Exists { value, .. } => Ok(*value),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not an ExistsBy result",
             )),
         }
@@ -2584,7 +2587,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn reduction_row_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.reduction(query)?.len()).map_err(|_| {
             result_decode_error(
-                "result_reduction_row_count_overflow",
+                ErrorCode::RESULT_REDUCTION_ROW_COUNT_OVERFLOW,
                 "validated reduction row count cannot be represented by the Node binding",
             )
         })
@@ -2598,7 +2601,7 @@ impl NodeValidatedMatchResultHandle {
     ) -> Result<u32> {
         u32::try_from(self.reduction_row(query, row_index)?.values().len()).map_err(|_| {
             result_decode_error(
-                "result_reduction_value_count_overflow",
+                ErrorCode::RESULT_REDUCTION_VALUE_COUNT_OVERFLOW,
                 "validated reduction value count cannot be represented by the Node binding",
             )
         })
@@ -2628,7 +2631,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Count(value) => Ok(u64_bigint(*value)),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not a count",
             )),
         }
@@ -2644,7 +2647,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Long(value) => Ok(value.map(BigInt::from)),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not an integer-domain result",
             )),
         }
@@ -2660,7 +2663,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Double(value) => Ok(*value),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not a double-domain result",
             )),
         }
@@ -2677,7 +2680,7 @@ impl NodeValidatedMatchResultHandle {
             .group()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_ungrouped",
+                    ErrorCode::RESULT_REDUCTION_UNGROUPED,
                     "ungrouped reduction row carries no group evidence",
                 )
             })?;
@@ -2698,7 +2701,7 @@ impl NodeValidatedMatchResultHandle {
             .field_group()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_not_field_grouped",
+                    ErrorCode::RESULT_REDUCTION_NOT_FIELD_GROUPED,
                     "reduction row carries no field group evidence",
                 )
             })?;
@@ -2716,7 +2719,7 @@ impl NodeValidatedMatchResultHandle {
         serde_json::to_string(&json!({ "valueType": value_type, "value": value })).map_err(
             |error| {
                 result_decode_error(
-                    "result_reduction_group_encoding_failed",
+                    ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
                     format!("field group value could not be encoded: {error}"),
                 )
             },
@@ -2734,7 +2737,7 @@ impl NodeValidatedMatchResultHandle {
             .field_groups()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_not_tuple_field_grouped",
+                    ErrorCode::RESULT_REDUCTION_NOT_TUPLE_FIELD_GROUPED,
                     "reduction row carries no tuple field group evidence",
                 )
             })?;
@@ -2761,7 +2764,7 @@ impl NodeValidatedMatchResultHandle {
             .collect::<Vec<_>>();
         serde_json::to_string(&encoded).map_err(|error| {
             result_decode_error(
-                "result_reduction_group_encoding_failed",
+                ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
                 format!("tuple field group values could not be encoded: {error}"),
             )
         })
@@ -2902,7 +2905,7 @@ impl NodeValidatedThingHandle {
             .collect();
         serde_json::to_string(&values).map(Some).map_err(|error| {
             result_decode_error(
-                "attribute_materialization_failed",
+                ErrorCode::ATTRIBUTE_MATERIALIZATION_FAILED,
                 format!("validated attribute values could not be encoded: {error}"),
             )
         })
@@ -2932,7 +2935,7 @@ impl NodeValidatedThingHandle {
             .map_or(0, |role| role.players().len());
         u32::try_from(count).map_err(|_| {
             result_decode_error(
-                "role_player_count_overflow",
+                ErrorCode::ROLE_PLAYER_COUNT_OVERFLOW,
                 "validated role-player count cannot be represented by the Node binding",
             )
         })
@@ -2952,7 +2955,7 @@ impl NodeValidatedThingHandle {
             .and_then(|role| role.players().get(player_index as usize))
             .ok_or_else(|| {
                 result_decode_error(
-                    "role_player_out_of_bounds",
+                    ErrorCode::ROLE_PLAYER_OUT_OF_BOUNDS,
                     "role-player index is outside the validated relation result",
                 )
             })?;

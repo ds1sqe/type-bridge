@@ -11,6 +11,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
 use type_bridge_contract::limits::{
     MAX_BOOLEAN_TERMS, MAX_COLLECTION_ORDER_TERMS, MAX_ORDER_TERMS, MAX_REMOTE_ENVELOPE_BYTES,
@@ -19,7 +20,7 @@ use type_bridge_contract::limits::{
 use type_bridge_contract::projection::{ProjectedTokenIdentity, ProjectionHandler};
 use type_bridge_contract::schema::{OwnsFactId, encode_declared_schema};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::plan_authority::QueryAuthority;
@@ -616,60 +617,56 @@ pub struct TypeBridgeQueryRemoteClaim {
     deadline: QueryExecutionDeadline,
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C query diagnostic code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C query diagnostic message is valid")
 }
 
-fn invalid(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
+fn invalid(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value))
 }
 
-fn integrity(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(code(code_value), message(message_value))
+fn integrity(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
 fn layout_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_descriptor_layout_invalid",
+        ErrorCode::C_QUERY_DESCRIPTOR_LAYOUT_INVALID,
         "The typed-query descriptor layout or inactive lane is not canonical",
     )
 }
 
 fn nominal_mismatch() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_nominal_contract_mismatch",
+        ErrorCode::C_QUERY_NOMINAL_CONTRACT_MISMATCH,
         "A typed-query handle does not match its generated nominal contract",
     )
 }
 
 fn package_mismatch() -> SdkExecutionDiagnostic {
     integrity(
-        "c_query_package_lineage_mismatch",
+        ErrorCode::C_QUERY_PACKAGE_LINEAGE_MISMATCH,
         "Typed-query execution requires the exact retained schema-package lineage",
     )
 }
 
 fn result_mismatch() -> SdkExecutionDiagnostic {
     integrity(
-        "c_query_result_contract_mismatch",
+        ErrorCode::C_QUERY_RESULT_CONTRACT_MISMATCH,
         "The typed-query result does not match the requested generated result contract",
     )
 }
 
 fn result_index_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_result_index_invalid",
+        ErrorCode::C_QUERY_RESULT_INDEX_INVALID,
         "The typed-query result index is outside its validated result shape",
     )
 }
 
 fn inactive_transaction() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_read_transaction_inactive",
+        ErrorCode::C_QUERY_READ_TRANSACTION_INACTIVE,
         "Typed-query execution requires one active read transaction",
     )
 }
@@ -1250,8 +1247,8 @@ pub(crate) unsafe fn connection_query_limits(
         .and_then(|limits| limits.validate_plan().ok())
         .map(Some)
         .ok_or_else(|| {
-            SdkExecutionDiagnostic::invalid_input(
-                SdkDiagnosticCode::new("c_query_limits_invalid").expect("static code"),
+            SdkExecutionDiagnostic::new(
+                ErrorCode::C_QUERY_LIMITS_INVALID,
                 SdkDiagnosticMessage::new("Named connection query limits are invalid")
                     .expect("static message"),
             )
@@ -4526,43 +4523,43 @@ fn return_query_failure(
 
 fn remote_context_authority_mismatch() -> SdkExecutionDiagnostic {
     integrity(
-        "c_query_remote_authority_projection_mismatch",
+        ErrorCode::C_QUERY_REMOTE_AUTHORITY_PROJECTION_MISMATCH,
         "Remote typed-query authority does not match the retained generated projection",
     )
 }
 
 fn remote_claim_consumed() -> SdkExecutionDiagnostic {
     integrity(
-        "c_query_remote_claim_consumed",
+        ErrorCode::C_QUERY_REMOTE_CLAIM_CONSUMED,
         "The one-shot remote typed-query reply claim was already consumed",
     )
 }
 
 fn remote_claim_state_unavailable() -> SdkExecutionDiagnostic {
     integrity(
-        "c_query_remote_claim_state_unavailable",
+        ErrorCode::C_QUERY_REMOTE_CLAIM_STATE_UNAVAILABLE,
         "The one-shot remote typed-query reply claim state is unavailable",
     )
 }
 
 fn remote_advertisement_invalid() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_remote_advertisement_view_invalid",
+        ErrorCode::C_QUERY_REMOTE_ADVERTISEMENT_VIEW_INVALID,
         "Remote typed-query capability advertisement bytes must be nonempty and canonical",
     )
 }
 
 fn remote_advertisement_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        code("c_query_remote_advertisement_limit_exceeded"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_QUERY_REMOTE_ADVERTISEMENT_LIMIT_EXCEEDED,
         message("Remote typed-query capability advertisement exceeds the wire ceiling"),
     )
 }
 
 fn remote_response_limit(actual: usize, maximum: usize) -> SdkExecutionDiagnostic {
     type_bridge_contract::execution_limits::with_measurement(
-        SdkExecutionDiagnostic::resource_limit(
-            code(type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT),
+        SdkExecutionDiagnostic::new(
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
             message("Response byte limit exceeded"),
         ),
         type_bridge_contract::execution_limits::scope::AUTHENTICATED_SNAPSHOT,
@@ -4573,7 +4570,7 @@ fn remote_response_limit(actual: usize, maximum: usize) -> SdkExecutionDiagnosti
 
 fn manager_remote_unsupported() -> SdkExecutionDiagnostic {
     invalid(
-        "c_query_manager_terminal_remote_unsupported",
+        ErrorCode::C_QUERY_MANAGER_TERMINAL_REMOTE_UNSUPPORTED,
         "Generated manager terminals require database, borrowed read or proxy connection execution",
     )
 }
@@ -4732,8 +4729,8 @@ pub unsafe extern "C" fn type_bridge_staged_query_stage(
         }
         if matches!(terminal.spec, TerminalSpec::Manager { .. }) {
             return return_execution_error(
-                SdkExecutionDiagnostic::unsupported_capability(
-                    code("c_query_manager_staged_unsupported"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::C_QUERY_MANAGER_STAGED_UNSUPPORTED,
                     message("Generated manager terminals do not accept a staged transaction"),
                 ),
                 out_diagnostics,
@@ -8732,9 +8729,9 @@ mod tests {
             assert_eq!(
                 code,
                 if statements {
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                 } else {
-                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
                 }
             );
             unsafe {
@@ -13536,7 +13533,7 @@ mod tests {
         assert!(result.is_null());
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(database.events.opens.load(Ordering::Acquire), 0);
@@ -13566,7 +13563,7 @@ mod tests {
         assert!(result.is_null());
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(
@@ -13730,7 +13727,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(database.events.opens.load(Ordering::Acquire), 0);
@@ -15177,7 +15174,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
         unsafe { close_diagnostics(&mut diagnostics) };
         assert_eq!(

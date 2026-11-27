@@ -907,7 +907,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             return Ok(self.reject(
                 MatchError::new(
                     MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -936,7 +936,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             return Ok(self.reject(
                 MatchError::new(
                     MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -1111,7 +1111,7 @@ impl From<runtime::RuntimeError> for OrmError {
                 message,
                 actual,
                 maximum,
-            } => MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+            } => MatchError::new(MatchErrorCategory::ResourceLimit, code.as_str(), message)
                 .at(MatchErrorPathSegment::ProviderEvidence)
                 .measurement(scope, actual, maximum)
                 .into(),

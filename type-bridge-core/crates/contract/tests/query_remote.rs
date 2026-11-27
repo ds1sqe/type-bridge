@@ -11,12 +11,11 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde_json::{Value, json};
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::query_plan::{Operation, QueryPlan, query_plan_capability_vocabulary};
 use type_bridge_contract::query_remote::*;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkCommitFailureOutcome, SdkDiagnosticCode, SdkExecutionDiagnostic, SdkQueryDiagnosticCategory,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkCommitFailureOutcome, SdkExecutionDiagnostic};
 
 struct Keys(SigningKey);
 impl Keys {
@@ -176,10 +175,7 @@ fn real_ed25519_sign_verify_and_all_or_nothing_outcomes() {
             diagnostic: SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown),
         },
         StagedOutcome::Failed {
-            diagnostic: SdkExecutionDiagnostic::query_failure(
-                SdkQueryDiagnosticCategory::Cardinality,
-                SdkDiagnosticCode::new("query_rejected_cardinality").unwrap(),
-            ),
+            diagnostic: SdkExecutionDiagnostic::from_code(ErrorCode::NOT_UNIQUE),
         },
     ] {
         let committed = matches!(outcome, StagedOutcome::Committed);
@@ -360,7 +356,7 @@ fn capability_admission_and_aggregate_answer_budgets_fail_closed() {
     let refusal = StagedReply::new(&request, StagedOutcome::Committed, answers()).unwrap_err();
     assert_eq!(
         refusal.code().as_str(),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
     );
     assert_eq!(refusal.details()["scope"], "answer_stream".into());
     assert_eq!(refusal.message(), "Processed item limit exceeded");
@@ -527,7 +523,7 @@ fn authenticated_payload_preflights_budgets_before_owned_evidence() {
     .unwrap_err();
     assert_eq!(
         error.code().as_str(),
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
     );
     wire["payload"]["outcome"] =
         json!({"kind":"failed","diagnostic":{"message":"x".repeat(65_537)}});
@@ -610,7 +606,7 @@ fn opaque_plan_bytes_do_not_inherit_the_scalar_string_ceiling() {
             .unwrap_err();
     assert_eq!(
         error.code().as_str(),
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
     );
     assert_eq!(error.details()["actual"], (bytes.len() as i64).into());
     tight.remote_request_bytes = QueryLimits::CANONICAL.remote_request_bytes;
@@ -1055,7 +1051,7 @@ fn deletion_snapshot_capture_consumes_the_read_statement_budget() {
         } else {
             assert_eq!(
                 result.unwrap_err().code().as_str(),
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
             );
         }
     }
@@ -1457,7 +1453,7 @@ fn explicitly_advertised_statement_limits_remain_strict_at_the_default_value() {
     let error = StagedRequest::new(make_spec(), &support::schema(), &explicit).unwrap_err();
     assert_eq!(
         error.code().as_str(),
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
     );
     assert_eq!(
         error.details().get("maximum"),
@@ -1506,40 +1502,38 @@ fn staged_advertisements_state_native_columns_and_retain_explicit_lower_caps() {
 fn typed_read_failure_projection_preserves_path_details_certainty_and_static_message() {
     use type_bridge_contract::sdk_diagnostic::{
         SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
-        SdkQueryDiagnosticCategory, SdkQueryDiagnosticIdentity,
+        SdkQueryDiagnosticIdentity,
     };
+
     let identity = |value| SdkQueryDiagnosticIdentity::new(value).unwrap();
-    let diagnostic = SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::ResultDecode,
-        SdkDiagnosticCode::new("remote_application_failure").unwrap(),
-    )
-    .try_at(SdkDiagnosticPathSegment::ContractField(identity("plan")))
-    .unwrap()
-    .try_at(SdkDiagnosticPathSegment::Index(2))
-    .unwrap()
-    .try_at(SdkDiagnosticPathSegment::ContractIdentity(identity(
-        "person",
-    )))
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("attempt").unwrap(),
-        SdkDiagnosticDetailValue::Signed(-7),
-    )
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("actual").unwrap(),
-        SdkDiagnosticDetailValue::Count(u64::MAX),
-    )
-    .unwrap()
-    .try_with_detail(
-        SdkDiagnosticName::new("subject").unwrap(),
-        SdkDiagnosticDetailValue::QueryIdentity(identity("person")),
-    )
-    .unwrap()
-    .with_failure(
-        &type_bridge_contract::failure::Failure::Indeterminate { code: None },
-        Default::default(),
-    );
+    let diagnostic = SdkExecutionDiagnostic::from_code(ErrorCode::REMOTE_APPLICATION_FAILURE)
+        .try_at(SdkDiagnosticPathSegment::ContractField(identity("plan")))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::Index(2))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::ContractIdentity(identity(
+            "person",
+        )))
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("attempt").unwrap(),
+            SdkDiagnosticDetailValue::Signed(-7),
+        )
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("actual").unwrap(),
+            SdkDiagnosticDetailValue::Count(u64::MAX),
+        )
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new("subject").unwrap(),
+            SdkDiagnosticDetailValue::QueryIdentity(identity("person")),
+        )
+        .unwrap()
+        .with_failure(
+            &type_bridge_contract::failure::Failure::Indeterminate { code: None },
+            Default::default(),
+        );
     let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
     let mut wire = expected.clone();
     wire["message"] = json!("provider secret must not escape");
@@ -1900,10 +1894,8 @@ fn missing_player_proof_cell_keeps_coordinates_in_signed_failure() {
     );
     assert!(!empty.details().contains_key("source_row"));
 
-    let mut diagnostic = SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::ResultDecode,
-        SdkDiagnosticCode::new(failure.code().as_str()).unwrap(),
-    );
+    let mut diagnostic =
+        SdkExecutionDiagnostic::from_code(ErrorCode::find(failure.code().as_str()).unwrap());
     for (name, value) in failure.details() {
         let DiagnosticDetailValue::Long(value) = value else {
             panic!("proof coordinates are integers")
@@ -2055,7 +2047,6 @@ fn pre_request_failure_rejects_invalid_payloads_and_fallback_is_bounded() {
 
 #[test]
 fn sdk_upgrade_table_covers_every_execution_budget_dimension() {
-    use type_bridge_contract::execution_limits::*;
     let guide = include_str!("../../../../docs/guide/upgrade-3.0.md");
     let table = guide
         .split("## Execution budget diagnostics")
@@ -2072,38 +2063,119 @@ fn sdk_upgrade_table_covers_every_execution_budget_dimension() {
         })
         .collect();
     let expected = [
-        ("projected_batch_transport_byte_limit", REQUEST_BYTE_LIMIT),
-        ("projected_crud_transport_byte_limit", REQUEST_BYTE_LIMIT),
-        ("batch_byte_limit", REQUEST_BYTE_LIMIT),
-        ("manager_filter_byte_limit", REQUEST_BYTE_LIMIT),
-        ("canonical_json_too_large", REQUEST_BYTE_LIMIT),
-        ("raw_request_invalid", REQUEST_BYTE_LIMIT),
-        ("query_remote_envelope_oversized", REQUEST_BYTE_LIMIT),
-        ("query_remote_plan_bytes", REQUEST_BYTE_LIMIT),
-        ("projected_batch_reply_byte_limit", RESPONSE_BYTE_LIMIT),
-        ("projected_crud_reply_byte_limit", RESPONSE_BYTE_LIMIT),
-        ("query_remote_reply_bytes", RESPONSE_BYTE_LIMIT),
-        ("query_remote_response_oversized", RESPONSE_BYTE_LIMIT),
-        ("query_remote_envelope_too_large", RESPONSE_BYTE_LIMIT),
-        ("proxy_response_too_large", RESPONSE_BYTE_LIMIT),
+        (
+            "projected_batch_transport_byte_limit",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "projected_crud_transport_byte_limit",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        ("batch_byte_limit", ErrorCode::REQUEST_BYTE_LIMIT.as_str()),
+        (
+            "manager_filter_byte_limit",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "canonical_json_too_large",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "raw_request_invalid",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_envelope_oversized",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_plan_bytes",
+            ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "projected_batch_reply_byte_limit",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "projected_crud_reply_byte_limit",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_reply_bytes",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_response_oversized",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_envelope_too_large",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "proxy_response_too_large",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
         (
             "c_query_remote_response_limit_exceeded",
-            RESPONSE_BYTE_LIMIT,
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
         ),
-        ("raw_answer_byte_limit", RESPONSE_BYTE_LIMIT),
-        ("query_model_byte_limit", RESPONSE_BYTE_LIMIT),
-        ("projected_batch_reply_item_limit", PROCESSED_ITEM_LIMIT),
-        ("projected_crud_reply_item_limit", PROCESSED_ITEM_LIMIT),
-        ("query_remote_answer_items", PROCESSED_ITEM_LIMIT),
-        ("solution_scan_limit", PROCESSED_ITEM_LIMIT),
-        ("query_model_solution_limit", PROCESSED_ITEM_LIMIT),
-        ("query_model_item_limit", PROCESSED_ITEM_LIMIT),
-        ("projected_batch_statement_limit", STATEMENT_COUNT_LIMIT),
-        ("projected_crud_statement_limit", STATEMENT_COUNT_LIMIT),
-        ("batch_statement_limit", STATEMENT_COUNT_LIMIT),
-        ("batch_statement_limit", STATEMENT_SIZE_LIMIT),
-        ("query_remote_statement_limit", STATEMENT_COUNT_LIMIT),
-        ("provider_statement_limit", STATEMENT_COUNT_LIMIT),
+        (
+            "raw_answer_byte_limit",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "query_model_byte_limit",
+            ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+        ),
+        (
+            "projected_batch_reply_item_limit",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "projected_crud_reply_item_limit",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_answer_items",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "solution_scan_limit",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "query_model_solution_limit",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "query_model_item_limit",
+            ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+        ),
+        (
+            "projected_batch_statement_limit",
+            ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+        ),
+        (
+            "projected_crud_statement_limit",
+            ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+        ),
+        (
+            "batch_statement_limit",
+            ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+        ),
+        (
+            "batch_statement_limit",
+            ErrorCode::STATEMENT_SIZE_LIMIT.as_str(),
+        ),
+        (
+            "query_remote_statement_limit",
+            ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+        ),
+        (
+            "provider_statement_limit",
+            ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+        ),
     ];
     assert_eq!(documented, expected.into_iter().collect());
 }

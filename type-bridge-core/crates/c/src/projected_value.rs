@@ -3,10 +3,9 @@ use std::mem::size_of;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime,
     TimeZoneDesignator,
@@ -264,28 +263,24 @@ pub(crate) fn same_package_brand(
                 == right._projection.projection_fingerprint())
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-value code is valid")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-value message is valid")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
+fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value))
 }
 
 fn resource_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        code("c_projected_value_text_limit_exceeded"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_VALUE_TEXT_LIMIT_EXCEEDED,
         message("The projected scalar text exceeds its stable byte ceiling"),
     )
 }
 
 fn model_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_value_model_mismatch",
+        ErrorCode::C_PROJECTED_VALUE_MODEL_MISMATCH,
         "The projected scalar value does not match the generated attribute model token",
     )
 }
@@ -311,7 +306,7 @@ unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionD
     }
     if input.length != 0 && input.data.is_null() {
         return Err(invalid_input(
-            "c_projected_value_text_view_invalid",
+            ErrorCode::C_PROJECTED_VALUE_TEXT_VIEW_INVALID,
             "The projected scalar text view is invalid",
         ));
     }
@@ -324,7 +319,7 @@ unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionD
     };
     String::from_utf8(bytes).map_err(|_| {
         invalid_input(
-            "c_projected_value_text_utf8_invalid",
+            ErrorCode::C_PROJECTED_VALUE_TEXT_UTF8_INVALID,
             "The projected scalar text is not valid UTF-8",
         )
     })
@@ -408,7 +403,7 @@ unsafe fn open_value(
 }
 
 macro_rules! lexical_constructor {
-    ($function:ident, $type:ty, $variant:ident, $code:literal, $message:literal) => {
+    ($function:ident, $type:ty, $variant:ident, $code:expr, $message:literal) => {
         #[doc = $message]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $function(
@@ -509,7 +504,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_double_64_open(
                     .map(CanonicalValue::Double)
                     .map_err(|_| {
                         invalid_input(
-                            "c_projected_value_double_non_finite",
+                            ErrorCode::C_PROJECTED_VALUE_DOUBLE_NON_FINITE,
                             "The projected double must contain finite IEEE binary64 bits",
                         )
                     })
@@ -539,7 +534,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean_open(
                 0 => Ok(CanonicalValue::Boolean(false)),
                 1 => Ok(CanonicalValue::Boolean(true)),
                 _ => Err(invalid_input(
-                    "c_projected_value_boolean_invalid",
+                    ErrorCode::C_PROJECTED_VALUE_BOOLEAN_INVALID,
                     "The projected Boolean must be exactly zero or one",
                 )),
             },
@@ -551,14 +546,14 @@ lexical_constructor!(
     type_bridge_projected_value_date_open,
     CanonicalDate,
     Date,
-    "c_projected_value_date_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DATE_INVALID,
     "The projected date must use canonical lexical form"
 );
 lexical_constructor!(
     type_bridge_projected_value_datetime_open,
     CanonicalDateTime,
     DateTime,
-    "c_projected_value_datetime_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DATETIME_INVALID,
     "The projected date-time must use canonical lexical form"
 );
 /// Construct a package-branded canonical timezone-aware date-time scalar.
@@ -584,7 +579,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_datetime_tz_open(
                     .map(CanonicalValue::DateTimeTz)
                     .map_err(|_| {
                         invalid_input(
-                            "c_projected_value_datetime_tz_invalid",
+                            ErrorCode::C_PROJECTED_VALUE_DATETIME_TZ_INVALID,
                             "The projected timezone-aware date-time must use canonical lexical form",
                         )
                     })
@@ -614,13 +609,13 @@ pub unsafe extern "C" fn type_bridge_projected_value_decimal_open(
                 let text = copied_text(input)?;
                 let decimal = DecimalValue::new(&text).map_err(|_| {
                     invalid_input(
-                        "c_projected_value_decimal_invalid",
+                        ErrorCode::C_PROJECTED_VALUE_DECIMAL_INVALID,
                         "The projected decimal must use canonical lexical form",
                     )
                 })?;
                 if decimal.as_str() != text {
                     return Err(invalid_input(
-                        "c_projected_value_decimal_not_canonical",
+                        ErrorCode::C_PROJECTED_VALUE_DECIMAL_NOT_CANONICAL,
                         "The projected decimal must already be normalized",
                     ));
                 }
@@ -634,7 +629,7 @@ lexical_constructor!(
     type_bridge_projected_value_duration_open,
     CanonicalDuration,
     Duration,
-    "c_projected_value_duration_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DURATION_INVALID,
     "The projected duration must use canonical lexical form"
 );
 
@@ -868,7 +863,7 @@ pub(crate) fn invalid_brand_diagnostic() -> SdkExecutionDiagnostic {
 }
 
 pub(crate) fn invalid_shape_diagnostic(
-    code_value: &'static str,
+    code_value: ErrorCode,
     message_value: &'static str,
 ) -> SdkExecutionDiagnostic {
     invalid_input(code_value, message_value)
@@ -879,8 +874,8 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
     length: usize,
 ) -> Result<Vec<*const T>, SdkExecutionDiagnostic> {
     if length > type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN {
-        return Err(SdkExecutionDiagnostic::resource_limit(
-            code("c_projected_handle_collection_limit_exceeded"),
+        return Err(SdkExecutionDiagnostic::new(
+            ErrorCode::C_PROJECTED_HANDLE_COLLECTION_LIMIT_EXCEEDED,
             message("The projected handle collection exceeds its stable item ceiling"),
         ));
     }
@@ -889,7 +884,7 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
     }
     if values.is_null() {
         return Err(invalid_input(
-            "c_projected_handle_array_invalid",
+            ErrorCode::C_PROJECTED_HANDLE_ARRAY_INVALID,
             "The projected handle array is invalid",
         ));
     }

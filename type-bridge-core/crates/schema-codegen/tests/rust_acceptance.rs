@@ -4213,8 +4213,8 @@ fn sdk_models_generated_package_integrity() {
         fs::read_to_string(root.join("type-bridge-core/crates/rust/src/relation_codec.rs"))
             .expect("Rust relation codec reads");
     assert!(schema_runtime.contains("projection_evidence_mismatch"));
-    assert!(projected_model.contains("duplicate_field_token"));
-    assert!(projected_model.contains("duplicate_role_token"));
+    assert!(projected_model.contains("ErrorCode::DUPLICATE_FIELD_TOKEN"));
+    assert!(projected_model.contains("ErrorCode::DUPLICATE_ROLE_TOKEN"));
     assert!(relation_codec.contains("ErrorCode::DUPLICATE_ROLE_EVIDENCE"));
 
     let rejection_families = [

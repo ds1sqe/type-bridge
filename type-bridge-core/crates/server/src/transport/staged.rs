@@ -26,6 +26,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::query_plan::QueryPattern;
 use type_bridge_contract::query_plan::{
@@ -37,7 +38,7 @@ use type_bridge_contract::query_remote::{
 };
 use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteCapabilitiesFingerprint};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkCommitFailureOutcome, SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
+    SdkCommitFailureOutcome, SdkDiagnosticMessage, SdkExecutionDiagnostic,
 };
 use type_bridge_orm::lower_remote_query_diagnostic;
 use type_bridge_orm::remote_signing::encode_unbound_staged_failure;
@@ -51,9 +52,6 @@ use super::staged_state::{
 };
 use crate::interceptor::{CommitOutcome, PolicyOutcome, PolicyPlan, RequestContext};
 use crate::pipeline::QueryPipeline;
-
-/// Code of the signed failure refusing a staged write no policy admitted.
-pub const STAGED_WRITE_NOT_AUTHORIZED: &str = "staged_write_not_authorized";
 
 /// The staged executor over one staged executor identity: the policy
 /// pipeline, the query state (advertisement, ceilings, replay store, live
@@ -566,7 +564,7 @@ async fn execute_inner(
         StagedKind::Write => TransactionKind::Write,
         StagedKind::Schema => {
             let failure = sdk_invalid(
-                "query_remote_kind",
+                ErrorCode::QUERY_REMOTE_KIND,
                 "staged requests never open a schema transaction",
             );
             return finish_failed(state, deadline, &ctx, &staged, failure).await;
@@ -584,7 +582,7 @@ async fn execute_inner(
             };
         if !vouched {
             let failure = sdk_invalid(
-                STAGED_WRITE_NOT_AUTHORIZED,
+                ErrorCode::STAGED_WRITE_NOT_AUTHORIZED,
                 "staged write transactions need an authenticated caller",
             );
             return finish_failed(state, deadline, &ctx, &staged, failure).await;
@@ -1012,9 +1010,9 @@ fn touched_types(plan: &QueryPlan) -> Vec<TypeId> {
     types.into_iter().collect()
 }
 
-fn sdk_invalid(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new(code).expect("static staged diagnostic code"),
+fn sdk_invalid(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(
+        code,
         SdkDiagnosticMessage::new(message).expect("static staged diagnostic message"),
     )
 }

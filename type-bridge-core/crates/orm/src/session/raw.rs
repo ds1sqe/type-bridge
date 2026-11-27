@@ -1043,10 +1043,10 @@ mod tests {
 
     #[test]
     fn proxy_budget_refusal_preserves_raw_measurement() {
-        use type_bridge_contract::execution_limits::{REQUEST_BYTE_LIMIT, RawByteScope};
+        use type_bridge_contract::execution_limits::RawByteScope;
         use type_bridge_core_lib::proxy_http::RawHttpResponse;
         let body = serde_json::to_vec(&serde_json::json!({
-            "error": REQUEST_BYTE_LIMIT,
+            "error": "request_byte_limit",
             "details": {"scope":"http_request","actual":33,"maximum":32,"actual_is_lower_bound":true}
         })).unwrap();
         let error = proxy_answer(RawHttpResponse { status: 400, body }, TxType::Read).unwrap_err();

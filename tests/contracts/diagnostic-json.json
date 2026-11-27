@@ -1,7 +1,7 @@
 {
   "corpus_id": "type-bridge.diagnostic-json",
   "version": 1,
-  "description": "The JSON forms in which a structured diagnostic reaches a host. form sdk is SdkDiagnosticJson (contract sdk_diagnostic.rs): version, category (query category when present, else SDK category), sdk_category, query_category, code, message, path, details; count, byte_count, and signed details are decimal strings, path positions are numbers. form contract is the serde form of contract Diagnostic: category, code, message, path, details; long details are decimal strings. Each producer emits the diagnostic byte-for-byte equal as JSON: Python as its exception attributes, Node as the native error message, C through type_bridge_diagnostics_json. Each case also gives `error`, the form an SDK error is built from (SdkErrorJson / Diagnostic::error_json): category (the code's table category), code, message, path, details (without the query category, the commit outcome and the typed failure's own details), failure (without retry_safe), commit_failure and retry_safe.",
+  "description": "The JSON forms in which a structured diagnostic reaches a host. form sdk is SdkDiagnosticJson (contract sdk_diagnostic.rs): version, category (the code's table category), code, message, path, details; count, byte_count, and signed details are decimal strings, path positions are numbers. form contract is the serde form of contract Diagnostic: category, code, message, path, details; long details are decimal strings. Each producer emits the diagnostic byte-for-byte equal as JSON: Python as its exception attributes, Node as the native error message, C through type_bridge_diagnostics_json. Each case also gives `error`, the form an SDK error is built from (SdkErrorJson / Diagnostic::error_json): category (the code's table category), code, message, path, details (without the query category, the commit outcome and the typed failure's own details), failure (without retry_safe), commit_failure and retry_safe.",
   "cases": [
     {
       "id": "group_keys.seventeen",
@@ -15,8 +15,6 @@
       "diagnostic": {
         "version": 1,
         "category": "invalid_plan",
-        "sdk_category": "invalid_input",
-        "query_category": "invalid_plan",
         "code": "field_group_tuple_cap_exceeded",
         "message": "tuple-field reductions exceed the selected-slot ceiling",
         "path": [
@@ -87,8 +85,6 @@
       "diagnostic": {
         "version": 1,
         "category": "invalid_input",
-        "sdk_category": "invalid_input",
-        "query_category": null,
         "code": "unknown_enum_value",
         "message": "The value is not an accepted spelling of its enum",
         "path": [],
@@ -147,8 +143,6 @@
       "diagnostic": {
         "version": 1,
         "category": "resource_limit",
-        "sdk_category": "resource_limit",
-        "query_category": null,
         "code": "projected_codec_depth_limit",
         "message": "Canonical projected codec work exceeded a tightened resource limit",
         "path": [],
@@ -175,9 +169,7 @@
       "diagnostic": {
         "version": 1,
         "category": "resource_limit",
-        "sdk_category": "resource_limit",
-        "query_category": null,
-        "code": "fixture_integer_range",
+        "code": "batch_item_limit",
         "message": "Fixture integer range",
         "path": [
           {
@@ -218,7 +210,7 @@
       },
       "error": {
         "category": "resource_limit",
-        "code": "fixture_integer_range",
+        "code": "batch_item_limit",
         "message": "Fixture integer range",
         "path": [
           {

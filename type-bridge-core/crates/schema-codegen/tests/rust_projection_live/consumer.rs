@@ -2164,7 +2164,7 @@ async fn sdk_queries_remote_cancellation(
     let caller_transport_abort_supported = abort_error.code() == ErrorCode::REMOTE_CODE_UNKNOWN
         && matches!(
             abort_error.details().get("remote_code"),
-            Some(ErrorDetail::Text(code)) if code == "caller_transport_aborted"
+            Some(ErrorDetail::QueryIdentity(code)) if code == "caller_transport_aborted"
         );
 
     json!({

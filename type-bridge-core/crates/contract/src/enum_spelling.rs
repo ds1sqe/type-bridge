@@ -11,8 +11,8 @@ use std::fmt;
 
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use crate::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkExecutionDiagnostic, SdkQueryDiagnosticIdentity,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkExecutionDiagnostic,
+    SdkQueryDiagnosticIdentity,
 };
 
 /// Stable diagnostic code for a spelling that no core enum parser accepts.
@@ -88,8 +88,8 @@ impl From<UnknownEnumValue> for SdkExecutionDiagnostic {
             SdkQueryDiagnosticIdentity::new(text).expect("enum spellings are bounded identifiers")
         };
         let name = |text: &str| SdkDiagnosticName::new(text).expect("detail key is canonical");
-        let diagnostic = Self::invalid_input(
-            SdkDiagnosticCode::new(UNKNOWN_ENUM_VALUE_CODE).expect("code is canonical"),
+        let diagnostic = Self::new(
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE,
             SdkDiagnosticMessage::new(UNKNOWN_ENUM_VALUE_MESSAGE).expect("message is canonical"),
         )
         .try_with_detail(
@@ -236,7 +236,7 @@ macro_rules! enum_spellings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sdk_diagnostic::SdkDiagnosticCategory;
+    use crate::error_code::ErrorCategory;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Sample {
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn unknown_spelling_is_one_structured_diagnostic() {
         let diagnostic = SdkExecutionDiagnostic::from("three".parse::<Sample>().unwrap_err());
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+        assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
         assert_eq!(diagnostic.code().as_str(), UNKNOWN_ENUM_VALUE_CODE);
         let details = diagnostic
             .details()

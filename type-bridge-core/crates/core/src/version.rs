@@ -531,14 +531,26 @@ pub enum TlsConfigurationError {
 impl TlsConfigurationError {
     /// Return the stable machine-readable diagnostic code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> type_bridge_contract::error_code::ErrorCode {
         match self {
-            Self::NativeRootsUnavailable => "tls_native_roots_unavailable",
-            Self::CustomRootCaNotFile { .. } => "tls_custom_root_ca_not_file",
-            Self::CustomRootCaUnreadable { .. } => "tls_custom_root_ca_unreadable",
-            Self::CustomRootCaTooLarge { .. } => "tls_custom_root_ca_too_large",
-            Self::CustomRootCaInvalidPem { .. } => "tls_custom_root_ca_invalid_pem",
-            Self::ClientConfiguration => "tls_client_configuration_invalid",
+            Self::NativeRootsUnavailable => {
+                type_bridge_contract::error_code::ErrorCode::TLS_NATIVE_ROOTS_UNAVAILABLE
+            }
+            Self::CustomRootCaNotFile { .. } => {
+                type_bridge_contract::error_code::ErrorCode::TLS_CUSTOM_ROOT_CA_NOT_FILE
+            }
+            Self::CustomRootCaUnreadable { .. } => {
+                type_bridge_contract::error_code::ErrorCode::TLS_CUSTOM_ROOT_CA_UNREADABLE
+            }
+            Self::CustomRootCaTooLarge { .. } => {
+                type_bridge_contract::error_code::ErrorCode::TLS_CUSTOM_ROOT_CA_TOO_LARGE
+            }
+            Self::CustomRootCaInvalidPem { .. } => {
+                type_bridge_contract::error_code::ErrorCode::TLS_CUSTOM_ROOT_CA_INVALID_PEM
+            }
+            Self::ClientConfiguration => {
+                type_bridge_contract::error_code::ErrorCode::TLS_CLIENT_CONFIGURATION_INVALID
+            }
         }
     }
 }
@@ -2929,7 +2941,10 @@ mod tests {
         let missing =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/does-not-exist.pem");
         let missing_error = validate_custom_root_ca(&missing).unwrap_err();
-        assert_eq!(missing_error.code(), "tls_custom_root_ca_unreadable");
+        assert_eq!(
+            missing_error.code().as_str(),
+            "tls_custom_root_ca_unreadable"
+        );
         assert!(matches!(
             missing_error,
             TlsConfigurationError::CustomRootCaUnreadable { path } if path == missing
@@ -2937,7 +2952,10 @@ mod tests {
 
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let directory_error = validate_custom_root_ca(&directory).unwrap_err();
-        assert_eq!(directory_error.code(), "tls_custom_root_ca_not_file");
+        assert_eq!(
+            directory_error.code().as_str(),
+            "tls_custom_root_ca_not_file"
+        );
         assert!(matches!(
             directory_error,
             TlsConfigurationError::CustomRootCaNotFile { path } if path == directory
@@ -2946,7 +2964,10 @@ mod tests {
         let invalid =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/invalid-root.pem");
         let invalid_error = validate_custom_root_ca(&invalid).unwrap_err();
-        assert_eq!(invalid_error.code(), "tls_custom_root_ca_invalid_pem");
+        assert_eq!(
+            invalid_error.code().as_str(),
+            "tls_custom_root_ca_invalid_pem"
+        );
         assert!(matches!(
             invalid_error,
             TlsConfigurationError::CustomRootCaInvalidPem { path } if path == invalid
@@ -2971,7 +2992,10 @@ mod tests {
         drop(file);
         let oversized_error = validate_custom_root_ca(&oversized).unwrap_err();
         std::fs::remove_file(&oversized).expect("remove oversized root fixture");
-        assert_eq!(oversized_error.code(), "tls_custom_root_ca_too_large");
+        assert_eq!(
+            oversized_error.code().as_str(),
+            "tls_custom_root_ca_too_large"
+        );
         assert!(matches!(
             oversized_error,
             TlsConfigurationError::CustomRootCaTooLarge { path } if path == oversized
@@ -2987,7 +3011,7 @@ mod tests {
             Ok(_) => panic!("a directory must not load as a root CA"),
             Err(error) => error,
         };
-        assert_eq!(error.code(), "tls_custom_root_ca_not_file");
+        assert_eq!(error.code().as_str(), "tls_custom_root_ca_not_file");
         assert!(matches!(
             error,
             TlsConfigurationError::CustomRootCaNotFile { path } if path == directory

@@ -1065,11 +1065,10 @@ def _remote_signed_reply(payload: dict[str, object], advertisement: bytes) -> by
             for name, value in payload["details"].items()
         }
         path_kinds = {"field": "contract_field", "identifier": "contract_identity"}
+        # The SDK form carries the code's table category.
         diagnostic = {
             "version": 1,
-            "category": "result_decode",
-            "sdk_category": "integrity",
-            "query_category": "result_decode",
+            "category": "provider",
             "code": payload["code"],
             "message": "Typed query evidence does not match the validated request invocation",
             "path": [

@@ -2,6 +2,7 @@
 use super::*;
 use crate::staged_answers::PendingSource;
 use std::ffi::{c_char, c_void};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::match_request::PlanFetchCell;
 
@@ -30,7 +31,7 @@ impl TypedScalar {
 }
 fn cell_kind() -> SdkExecutionDiagnostic {
     invalid(
-        "plan_cell_kind_mismatch",
+        ErrorCode::PLAN_CELL_KIND_MISMATCH,
         "The selected cell does not have the requested model or scalar domain",
     )
 }
@@ -123,13 +124,13 @@ impl RowsResultState {
     ) -> Result<&Option<TypedScalar>, SdkExecutionDiagnostic> {
         let row = self.cells.get(row).ok_or_else(|| {
             invalid(
-                "plan_row_out_of_range",
+                ErrorCode::PLAN_ROW_OUT_OF_RANGE,
                 "The requested row is outside this result",
             )
         })?;
         if column >= self.columns {
             return Err(invalid(
-                "plan_column_out_of_range",
+                ErrorCode::PLAN_COLUMN_OUT_OF_RANGE,
                 "The requested column is outside this result",
             ));
         }
@@ -187,7 +188,7 @@ pub unsafe extern "C" fn type_bridge_rows_pending_result(
         if !pending.source.rows {
             return return_execution_error(
                 invalid(
-                    "plan_result_not_rows",
+                    ErrorCode::PLAN_RESULT_NOT_ROWS,
                     "This terminal does not select tuple rows",
                 ),
                 diagnostics,
@@ -419,13 +420,13 @@ pub unsafe extern "C" fn type_bridge_rows_result_model_view(
                 crate::projected_token::resolve_model_token(&state.source.package, token)?;
             let views = models.views.as_ref().ok_or_else(|| {
                 invalid(
-                    "plan_context_missing",
+                    ErrorCode::PLAN_CONTEXT_MISSING,
                     "Borrowed model views require the generated package_plan_open constructor",
                 )
             })?;
             if views.slot_model(slot) != Some(&declared) {
                 return Err(invalid(
-                    "plan_cell_model_mismatch",
+                    ErrorCode::PLAN_CELL_MODEL_MISMATCH,
                     "The selected model column has another declared model type",
                 ));
             }

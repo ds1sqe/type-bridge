@@ -1742,7 +1742,7 @@ pub(crate) fn validate_plan_documents(
     if documents.len() as u64 > limits.items {
         return Err(PlanExecutionError::Validation(
             type_bridge_contract::execution_limits::diagnostic(
-                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 type_bridge_contract::execution_limits::scope::FETCH_DOCUMENTS,
                 documents.len() as u64,
                 limits.items,
@@ -1760,7 +1760,7 @@ pub(crate) fn validate_plan_documents(
     if bytes as u64 > limits.bytes {
         return Err(PlanExecutionError::Validation(
             type_bridge_contract::execution_limits::diagnostic(
-                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                 type_bridge_contract::execution_limits::scope::FETCH_DOCUMENTS,
                 bytes as u64,
                 limits.bytes,
@@ -1776,7 +1776,7 @@ pub(crate) fn validate_plan_documents(
     if answer.item_count() > limits.items {
         return Err(PlanExecutionError::Validation(
             type_bridge_contract::execution_limits::diagnostic(
-                type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 type_bridge_contract::execution_limits::scope::FETCH_DOCUMENTS,
                 answer.item_count(),
                 limits.items,

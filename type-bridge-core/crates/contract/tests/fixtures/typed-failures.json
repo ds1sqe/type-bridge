@@ -48,8 +48,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "commit_definitely_aborted-CNT7": {
@@ -105,8 +103,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "commit_definitely_aborted-CNT9": {
@@ -158,8 +154,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "commit_definitely_aborted-DVL1": {
@@ -211,8 +205,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "commit_definitely_aborted-STC2": {
@@ -268,8 +260,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "commit_outcome_unknown-STC5": {
@@ -295,8 +285,6 @@
     },
     "message": "The transaction commit outcome is unknown and state must be reconciled before retry",
     "path": [],
-    "query_category": null,
-    "sdk_category": "transaction",
     "version": 1
   },
   "provider_operation_failed-CNT5": {
@@ -348,8 +336,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "provider",
     "version": 1
   },
   "provider_operation_failed-CNT7": {
@@ -405,8 +391,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "provider",
     "version": 1
   },
   "provider_operation_failed-CNT9": {
@@ -458,8 +442,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "provider",
     "version": 1
   },
   "provider_operation_failed-DVL1": {
@@ -511,8 +493,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "provider",
     "version": 1
   },
   "provider_operation_failed-STC2": {
@@ -568,8 +548,6 @@
         }
       }
     ],
-    "query_category": null,
-    "sdk_category": "provider",
     "version": 1
   }
 }

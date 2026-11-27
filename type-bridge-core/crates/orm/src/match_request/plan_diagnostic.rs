@@ -40,9 +40,9 @@ pub(crate) fn released_plan_execution_error(diagnostic: &Diagnostic) -> MatchErr
         (
             MatchErrorCategory::ResourceLimit,
             "processed_item_counter_overflow"
-            | type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+            | "processed_item_limit"
             | "answer_byte_counter_overflow"
-            | type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            | "response_byte_limit",
             _,
         ) => "provider resource limits prevented complete typed match evidence",
         _ => mapped_message,
@@ -154,9 +154,9 @@ pub(super) fn released_execution_diagnostic(
             "reduction_input_bound",
             "integer sum exceeds its exact native input bound",
         ),
-        type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT => (
+        "statement_count_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "match execution exceeded its statement ceiling",
         ),
         "provider_cancelled" => (
@@ -174,9 +174,9 @@ pub(super) fn released_execution_diagnostic(
             "processed_item_counter_overflow",
             "processed provider item counter overflowed",
         ),
-        type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT => (
+        "processed_item_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
             "provider answer exceeded the processed-item ceiling",
         ),
         "answer_byte_counter_overflow" => (
@@ -184,19 +184,19 @@ pub(super) fn released_execution_diagnostic(
             "answer_byte_counter_overflow",
             "provider answer byte counter overflowed",
         ),
-        type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT => (
+        "response_byte_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
             "provider answer exceeded the response-byte ceiling",
         ),
         "query_model_item_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
             "provider answer exceeded the processed-item ceiling",
         ),
         "query_model_byte_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
             "provider answer exceeded the response-byte ceiling",
         ),
         "query_model_collection_limit" => (
@@ -221,7 +221,7 @@ pub(super) fn released_execution_diagnostic(
         ),
         "query_model_solution_limit" => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
             "provider solution ceiling was reached before result completeness was proven",
         ),
         "query_model_complete_rows_exceeded" => (
@@ -454,7 +454,7 @@ pub(super) fn released_execution_diagnostic(
         ),
         _ if diagnostic.category() == DiagnosticCategory::ResourceLimit => (
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
             "provider answer exceeded the processed-item ceiling",
         ),
         _ => (
@@ -510,7 +510,7 @@ mod tests {
         for entry in &rows {
             assert_eq!(
                 if entry["old_code"] == "solution_scan_limit" {
-                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
                 } else {
                     entry["old_code"].as_str().unwrap()
                 },
@@ -534,13 +534,19 @@ mod tests {
             let old = entry["old_code"].as_str().unwrap();
             let expected = match old {
                 "query_remote_v2_item_limit" => {
-                    type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT.to_owned()
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT
+                        .as_str()
+                        .to_owned()
                 }
                 "query_remote_v2_statement_limit" => {
-                    type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT.to_owned()
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
+                        .as_str()
+                        .to_owned()
                 }
                 "query_remote_v2_envelope_too_large" => {
-                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT.to_owned()
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT
+                        .as_str()
+                        .to_owned()
                 }
                 _ => old.replace("query_remote_v2_", "query_remote_"),
             };

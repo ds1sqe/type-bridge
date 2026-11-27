@@ -717,7 +717,7 @@ pub(super) fn deadline_exceeded() -> Diagnostic {
 
 pub(super) fn body_oversized(actual: u64, maximum: usize, lower_bound: bool) -> Diagnostic {
     let diagnostic = type_bridge_contract::execution_limits::diagnostic(
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
         "http_request",
         actual,
         maximum as u64,

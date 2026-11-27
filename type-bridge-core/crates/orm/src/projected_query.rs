@@ -8,12 +8,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId as ProjectedRoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{ProjectedModelForm, ReadRoleProjection};
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
-    SdkExecutionDiagnostic, SdkQueryDiagnosticCategory, SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkQueryDiagnosticPathKind,
 };
 use type_bridge_contract::value::{CanonicalDouble, CanonicalValue};
 
@@ -164,8 +165,8 @@ impl ProjectedQueryOrigin {
         if transaction.tx_type() != TxType::Read
             && !(transaction.tx_type() == TxType::Write && transaction.is_scoped_borrow())
         {
-            return Err(SdkExecutionDiagnostic::invalid_input(
-                sdk_code("query_borrowed_transaction_not_read"),
+            return Err(SdkExecutionDiagnostic::new(
+                ErrorCode::QUERY_BORROWED_TRANSACTION_NOT_READ,
                 sdk_message("Typed query terminals require a borrowed read transaction"),
             ));
         }
@@ -1233,7 +1234,7 @@ impl<'a> Materializer<'a> {
             &mut self.measure.rows,
             count,
             self.limits.rows,
-            "projected_query_row_limit",
+            ErrorCode::PROJECTED_QUERY_ROW_LIMIT,
         )
     }
 
@@ -1242,7 +1243,7 @@ impl<'a> Materializer<'a> {
             &mut self.measure.cells,
             count,
             self.limits.cells,
-            "projected_query_cell_limit",
+            ErrorCode::PROJECTED_QUERY_CELL_LIMIT,
         )
     }
 
@@ -1254,7 +1255,7 @@ impl<'a> Materializer<'a> {
             &mut self.measure.attribute_values,
             1,
             self.limits.attribute_values,
-            "projected_query_attribute_limit",
+            ErrorCode::PROJECTED_QUERY_ATTRIBUTE_LIMIT,
         )?;
         self.add_bytes(value.resource_measure().bytes())
     }
@@ -1269,13 +1270,13 @@ impl<'a> Materializer<'a> {
             &mut self.measure.things,
             things,
             self.limits.things,
-            "projected_query_thing_limit",
+            ErrorCode::PROJECTED_QUERY_THING_LIMIT,
         )?;
         add_limit(
             &mut self.measure.attribute_values,
             attribute_values,
             self.limits.attribute_values,
-            "projected_query_attribute_limit",
+            ErrorCode::PROJECTED_QUERY_ATTRIBUTE_LIMIT,
         )?;
         self.add_bytes(thing.resource_measure().bytes())
     }
@@ -1285,7 +1286,7 @@ impl<'a> Materializer<'a> {
             &mut self.measure.bytes,
             count,
             self.limits.bytes,
-            "projected_query_byte_limit",
+            ErrorCode::PROJECTED_QUERY_BYTE_LIMIT,
         )
     }
 }
@@ -1413,12 +1414,12 @@ fn add_limit(
     current: &mut usize,
     count: usize,
     maximum: usize,
-    code: &'static str,
+    code: ErrorCode,
 ) -> Result<(), SdkExecutionDiagnostic> {
     let actual = current.checked_add(count).unwrap_or(usize::MAX);
     if actual > maximum {
-        return Err(SdkExecutionDiagnostic::resource_limit(
-            sdk_code(code),
+        return Err(SdkExecutionDiagnostic::new(
+            code,
             sdk_message("The projected query result exceeds its materialization ceiling"),
         )
         .try_at(SdkDiagnosticPathSegment::Query(
@@ -1441,8 +1442,8 @@ fn add_limit(
 }
 
 fn result_integrity() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(
-        sdk_code("projected_query_result_mismatch"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::PROJECTED_QUERY_RESULT_MISMATCH,
         sdk_message("Typed query evidence cannot be projected as the validated result shape"),
     )
     .try_at(SdkDiagnosticPathSegment::Query(
@@ -1452,8 +1453,8 @@ fn result_integrity() -> SdkExecutionDiagnostic {
 }
 
 fn materialization_allocation() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        sdk_code("projected_query_allocation_exhausted"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::PROJECTED_QUERY_ALLOCATION_EXHAUSTED,
         sdk_message("The projected query result could not reserve bounded materialization storage"),
     )
 }
@@ -1466,20 +1467,15 @@ fn check_materialization_budget(
         return deadline.check(cancellation);
     }
     if cancellation.is_cancelled() {
-        return Err(SdkExecutionDiagnostic::query_failure(
-            SdkQueryDiagnosticCategory::Cancelled,
-            sdk_code("provider_cancelled"),
-        )
-        .try_at(SdkDiagnosticPathSegment::Query(
-            SdkQueryDiagnosticPathKind::ProviderEvidence,
-        ))
-        .expect("static projected query cancellation path is bounded"));
+        return Err(
+            SdkExecutionDiagnostic::from_code(ErrorCode::PROVIDER_CANCELLED)
+                .try_at(SdkDiagnosticPathSegment::Query(
+                    SdkQueryDiagnosticPathKind::ProviderEvidence,
+                ))
+                .expect("static projected query cancellation path is bounded"),
+        );
     }
     Ok(())
-}
-
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static projected query code is canonical")
 }
 
 fn sdk_message(value: &'static str) -> type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage {
@@ -1494,7 +1490,9 @@ fn sdk_name(value: &'static str) -> SdkDiagnosticName {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCode;
 
+    use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{RoleId as ProjectedRoleId, TypeId, TypeKind};
     use type_bridge_contract::managed_scope::ManagedScopeId;
@@ -1502,9 +1500,7 @@ mod tests {
         BindingTarget, CSymbolPrefix, ProjectionConfig, ProjectionHandler,
     };
     use type_bridge_contract::schema::DocumentId;
-    use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticName,
-    };
+    use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticDetailValue, SdkDiagnosticName};
     use type_bridge_contract::value::CanonicalValue;
     use type_bridge_schema::{
         ManagedDeltaContext, SchemaDocumentSet, build_schema_authority, normalize_documents,
@@ -1758,7 +1754,7 @@ plays:
         request: MatchRequest,
         rows: Vec<Vec<SlotValue>>,
         limits: ProjectedQueryMaterializationLimits,
-        code: &str,
+        code: ErrorCode,
         actual: u64,
     ) {
         let (request, result) = validate_rows(registry, request, rows);
@@ -1771,8 +1767,8 @@ plays:
             limits,
         )
         .unwrap_err();
-        assert_eq!(error.category(), SdkDiagnosticCategory::ResourceLimit);
-        assert_eq!(error.code().as_str(), code);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
+        assert_eq!(error.code(), code);
         assert_eq!(
             error.path(),
             &[SdkDiagnosticPathSegment::Query(
@@ -2332,7 +2328,7 @@ plays:
 
         let write = database.transaction_context(TxType::Write).await.unwrap();
         let diagnostic = ProjectedQueryOrigin::for_transaction(&write).unwrap_err();
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
+        assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
         assert_eq!(
             diagnostic.code().as_str(),
             "query_borrowed_transaction_not_read"
@@ -2574,7 +2570,7 @@ plays:
                 measure.attribute_values(),
                 measure.bytes(),
             ),
-            "projected_query_row_limit",
+            ErrorCode::PROJECTED_QUERY_ROW_LIMIT,
             measure.rows() as u64,
         );
         assert_limit(
@@ -2589,7 +2585,7 @@ plays:
                 measure.attribute_values(),
                 measure.bytes(),
             ),
-            "projected_query_thing_limit",
+            ErrorCode::PROJECTED_QUERY_THING_LIMIT,
             measure.things() as u64,
         );
         assert_limit(
@@ -2604,7 +2600,7 @@ plays:
                 lower(measure.attribute_values()),
                 measure.bytes(),
             ),
-            "projected_query_attribute_limit",
+            ErrorCode::PROJECTED_QUERY_ATTRIBUTE_LIMIT,
             measure.attribute_values() as u64,
         );
         assert_limit(
@@ -2619,7 +2615,7 @@ plays:
                 measure.attribute_values(),
                 lower(measure.bytes()),
             ),
-            "projected_query_byte_limit",
+            ErrorCode::PROJECTED_QUERY_BYTE_LIMIT,
             measure.bytes() as u64,
         );
     }
@@ -3007,7 +3003,7 @@ plays:
         )
         .expect_err("pre-cancelled native materialization must be all-or-nothing");
 
-        assert_eq!(error.category(), SdkDiagnosticCategory::Cancelled);
+        assert_eq!(error.category(), ErrorCategory::Cancelled);
         assert_eq!(error.code().as_str(), "provider_cancelled");
         assert_eq!(
             error.path(),
@@ -3028,7 +3024,7 @@ plays:
             Some(QueryExecutionDeadline::expired()),
         )
         .expect_err("an expired invocation cannot publish a materialized result");
-        assert_eq!(error.category(), SdkDiagnosticCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), "transaction_deadline_exceeded");
         assert_eq!(
             error.path(),

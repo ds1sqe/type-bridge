@@ -1,7 +1,8 @@
 //! staged adapters for binding-neutral projected mutation batches.
 
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::id::TypeId;
-use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCategory, SdkExecutionDiagnostic};
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_orm::session::context::TransactionContext;
 use type_bridge_orm::{
     AnswerCancellation, InstalledRuntimeProjection, ProjectedBatch, ProjectedBatchExecutor,
@@ -19,7 +20,7 @@ pub(crate) fn map_target_execution_error(error: QueryTargetError) -> Error {
     match error {
         QueryTargetError::Interrupted(error) => map_execution_error(error),
         QueryTargetError::Commit(error)
-            if error.diagnostic().category() == SdkDiagnosticCategory::Integrity =>
+            if error.diagnostic().category() == ErrorCategory::Integrity =>
         {
             Error::from_sdk(error.diagnostic())
         }

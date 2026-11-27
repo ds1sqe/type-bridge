@@ -2,9 +2,8 @@
 
 use std::mem::size_of;
 
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::{
     AnswerCancellation, AnswerTransport, QueryExecutionDeadline, QueryExecutionResourceLimits,
 };
@@ -62,9 +61,8 @@ pub(crate) struct ParsedLimits {
 }
 
 fn invalid_limits() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new("c_query_execution_limits_invalid")
-            .expect("static C limits diagnostic code is canonical"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_QUERY_EXECUTION_LIMITS_INVALID,
         SdkDiagnosticMessage::new(
             "Typed-query limits must use the canonical version-1 descriptor layout",
         )

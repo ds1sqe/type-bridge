@@ -4,6 +4,7 @@ use super::*;
 use crate::plan_builders::BuiltPlan;
 use crate::projected_batch::PreparedProjectedBatchInvocation;
 use crate::projected_batch_executor::{ExecutionLedger, native_request_bytes};
+use type_bridge_contract::error_code::ErrorCode;
 
 /// Direct target for one controlled single-input write.
 #[doc(hidden)]
@@ -129,7 +130,7 @@ impl ProjectedCrudExecutor<'_> {
     ) -> Result<PreparedProjectedBatchInvocation<'a>, SdkExecutionDiagnostic> {
         if batch.len() != 1 {
             return Err(crate::projected_batch_executor::invalid_at_type(
-                "projected_crud_single_row_required",
+                ErrorCode::PROJECTED_CRUD_SINGLE_ROW_REQUIRED,
                 "Single-write execution requires exactly one input row",
                 batch.model(),
             ));
@@ -147,7 +148,7 @@ impl ProjectedCrudExecutor<'_> {
             && transaction.tx_type() != TxType::Write
         {
             return Err(crate::projected_batch_executor::invalid_at_type(
-                "transaction_type_mismatch",
+                ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
             ));
@@ -1072,7 +1073,7 @@ impl ProjectedCrudExecutor<'_> {
             && transaction.tx_type() != TxType::Write
         {
             return Err(crate::projected_batch_executor::invalid_at_type(
-                "transaction_type_mismatch",
+                ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
             ));
@@ -1224,6 +1225,8 @@ fn single_write_replacement(
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+    use type_bridge_contract::error_code::ErrorCategory;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
     use type_bridge_contract::schema::DocumentId;
@@ -2122,7 +2125,7 @@ mod tests {
                     panic!("signed refusal");
                 };
                 let expected = crate::projected_batch_executor::integrity_at_reference(
-                    "projected_batch_reference_missing",
+                    ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                     "A projected role-player reference did not resolve exactly once",
                     &model,
                     &role,
@@ -2249,7 +2252,7 @@ mod tests {
                     panic!("signed refusal");
                 };
                 let expected = crate::projected_batch_executor::integrity_at_reference(
-                    "projected_batch_reference_missing",
+                    ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                     "A projected role-player reference did not resolve exactly once",
                     &model,
                     &role,
@@ -2406,7 +2409,7 @@ mod tests {
             let error_text = format!("{error:?} {error}");
             assert!(!error_text.contains("prior-key") && !error_text.contains("second-key"));
             let expected = crate::projected_batch_executor::integrity_at_reference(
-                "projected_batch_reference_missing",
+                ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &model,
                 &role,
@@ -2483,7 +2486,7 @@ mod tests {
             panic!("signed refusal")
         };
         let expected = crate::projected_batch_executor::integrity_at_reference(
-            "projected_batch_reference_missing",
+            ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
             "A projected role-player reference did not resolve exactly once",
             &model,
             &role,
@@ -2567,7 +2570,7 @@ mod tests {
             panic!("classified signed refusal");
         };
         let expected = crate::projected_batch_executor::integrity_at_reference(
-            "projected_batch_reference_missing",
+            ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
             "A projected role-player reference did not resolve exactly once",
             &model,
             &role,
@@ -3742,7 +3745,7 @@ mod tests {
             );
             assert_eq!(
                 executed.code().as_str(),
-                type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
             );
             assert_eq!(
                 inspected
@@ -4182,10 +4185,7 @@ mod tests {
             panic!("an over-budget keyless put must be refused");
         };
         assert_eq!(error.code().as_str(), "query_plan_binding_limit");
-        assert_eq!(
-            error.category(),
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::ResourceLimit
-        );
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     }
 
     #[test]

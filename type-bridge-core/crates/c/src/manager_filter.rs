@@ -3,11 +3,10 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::Iid;
 use type_bridge_contract::projection::ProjectedTokenIdentity;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::{ProjectedManagerComparison, ProjectedManagerFilter};
 
 use crate::abi::{
@@ -45,8 +44,8 @@ impl TypeBridgeManagerFilter {
 }
 
 fn invalid(message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new("c_manager_filter_input_invalid").unwrap(),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_MANAGER_FILTER_INPUT_INVALID,
         SdkDiagnosticMessage::new(message).unwrap(),
     )
 }

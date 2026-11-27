@@ -290,7 +290,7 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
             deferred_failure = Some(MigrationAssertionExecutionError::Provider(
                 MatchError::new(
                     MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
                     "Response byte limit exceeded",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -1567,7 +1567,7 @@ limit 1;\nselect $person;\n"
         };
         assert_eq!(
             error.code().as_str(),
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
         assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
     }

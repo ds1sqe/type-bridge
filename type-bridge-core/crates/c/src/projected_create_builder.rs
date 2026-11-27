@@ -4,12 +4,11 @@ use std::mem::size_of;
 use std::ptr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::projection::ProjectedTokenKind;
 use type_bridge_contract::schema::OwnsFactId;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::{
     ProjectedAttributeValue, ProjectedCreate, ProjectedCreateBudget, ProjectedReference,
 };
@@ -46,42 +45,38 @@ pub struct TypeBridgeProjectedCreateBuilder {
     budget: ProjectedCreateBudget,
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-create builder code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-create builder message is valid")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
+fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value))
 }
 
 fn invalid_lane() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_create_builder_handle_lane_invalid",
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_LANE_INVALID,
         "The projected create builder member requires exactly one matching handle lane",
     )
 }
 
 fn invalid_handle_array() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_create_builder_handle_array_invalid",
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_ARRAY_INVALID,
         "The projected create builder handle array is invalid",
     )
 }
 
 fn owner_mismatch() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_create_builder_member_owner_mismatch",
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_OWNER_MISMATCH,
         "The projected create builder member token belongs to a different model",
     )
 }
 
 fn invalid_member_token() -> SdkExecutionDiagnostic {
     invalid_input(
-        "c_projected_create_builder_member_token_invalid",
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_TOKEN_INVALID,
         "The projected create builder member token is not a field or role",
     )
 }

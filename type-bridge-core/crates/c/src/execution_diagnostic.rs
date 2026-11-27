@@ -3,8 +3,8 @@ use std::ptr;
 use type_bridge_contract::error_code::{CommitFailure, ErrorCategory};
 use type_bridge_contract::failure::{AnnotationKind, Failure, LockKind, Phase, Reason};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticPathSegment,
-    SdkExecutionDiagnostic, SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkQueryDiagnosticPathKind,
 };
 
 use crate::abi::{TypeBridgeByteView, TypeBridgeStatus, close_box, guarded};
@@ -693,15 +693,13 @@ impl From<SdkExecutionDiagnostic> for OwnedDiagnostic {
     fn from(value: SdkExecutionDiagnostic) -> Self {
         Self {
             version: u32::from(value.version().get()),
-            category: value.error_category().into(),
+            category: value.category().into(),
             code: bytes(value.code().as_str()),
             message: bytes(value.message().as_str()),
             path: value.path().iter().map(OwnedPath::from).collect(),
-            // Typed-failure details are read through the failure accessor,
-            // and the category view already reports the query category.
+            // Typed-failure details are read through the failure accessor.
             details: value
                 .released_details()
-                .filter(|(_, detail)| !matches!(detail, SdkDiagnosticDetailValue::QueryCategory(_)))
                 .map(|(key, detail)| OwnedDetail::from_sdk(key, detail))
                 .collect(),
             // ABI 1.7 reads the typed failure through its own accessor.
@@ -773,15 +771,19 @@ pub(crate) fn status_for(diagnostic: &SdkExecutionDiagnostic) -> TypeBridgeStatu
         return status;
     }
     match diagnostic.category() {
-        SdkDiagnosticCategory::ResourceLimit => TypeBridgeStatus::ResourceLimit,
-        SdkDiagnosticCategory::Cancelled => TypeBridgeStatus::Cancelled,
-        SdkDiagnosticCategory::InvalidInput => TypeBridgeStatus::InvalidArgument,
-        SdkDiagnosticCategory::UnsupportedCapability => TypeBridgeStatus::Unsupported,
-        SdkDiagnosticCategory::Integrity
-        | SdkDiagnosticCategory::Provider
-        | SdkDiagnosticCategory::Transaction
-        | SdkDiagnosticCategory::Internal => TypeBridgeStatus::ExecutionFailed,
-        _ => TypeBridgeStatus::ExecutionFailed,
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::Cardinality
+        | ErrorCategory::InvalidContract => TypeBridgeStatus::InvalidArgument,
+        ErrorCategory::UnsupportedCapability => TypeBridgeStatus::Unsupported,
+        ErrorCategory::ResourceLimit => TypeBridgeStatus::ResourceLimit,
+        ErrorCategory::Cancelled => TypeBridgeStatus::Cancelled,
+        ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode
+        | ErrorCategory::Integrity
+        | ErrorCategory::Provider
+        | ErrorCategory::Transaction
+        | ErrorCategory::Internal => TypeBridgeStatus::ExecutionFailed,
     }
 }
 
@@ -1724,14 +1726,14 @@ mod tests {
 #[cfg(test)]
 mod typed_failure_status_tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome;
     #[test]
     fn commit_status_uses_typed_outcome_instead_of_code_spelling() {
         let unknown = SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown);
         assert_eq!(status_for(&unknown), TypeBridgeStatus::CommitOutcomeUnknown);
-        let spelling_only = SdkExecutionDiagnostic::transaction_failure(
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticCode::new("commit_outcome_unknown")
-                .unwrap(),
+        let spelling_only = SdkExecutionDiagnostic::new(
+            type_bridge_contract::error_code::ErrorCode::COMMIT_OUTCOME_UNKNOWN,
             type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage::new(
                 "Transaction state invalid",
             )
@@ -1784,23 +1786,17 @@ mod typed_failure_status_tests {
 
     #[test]
     fn categories_come_from_the_code_table_without_a_query_category_detail() {
-        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkQueryDiagnosticCategory};
-        let query = |category, code: &str| {
-            SdkExecutionDiagnostic::query_failure(category, SdkDiagnosticCode::new(code).unwrap())
-        };
-        // The query category reaches C only as the view category, no longer
-        // as a detail; statuses are unchanged.
+        use type_bridge_contract::error_code::ErrorCode;
+        // The code's table category reaches C as the view category, never
+        // as a detail; the status follows from the category.
         for (diagnostic, category, status) in [
             (
-                query(
-                    SdkQueryDiagnosticCategory::InvalidPlan,
-                    "query_plan_duration_range",
-                ),
+                SdkExecutionDiagnostic::from_code(ErrorCode::QUERY_PLAN_DURATION_RANGE),
                 TypeBridgeExecutionDiagnosticCategory::InvalidPlan,
                 TypeBridgeStatus::InvalidArgument,
             ),
             (
-                query(SdkQueryDiagnosticCategory::Cardinality, "not_unique"),
+                SdkExecutionDiagnostic::from_code(ErrorCode::NOT_UNIQUE),
                 TypeBridgeExecutionDiagnosticCategory::Cardinality,
                 TypeBridgeStatus::InvalidArgument,
             ),
@@ -1839,9 +1835,9 @@ mod typed_failure_status_tests {
 
     #[test]
     fn a_stored_value_refusal_reports_its_rule_as_a_text_detail() {
-        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
-        let stored = SdkExecutionDiagnostic::invalid_input(
-            SdkDiagnosticCode::new("regex_constraint_violation").unwrap(),
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
+        let stored = SdkExecutionDiagnostic::new(
+            ErrorCode::REGEX_CONSTRAINT_VIOLATION,
             SdkDiagnosticMessage::new(
                 "The canonical scalar violates a projected regular expression",
             )

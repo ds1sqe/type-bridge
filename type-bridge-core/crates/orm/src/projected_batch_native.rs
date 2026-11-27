@@ -8,6 +8,7 @@ use crate::plan_builders::{
 use crate::query_plan_exec::{self, remote_value};
 use crate::session::backend::QueryResult;
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::QueryPattern;
 use type_bridge_contract::query_plan::{DeleteItem, DocumentRole, Stage};
 use type_bridge_contract::query_remote::RemoteValue;
@@ -324,7 +325,7 @@ impl ProjectedBatchExecutor<'_> {
         let mut deletion_policy = prepared.limits();
         if input_bytes > deletion_policy.bytes {
             return Err(resource_limit(
-                type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Deletion input exceeds the byte ceiling",
                 "bytes",
                 input_bytes,
@@ -395,9 +396,8 @@ impl ProjectedBatchExecutor<'_> {
             .staged_entries(&plan.authority)
             .map_err(diagnostic)?
             .ok_or_else(|| {
-                SdkExecutionDiagnostic::unsupported_capability(
-                    SdkDiagnosticCode::new("manager_proxy_dynamic_dependencies")
-                        .expect("static code"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::MANAGER_PROXY_DYNAMIC_DEPENDENCIES,
                     SdkDiagnosticMessage::new(
                         "The effective proxy query limits require an unsupported write dependency graph",
                     )
@@ -461,7 +461,7 @@ impl ProjectedBatchExecutor<'_> {
     ) -> Result<PreparedProjectedBatchInvocation<'a>, SdkExecutionDiagnostic> {
         if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
             return Err(invalid_at_type(
-                "delete_returning_operation",
+                ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
             ));
@@ -639,7 +639,7 @@ impl ProjectedBatchExecutor<'_> {
             || batch.operation() == ProjectedBatchOperation::Delete
         {
             return Err(invalid_at_type(
-                "projected_crud_single_row_required",
+                ErrorCode::PROJECTED_CRUD_SINGLE_ROW_REQUIRED,
                 "Single-write execution requires one create or update input",
                 batch.model(),
             )
@@ -861,7 +861,7 @@ impl ProjectedBatchExecutor<'_> {
                             references.sort_by_key(|reference| reference.owner_ordinal);
                             let reference = references.get(*ordinal)?;
                             Some(integrity_at_reference(
-                                "projected_batch_reference_missing",
+                                ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                                 "A projected role-player reference did not resolve exactly once",
                                 plan.model.id(),
                                 &reference.role,
@@ -1208,7 +1208,7 @@ impl ProjectedBatchExecutor<'_> {
                         if resolution.ordinals.binary_search(&ordinal).is_err() {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
                                 integrity_at_type(
-                                    "provider_identity_mismatch",
+                                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                     "Reference lookup returned an unexpected ordinal",
                                     plan.model.id(),
                                 ),
@@ -1217,7 +1217,7 @@ impl ProjectedBatchExecutor<'_> {
                         if !seen.insert(ordinal) {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
                                 integrity_at_reference(
-                                    "projected_batch_reference_ambiguous",
+                                    ErrorCode::PROJECTED_BATCH_REFERENCE_AMBIGUOUS,
                                     "A projected role-player reference resolved more than one exact thing",
                                     plan.model.id(),
                                     &reference.role,
@@ -1236,7 +1236,7 @@ impl ProjectedBatchExecutor<'_> {
                         {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
                                 integrity_at_reference(
-                                    "provider_identity_mismatch",
+                                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                     "The provider prerequisite returned a different requested IID",
                                     plan.model.id(),
                                     &reference.role,
@@ -1272,7 +1272,7 @@ impl ProjectedBatchExecutor<'_> {
                     {
                         let reference = order.references[*missing];
                         return Err(integrity_at_reference(
-                            "projected_batch_reference_missing",
+                            ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                             "A projected role-player reference did not resolve exactly once",
                             plan.model.id(),
                             &reference.role,
@@ -1307,7 +1307,7 @@ impl ProjectedBatchExecutor<'_> {
                             };
                         if ordinal != step.ordinal || (returned.is_some() && !records_answers) {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(integrity_at_row(
-                                "provider_identity_mismatch",
+                                ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                 "A write piece repeated or changed its input ordinal",
                                 plan.model.id(),
                                 step.ordinal,
@@ -1341,7 +1341,7 @@ impl ProjectedBatchExecutor<'_> {
                     }
                     let iid = returned.ok_or_else(|| {
                         integrity_at_row(
-                            "provider_identity_mismatch",
+                            ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                             "A write piece omitted its model identity",
                             plan.model.id(),
                             step.ordinal,
@@ -1729,7 +1729,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                                 {
                                     return Err(OrmError::ExecutionDiagnostic(Box::new(
                                         integrity_at_type(
-                                            "provider_identity_mismatch",
+                                            ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                             "Reference lookup returned a type outside its declared candidates",
                                             &type_id,
                                         ),
@@ -1769,7 +1769,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                             {
                                 return Err(OrmError::ExecutionDiagnostic(Box::new(
                                     integrity_at_type(
-                                        "provider_identity_mismatch",
+                                        ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                         "Reference lookup returned a type outside its declared candidates",
                                         &type_id,
                                     ),
@@ -1901,7 +1901,7 @@ async fn dispatch<R: FnMut(&AnswerItem) + Send>(
     let Some(rows) = query.rows.take() else {
         ledger.charge_bytes(
             source_bytes(&query.typeql)?,
-            type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
         )?;
         return dispatch_query(
             lease,
@@ -1917,7 +1917,7 @@ async fn dispatch<R: FnMut(&AnswerItem) + Send>(
     };
     ledger.charge_bytes(
         checked_add_u64(source_bytes(&query.typeql)?, given_rows_bytes(&rows)?)?,
-        type_bridge_contract::execution_limits::REQUEST_BYTE_LIMIT,
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
     )?;
     let chunks = if lookup {
         split_lookups(&query.typeql, rows, SplitLimits::CANONICAL)?

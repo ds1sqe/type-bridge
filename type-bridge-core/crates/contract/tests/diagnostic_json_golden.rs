@@ -7,11 +7,11 @@ use serde_json::Value;
 use type_bridge_contract::codec::from_canonical_json;
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::error_code::CommitFailure;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::failure::{Failure, LockKind, Phase, Reason};
 use type_bridge_contract::sdk_diagnostic::{
-    FailureContext, SdkCommitFailureOutcome, SdkDiagnosticCode, SdkDiagnosticDetailValue,
-    SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-    SdkQueryDiagnosticCategory,
+    FailureContext, SdkCommitFailureOutcome, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
+    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
 };
 
 fn case(id: &str) -> Value {
@@ -68,8 +68,8 @@ fn canonical_limit_refusal_matches_the_golden() {
 #[test]
 fn integer_details_are_decimal_strings_at_their_extremes() {
     let name = |value: &str| SdkDiagnosticName::new(value).unwrap();
-    let diagnostic = SdkExecutionDiagnostic::resource_limit(
-        SdkDiagnosticCode::new("fixture_integer_range").unwrap(),
+    let diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::BATCH_ITEM_LIMIT,
         SdkDiagnosticMessage::new("Fixture integer range").unwrap(),
     )
     .try_with_path_prefix([
@@ -115,10 +115,7 @@ fn contract_diagnostic_serde_form_matches_the_golden() {
 
 #[test]
 fn count_root_refusal_carries_its_own_text() {
-    let diagnostic = SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::InvalidPlan,
-        SdkDiagnosticCode::new("reduce_count_binding_mismatch").unwrap(),
-    );
+    let diagnostic = SdkExecutionDiagnostic::from_code(ErrorCode::REDUCE_COUNT_BINDING_MISMATCH);
     assert_eq!(error_json(&diagnostic), golden_error("error.count_root"));
 }
 

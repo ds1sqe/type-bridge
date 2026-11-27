@@ -454,7 +454,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     if fixed_reads > held.statement_limit() as usize {
         return Err(MatchError::new(
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::STATEMENT_COUNT_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             "model stack exceeds the provider-statement ceiling",
         )
         .with_detail("limit", "statements")
@@ -1534,7 +1534,7 @@ mod answer_limit_refusal_tests {
     fn an_executor_refusal_names_its_limit_and_where_the_ceiling_came_from() {
         // The executor's ceiling was the stricter one.
         let advertised = answer_limit_refusal(
-            refusal(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT),
+            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()),
             budget(1_000_000),
             budget(65_536),
         );
@@ -1555,7 +1555,7 @@ mod answer_limit_refusal_tests {
         );
         // Neither side configured anything.
         let default = answer_limit_refusal(
-            refusal(type_bridge_contract::execution_limits::PROCESSED_ITEM_LIMIT),
+            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()),
             budget(65_536),
             budget(65_536),
         );

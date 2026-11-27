@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use type_bridge_contract::limits::MAX_REMOTE_ENVELOPE_BYTES;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_core_lib::proxy_http::{ProxyHttpClient, ProxyHttpError, ProxyTrust};
 use type_bridge_core_lib::version::RetainedCustomRootCa;
@@ -257,28 +257,18 @@ fn lower(error: ProxyHttpError, operation: SdkProviderOperation) -> SdkExecution
     let code = error.code();
     match error {
         ProxyHttpError::InvalidEndpoint(reason) | ProxyHttpError::InvalidHeader(reason) => {
-            SdkExecutionDiagnostic::invalid_input(static_code(code), static_message(reason))
+            SdkExecutionDiagnostic::new(code, static_message(reason))
         }
-        ProxyHttpError::Tls(_) if code == "tls_custom_root_ca_too_large" => {
-            SdkExecutionDiagnostic::resource_limit(
-                static_code(code),
-                static_message("The proxy TLS policy is invalid"),
-            )
+        ProxyHttpError::Tls(_) => {
+            SdkExecutionDiagnostic::new(code, static_message("The proxy TLS policy is invalid"))
         }
-        ProxyHttpError::Tls(_) => SdkExecutionDiagnostic::invalid_input(
-            static_code(code),
-            static_message("The proxy TLS policy is invalid"),
-        ),
-        ProxyHttpError::AdvertisementTooLarge { .. } => SdkExecutionDiagnostic::resource_limit(
-            static_code(code),
+        ProxyHttpError::AdvertisementTooLarge { .. } => SdkExecutionDiagnostic::new(
+            code,
             static_message("The proxy advertisement exceeds its byte bound"),
         ),
         ProxyHttpError::ResponseTooLarge { limit } => {
             type_bridge_contract::execution_limits::with_measurement(
-                SdkExecutionDiagnostic::resource_limit(
-                    static_code(code),
-                    static_message("Response byte limit exceeded"),
-                ),
+                SdkExecutionDiagnostic::new(code, static_message("Response byte limit exceeded")),
                 type_bridge_contract::execution_limits::scope::HTTP_REPLY,
                 (limit as u64).saturating_add(1),
                 limit as u64,
@@ -296,10 +286,6 @@ fn lower(error: ProxyHttpError, operation: SdkProviderOperation) -> SdkExecution
         // endpoint or echo a header.
         _ => SdkExecutionDiagnostic::provider_failure(operation),
     }
-}
-
-fn static_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static proxy diagnostic code is canonical")
 }
 
 fn static_message(value: &'static str) -> SdkDiagnosticMessage {

@@ -302,7 +302,7 @@ impl AnswerBytes {
     fn error(&self, message: String) -> RawQueryError {
         RawQueryError {
             code: if self.exceeded {
-                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
             } else {
                 "raw_answer_encoding"
             }
@@ -476,7 +476,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             error.code,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
         assert_eq!(error.commit_outcome, None);
         let mut output = AnswerBytes::new(Some(20));
@@ -521,7 +521,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error.code,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
         assert!(consumed.load(std::sync::atomic::Ordering::SeqCst) < 1000);
         let unlimited = http_answer_bytes(make_answer(), None).await.unwrap();

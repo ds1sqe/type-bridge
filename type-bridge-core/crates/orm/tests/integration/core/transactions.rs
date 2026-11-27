@@ -380,7 +380,7 @@ fn adversarial_limits() -> Vec<(
                 AnswerCancellation::default(),
             ),
             MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
         ),
     ]
 }
@@ -398,10 +398,10 @@ fn assert_bounded_execution_error(
             "transaction_deadline_exceeded" | "provider_cancelled"
         )
     {
-        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
+        use type_bridge_contract::error_code::ErrorCategory;
         let category = match expected_category {
-            MatchErrorCategory::Cancelled => SdkDiagnosticCategory::Cancelled,
-            MatchErrorCategory::ResourceLimit => SdkDiagnosticCategory::ResourceLimit,
+            MatchErrorCategory::Cancelled => ErrorCategory::Cancelled,
+            MatchErrorCategory::ResourceLimit => ErrorCategory::ResourceLimit,
             other => panic!("{other:?} refusals are not phase-decorated"),
         };
         assert_eq!(diagnostic.category(), category);

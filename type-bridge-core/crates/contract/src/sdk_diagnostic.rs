@@ -30,8 +30,6 @@ use crate::id::{RoleId, TypeId};
 use crate::schema::OwnsFactId;
 use crate::value::ValueTypeTag;
 
-/// Maximum bytes in one stable execution-diagnostic code.
-pub const MAX_SDK_DIAGNOSTIC_CODE_BYTES: usize = 128;
 /// Maximum UTF-8 bytes in one stable execution-diagnostic message.
 pub const MAX_SDK_DIAGNOSTIC_MESSAGE_BYTES: usize = 512;
 /// Maximum bytes in one stable path name or detail key.
@@ -65,60 +63,10 @@ impl SdkDiagnosticVersion {
     }
 }
 
-/// Stable binding-neutral SDK execution failure categories.
-///
-/// This is a new, forward-extensible category vocabulary. It intentionally
-/// does not add variants to the released [`crate::diagnostic::DiagnosticCategory`].
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[non_exhaustive]
-pub enum SdkDiagnosticCategory {
-    /// Caller input does not satisfy the generated SDK contract.
-    InvalidInput,
-    /// The selected runtime or provider cannot execute a required capability.
-    UnsupportedCapability,
-    /// A configured or implementation-defined resource ceiling was exceeded.
-    ResourceLimit,
-    /// Schema, projection, database, request, or result identity did not match.
-    Integrity,
-    /// The database provider could not complete an operation.
-    Provider,
-    /// Transaction lifecycle or commit certainty prevents a successful result.
-    Transaction,
-    /// The operation was cancelled before or during execution.
-    Cancelled,
-    /// TypeBridge failed internally without exposing implementation state.
-    Internal,
-}
-
-impl SdkDiagnosticCategory {
-    /// Return the stable language-neutral category spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidInput => "invalid_input",
-            Self::UnsupportedCapability => "unsupported_capability",
-            Self::ResourceLimit => "resource_limit",
-            Self::Integrity => "integrity",
-            Self::Provider => "provider",
-            Self::Transaction => "transaction",
-            Self::Cancelled => "cancelled",
-            Self::Internal => "internal",
-        }
-    }
-}
-
-impl fmt::Display for SdkDiagnosticCategory {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
 /// Why an SDK diagnostic component or bounded collection was rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum SdkDiagnosticBuildError {
-    /// A code was not canonical lowercase snake case or exceeded its ceiling.
-    InvalidCode,
     /// A message was empty, oversized, multiline, path-like, or not trimmed.
     InvalidMessage,
     /// A path name or detail key was not canonical lowercase snake case.
@@ -134,9 +82,6 @@ pub enum SdkDiagnosticBuildError {
 impl fmt::Display for SdkDiagnosticBuildError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            Self::InvalidCode => {
-                "SDK diagnostic code must be bounded canonical lowercase snake case"
-            }
             Self::InvalidMessage => {
                 "SDK diagnostic message must be bounded, trimmed, single-line, and path-free static text"
             }
@@ -152,37 +97,6 @@ impl fmt::Display for SdkDiagnosticBuildError {
 }
 
 impl Error for SdkDiagnosticBuildError {}
-
-/// A validated stable machine-readable execution-diagnostic code.
-///
-/// Codes are bounded canonical identifiers. Lowering code must still admit
-/// only engine-owned stable codes, never provider messages or query values.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SdkDiagnosticCode(String);
-
-impl SdkDiagnosticCode {
-    /// Validate one implementation-owned code.
-    pub fn new(value: impl Into<String>) -> Result<Self, SdkDiagnosticBuildError> {
-        let value = value.into();
-        if is_canonical_snake_name(&value, MAX_SDK_DIAGNOSTIC_CODE_BYTES) {
-            Ok(Self(value))
-        } else {
-            Err(SdkDiagnosticBuildError::InvalidCode)
-        }
-    }
-
-    /// Return the stable code spelling.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for SdkDiagnosticCode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
 
 /// A validated stable human-readable execution-diagnostic message.
 ///
@@ -290,46 +204,6 @@ impl SdkQueryDiagnosticIdentity {
 impl fmt::Display for SdkQueryDiagnosticIdentity {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
-    }
-}
-
-/// The exact canonical typed-query failure category retained inside an SDK
-/// diagnostic whose outer category is binding-neutral.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[non_exhaustive]
-pub enum SdkQueryDiagnosticCategory {
-    /// The immutable query plan is invalid.
-    InvalidPlan,
-    /// A terminal cardinality contract was not satisfied.
-    Cardinality,
-    /// The provider lacks a required query capability.
-    UnsupportedCapability,
-    /// Request-relevant schema changed after validation.
-    StaleSchema,
-    /// A query processing ceiling was crossed.
-    ResourceLimit,
-    /// Cooperative cancellation interrupted query processing.
-    Cancelled,
-    /// The provider failed before complete evidence was available.
-    Provider,
-    /// Provider evidence did not match the validated invocation.
-    ResultDecode,
-}
-
-impl SdkQueryDiagnosticCategory {
-    /// Return the canonical typed-query category spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidPlan => "invalid_plan",
-            Self::Cardinality => "cardinality",
-            Self::UnsupportedCapability => "unsupported_capability",
-            Self::StaleSchema => "stale_schema",
-            Self::ResourceLimit => "resource_limit",
-            Self::Cancelled => "cancelled",
-            Self::Provider => "provider",
-            Self::ResultDecode => "result_decode",
-        }
     }
 }
 
@@ -538,14 +412,12 @@ pub enum SdkDiagnosticDetailValue {
     CommitOutcome(SdkCommitFailureOutcome),
     /// A signed bound or scalar diagnostic value.
     Signed(i64),
-    /// The exact canonical typed-query category.
-    QueryCategory(SdkQueryDiagnosticCategory),
     /// One bounded typed-query identity admitted for a closed detail key.
     QueryIdentity(SdkQueryDiagnosticIdentity),
     /// A bounded ordered list of typed-query identities.
     QueryIdentityList(Vec<SdkQueryDiagnosticIdentity>),
     /// An error code, such as the input rule a stored value broke.
-    Code(SdkDiagnosticCode),
+    Code(ErrorCode),
 }
 
 /// Raw presence of one binding-supplied projection-evidence slot.
@@ -586,26 +458,23 @@ impl FailureContext {
 pub struct SdkExecutionDiagnostic {
     failure: Option<Box<crate::failure::Failure>>,
     version: SdkDiagnosticVersion,
-    category: SdkDiagnosticCategory,
-    code: SdkDiagnosticCode,
+    code: ErrorCode,
     message: SdkDiagnosticMessage,
     path: Vec<SdkDiagnosticPathSegment>,
     details: BTreeMap<SdkDiagnosticName, SdkDiagnosticDetailValue>,
 }
 
 impl SdkExecutionDiagnostic {
-    fn stable(
-        category: SdkDiagnosticCategory,
-        code: SdkDiagnosticCode,
-        message: SdkDiagnosticMessage,
-    ) -> Self {
+    /// The diagnostic for `code` with the refusing site's own `message`.
+    /// The category is the code's table category.
+    #[must_use]
+    pub fn new(code: ErrorCode, message: SdkDiagnosticMessage) -> Self {
         let message = crate::execution_limits::message(code.as_str())
             .and_then(|value| SdkDiagnosticMessage::new(value).ok())
             .unwrap_or(message);
         Self {
             failure: None,
             version: SdkDiagnosticVersion::CURRENT,
-            category,
             code,
             message,
             path: Vec::new(),
@@ -613,31 +482,28 @@ impl SdkExecutionDiagnostic {
         }
     }
 
-    /// Construct a stable invalid-input diagnostic.
+    /// The diagnostic for `code` with the code's table text.
     #[must_use]
-    pub fn invalid_input(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::InvalidInput, code, message)
+    pub fn from_code(code: ErrorCode) -> Self {
+        Self::new(code, static_message(code.message()))
     }
 
-    /// Construct a stable unsupported-capability diagnostic.
+    /// The diagnostic for a code received from another process: a code this
+    /// release knows keeps its table text, any other is `remote_code_unknown`
+    /// naming the received code. `None` when the received code is not a
+    /// canonical identity.
     #[must_use]
-    pub fn unsupported_capability(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::UnsupportedCapability, code, message)
-    }
-
-    /// Construct a stable resource-limit diagnostic.
-    #[must_use]
-    pub fn resource_limit(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::ResourceLimit, code, message)
-    }
-
-    /// Construct a stable integrity diagnostic. A code the table files as
-    /// input names a rule a stored value broke, so it becomes
-    /// `stored_value_constraint_violation` with the code as detail `rule`
-    /// (see [`Self::stored_value`]), whatever the call site passes.
-    #[must_use]
-    pub fn integrity(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::Integrity, code, message).stored_value()
+    pub fn from_remote_code(code: &str) -> Option<Self> {
+        if let Some(code) = ErrorCode::find(code) {
+            return Some(Self::from_code(code));
+        }
+        let received = SdkQueryDiagnosticIdentity::new(code.to_owned()).ok()?;
+        Self::from_code(ErrorCode::REMOTE_CODE_UNKNOWN)
+            .try_with_detail(
+                SdkDiagnosticName::new("remote_code").expect("static detail name"),
+                SdkDiagnosticDetailValue::QueryIdentity(received),
+            )
+            .ok()
     }
 
     /// Construct the fixed generated-package projection-evidence diagnostic.
@@ -647,9 +513,8 @@ impl SdkExecutionDiagnostic {
     /// root argument is fixed here so every binding exposes the same path.
     #[must_use]
     pub fn projection_evidence_mismatch() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Integrity,
-            static_code("projection_evidence_mismatch"),
+        Self::new(
+            ErrorCode::PROJECTION_EVIDENCE_MISMATCH,
             static_message(
                 "Generated projection evidence does not match the verified schema package",
             ),
@@ -725,9 +590,8 @@ impl SdkExecutionDiagnostic {
     /// which a token from another installed package was rejected.
     #[must_use]
     pub fn generated_token_package_mismatch() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Integrity,
-            static_code("generated_token_package_mismatch"),
+        Self::new(
+            ErrorCode::GENERATED_TOKEN_PACKAGE_MISMATCH,
             static_message("The generated token belongs to a different installed schema package"),
         )
     }
@@ -739,9 +603,8 @@ impl SdkExecutionDiagnostic {
     /// query text, or query values.
     #[must_use]
     pub fn provider_failure(operation: SdkProviderOperation) -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Provider,
-            static_code("provider_operation_failed"),
+        Self::new(
+            ErrorCode::PROVIDER_OPERATION_FAILED,
             static_message("The database provider could not complete the requested operation"),
         )
         .with_static_detail(
@@ -758,20 +621,15 @@ impl SdkExecutionDiagnostic {
     pub fn commit_failure(outcome: SdkCommitFailureOutcome) -> Self {
         let (code, message) = match outcome {
             SdkCommitFailureOutcome::DefinitelyAborted => (
-                "commit_definitely_aborted",
+                ErrorCode::COMMIT_DEFINITELY_ABORTED,
                 "The provider proves that the transaction did not commit",
             ),
             SdkCommitFailureOutcome::Unknown => (
-                "commit_outcome_unknown",
+                ErrorCode::COMMIT_OUTCOME_UNKNOWN,
                 "The transaction commit outcome is unknown and state must be reconciled before retry",
             ),
         };
-        Self::stable(
-            SdkDiagnosticCategory::Transaction,
-            static_code(code),
-            static_message(message),
-        )
-        .with_static_detail(
+        Self::new(code, static_message(message)).with_static_detail(
             static_name("commit_outcome"),
             SdkDiagnosticDetailValue::CommitOutcome(outcome),
         )
@@ -785,10 +643,7 @@ impl SdkExecutionDiagnostic {
     /// authority no longer describes the provider's schema.
     #[must_use]
     pub fn stale_schema() -> Self {
-        Self::query_failure(
-            SdkQueryDiagnosticCategory::StaleSchema,
-            static_code("stale_schema"),
-        )
+        Self::from_code(ErrorCode::STALE_SCHEMA)
     }
 
     /// Construct the released diagnostic for a typed provider failure.
@@ -939,72 +794,6 @@ impl SdkExecutionDiagnostic {
         })
     }
 
-    /// Construct a stable transaction-lifecycle diagnostic.
-    ///
-    /// Dynamic transaction or provider text cannot enter this constructor;
-    /// callers supply only implementation-owned stable code and message text.
-    #[must_use]
-    pub fn transaction_failure(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::Transaction, code, message)
-    }
-
-    /// Construct a typed-query diagnostic while retaining its exact canonical
-    /// query category inside the binding-neutral SDK envelope.
-    ///
-    /// The message is selected from a closed redacted vocabulary. Dynamic
-    /// provider text, query operands, and transport context cannot enter this
-    /// constructor.
-    #[must_use]
-    pub fn query_failure(category: SdkQueryDiagnosticCategory, code: SdkDiagnosticCode) -> Self {
-        let (outer, message) = match category {
-            SdkQueryDiagnosticCategory::InvalidPlan => (
-                SdkDiagnosticCategory::InvalidInput,
-                "The typed query plan does not satisfy the generated query contract",
-            ),
-            SdkQueryDiagnosticCategory::Cardinality => (
-                SdkDiagnosticCategory::InvalidInput,
-                "The typed query result does not satisfy the requested cardinality",
-            ),
-            SdkQueryDiagnosticCategory::UnsupportedCapability => (
-                SdkDiagnosticCategory::UnsupportedCapability,
-                "The provider cannot execute a capability required by this typed query",
-            ),
-            SdkQueryDiagnosticCategory::StaleSchema => (
-                SdkDiagnosticCategory::Integrity,
-                "The provider schema no longer matches the typed query schema authority",
-            ),
-            SdkQueryDiagnosticCategory::ResourceLimit => (
-                SdkDiagnosticCategory::ResourceLimit,
-                if code.as_str() == "resource_in_use" {
-                    "The connection is retained by an active transaction"
-                } else {
-                    "The typed query exceeded a binding neutral execution limit"
-                },
-            ),
-            SdkQueryDiagnosticCategory::Cancelled => (
-                SdkDiagnosticCategory::Cancelled,
-                "The typed query was cancelled during execution",
-            ),
-            SdkQueryDiagnosticCategory::Provider => (
-                SdkDiagnosticCategory::Provider,
-                "The database provider could not complete the typed query",
-            ),
-            SdkQueryDiagnosticCategory::ResultDecode => (
-                SdkDiagnosticCategory::Integrity,
-                "Typed query evidence does not match the validated request invocation",
-            ),
-        };
-        // A code from the table keeps its own text; the category text is
-        // the fallback for a code the table lacks.
-        let message = ErrorCode::find(code.as_str())
-            .and_then(|known| SdkDiagnosticMessage::new(known.message()).ok())
-            .unwrap_or_else(|| static_message(message));
-        Self::stable(outer, code, message).with_static_detail(
-            static_name("query_category"),
-            SdkDiagnosticDetailValue::QueryCategory(category),
-        )
-    }
-
     /// The same refusal for a value read from the database. An input refusal,
     /// or a refusal under a code the table files as input, becomes
     /// `stored_value_constraint_violation` (`integrity`) with the input code
@@ -1012,14 +801,10 @@ impl SdkExecutionDiagnostic {
     /// supply the value, so it is not their mistake.
     #[must_use]
     pub fn stored_value(self) -> Self {
-        let input_code = ErrorCode::find(self.code.as_str())
-            .is_some_and(|code| code.category() == ErrorCategory::InvalidInput);
-        if self.category != SdkDiagnosticCategory::InvalidInput && !input_code {
+        if self.category() != ErrorCategory::InvalidInput {
             return self;
         }
-        let code = ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION;
-        let mut stored =
-            Self::integrity(static_code(code.as_str()), static_message(code.message()));
+        let mut stored = Self::from_code(ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION);
         stored.path = self.path;
         stored.details = self.details;
         stored.details.insert(
@@ -1032,9 +817,8 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed diagnostic for pre-dispatch cancellation.
     #[must_use]
     pub fn cancelled_before_dispatch() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Cancelled,
-            static_code("cancelled_before_dispatch"),
+        Self::new(
+            ErrorCode::CANCELLED_BEFORE_DISPATCH,
             static_message("The operation was cancelled before provider dispatch"),
         )
     }
@@ -1042,9 +826,8 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed data-operation cancellation diagnostic.
     #[must_use]
     pub fn data_operation_cancelled() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Cancelled,
-            static_code("provider_cancelled"),
+        Self::new(
+            ErrorCode::PROVIDER_CANCELLED,
             static_message("The data operation was cancelled"),
         )
     }
@@ -1052,9 +835,8 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed absolute data-operation deadline diagnostic.
     #[must_use]
     pub fn data_operation_deadline_exceeded() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::ResourceLimit,
-            static_code("transaction_deadline_exceeded"),
+        Self::new(
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             static_message("The data operation exceeded its absolute execution deadline"),
         )
     }
@@ -1062,9 +844,8 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed canonical projected-codec cancellation diagnostic.
     #[must_use]
     pub fn projected_codec_cancelled() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Cancelled,
-            static_code("projected_codec_cancelled"),
+        Self::new(
+            ErrorCode::PROJECTED_CODEC_CANCELLED,
             static_message("Canonical projected codec work was cancelled before publication"),
         )
     }
@@ -1072,15 +853,15 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed canonical projected-codec deadline diagnostic.
     #[must_use]
     pub fn projected_codec_deadline_exceeded() -> Self {
-        Self::resource_limit(
-            static_code("projected_codec_deadline_exceeded"),
+        Self::new(
+            ErrorCode::PROJECTED_CODEC_DEADLINE_EXCEEDED,
             static_message("Canonical projected codec work exceeded its absolute deadline"),
         )
     }
 
-    fn projected_codec_limit(code: &'static str) -> Self {
-        Self::resource_limit(
-            static_code(code),
+    fn projected_codec_limit(code: ErrorCode) -> Self {
+        Self::new(
+            code,
             static_message("Canonical projected codec work exceeded a tightened resource limit"),
         )
     }
@@ -1088,32 +869,32 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed canonical projected-codec input-byte limit diagnostic.
     #[must_use]
     pub fn projected_codec_input_limit() -> Self {
-        Self::projected_codec_limit("projected_codec_input_limit")
+        Self::projected_codec_limit(ErrorCode::PROJECTED_CODEC_INPUT_LIMIT)
     }
 
     /// Construct the fixed canonical projected-codec output-byte limit diagnostic.
     #[must_use]
     pub fn projected_codec_output_limit() -> Self {
-        Self::projected_codec_limit("projected_codec_output_limit")
+        Self::projected_codec_limit(ErrorCode::PROJECTED_CODEC_OUTPUT_LIMIT)
     }
 
     /// Construct the fixed canonical projected-codec member limit diagnostic.
     #[must_use]
     pub fn projected_codec_member_limit() -> Self {
-        Self::projected_codec_limit("projected_codec_member_limit")
+        Self::projected_codec_limit(ErrorCode::PROJECTED_CODEC_MEMBER_LIMIT)
     }
 
     /// Construct the fixed canonical projected-codec depth limit diagnostic.
     #[must_use]
     pub fn projected_codec_depth_limit() -> Self {
-        Self::projected_codec_limit("projected_codec_depth_limit")
+        Self::projected_codec_limit(ErrorCode::PROJECTED_CODEC_DEPTH_LIMIT)
     }
 
     /// Construct the fixed declared-schema mismatch diagnostic without payload data.
     #[must_use]
     pub fn projected_record_schema_mismatch() -> Self {
-        Self::invalid_input(
-            static_code("projected_record_schema_mismatch"),
+        Self::new(
+            ErrorCode::PROJECTED_RECORD_SCHEMA_MISMATCH,
             static_message("Canonical projected record schema identity does not match the package"),
         )
         .try_at(SdkDiagnosticPathSegment::ContractField(
@@ -1126,8 +907,8 @@ impl SdkExecutionDiagnostic {
     /// Construct the fixed rejection for mutating a decoded detached snapshot.
     #[must_use]
     pub fn projected_snapshot_detached() -> Self {
-        Self::invalid_input(
-            static_code("projected_snapshot_detached"),
+        Self::new(
+            ErrorCode::PROJECTED_SNAPSHOT_DETACHED,
             static_message(
                 "A decoded canonical snapshot is detached and cannot authorize a mutation",
             ),
@@ -1137,9 +918,8 @@ impl SdkExecutionDiagnostic {
     /// Construct a redacted internal failure with no implementation details.
     #[must_use]
     pub fn internal_failure() -> Self {
-        Self::stable(
-            SdkDiagnosticCategory::Internal,
-            static_code("internal_failure"),
+        Self::new(
+            ErrorCode::INTERNAL_FAILURE,
             static_message("The operation failed inside the TypeBridge runtime"),
         )
     }
@@ -1210,16 +990,16 @@ impl SdkExecutionDiagnostic {
         self.version
     }
 
-    /// Return the stable category.
+    /// Return the code's table category.
     #[must_use]
-    pub const fn category(&self) -> SdkDiagnosticCategory {
-        self.category
+    pub fn category(&self) -> ErrorCategory {
+        self.code.category()
     }
 
-    /// Return the validated stable code.
+    /// Return the table code.
     #[must_use]
-    pub const fn code(&self) -> &SdkDiagnosticCode {
-        &self.code
+    pub const fn code(&self) -> ErrorCode {
+        self.code
     }
 
     /// Return the validated stable message.
@@ -1246,7 +1026,9 @@ impl fmt::Display for SdkExecutionDiagnostic {
         write!(
             formatter,
             "{} [{}]: {}",
-            self.category, self.code, self.message
+            self.category().as_str(),
+            self.code.as_str(),
+            self.message
         )
     }
 }
@@ -1283,24 +1065,6 @@ impl SdkExecutionDiagnostic {
 }
 
 impl SdkExecutionDiagnostic {
-    /// The table code of this diagnostic, when the table has it.
-    #[must_use]
-    pub fn error_code(&self) -> Option<ErrorCode> {
-        ErrorCode::find(self.code.as_str())
-    }
-
-    /// The public category every SDK reports: the code's table category.
-    #[must_use]
-    pub fn error_category(&self) -> ErrorCategory {
-        self.error_code().map_or_else(
-            || {
-                self.query_category()
-                    .map_or(self.category.into(), Into::into)
-            },
-            ErrorCode::category,
-        )
-    }
-
     /// The public message every SDK reports: the diagnostic's own text.
     /// A query refusal and a remote refusal already carry their code's
     /// table text in place of the per-category or server text.
@@ -1324,31 +1088,18 @@ impl SdkExecutionDiagnostic {
     }
 
     /// The details every SDK error reports: the released details without
-    /// the query category and commit outcome, which the category and
-    /// [`Self::commit_failure_kind`] already say.
+    /// the commit outcome, which [`Self::commit_failure_kind`] already says.
     pub fn error_details(
         &self,
     ) -> impl Iterator<Item = (&SdkDiagnosticName, &SdkDiagnosticDetailValue)> {
-        self.released_details().filter(|(_, value)| {
-            !matches!(
-                value,
-                SdkDiagnosticDetailValue::QueryCategory(_)
-                    | SdkDiagnosticDetailValue::CommitOutcome(_)
-            )
-        })
+        self.released_details()
+            .filter(|(_, value)| !matches!(value, SdkDiagnosticDetailValue::CommitOutcome(_)))
     }
 
     /// Borrow the JSON form an SDK error is built from.
     #[must_use]
     pub const fn error_json(&self) -> SdkErrorJson<'_> {
         SdkErrorJson(self)
-    }
-
-    fn query_category(&self) -> Option<SdkQueryDiagnosticCategory> {
-        self.details.values().find_map(|value| match value {
-            SdkDiagnosticDetailValue::QueryCategory(category) => Some(*category),
-            _ => None,
-        })
     }
 }
 
@@ -1367,12 +1118,11 @@ impl SdkExecutionDiagnostic {
 /// }
 /// ```
 ///
-/// - `category` and `message` come from the code table
-///   ([`SdkExecutionDiagnostic::error_category`],
-///   [`SdkExecutionDiagnostic::error_message`]).
+/// - `category` is the code's table category; `message` is the refusing
+///   site's text ([`SdkExecutionDiagnostic::error_message`]).
 /// - `path` and `details` are encoded as in [`SdkDiagnosticJson`]; details
-///   omit what other fields already say (the query category, the commit
-///   outcome and the typed failure's own details).
+///   omit what other fields already say (the commit outcome and the typed
+///   failure's own details).
 /// - `failure` is the typed provider failure without `retry_safe`, which
 ///   only the top-level field reports; `commit_failure` is `rejected`,
 ///   `conflict`, `outcome_unknown` or `null`.
@@ -1397,7 +1147,7 @@ impl Serialize for SdkErrorJson<'_> {
             host
         });
         let mut map = serializer.serialize_map(Some(8))?;
-        map.serialize_entry("category", diagnostic.error_category().as_str())?;
+        map.serialize_entry("category", diagnostic.category().as_str())?;
         map.serialize_entry("code", diagnostic.code().as_str())?;
         map.serialize_entry("message", diagnostic.error_message())?;
         map.serialize_entry("path", &PathJson(diagnostic.path()))?;
@@ -1418,8 +1168,6 @@ impl Serialize for SdkErrorJson<'_> {
 /// {
 ///   "version": 1,
 ///   "category": "invalid_plan",
-///   "sdk_category": "invalid_input",
-///   "query_category": "invalid_plan",
 ///   "code": "group_key_cap_exceeded",
 ///   "message": "...",
 ///   "path": [{"kind": "operation"}, {"kind": "index", "value": 2}],
@@ -1427,10 +1175,7 @@ impl Serialize for SdkErrorJson<'_> {
 /// }
 /// ```
 ///
-/// - `category` is the typed-query category when the diagnostic carries
-///   one, else the SDK category; `sdk_category` is always the SDK category;
-///   `query_category` is the typed-query category or `null`. The
-///   `query_category` detail is not repeated under `details`.
+/// - `category` is the code's table category.
 /// - Each path segment is `{"kind", "value"}`; structural query segments
 ///   (`request`, `plan`, `operation`, ...) have no `value`.
 /// - Each detail is `{"kind", "value"}`. `count`, `byte_count`, and
@@ -1445,19 +1190,9 @@ pub struct SdkDiagnosticJson<'a>(&'a SdkExecutionDiagnostic);
 impl Serialize for SdkDiagnosticJson<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let diagnostic = self.0;
-        let query_category = diagnostic
-            .details()
-            .values()
-            .find_map(|detail| match detail {
-                SdkDiagnosticDetailValue::QueryCategory(category) => Some(category.as_str()),
-                _ => None,
-            });
-        let sdk_category = diagnostic.category().as_str();
-        let mut map = serializer.serialize_map(Some(8))?;
+        let mut map = serializer.serialize_map(Some(6))?;
         map.serialize_entry("version", &diagnostic.version().get())?;
-        map.serialize_entry("category", query_category.unwrap_or(sdk_category))?;
-        map.serialize_entry("sdk_category", sdk_category)?;
-        map.serialize_entry("query_category", &query_category)?;
+        map.serialize_entry("category", diagnostic.category().as_str())?;
         map.serialize_entry("code", diagnostic.code().as_str())?;
         map.serialize_entry("message", diagnostic.message().as_str())?;
         map.serialize_entry("path", &PathJson(diagnostic.path()))?;
@@ -1540,7 +1275,6 @@ impl Serialize for DetailsJson<'_> {
         serializer.collect_map(
             self.0
                 .iter()
-                .filter(|(_, value)| !matches!(value, SdkDiagnosticDetailValue::QueryCategory(_)))
                 .map(|(name, value)| (name.as_str(), DetailJson(value))),
         )
     }
@@ -1592,9 +1326,6 @@ impl Serialize for DetailJson<'_> {
             SdkDiagnosticDetailValue::CommitOutcome(value) => {
                 tagged(serializer, "text", value.as_str())
             }
-            SdkDiagnosticDetailValue::QueryCategory(value) => {
-                tagged(serializer, "text", value.as_str())
-            }
         }
     }
 }
@@ -1608,10 +1339,6 @@ fn tagged<S: Serializer, V: Serialize + ?Sized>(
     map.serialize_entry("kind", kind)?;
     map.serialize_entry("value", value)?;
     map.end()
-}
-
-fn static_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static SDK diagnostic code is canonical")
 }
 
 fn static_message(value: &'static str) -> SdkDiagnosticMessage {
@@ -1641,10 +1368,7 @@ mod tests {
 
     #[test]
     fn connection_resource_in_use_message_describes_its_active_owner() {
-        let diagnostic = SdkExecutionDiagnostic::query_failure(
-            SdkQueryDiagnosticCategory::ResourceLimit,
-            static_code("resource_in_use"),
-        );
+        let diagnostic = SdkExecutionDiagnostic::from_code(ErrorCode::RESOURCE_IN_USE);
         assert_eq!(
             serde_json::to_value(diagnostic.host_json()).unwrap()["message"],
             "The connection is retained by an active transaction"
@@ -1742,7 +1466,7 @@ mod tests {
             let diagnostic =
                 SdkExecutionDiagnostic::from_failure(&failure, FailureContext::default());
             assert_eq!(diagnostic.code().as_str(), "stale_schema");
-            assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+            assert_eq!(diagnostic.category(), ErrorCategory::StaleSchema);
             assert_eq!(diagnostic.failure(), Some(&failure));
             let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
             assert_eq!(
@@ -1794,7 +1518,7 @@ mod tests {
     #[test]
     fn generated_package_diagnostics_have_fixed_binding_neutral_vocabulary() {
         let evidence = SdkExecutionDiagnostic::projection_evidence_mismatch();
-        assert_eq!(evidence.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(evidence.category(), ErrorCategory::Integrity);
         assert_eq!(evidence.code().as_str(), "projection_evidence_mismatch");
         assert_eq!(
             evidence.message().as_str(),
@@ -1808,7 +1532,7 @@ mod tests {
         assert!(evidence.details().is_empty());
 
         let token = SdkExecutionDiagnostic::generated_token_package_mismatch();
-        assert_eq!(token.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(token.category(), ErrorCategory::Integrity);
         assert_eq!(token.code().as_str(), "generated_token_package_mismatch");
         assert_eq!(
             token.message().as_str(),
@@ -1824,7 +1548,7 @@ mod tests {
             SdkExecutionDiagnostic::classify_detached_semantic_schema_fingerprint_rejection(
                 SdkProjectionEvidenceSlotPresence::Absent,
             );
-        assert_eq!(missing.category(), SdkDiagnosticCategory::Integrity);
+        assert_eq!(missing.category(), ErrorCategory::Integrity);
         assert_eq!(missing.code().as_str(), "projection_evidence_mismatch");
         assert!(matches!(
             missing.path(),
@@ -1869,27 +1593,27 @@ mod tests {
         for (diagnostic, category, code) in [
             (
                 SdkExecutionDiagnostic::projected_codec_cancelled(),
-                SdkDiagnosticCategory::Cancelled,
+                ErrorCategory::Cancelled,
                 "projected_codec_cancelled",
             ),
             (
                 SdkExecutionDiagnostic::projected_codec_input_limit(),
-                SdkDiagnosticCategory::ResourceLimit,
+                ErrorCategory::ResourceLimit,
                 "projected_codec_input_limit",
             ),
             (
                 SdkExecutionDiagnostic::projected_codec_output_limit(),
-                SdkDiagnosticCategory::ResourceLimit,
+                ErrorCategory::ResourceLimit,
                 "projected_codec_output_limit",
             ),
             (
                 SdkExecutionDiagnostic::projected_codec_member_limit(),
-                SdkDiagnosticCategory::ResourceLimit,
+                ErrorCategory::ResourceLimit,
                 "projected_codec_member_limit",
             ),
             (
                 SdkExecutionDiagnostic::projected_codec_depth_limit(),
-                SdkDiagnosticCategory::ResourceLimit,
+                ErrorCategory::ResourceLimit,
                 "projected_codec_depth_limit",
             ),
         ] {
@@ -1900,7 +1624,7 @@ mod tests {
         }
 
         let mismatch = SdkExecutionDiagnostic::projected_record_schema_mismatch();
-        assert_eq!(mismatch.category(), SdkDiagnosticCategory::InvalidInput);
+        assert_eq!(mismatch.category(), ErrorCategory::InvalidInput);
         assert_eq!(mismatch.code().as_str(), "projected_record_schema_mismatch");
         assert!(matches!(
             mismatch.path(),
@@ -1910,7 +1634,7 @@ mod tests {
         assert!(mismatch.details().is_empty());
 
         let detached = SdkExecutionDiagnostic::projected_snapshot_detached();
-        assert_eq!(detached.category(), SdkDiagnosticCategory::InvalidInput);
+        assert_eq!(detached.category(), ErrorCategory::InvalidInput);
         assert_eq!(detached.code().as_str(), "projected_snapshot_detached");
         assert!(detached.path().is_empty());
         assert!(detached.details().is_empty());

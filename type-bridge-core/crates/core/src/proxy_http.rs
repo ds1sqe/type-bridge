@@ -81,16 +81,24 @@ pub enum ProxyHttpError {
 impl ProxyHttpError {
     /// Return the stable machine-readable diagnostic code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> type_bridge_contract::error_code::ErrorCode {
         match self {
-            Self::InvalidEndpoint(_) => "proxy_endpoint_invalid",
-            Self::InvalidHeader(_) => "proxy_header_invalid",
+            Self::InvalidEndpoint(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_ENDPOINT_INVALID
+            }
+            Self::InvalidHeader(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_HEADER_INVALID
+            }
             Self::Tls(error) => error.code(),
-            Self::Transport(_) => "proxy_transport_failed",
-            Self::Status { .. } => "proxy_http_status",
-            Self::AdvertisementTooLarge { .. } => "proxy_response_too_large",
+            Self::Transport(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_TRANSPORT_FAILED
+            }
+            Self::Status { .. } => type_bridge_contract::error_code::ErrorCode::PROXY_HTTP_STATUS,
+            Self::AdvertisementTooLarge { .. } => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_RESPONSE_TOO_LARGE
+            }
             Self::ResponseTooLarge { .. } => {
-                type_bridge_contract::execution_limits::RESPONSE_BYTE_LIMIT
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT
             }
         }
     }
@@ -441,7 +449,11 @@ mod tests {
         ];
         for (endpoint, trust) in cases {
             let error = ProxyHttpClient::new(endpoint, &trust, &[]).unwrap_err();
-            assert_eq!(error.code(), "proxy_endpoint_invalid", "{endpoint}");
+            assert_eq!(
+                error.code().as_str(),
+                "proxy_endpoint_invalid",
+                "{endpoint}"
+            );
         }
         let client =
             ProxyHttpClient::new("http://proxy:8080/base/", &ProxyTrust::Plaintext, &[]).unwrap();
@@ -458,7 +470,7 @@ mod tests {
         ] {
             let error = ProxyHttpClient::new("http://proxy:8080", &ProxyTrust::Plaintext, &headers)
                 .unwrap_err();
-            assert_eq!(error.code(), "proxy_header_invalid");
+            assert_eq!(error.code().as_str(), "proxy_header_invalid");
         }
         let client = ProxyHttpClient::new(
             "http://proxy:8080",
@@ -547,7 +559,7 @@ mod tests {
         let error = client
             .staged_capabilities(Some(Duration::from_secs(5)), 5)
             .unwrap_err();
-        assert_eq!(error.code(), "proxy_response_too_large");
+        assert_eq!(error.code().as_str(), "proxy_response_too_large");
         assert!(
             server
                 .join()
@@ -566,7 +578,7 @@ mod tests {
             let error = client
                 .exchange_staged(b"{}", Some(Duration::from_secs(5)), 64)
                 .unwrap_err();
-            assert_eq!(error.code(), "proxy_http_status");
+            assert_eq!(error.code().as_str(), "proxy_http_status");
             server.join().unwrap();
         }
     }
