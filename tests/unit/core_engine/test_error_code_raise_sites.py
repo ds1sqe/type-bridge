@@ -148,6 +148,38 @@ def _host_sources() -> Iterator[tuple[str, str]]:
             yield path.relative_to(ROOT).as_posix(), path.read_text()
 
 
+def _balanced_arguments(text: str, open_paren: int) -> str:
+    depth = 0
+    for index in range(open_paren, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_paren + 1 : index]
+    return ""
+
+
+def _emitter_validator_codes() -> Iterator[tuple[str, str]]:
+    """The codes generated Rust raises through ``ValidationError::new``: the
+    last snake_case literal of each call in an emitter template, or the
+    literals bound to the ``{name:?}`` the call formats in."""
+    for path in sorted((ROOT / "type-bridge-core/crates/schema-codegen/src").rglob("*.rs")):
+        relative = path.relative_to(ROOT).as_posix()
+        text = _without_test_items(path.read_text())
+        for match in re.finditer(r"ValidationError::new\(", text):
+            arguments = _balanced_arguments(text, match.end() - 1)
+            literals = re.findall(r'\\?"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\\?"', arguments)
+            if literals:
+                yield literals[-1], relative
+            for name in re.findall(r"\{(\w+):\?\}", arguments):
+                binding = re.search(rf"let {name} = [^;]*;", text[: match.start()][-4000:], re.S)
+                for code in re.findall(
+                    r'"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"', binding.group(0) if binding else ""
+                ):
+                    yield code, relative
+
+
 def test_every_raised_code_is_in_the_table() -> None:
     missing: dict[str, str] = {}
     for relative, text in _rust_sources():
@@ -162,6 +194,9 @@ def test_every_raised_code_is_in_the_table() -> None:
         for match in HOST.finditer(text):
             if match.group(1) not in TABLE:
                 missing.setdefault(match.group(1), relative)
+    for code, relative in _emitter_validator_codes():
+        if code not in TABLE:
+            missing.setdefault(code, relative)
     assert missing == {}, "raised codes missing from the table: " + ", ".join(
         f"{code} ({where})" for code, where in sorted(missing.items())
     )

@@ -1251,6 +1251,11 @@
       "message": "A complete nonrecursive role player must be an entity"
     },
     {
+      "category": "invalid_input",
+      "code": "complete_role_player_evidence_missing",
+      "message": "A role player has no complete hydrated row"
+    },
+    {
       "category": "invalid_contract",
       "code": "conflicting_typeql_kind",
       "message": "Conflicting typeql kind"
@@ -5346,6 +5351,11 @@
       "message": "C projection configuration omits its symbol prefix"
     },
     {
+      "category": "invalid_input",
+      "code": "missing_collection_member",
+      "message": "A collection member has no evidence"
+    },
+    {
       "category": "integrity",
       "code": "missing_concrete_type",
       "message": "A provider row omitted its concrete type"
@@ -5439,6 +5449,11 @@
       "category": "invalid_input",
       "code": "missing_required_role",
       "message": "A required projected role has no player"
+    },
+    {
+      "category": "invalid_input",
+      "code": "missing_required_struct_member",
+      "message": "A required struct member has no value"
     },
     {
       "category": "invalid_input",
@@ -9886,6 +9901,11 @@
       "message": "Unknown binding"
     },
     {
+      "category": "invalid_input",
+      "code": "unknown_concrete_type",
+      "message": "The concrete type is not one of the model's subtypes"
+    },
+    {
       "category": "invalid_plan",
       "code": "unknown_declared_descriptor",
       "message": "named row annotation references unregistered descriptor"
@@ -10521,9 +10541,19 @@
       "message": "Wrong concrete model type"
     },
     {
+      "category": "invalid_input",
+      "code": "wrong_concrete_struct_type",
+      "message": "The struct value has another concrete struct type"
+    },
+    {
       "category": "integrity",
       "code": "wrong_concrete_type",
       "message": "A provider row has the wrong exact concrete type"
+    },
+    {
+      "category": "invalid_input",
+      "code": "wrong_group_scalar_domain",
+      "message": "A group key does not have the field's scalar domain"
     },
     {
       "category": "invalid_input",
@@ -10549,6 +10579,11 @@
       "category": "invalid_input",
       "code": "wrong_scalar_domain",
       "message": "A value does not have the field's scalar domain"
+    },
+    {
+      "category": "invalid_input",
+      "code": "wrong_struct_member_count",
+      "message": "The struct value has the wrong number of members"
     },
     {
       "category": "invalid_input",
