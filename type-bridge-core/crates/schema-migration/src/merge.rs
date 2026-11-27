@@ -103,20 +103,25 @@ pub enum SchemaConflictKind {
 /// How the workspace schema treats one key.
 ///
 /// Serializes as `{"kind":K,"value":V}`, `V` being the side, the conflict
-/// kind or `{"cause":C,"side":S}`, and absent for `workspace_only`.
+/// kind, `{"cause":C,"side":S}` or the accepted outcome, and absent for
+/// `workspace_only`. Displays as the report prints it: `dropped ours`,
+/// `structural theirs (CODE)`, `unresolved modify_modify`,
+/// `accepted dropped ours`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SchemaMergeOutcome {
     /// The workspace holds the changed value.
     Kept(SchemaMergeSide),
-    /// The workspace holds the base value although a validated set of the
-    /// same side's dropped changes keeps the change. Blocks until accepted.
+    /// The workspace holds the base value although re-applying the change
+    /// with some of the other dropped changes validates. Blocks until
+    /// accepted.
     Dropped(SchemaMergeSide),
-    /// The workspace holds the base value and the change provably cannot be
-    /// kept: a prerequisite it needs is absent, or a fact the workspace keeps
-    /// needs what it removes, and no candidate can supply either. `cause` is
-    /// the validator code for the change and the dropped changes it is
-    /// connected to. Reported, never blocking.
+    /// The workspace holds the base value and the infeasibility rule proves
+    /// the change cannot be kept: a prerequisite it needs is absent, or a
+    /// fact the workspace keeps needs what it removes, and no dropped change
+    /// can supply or remove it. `cause` is the validator code for the change
+    /// and the dropped changes it is connected to. The only non-blocking way
+    /// to lose a change.
     Structural {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
@@ -132,14 +137,18 @@ pub enum SchemaMergeOutcome {
         /// The validator code that refuses the change with its connected set.
         cause: DiagnosticCode,
     },
-    /// A dropped or undecided change the developer accepted as dropped on
-    /// purpose (the `accepted` keys of [`merge_declared_schemas`]); it no
-    /// longer blocks.
-    Accepted(SchemaMergeSide),
+    /// A dropped, undecided or unresolved entry the developer accepted on
+    /// purpose (the `accepted` keys of [`merge_declared_schemas`]), holding
+    /// the outcome it had; it no longer blocks.
+    Accepted(Box<SchemaMergeOutcome>),
     /// The workspace holds a value that is neither the base nor the change.
     Overridden(SchemaMergeSide),
-    /// The heads changed the key incompatibly; the workspace value resolves it.
+    /// The heads changed the key incompatibly; the workspace value (one
+    /// side's or a third) resolves it.
     Conflict(SchemaConflictKind),
+    /// The heads changed the key incompatibly and the workspace holds the
+    /// base value, keeping neither change. Blocks until accepted.
+    Unresolved(SchemaConflictKind),
     /// Neither head changed the key and the workspace did.
     WorkspaceOnly,
 }
@@ -224,7 +233,7 @@ impl SchemaMergeReport {
                         DiagnosticCategory::InvalidContract,
                         DiagnosticCode::new("migration_merge_unknown_accepted_drop")
                             .expect("static merge code"),
-                        "an accepted drop names no dropped or undecided entry of the merge",
+                        "an accepted drop names no dropped, undecided or unresolved entry",
                     )
                     .with_detail("key", key.clone())
                 })?;
@@ -251,15 +260,19 @@ impl SchemaMergeReport {
             .collect()
     }
 
-    fn count(&self, dropped: bool) -> usize {
+    fn count(&self, outcome: fn(&SchemaMergeOutcome) -> bool) -> usize {
         self.entries
             .iter()
-            .filter(|entry| match entry.outcome {
-                SchemaMergeOutcome::Dropped(_) => dropped,
-                SchemaMergeOutcome::Undecided { .. } => !dropped,
-                _ => false,
-            })
+            .filter(|entry| outcome(&entry.outcome))
             .count()
+    }
+
+    fn counts(&self) -> [usize; 3] {
+        [
+            self.count(|outcome| matches!(outcome, SchemaMergeOutcome::Dropped(_))),
+            self.count(|outcome| matches!(outcome, SchemaMergeOutcome::Undecided { .. })),
+            self.count(|outcome| matches!(outcome, SchemaMergeOutcome::Unresolved(_))),
+        ]
     }
 }
 
@@ -267,15 +280,15 @@ impl SchemaMergeEntry {
     fn blocks(&self) -> bool {
         matches!(
             self.outcome,
-            SchemaMergeOutcome::Dropped(_) | SchemaMergeOutcome::Undecided { .. }
+            SchemaMergeOutcome::Dropped(_)
+                | SchemaMergeOutcome::Undecided { .. }
+                | SchemaMergeOutcome::Unresolved(_)
         )
     }
 
     fn accept(&mut self) {
-        if let SchemaMergeOutcome::Dropped(side) | SchemaMergeOutcome::Undecided { side, .. } =
-            self.outcome
-        {
-            self.outcome = SchemaMergeOutcome::Accepted(side);
+        if self.blocks() {
+            self.outcome = SchemaMergeOutcome::Accepted(Box::new(self.outcome.clone()));
         }
     }
 }
@@ -306,32 +319,39 @@ impl fmt::Display for SchemaMergeReport {
     }
 }
 
-impl fmt::Display for SchemaMergeEntry {
+impl fmt::Display for SchemaMergeOutcome {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let side = |side: &SchemaMergeSide| match side {
             SchemaMergeSide::Ours => "ours",
             SchemaMergeSide::Theirs => "theirs",
             SchemaMergeSide::Both => "both",
         };
-        match &self.outcome {
-            SchemaMergeOutcome::Kept(s) => write!(formatter, "kept {}", side(s)),
-            SchemaMergeOutcome::Dropped(s) => write!(formatter, "dropped {}", side(s)),
-            SchemaMergeOutcome::Structural { side: s, cause } => {
+        let kind = |kind: &SchemaConflictKind| match kind {
+            SchemaConflictKind::AddAdd => "add_add",
+            SchemaConflictKind::ModifyModify => "modify_modify",
+            SchemaConflictKind::ModifyDelete => "modify_delete",
+        };
+        match self {
+            Self::Kept(s) => write!(formatter, "kept {}", side(s)),
+            Self::Dropped(s) => write!(formatter, "dropped {}", side(s)),
+            Self::Structural { side: s, cause } => {
                 write!(formatter, "structural {} ({})", side(s), cause.as_str())
             }
-            SchemaMergeOutcome::Undecided { side: s, cause } => {
+            Self::Undecided { side: s, cause } => {
                 write!(formatter, "undecided {} ({})", side(s), cause.as_str())
             }
-            SchemaMergeOutcome::Accepted(s) => write!(formatter, "accepted {}", side(s)),
-            SchemaMergeOutcome::Overridden(s) => write!(formatter, "overridden {}", side(s)),
-            SchemaMergeOutcome::Conflict(kind) => formatter.write_str(match kind {
-                SchemaConflictKind::AddAdd => "conflict add_add",
-                SchemaConflictKind::ModifyModify => "conflict modify_modify",
-                SchemaConflictKind::ModifyDelete => "conflict modify_delete",
-            }),
-            SchemaMergeOutcome::WorkspaceOnly => formatter.write_str("workspace_only"),
-        }?;
-        write!(formatter, ": {}", self.key)?;
+            Self::Accepted(outcome) => write!(formatter, "accepted {outcome}"),
+            Self::Overridden(s) => write!(formatter, "overridden {}", side(s)),
+            Self::Conflict(k) => write!(formatter, "conflict {}", kind(k)),
+            Self::Unresolved(k) => write!(formatter, "unresolved {}", kind(k)),
+            Self::WorkspaceOnly => formatter.write_str("workspace_only"),
+        }
+    }
+}
+
+impl fmt::Display for SchemaMergeEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.outcome, self.key)?;
         for (name, value) in [
             ("base", &self.base),
             ("ours", &self.ours),
@@ -359,11 +379,11 @@ fn json(value: &impl Serialize) -> String {
 /// Why a merge of divergent histories cannot proceed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationMergeError {
-    /// `migration_merge_dropped_change`: the workspace drops at least one
-    /// non-conflicting change it could keep, or one the search could not
-    /// decide, and the change is not accepted. The report holds every entry,
-    /// the [`SchemaMergeOutcome::Dropped`] and
-    /// [`SchemaMergeOutcome::Undecided`] ones among them.
+    /// `migration_merge_dropped_change`: the workspace loses at least one
+    /// change it was not proven unable to keep (a
+    /// [`SchemaMergeOutcome::Dropped`], [`SchemaMergeOutcome::Undecided`] or
+    /// [`SchemaMergeOutcome::Unresolved`] entry) and the change is not
+    /// accepted. The report holds every entry.
     Refused(Box<SchemaMergeReport>),
     /// An input, history or validation contract failed.
     Contract(Diagnostic),
@@ -371,23 +391,25 @@ pub enum MigrationMergeError {
 
 impl MigrationMergeError {
     /// Return the error as a diagnostic: a refusal is
-    /// `migration_merge_dropped_change` with the `dropped` and `undecided`
-    /// entry counts.
+    /// `migration_merge_dropped_change` with the `dropped`, `undecided` and
+    /// `unresolved` entry counts.
     pub fn diagnostic(&self) -> Diagnostic {
         match self {
-            Self::Refused(report) => Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_merge_dropped_change").expect("static merge code"),
-                "the workspace schema drops non-conflicting changes of the merged heads",
-            )
-            .with_detail(
-                "dropped",
-                i64::try_from(report.count(true)).unwrap_or(i64::MAX),
-            )
-            .with_detail(
-                "undecided",
-                i64::try_from(report.count(false)).unwrap_or(i64::MAX),
-            ),
+            Self::Refused(report) => {
+                let [dropped, undecided, unresolved] = report
+                    .counts()
+                    .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
+                Diagnostic::new(
+                    DiagnosticCategory::InvalidContract,
+                    DiagnosticCode::new("migration_merge_dropped_change")
+                        .expect("static merge code"),
+                    "the workspace schema loses changes of the merged heads it was not proven \
+                     unable to keep",
+                )
+                .with_detail("dropped", dropped)
+                .with_detail("undecided", undecided)
+                .with_detail("unresolved", unresolved)
+            }
             Self::Contract(diagnostic) => diagnostic.clone(),
         }
     }
@@ -396,14 +418,15 @@ impl MigrationMergeError {
 impl fmt::Display for MigrationMergeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(report) => write!(
-                formatter,
-                "migration_merge_dropped_change: the workspace schema drops {} \
-                 non-conflicting change(s) of the merged heads it could keep and \
-                 {} the merge could not decide",
-                report.count(true),
-                report.count(false)
-            ),
+            Self::Refused(report) => {
+                let [dropped, undecided, unresolved] = report.counts();
+                write!(
+                    formatter,
+                    "migration_merge_dropped_change: the workspace schema drops {dropped} \
+                     change(s) of the merged heads it could keep, {undecided} the merge could \
+                     not decide and {unresolved} unresolved conflict(s)"
+                )
+            }
             Self::Contract(diagnostic) => diagnostic.fmt(formatter),
         }
     }
@@ -421,43 +444,40 @@ impl From<Diagnostic> for MigrationMergeError {
 ///
 /// Each key's three values give its change: unchanged, changed by one head,
 /// changed alike by both, or a [`SchemaConflictKind`]. The workspace value
-/// then classifies it as a [`SchemaMergeOutcome`]. A changed key the workspace
-/// left at the base value is a drop candidate, tried by re-applying it with
-/// sets of other candidates of the same side (any candidate when both heads
-/// made it) to the workspace and validating the result (fact assembler,
-/// declared-schema checks, resolver, dependency completeness):
+/// then classifies it as a [`SchemaMergeOutcome`]. A conflict the workspace
+/// leaves at the base value is *unresolved*. A changed key the workspace left
+/// at the base value is a drop candidate:
 ///
-/// - *dropped* when a tried set validates: that workspace keeps the change,
-///   so the verdict is exact;
-/// - *structural* when the change provably cannot be kept: it is infeasible
-///   (an intrinsic prerequisite of its changed fact is neither in the
-///   workspace nor supplied by a feasible candidate, or the workspace keeps
-///   an intrinsic dependent of the fact it removes that no feasible
-///   candidate removes, decided to a fixed point), or at most two feasible
-///   candidates are compatible with it and every set of them holding it
-///   failed;
-/// - *undecided* otherwise: the search found no workspace that keeps the
-///   change and could not prove that none exists.
+/// - *structural* when the infeasibility rule proves it cannot be kept: an
+///   intrinsic prerequisite of its changed fact is neither in the workspace
+///   nor supplied by a feasible candidate, or the workspace keeps an
+///   intrinsic dependent of the fact it removes that no feasible candidate
+///   removes or changes to a value that no longer needs it, decided over the
+///   candidates of both heads to a fixed point;
+/// - *dropped* otherwise, when re-applying it with a tried set of other
+///   feasible candidates validates (fact assembler, declared-schema checks,
+///   resolver, dependency completeness);
+/// - *undecided* otherwise.
 ///
-/// Dropped and undecided entries block. The merge is refused with
-/// [`MigrationMergeError::Refused`] unless `accepted` names each of them by
-/// its displayed key ([`SchemaMergeKey`]'s `Display`), which reports it as
+/// Dropped, undecided and unresolved entries block: the merge is refused
+/// with [`MigrationMergeError::Refused`] unless `accepted` names each of them
+/// by its displayed key ([`SchemaMergeKey`]'s `Display`), which reports it as
 /// [`SchemaMergeOutcome::Accepted`]; an accepted key that names no blocking
 /// entry is `migration_merge_unknown_accepted_drop`. A merge therefore never
-/// succeeds while a dropped change that some tried workspace keeps is
-/// unaccepted. Structural entries and conflicts never block: the workspace
-/// is the resolution of every conflict.
+/// succeeds while a dropped or conflicting change the workspace did not keep
+/// is unaccepted, unless the infeasibility rule proves it impossible. Kept,
+/// overridden, resolved-conflict and workspace-only entries never block.
 ///
-/// The sets tried, in order: the connected set (the prerequisites of a
-/// changed fact in that side's head, the dependents of a replaced fact in the
-/// base); then, for a feasible candidate, its reduced connected set (less the
-/// value changes of facts the workspace already holds, which a prerequisite
-/// edge pulls in by identity alone); all feasible candidates together; the
-/// candidate with every candidate whose connected set validates; and all
-/// feasible candidates less one failing candidate and those whose reduced
-/// connected sets hold it. For `N` candidates this validates at most
-/// `6N + 4` schemas; a search that ends without a valid set leaves the
-/// candidate undecided, never structural.
+/// The search only tells dropped from undecided, for the report. The sets
+/// tried, in order: the connected set (the prerequisites of a changed fact
+/// in that side's head, the dependents of a replaced fact in the base); then,
+/// for a feasible candidate, its reduced connected set (less the value
+/// changes of facts the workspace already holds, which a prerequisite edge
+/// pulls in by identity alone); all feasible candidates together; the
+/// candidate with every candidate whose connected set lies in the feasible
+/// candidates and validates; and all feasible candidates less one failing
+/// candidate and those whose reduced connected sets hold it. For `N`
+/// candidates this validates at most `4N + 2` schemas.
 ///
 /// All four schemas are read under `context`; the workspace must validate
 /// under it. Pure: no history, file or provider access.
@@ -486,6 +506,7 @@ pub fn merge_declared_schemas(
         let outcome = match classify(bv, ov, tv) {
             Change::Unchanged if wv == bv => continue,
             Change::Unchanged => SchemaMergeOutcome::WorkspaceOnly,
+            Change::Conflict(kind) if wv == bv => SchemaMergeOutcome::Unresolved(kind),
             Change::Conflict(kind) => SchemaMergeOutcome::Conflict(kind),
             Change::Changed(side, merged) if wv == merged => SchemaMergeOutcome::Kept(side),
             Change::Changed(side, merged) if wv == bv => {
@@ -533,7 +554,7 @@ pub fn merge_declared_schemas(
             workspace: &w,
             graphs: &graphs,
             connected: &connected,
-            pools: [None, None, None],
+            pool: None,
         };
         for entry in &mut entries {
             let SchemaMergeOutcome::Dropped(side) = entry.outcome else {
@@ -542,7 +563,7 @@ pub fn merge_declared_schemas(
             let Err(cause) = probe.check(&connected[&entry.key]) else {
                 continue;
             };
-            entry.outcome = match search.decide(&entry.key, side, &mut probe) {
+            entry.outcome = match search.decide(&entry.key, &mut probe) {
                 Found::Valid => continue,
                 Found::Impossible => SchemaMergeOutcome::Structural { side, cause },
                 Found::Unknown => SchemaMergeOutcome::Undecided { side, cause },
@@ -788,15 +809,14 @@ fn intrinsic(id: &SchemaFactId, prerequisite: &SchemaFactId) -> bool {
 enum Found {
     /// A tried set holding the candidate validates.
     Valid,
-    /// No set holding the candidate can validate: the infeasibility fixed
-    /// point excludes it, or every such set was tried.
+    /// The infeasibility fixed point excludes the candidate.
     Impossible,
     /// Neither.
     Unknown,
 }
 
 /// Decides whether a drop candidate whose connected set fails re-applies
-/// together with other compatible candidates.
+/// together with other candidates, or is proven unable to.
 ///
 /// A head's changes are valid together (they form that head), so a failure
 /// comes from a change the root needs without a dependency edge (two
@@ -808,22 +828,18 @@ struct Search<'a> {
     workspace: &'a Items,
     graphs: &'a Graphs,
     connected: &'a BTreeMap<SchemaMergeKey, BTreeSet<SchemaMergeKey>>,
-    /// The feasible candidates compatible with an ours, theirs or both root.
-    pools: [Option<BTreeSet<SchemaMergeKey>>; 3],
+    /// The feasible candidates, computed once.
+    pool: Option<BTreeSet<SchemaMergeKey>>,
 }
 
 impl Search<'_> {
-    /// Whether some set of feasible compatible candidates holding `root`
-    /// validates, as [`merge_declared_schemas`] tries them. Each pool set is
-    /// shared by every root of that pool, so the whole classification
-    /// validates at most `6 * drops + 4` schemas.
-    fn decide(
-        &mut self,
-        root: &SchemaMergeKey,
-        side: SchemaMergeSide,
-        probe: &mut Probe<'_>,
-    ) -> Found {
-        let pool = self.feasible(side).clone();
+    /// Whether `root` is infeasible, or else whether some set of feasible
+    /// candidates holding it validates, as [`merge_declared_schemas`] tries
+    /// them. The pool and each set without one failing candidate are shared
+    /// by every root, so the whole classification validates at most
+    /// `4 * drops + 2` schemas.
+    fn decide(&mut self, root: &SchemaMergeKey, probe: &mut Probe<'_>) -> Found {
+        let pool = self.feasible().clone();
         if !pool.contains(root) {
             return Found::Impossible;
         }
@@ -848,15 +864,6 @@ impl Search<'_> {
             .collect::<BTreeMap<_, _>>();
         if probe.check(&reduced[root]).is_ok() || probe.check(&pool).is_ok() {
             return Found::Valid;
-        }
-        // At most two candidates: the root alone and the pool are every set
-        // holding the root, so trying both decides it exactly.
-        if pool.len() <= 2 {
-            return if probe.check(&BTreeSet::from([root.clone()])).is_ok() {
-                Found::Valid
-            } else {
-                Found::Impossible
-            };
         }
         let (passing, failing): (Vec<_>, Vec<_>) =
             pool.iter().filter(|key| *key != root).partition(|key| {
@@ -885,43 +892,41 @@ impl Search<'_> {
         if found { Found::Valid } else { Found::Unknown }
     }
 
-    /// Return the candidates compatible with a `side` root that some set of
-    /// them could re-apply, removing unsupported ones to a fixed point.
-    fn feasible(&mut self, side: SchemaMergeSide) -> &BTreeSet<SchemaMergeKey> {
-        let index = match side {
-            SchemaMergeSide::Ours => 0,
-            SchemaMergeSide::Theirs => 1,
-            SchemaMergeSide::Both => 2,
-        };
-        if self.pools[index].is_none() {
-            let mut pool = self
-                .drops
-                .iter()
-                .filter(|(_, (other, _))| compatible(side, *other))
-                .map(|(key, _)| key.clone())
-                .collect::<BTreeSet<_>>();
+    /// Return the candidates, of either side, that some set of candidates
+    /// could re-apply, removing unsupported ones to a fixed point. A
+    /// candidate outside it is in no valid workspace the drops can form.
+    fn feasible(&mut self) -> &BTreeSet<SchemaMergeKey> {
+        if self.pool.is_none() {
+            let mut pool = self.drops.keys().cloned().collect::<BTreeSet<_>>();
             while let Some(unsupported) =
                 pool.iter().find(|key| !self.supported(key, &pool)).cloned()
             {
                 pool.remove(&unsupported);
             }
-            self.pools[index] = Some(pool);
+            self.pool = Some(pool);
         }
-        self.pools[index].as_ref().expect("the pool was computed")
+        self.pool.as_ref().expect("the pool was computed")
+    }
+
+    /// The fact edges of the head whose value a `side` candidate re-applies.
+    fn head(&self, side: SchemaMergeSide) -> &FactEdges {
+        match side {
+            SchemaMergeSide::Theirs => &self.graphs.theirs,
+            SchemaMergeSide::Ours | SchemaMergeSide::Both => &self.graphs.ours,
+        }
     }
 
     /// Whether `key` could validate with candidates of `pool`: each intrinsic
     /// prerequisite of its changed fact is in the workspace or supplied by a
     /// candidate of `pool`, and each intrinsic dependent, in the workspace, of
-    /// the fact it removes is removed by a candidate of `pool`.
+    /// the fact it removes is removed by a candidate of `pool`, or changed by
+    /// one to a value that no longer needs it (read from that candidate's
+    /// head, since a redefinition can drop an edge such as `as`).
     fn supported(&self, key: &SchemaMergeKey, pool: &BTreeSet<SchemaMergeKey>) -> bool {
         let holds = |id: &SchemaFactId, item: Option<&SchemaMergeItem>| matches!(item, Some(SchemaMergeItem::Fact(fact)) if fact.id() == *id);
         let (side, changed) = &self.drops[key];
         if let Some(SchemaMergeItem::Fact(fact)) = changed {
-            let head = match side {
-                SchemaMergeSide::Theirs => &self.graphs.theirs,
-                SchemaMergeSide::Ours | SchemaMergeSide::Both => &self.graphs.ours,
-            };
+            let head = self.head(*side);
             let id = fact.id();
             let supplied = |prerequisite: &SchemaFactId| {
                 let at = fact_key(prerequisite.clone());
@@ -942,9 +947,24 @@ impl Search<'_> {
             && !holds(&removed.id(), changed.as_ref())
         {
             let id = removed.id();
+            let needs = |side: SchemaMergeSide, dependent: &SchemaFactId| {
+                intrinsic(dependent, &id)
+                    && self
+                        .head(side)
+                        .prerequisites
+                        .get(dependent)
+                        .is_some_and(|prerequisites| prerequisites.contains(&id))
+            };
             let removable = |dependent: &SchemaFactId| {
                 let at = fact_key(dependent.clone());
-                at == *key || (pool.contains(&at) && !holds(dependent, self.drops[&at].1.as_ref()))
+                at == *key
+                    || (pool.contains(&at)
+                        && match &self.drops[&at] {
+                            (side, changed) if holds(dependent, changed.as_ref()) => {
+                                !needs(*side, dependent)
+                            }
+                            _ => true,
+                        })
             };
             if self
                 .graphs
@@ -1118,6 +1138,6 @@ mod tests {
             .count();
         assert_eq!(dropped, 4);
         let candidates = 4 + 3 + 1;
-        assert!(validations <= 6 * candidates + 4, "{validations}");
+        assert!(validations <= 4 * candidates + 2, "{validations}");
     }
 }

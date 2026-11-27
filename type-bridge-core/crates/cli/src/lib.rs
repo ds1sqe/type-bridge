@@ -100,8 +100,8 @@ enum MigrationCommand {
         /// A head to join (app/name); give two, or none to join the only two heads.
         #[arg(long = "head")]
         heads: Vec<String>,
-        /// A dropped or undecided change to drop on purpose, by its report
-        /// key; repeat for each.
+        /// A dropped, undecided or unresolved change to drop on purpose, by
+        /// its report key; repeat for each.
         #[arg(long = "accept-drop")]
         accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.
@@ -119,8 +119,8 @@ enum MigrationCommand {
         /// An environment that must not hold the branch; repeat for each.
         #[arg(long = "environment", required = true)]
         environments: Vec<String>,
-        /// A dropped or undecided change to drop on purpose, by its report
-        /// key; repeat for each.
+        /// A dropped, undecided or unresolved change to drop on purpose, by
+        /// its report key; repeat for each.
         #[arg(long = "accept-drop")]
         accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.
@@ -618,7 +618,7 @@ fn run_migration_merge(
     match outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
         type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => Err(format!(
-            "{}\n  hint: keep each dropped or undecided change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
+            "{}\n  hint: keep each dropped, undecided or unresolved change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
     }
@@ -902,7 +902,7 @@ fn run_migration_rebase(
     match outcome {
         MigrationRebaseOutcome::Rebased(_) => Ok(()),
         MigrationRebaseOutcome::Refused { report, .. } => Err(format!(
-            "{}\n  hint: keep each dropped or undecided change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
+            "{}\n  hint: keep each dropped, undecided or unresolved change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
     }
@@ -3647,8 +3647,8 @@ mod migration_command_tests {
 
         let error = migration(merge(&BTreeSet::new())).expect_err("both ranges are dropped");
         assert!(
-            error.contains("drops 2 non-conflicting change(s)")
-                && error.contains("and 1 the merge could not decide")
+            error.contains("drops 2 change(s)")
+                && error.contains("1 the merge could not decide")
                 && error.contains("`--accept-drop <key>`"),
             "{error}"
         );
@@ -3676,10 +3676,7 @@ mod migration_command_tests {
         drop(directory_authority);
 
         let error = migration(merge(&keys(true))).expect_err("the ranges still block");
-        assert!(
-            error.contains("drops 2 non-conflicting change(s)"),
-            "{error}"
-        );
+        assert!(error.contains("drops 2 change(s)"), "{error}");
         migration(merge(&keys(false))).expect("every blocking change is accepted");
         // The join preview holds no report, so it never re-runs the merge.
         let preview =

@@ -1248,13 +1248,22 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
     assert!(!migrations.join("0006_sync.tbmigration.json").exists());
 
     // The merged YAML keeps both sides; `name` stays for the company, and
-    // the nickname cardinality both branches added is resolved.
+    // the nickname cardinality both branches added is resolved. Whether
+    // `name` can lose its value type (theirs) is undecided, so the merge
+    // accepts keeping it by name.
     schema(
         &format!("{name}{full_name}{nickname}"),
         "      full-name: {}\n      nickname: { card: { min: 0, max: 2 } }",
         true,
     );
-    let merged = ok(&["migration", "merge", "--name", "sync"]);
+    let merged = ok(&[
+        "migration",
+        "merge",
+        "--name",
+        "sync",
+        "--accept-drop",
+        r#"{"kind":"value","value":"name"}"#,
+    ]);
     eprintln!("migration merge --name sync:\n{merged}");
     for needle in [
         "merged smoke/0002_company (ours) and smoke/0005_drop-name (theirs); base smoke/0001_initial",
@@ -1264,6 +1273,7 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
         "opaque transplant: smoke/0006_sync-arm-1 step t2-clear-name runs a TypeQL or user program copied verbatim",
         "  conflict add_add: ",
         "  structural theirs (",
+        "  accepted undecided theirs (",
     ] {
         assert!(merged.contains(needle), "{needle}\n{merged}");
     }

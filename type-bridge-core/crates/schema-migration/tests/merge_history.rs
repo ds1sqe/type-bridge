@@ -119,6 +119,7 @@ impl History {
         onto: &str,
         workspace: &str,
         environments: &[(&str, &BTreeSet<MigrationId>)],
+        accepted: &[&str],
     ) -> Result<GeneratedRebase, MigrationMergeError> {
         let graph = self.graph();
         let branch = select_rebase_branch(&graph, &id(onto), None).unwrap();
@@ -131,13 +132,17 @@ impl History {
                 environments,
                 genesis_source: &schema(""),
                 desired: &schema(workspace),
-                accepted_drops: &BTreeSet::new(),
+                accepted_drops: &accepted.iter().map(|key| (*key).to_owned()).collect(),
                 context: &context(),
             },
         )
     }
 
-    fn merge(&self, workspace: &str) -> Result<GeneratedMerge, MigrationMergeError> {
+    fn merge(
+        &self,
+        workspace: &str,
+        accepted: &[&str],
+    ) -> Result<GeneratedMerge, MigrationMergeError> {
         let graph = self.graph();
         let heads = select_merge_heads(&graph, None).unwrap();
         generate_merge_migration(
@@ -148,7 +153,7 @@ impl History {
                 heads: &heads,
                 genesis_source: &schema(""),
                 desired: &schema(workspace),
-                accepted_drops: &BTreeSet::new(),
+                accepted_drops: &accepted.iter().map(|key| (*key).to_owned()).collect(),
                 context: &context(),
             },
         )
@@ -168,6 +173,10 @@ const CONTRACT: &str = "entity person, owns person-id @key, owns full-name, \
     attribute full-name, value string; attribute nickname, value string;";
 /// Both sides kept; `name` stays because `company` owns it, and the
 /// nickname cardinality both sides added differently is resolved.
+/// Theirs' removal of `name`'s value type cannot be proven impossible (an
+/// ownership's value-type path is not intrinsic), so merging into `MERGED`
+/// accepts it as dropped: [`KEEP_NAME`].
+const KEEP_NAME: &str = r#"{"kind":"value","value":"name"}"#;
 const MERGED: &str = "entity person, owns person-id @key, owns full-name, \
     owns nickname @card(0..2); entity company, owns name; attribute person-id, value string; \
     attribute name, value string; attribute full-name, value string; \
@@ -227,7 +236,7 @@ fn code(diagnostic: &Diagnostic) -> &str {
 fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     let history = diverged();
     let merge = history
-        .merge(MERGED)
+        .merge(MERGED, &[KEEP_NAME])
         .expect("the merged workspace keeps both sides");
     assert_eq!(merge.heads(), &[id("0002_company"), id("0004_drop-name")]);
     assert_eq!(
@@ -315,7 +324,7 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
 #[test]
 fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
     let history = diverged();
-    let merge = history.merge(MERGED).unwrap();
+    let merge = history.merge(MERGED, &[KEEP_NAME]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     for manifest in history
         .0
@@ -366,7 +375,11 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
     );
     // The report stays with `migration merge`.
     let report = merge.report().to_string();
-    for expected in ["conflict add_add: ", "structural theirs ("] {
+    for expected in [
+        "conflict add_add: ",
+        "structural theirs (",
+        "accepted undecided theirs (schema_delta_missing_dependency): {\"kind\":\"value\",\"value\":\"name\"}",
+    ] {
         assert!(report.contains(expected), "{expected}\n{report}");
     }
 }
@@ -374,7 +387,7 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
 #[test]
 fn a_workspace_that_kept_one_side_is_refused_with_its_dropped_changes() {
     let history = diverged();
-    let Err(MigrationMergeError::Refused(report)) = history.merge(OURS) else {
+    let Err(MigrationMergeError::Refused(report)) = history.merge(OURS, &[]) else {
         panic!("keeping only ours drops theirs");
     };
     let dropped = report
@@ -419,7 +432,7 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
         "entity person; entity company; entity team;",
     );
     let merge = history
-        .merge("entity person; entity company; entity team;")
+        .merge("entity person; entity company; entity team;", &[])
         .unwrap();
     let [arm] = merge.arms() else {
         panic!("only head a needs work");
@@ -470,7 +483,9 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
     )
     .unwrap();
     history.push(data.manifest().clone());
-    let merge = history.merge("entity person; entity company;").unwrap();
+    let merge = history
+        .merge("entity person; entity company;", &[])
+        .unwrap();
     let [arm1, arm2] = merge.arms() else {
         panic!("head a is at the merged schema, but must run the seed");
     };
@@ -632,7 +647,7 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     )
     .unwrap();
     let seed = history.push(seed.manifest().clone());
-    let first = history.merge(JOINED).unwrap();
+    let first = history.merge(JOINED, &[]).unwrap();
     for arm in first.arms() {
         history.push(arm.manifest().clone());
     }
@@ -642,7 +657,7 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     history.make(Some(&seed), "d", "entity person; entity company; entity y;");
 
     let second = history
-        .merge(&format!("{JOINED} entity x; entity y;"))
+        .merge(&format!("{JOINED} entity x; entity y;"), &[])
         .expect("the second merge keeps both sides");
     assert_eq!(second.heads(), &[id("0004_d"), id("0005_c")]);
     assert_eq!(
@@ -671,7 +686,7 @@ fn a_rebase_replays_each_branch_migration_onto_the_other_head() {
     let history = diverged();
     let none = BTreeSet::new();
     let rebase = history
-        .rebase("0002_company", MERGED, &[("local", &none)])
+        .rebase("0002_company", MERGED, &[("local", &none)], &[KEEP_NAME])
         .expect("the merged workspace keeps both sides");
     assert_eq!(rebase.branch(), &id("0004_drop-name"));
     assert_eq!(
@@ -771,9 +786,12 @@ fn a_rebase_is_refused_while_an_environment_holds_the_branch() {
     let history = diverged();
     let none = BTreeSet::new();
     let local = BTreeSet::from([id("0001_initial"), id("0002_full-name")]);
-    let Err(MigrationMergeError::Contract(error)) =
-        history.rebase("0002_company", MERGED, &[("a", &none), ("local", &local)])
-    else {
+    let Err(MigrationMergeError::Contract(error)) = history.rebase(
+        "0002_company",
+        MERGED,
+        &[("a", &none), ("local", &local)],
+        &[KEEP_NAME],
+    ) else {
         panic!("the local database holds the branch");
     };
     assert_eq!(code(&error), "migration_rebase_branch_applied");
@@ -789,7 +807,7 @@ fn a_rebase_is_refused_while_an_environment_holds_the_branch() {
     );
     // A workspace that kept only the other side drops the branch's changes.
     assert!(matches!(
-        history.rebase("0002_company", OURS, &[("local", &none)]),
+        history.rebase("0002_company", OURS, &[("local", &none)], &[]),
         Err(MigrationMergeError::Refused(_))
     ));
 }
@@ -802,7 +820,12 @@ fn a_branch_migration_the_other_head_already_made_is_skipped() {
     let b = history.make(Some(&base), "b", "entity person; entity company;");
     history.make(Some(&b), "c", "entity person; entity company; entity team;");
     let rebase = history
-        .rebase("0002_a", "entity person; entity company; entity team;", &[])
+        .rebase(
+            "0002_a",
+            "entity person; entity company; entity team;",
+            &[],
+            &[],
+        )
         .unwrap();
     assert_eq!(rebase.skipped(), [id("0002_b")]);
     let [rebased] = rebase.migrations() else {
@@ -842,7 +865,7 @@ fn rebase_heads_are_selected_and_branches_must_be_linear() {
     }
 
     // A branch that holds a join is not a chain.
-    let merge = history.merge(MERGED).unwrap();
+    let merge = history.merge(MERGED, &[KEEP_NAME]).unwrap();
     let mut joined = History(history.0.clone());
     for arm in merge.arms() {
         joined.push(arm.manifest().clone());
@@ -910,7 +933,7 @@ fn joining_two_merges_of_equal_branch_tips_fails_closed() {
         }
         history.push(merge.join().manifest().clone());
     }
-    let Err(MigrationMergeError::Contract(error)) = history.merge(merged) else {
+    let Err(MigrationMergeError::Contract(error)) = history.merge(merged, &[]) else {
         panic!("the criss-cross join is refused");
     };
     assert_eq!(error.code().as_str(), "migration_apply_join_unreachable");

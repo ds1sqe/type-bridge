@@ -27,7 +27,7 @@ use type_bridge_schema_migration::{
 };
 
 use SchemaConflictKind::{AddAdd, ModifyDelete, ModifyModify};
-use SchemaMergeOutcome::{Conflict, Dropped, Kept, Overridden, WorkspaceOnly};
+use SchemaMergeOutcome::{Conflict, Dropped, Kept, Overridden, Unresolved, WorkspaceOnly};
 use SchemaMergeSide::{Both, Ours, Theirs};
 
 fn context() -> ManagedDeltaContext {
@@ -101,6 +101,44 @@ fn structural(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
         side,
         cause: DiagnosticCode::new(code).unwrap(),
     }
+}
+
+fn accepted(outcome: SchemaMergeOutcome) -> SchemaMergeOutcome {
+    SchemaMergeOutcome::Accepted(Box::new(outcome))
+}
+
+/// Merge, then merge again accepting every blocking entry by the key the
+/// report prints, as `--accept-drop` does.
+fn accepting(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    workspace: &str,
+) -> Vec<(String, SchemaMergeOutcome)> {
+    let keys = match merge(base, ours, theirs, workspace) {
+        Err(MigrationMergeError::Refused(report)) => report
+            .entries()
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.outcome(),
+                    Dropped(_)
+                        | SchemaMergeOutcome::Undecided { .. }
+                        | SchemaMergeOutcome::Unresolved(_)
+                )
+            })
+            .map(|entry| entry.key().to_string())
+            .collect(),
+        other => panic!("expected a refusal to accept, got {other:?}"),
+    };
+    clean(merge_declared_schemas(
+        &schema(base),
+        &schema(ours),
+        &schema(theirs),
+        &schema(workspace),
+        &keys,
+        &context(),
+    ))
 }
 
 fn undecided(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
@@ -285,6 +323,21 @@ fn conflicts_are_reported_by_kind_and_resolved_by_the_workspace() {
         )),
         [entry("owns person name @card", Conflict(ModifyDelete))]
     );
+
+    // A workspace at the base value keeps neither change: unresolved, and
+    // blocking until accepted.
+    let [base, ours, theirs] = [" @card(0..1)", " @card(0..2)", " @card(0..3)"].map(card);
+    assert_eq!(
+        refused(merge(&base, &ours, &theirs, &base)),
+        [entry("owns person name @card", Unresolved(ModifyModify))]
+    );
+    assert_eq!(
+        accepting(&base, &ours, &theirs, &base),
+        [entry(
+            "owns person name @card",
+            accepted(Unresolved(ModifyModify))
+        )]
+    );
 }
 
 // Dropped non-conflicting changes.
@@ -436,17 +489,17 @@ fn removed_type_used_by_the_other_heads_ownership_is_structural() {
 }
 
 #[test]
-fn removed_value_type_needed_by_the_other_heads_ownership_is_structural() {
+fn removed_value_type_needed_by_the_other_heads_ownership_blocks_until_accepted() {
     let base = "attribute name, value string; entity person;";
     let ours = "attribute name @abstract; entity person;";
     let theirs = "attribute name, value string; entity person, owns name;";
     let workspace = "attribute name @abstract, value string; entity person, owns name;";
     assert_eq!(
-        clean(merge(base, ours, theirs, workspace)),
+        accepting(base, ours, theirs, workspace),
         [
             entry(
                 "value name",
-                structural(Ours, "schema_delta_missing_dependency")
+                accepted(undecided(Ours, "schema_delta_missing_dependency"))
             ),
             entry("owns person name", Kept(Theirs)),
             entry("type name @abstract", Kept(Ours)),
@@ -460,24 +513,30 @@ fn opposite_subtype_edges_are_structural() {
     let ours = "entity a sub b; entity b;";
     let theirs = "entity a; entity b sub a;";
     assert_eq!(
-        clean(merge(base, ours, theirs, ours)),
+        accepting(base, ours, theirs, ours),
         [
             entry("sub a", Kept(Ours)),
-            entry("sub b", structural(Theirs, "schema_inheritance_cycle")),
+            entry(
+                "sub b",
+                accepted(undecided(Theirs, "schema_inheritance_cycle"))
+            ),
         ]
     );
 }
 
 #[test]
-fn a_removed_parent_relation_under_a_specialization_is_structural() {
+fn a_removed_parent_relation_under_a_specialization_blocks_until_accepted() {
     let base = "relation base, relates source; relation child sub base;";
     let ours = "relation base, relates source; relation child;";
     let theirs =
         "relation base, relates source; relation child sub base, relates origin as source;";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
-            entry("sub child", structural(Ours, "invalid_role_specialization")),
+            entry(
+                "sub child",
+                accepted(undecided(Ours, "invalid_role_specialization"))
+            ),
             entry("relates child origin", Kept(Theirs)),
         ]
     );
@@ -492,16 +551,16 @@ fn disjoint_specialization_cardinalities_are_structural() {
         )
     };
     assert_eq!(
-        clean(merge(
+        accepting(
             &schema("0..10", ""),
             &schema("0..2", ""),
             &schema("0..10", " @card(5..6)"),
             &schema("0..10", " @card(5..6)"),
-        )),
+        ),
         [
             entry(
                 "relates base source @card",
-                structural(Ours, "incompatible_specialization_cardinality")
+                accepted(undecided(Ours, "incompatible_specialization_cardinality"))
             ),
             entry("relates child origin @card", Kept(Theirs)),
         ]
@@ -509,17 +568,17 @@ fn disjoint_specialization_cardinalities_are_structural() {
 }
 
 #[test]
-fn an_ordered_parent_ownership_under_an_unordered_redeclaration_is_structural() {
+fn an_ordered_parent_ownership_under_an_unordered_redeclaration_blocks_until_accepted() {
     let base = "attribute tag, value string; entity base, owns tag; entity child sub base;";
     let ours = "attribute tag, value string; entity base, owns tag[]; entity child sub base;";
     let theirs =
         "attribute tag, value string; entity base, owns tag; entity child sub base, owns tag;";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "owns base tag",
-                structural(Ours, "inherited_owns_collection_mode_conflict")
+                accepted(undecided(Ours, "inherited_owns_collection_mode_conflict"))
             ),
             entry("owns child tag", Kept(Theirs)),
         ]
@@ -527,17 +586,17 @@ fn an_ordered_parent_ownership_under_an_unordered_redeclaration_is_structural() 
 }
 
 #[test]
-fn an_ordered_parent_role_under_an_unordered_specialization_is_structural() {
+fn an_ordered_parent_role_under_an_unordered_specialization_blocks_until_accepted() {
     let base = "relation base, relates source; relation child sub base;";
     let ours = "relation base, relates source[]; relation child sub base;";
     let theirs =
         "relation base, relates source; relation child sub base, relates origin as source;";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "relates base source",
-                structural(Ours, "specialized_role_collection_mode_conflict")
+                accepted(undecided(Ours, "specialized_role_collection_mode_conflict"))
             ),
             entry("relates child origin", Kept(Theirs)),
         ]
@@ -545,33 +604,33 @@ fn an_ordered_parent_role_under_an_unordered_specialization_is_structural() {
 }
 
 #[test]
-fn distinct_on_an_ownership_the_other_head_made_unordered_is_structural() {
+fn distinct_on_an_ownership_the_other_head_made_unordered_blocks_until_accepted() {
     let base = "attribute tag, value string; entity person, owns tag[];";
     let ours = "attribute tag, value string; entity person, owns tag[] @distinct;";
     let theirs = "attribute tag, value string; entity person, owns tag;";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry("owns person tag", Kept(Theirs)),
             entry(
                 "owns person tag @distinct",
-                structural(Ours, "distinct_requires_ordered_collection")
+                accepted(undecided(Ours, "distinct_requires_ordered_collection"))
             ),
         ]
     );
 }
 
 #[test]
-fn key_beside_the_other_heads_cardinality_is_structural() {
+fn key_beside_the_other_heads_cardinality_blocks_until_accepted() {
     let base = "attribute name, value string; entity person, owns name;";
     let ours = "attribute name, value string; entity person, owns name @key;";
     let theirs = "attribute name, value string; entity person, owns name @card(0..1);";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "owns person name @key",
-                structural(Ours, "key_annotation_conflict")
+                accepted(undecided(Ours, "key_annotation_conflict"))
             ),
             entry("owns person name @card", Kept(Theirs)),
         ]
@@ -579,16 +638,16 @@ fn key_beside_the_other_heads_cardinality_is_structural() {
 }
 
 #[test]
-fn a_value_type_change_under_the_other_heads_regex_is_structural() {
+fn a_value_type_change_under_the_other_heads_regex_blocks_until_accepted() {
     let base = "attribute code, value string;";
     let ours = "attribute code, value integer;";
     let theirs = "attribute code, value string @regex(\"^a\");";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "value code",
-                structural(Ours, "invalid_annotation_value_domain")
+                accepted(undecided(Ours, "invalid_annotation_value_domain"))
             ),
             entry("value code @regex", Kept(Theirs)),
         ]
@@ -797,7 +856,7 @@ fn named_drops_are_accepted_and_every_other_one_still_blocks() {
             .map(|entry| entry.key().to_string())
             .collect::<BTreeSet<_>>()
     };
-    let undecided = keys(|outcome| matches!(outcome, SchemaMergeOutcome::Undecided { .. }));
+    let undecided_keys = keys(|outcome| matches!(outcome, SchemaMergeOutcome::Undecided { .. }));
     let blocking =
         keys(|outcome| matches!(outcome, Dropped(_) | SchemaMergeOutcome::Undecided { .. }));
     let accepting = |accepted: &BTreeSet<String>| {
@@ -812,10 +871,10 @@ fn named_drops_are_accepted_and_every_other_one_still_blocks() {
     };
 
     // Accepting the undecided change alone leaves both ranges blocking.
-    let still = refused(accepting(&undecided));
+    let still = refused(accepting(&undecided_keys));
     assert!(still.contains(&entry(
         "owns person age",
-        SchemaMergeOutcome::Accepted(Ours)
+        accepted(undecided(Ours, "distinct_requires_ordered_collection"))
     )));
     assert_eq!(
         still
@@ -829,7 +888,7 @@ fn named_drops_are_accepted_and_every_other_one_still_blocks() {
     assert_eq!(
         accepted
             .iter()
-            .filter(|(_, outcome)| *outcome == SchemaMergeOutcome::Accepted(Ours))
+            .filter(|(_, outcome)| matches!(outcome, SchemaMergeOutcome::Accepted(_)))
             .count(),
         3
     );
@@ -861,23 +920,23 @@ fn a_change_is_dropped_when_only_its_connected_value_change_collides() {
     assert!(
         report.contains(&entry(
             "owns person tag",
-            structural(Ours, "distinct_requires_ordered_collection")
+            undecided(Ours, "distinct_requires_ordered_collection")
         )),
         "{report:?}"
     );
 }
 
 #[test]
-fn an_attribute_range_wider_than_the_other_heads_ownership_range_is_structural() {
+fn an_attribute_range_wider_than_the_other_heads_ownership_range_blocks_until_accepted() {
     let base = "attribute age, value integer; entity person, owns age;";
     let ours = "attribute age, value integer @range(0..150); entity person, owns age;";
     let theirs = "attribute age, value integer; entity person, owns age @range(0..200);";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "value age @range",
-                structural(Ours, "owns_constraint_not_narrowing")
+                accepted(undecided(Ours, "owns_constraint_not_narrowing"))
             ),
             entry("owns person age @range", Kept(Theirs)),
         ]
@@ -885,17 +944,17 @@ fn an_attribute_range_wider_than_the_other_heads_ownership_range_is_structural()
 }
 
 #[test]
-fn a_removed_type_read_by_the_other_heads_function_is_structural() {
+fn a_removed_type_read_by_the_other_heads_function_blocks_until_accepted() {
     let base = "entity person; entity company;";
     let ours = "entity person;";
     let theirs = "entity person; entity company; \
                   fun company_count() -> integer: match $c isa company; return count($c);";
     assert_eq!(
-        clean(merge(base, ours, theirs, theirs)),
+        accepting(base, ours, theirs, theirs),
         [
             entry(
                 "type company",
-                structural(Ours, "schema_delta_missing_function_reference")
+                accepted(undecided(Ours, "schema_delta_missing_function_reference"))
             ),
             entry("function company_count", Kept(Theirs)),
         ]
@@ -1083,5 +1142,64 @@ fn criss_cross_bases_must_reach_one_schema() {
             .merge_base(&id("0003_left"), &id("0003_right"))
             .unwrap(),
         MigrationMergeBase::Migration(id("0001_x"))
+    );
+}
+
+#[test]
+fn a_change_kept_only_with_the_other_heads_dropped_change_blocks() {
+    // Ours moves b and the ownership range, theirs moves a and makes x a
+    // subtype of b. The workspace keeps both attribute ranges but reverts
+    // `x sub b` and the ownership range: theirs' subtype edge with ours'
+    // range validates, so neither may be lost without an accept.
+    let attributes = |a: &str, b: &str, sup: &str| {
+        format!(
+            "attribute a @abstract, value integer @range({a}); \
+             attribute b @abstract, value integer @range({b}); attribute x sub {sup};"
+        )
+    };
+    let base = format!(
+        "{} entity p, owns x @range(0..50);",
+        attributes("0..100", "0..100", "a")
+    );
+    let ours = format!(
+        "{} entity p, owns x @range(60..70);",
+        attributes("0..100", "55..100", "a")
+    );
+    let theirs = format!(
+        "{} entity p, owns x @range(0..50);",
+        attributes("0..55", "0..100", "b")
+    );
+    let workspace = format!(
+        "{} entity p, owns x @range(0..50);",
+        attributes("0..55", "55..100", "a")
+    );
+    let report = refused(merge(&base, &ours, &theirs, &workspace));
+    for key in ["sub x", "owns p x @range"] {
+        let (_, outcome) = report.iter().find(|(name, _)| name == key).unwrap();
+        assert!(
+            matches!(outcome, Dropped(_) | SchemaMergeOutcome::Undecided { .. }),
+            "{key}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_redefinition_that_drops_its_specialization_frees_the_removed_role() {
+    // Ours removes r0:m0 and redefines r1:m1 without `as m0`. Theirs (the
+    // workspace) adds r2 specializing r1:m1. Removing m0 is feasible: the
+    // workspace's r1:m1 needs it only by value, and ours' redefinition of
+    // r1:m1 no longer does; together they validate.
+    let base =
+        "relation r0, relates m0, relates k; relation r1 sub r0, relates m1 as m0 @card(0..3);";
+    let ours = "relation r0, relates k; relation r1 sub r0, relates m1 @card(5..9);";
+    let theirs = format!("{base} relation r2 sub r1, relates m2 as m1 @card(0..2);");
+    let report = refused(merge(base, ours, &theirs, &theirs));
+    assert!(
+        report.contains(&entry("relates r0 m0", Dropped(Ours))),
+        "{report:?}"
+    );
+    assert!(
+        report.contains(&entry("relates r1 m1", Dropped(Ours))),
+        "{report:?}"
     );
 }
