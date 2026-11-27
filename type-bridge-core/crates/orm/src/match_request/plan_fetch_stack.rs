@@ -1477,6 +1477,54 @@ fn build_single_fetch(
     })
 }
 
+/// The document roles a complete fetch of `declared`'s own model names:
+/// the roles a written relation's model fetch must request.
+pub(crate) fn model_document_roles(
+    registry: &DescriptorRegistry,
+    authority: &MatchRequestAdapterAuthority,
+    declared: &TypeId,
+) -> Result<Vec<type_bridge_contract::query_plan::DocumentRole>, Diagnostic> {
+    let refusal = || {
+        integrity(
+            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+            "the written thing has no complete model in the registry",
+        )
+    };
+    let thing_kind = match declared.kind() {
+        TypeKind::Entity => ThingKind::Entity,
+        TypeKind::Relation => ThingKind::Relation,
+        _ => return Err(refusal()),
+    };
+    let metadata = MatchRequest::v1(
+        MatchPlan {
+            bindings: vec![MatchBinding {
+                id: super::BindingId::new(0),
+                descriptor: crate::step_program::descriptor(declared),
+                thing_kind,
+                match_mode: MatchMode::Exact,
+            }],
+            predicate: None,
+            allowed_cross_joins: BTreeSet::new(),
+        },
+        MatchOperation::FetchRows {
+            output: FetchShape::Positional { slots: vec![] },
+            order: vec![],
+            window: Window {
+                offset: 0,
+                limit: 1,
+            },
+            cardinality: RowCardinality::Complete,
+        },
+    );
+    let hydration = build_hydration(&metadata, registry, authority.context().resolved_schema())?;
+    let model = hydration
+        .descriptors()
+        .iter()
+        .find(|model| model.descriptor() == declared)
+        .ok_or_else(refusal)?;
+    super::descriptor_plan::document_roles(model, authority)
+}
+
 pub(crate) struct FetchPrefix<'a> {
     pub(crate) source: &'a QueryPlan,
     pub(crate) stages: &'a [Stage],

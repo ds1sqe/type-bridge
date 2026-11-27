@@ -12,6 +12,9 @@ mod staged_live;
 #[path = "support/deadline_live.rs"]
 mod deadline_live;
 
+#[path = "../../rust/tests/support/purchase_plan.rs"]
+mod purchase_plan;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -2788,4 +2791,318 @@ async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
     assert_eq!(failure_code(&reply), "stale_schema");
     drop(proxy);
     drop_database(db).await;
+}
+
+/// The managed scope a projection's own plan authority carries.
+const STEP_SCOPE: &str = "typebridge-projection-plan-authority";
+
+/// The purchase models' registry (the race schema the seeded databases
+/// define, without keys or cardinalities), and the schema its plans
+/// validate under.
+fn step_registry() -> (
+    Arc<type_bridge_orm::_registry::DescriptorRegistry>,
+    type_bridge_contract::schema::DeclaredSchema,
+) {
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::schema::DocumentId;
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+    let documents = SchemaDocumentSet::parse([(
+        DocumentId::new("purchase.yaml").unwrap(),
+        purchase_plan::SOURCE,
+    )])
+    .unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    let projection = project(
+        &resolved,
+        BindingTarget::Python,
+        &ProjectionConfig::python(),
+        &[ProjectionHandler::python_v1()],
+        &[],
+    )
+    .unwrap();
+    let registry = type_bridge_orm::InstalledRuntimeProjection::try_new(projection)
+        .unwrap()
+        .manager_registry()
+        .unwrap();
+    (registry, declared)
+}
+
+/// The design's purchase as three steps: take the item, charge the buyer,
+/// record the purchase. Its last step answers the purchases it wrote.
+fn step_purchase(
+    registry: &Arc<type_bridge_orm::_registry::DescriptorRegistry>,
+    order: &str,
+) -> type_bridge_orm::step_program::StepProgram {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::ArithOp;
+    use type_bridge_contract::query_steps::{Thing, Value, insert, plan};
+    use type_bridge_contract::schema::OwnsFactId;
+    let attribute = |name| AttributeId::new(name).unwrap();
+    let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let owns = |owner: &TypeId, name| OwnsFactId::new(owner.clone(), attribute(name)).unwrap();
+    let string = |value: &str| Value::literal(text(value).unwrap());
+    let long = |value| Value::literal(CanonicalValue::Long(value));
+    let item = Thing::get(entity("item"), attribute("item-id"), string("I1"));
+    let item = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let buyer = Thing::get(entity("account"), attribute("account-id"), string("A1"));
+    let buyer = buyer.and(buyer.field(attribute("balance")).compare(
+        ValueComparator::GreaterOrEqual,
+        &item.field(attribute("price")),
+    ));
+    let take = item.set(vec![(
+        owns(&entity("item"), "stock"),
+        Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
+    )]);
+    let charge = buyer.set(vec![(
+        owns(&entity("account"), "balance"),
+        Value::arith(
+            ArithOp::Sub,
+            buyer.field(attribute("balance")),
+            item.field(attribute("price")),
+        ),
+    )]);
+    let (record, _) = insert(
+        purchase.clone(),
+        vec![(owns(&purchase, "order-id"), string(order))],
+        vec![
+            (RoleId::new("purchase", "buyer").unwrap(), buyer),
+            (RoleId::new("purchase", "item").unwrap(), item),
+        ],
+    );
+    type_bridge_orm::step_program::StepProgram::new(
+        Arc::clone(registry),
+        plan(&[take, charge, record]).record().unwrap(),
+    )
+    .unwrap()
+}
+
+/// The statements an explanation lists, in order.
+fn explained_statements(
+    explanation: &type_bridge_orm::execution_program::ExecutionProgramExplanation,
+) -> Vec<String> {
+    let json: serde_json::Value =
+        serde_json::from_slice(&explanation.canonical_bytes().unwrap()).unwrap();
+    json["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|step| step["plan"]["statements"].as_array().unwrap().clone())
+        .map(|statement| statement.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The rows a committed purchase answered.
+fn purchased(outcome: type_bridge_orm::step_program::StepOutcome) -> usize {
+    match outcome {
+        type_bridge_orm::step_program::StepOutcome::Models(models) => models.row_count(),
+        other => panic!("the purchase answers models, not {other:?}"),
+    }
+}
+
+/// The purchase written as steps explains without a connection, traces the
+/// same program when staged, executes exactly the explained statements,
+/// and answers alike directly, in a borrowed transaction and over the
+/// proxy: the first purchase buys, the second finds no stock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_purchase_explains_traces_and_runs_alike_on_every_target() {
+    use tracing::instrument::WithSubscriber;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    if !staged_live::given_rows_supported(
+        "step_purchase_explains_traces_and_runs_alike_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, declared) = step_registry();
+    let first = step_purchase(&registry, "O1");
+    let second = step_purchase(&registry, "O2");
+    let explanation = first.explain().expect("explained without a connection");
+    let statements = explained_statements(&explanation);
+    assert_eq!(
+        statements.len(),
+        1,
+        "one write with its model fetch: {statements:?}"
+    );
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    // Every level, so the TRACE program event reaches the listener.
+    let listener: type_bridge_orm::debug::DebugListener = Arc::new(move |event| {
+        if matches!(
+            event.name.as_str(),
+            "type_bridge.plan.program" | "type_bridge.io.provider.statement"
+        ) {
+            let field = if event.name == "type_bridge.plan.program" {
+                "program"
+            } else {
+                "statement"
+            };
+            captured.lock().unwrap().push((
+                event.name.clone(),
+                event.fields[field].as_str().unwrap().to_owned(),
+            ));
+        }
+    });
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+        tracing_subscriber::registry(),
+        type_bridge_orm::debug::DebugLayer(listener),
+    ));
+    let traced = |name: &str| {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| event == name)
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    let program = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
+
+    // Direct: the database runs the statement in its own transaction.
+    let (_, direct) = seeded("step-direct").await;
+    let outcome = direct
+        .write_step(&first, QueryExecutionResourceLimits::default())
+        .with_subscriber(dispatch.clone())
+        .await
+        .expect("direct purchase");
+    assert_eq!(purchased(outcome), 1);
+    assert_eq!(
+        traced("type_bridge.plan.program"),
+        std::slice::from_ref(&program)
+    );
+    assert_eq!(traced("type_bridge.io.provider.statement"), statements);
+    let again = direct
+        .write_step(&second, QueryExecutionResourceLimits::default())
+        .await
+        .expect("second direct purchase");
+    assert_eq!(purchased(again), 0);
+    events.lock().unwrap().clear();
+
+    // Borrowed: the caller's transaction stages it beside other work.
+    let (_, borrowed) = seeded("step-borrowed").await;
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let staged = tracing::dispatcher::with_default(&dispatch, || {
+        first.stage(&mut tx, QueryExecutionResourceLimits::default())
+    })
+    .expect("staged");
+    let unsold = second
+        .stage(&mut tx, QueryExecutionResourceLimits::default())
+        .expect("staged");
+    tx.commit()
+        .with_subscriber(dispatch.clone())
+        .await
+        .expect("borrowed commit");
+    assert_eq!(purchased(staged.outcome().expect("answer")), 1);
+    assert_eq!(purchased(unsold.outcome().expect("answer")), 0);
+    assert_eq!(
+        traced("type_bridge.plan.program"),
+        std::slice::from_ref(&program)
+    );
+    assert_eq!(
+        traced("type_bridge.io.provider.statement")[..1],
+        statements[..]
+    );
+    events.lock().unwrap().clear();
+
+    // Proxy: the same program in one signed exchange.
+    let (name, proxied) = seeded("step-proxy").await;
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = staged_live::proxy_with(&name, policy, false, declared.clone(), STEP_SCOPE).await;
+    let (mut remote, sent) = sdk_transaction(&proxy, false);
+    let staged = tracing::dispatcher::with_default(&dispatch, || {
+        first.stage(&mut remote, QueryExecutionResourceLimits::default())
+    })
+    .expect("staged over the proxy");
+    let unsold = second
+        .stage(&mut remote, QueryExecutionResourceLimits::default())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert_eq!(purchased(staged.outcome().expect("answer")), 1);
+    assert_eq!(purchased(unsold.outcome().expect("answer")), 0);
+    assert_eq!(traced("type_bridge.plan.program"), [program]);
+
+    let after = state(&direct).await;
+    assert_eq!(after, (1, 1, 1, 1));
+    assert_eq!(state(&borrowed).await, after);
+    assert_eq!(state(&proxied).await, after);
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(borrowed).await;
+    drop_database(proxied).await;
+}
+
+/// Models over the answer limit refuse the statement before it commits:
+/// directly and in a borrowed transaction the proof runs before the
+/// provider commit, and over the proxy inside the atomic reply. Nothing is
+/// written on any target.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_models_over_the_answer_limit_are_refused_before_commit() {
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::StepError;
+    if !staged_live::given_rows_supported(
+        "step_models_over_the_answer_limit_are_refused_before_commit",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, declared) = step_registry();
+    let purchase = step_purchase(&registry, "O1");
+    // The purchase's model names two role players; the limit allows one.
+    let tight = || QueryExecutionResourceLimits {
+        role_players: 1,
+        ..QueryExecutionResourceLimits::default()
+    };
+    let unchanged = (0, 0, 0, 1);
+
+    let (_, direct) = seeded("step-limit-direct").await;
+    let code = match direct.write_step(&purchase, tight()).await {
+        Err(StepError::Commit(error)) => error.diagnostic().code().as_str().to_owned(),
+        other => panic!("expected a refused commit, got {other:?}"),
+    };
+    assert_eq!(state(&direct).await, unchanged);
+
+    let (_, borrowed) = seeded("step-limit-borrowed").await;
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let staged = purchase.stage(&mut tx, tight()).expect("staged");
+    let error = tx.commit().await.expect_err("refused before commit");
+    assert_eq!(error.diagnostic().code().as_str(), code);
+    assert!(staged.outcome().is_err());
+    assert_eq!(state(&borrowed).await, unchanged);
+
+    let (name, proxied) = seeded("step-limit-proxy").await;
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = staged_live::proxy_with(&name, policy, false, declared, STEP_SCOPE).await;
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = purchase.stage(&mut remote, tight()).expect("staged");
+    let error = remote.commit().await.expect_err("refused in the reply");
+    assert_eq!(error.diagnostic().code().as_str(), code, "{error:?}");
+    assert!(staged.outcome().is_err());
+    assert_eq!(state(&proxied).await, unchanged);
+    eprintln!("refused with {code}");
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(borrowed).await;
+    drop_database(proxied).await;
 }

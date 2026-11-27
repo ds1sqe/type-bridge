@@ -84,6 +84,8 @@ mod query_plan_exec;
 pub mod remote_signing;
 pub mod runtime_projection;
 pub mod session;
+/// Statements recorded as steps, built, explained and staged.
+pub mod step_program;
 pub mod value;
 mod write_result;
 

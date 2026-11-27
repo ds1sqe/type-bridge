@@ -5689,4 +5689,126 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(state.lock().unwrap().events, ["define", "commit", "close"]);
     }
+
+    /// A statement recorded as steps: insert a person, answering its model.
+    fn step_insert(registry: &Arc<DescriptorRegistry>) -> crate::step_program::StepProgram {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        let (step, _) = type_bridge_contract::query_steps::insert(
+            TypeId::new(TypeKind::Entity, "person").unwrap(),
+            vec![],
+            vec![],
+        );
+        crate::step_program::StepProgram::new(Arc::clone(registry), step.record().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn step_programs_explain_offline_trace_at_staging_and_answer_on_both_targets() {
+        use crate::step_program::{StepError, StepOutcome};
+        use type_bridge_contract::query_steps::StepResult;
+        for proxy in [false, true] {
+            let (remote, registry, _) = proxy_match_fixture(Default::default(), false, None);
+            let registry = Arc::new(registry);
+            let program = step_insert(&registry);
+            assert!(matches!(program.result(), StepResult::One(_)));
+            assert!(program.writes());
+            // No transaction or connection: the plans' own program.
+            let explanation = program.explain().unwrap();
+            assert_eq!(
+                explanation.canonical_bytes().unwrap(),
+                crate::execution_program::ExecutionProgram::Bound(program.plans())
+                    .explain()
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap()
+            );
+            let (mut tx, state) = if proxy {
+                (remote, None)
+            } else {
+                let (tx, state) = fixture(TransactionOptions::default());
+                state.lock().unwrap().snapshot_documents = Some(vec![
+                    serde_json::json!({"_iid":"0x01", "_type":"person", "attributes":{}}),
+                ]);
+                (tx, Some(state))
+            };
+            let (events, dispatch) = crate::debug::capture_events();
+            let staged = tracing::dispatcher::with_default(&dispatch, || {
+                program.stage(&mut tx, Default::default())
+            })
+            .unwrap();
+            let programs = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.program")
+                .map(|event| event.fields["program"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                programs,
+                [String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()],
+                "proxy={proxy}"
+            );
+            assert!(matches!(staged.outcome(), Err(StepError::Pending(_))));
+            tx.commit().await.unwrap();
+            match staged.outcome().unwrap() {
+                StepOutcome::Models(models) => assert_eq!(models.row_count(), 1),
+                other => panic!("an insert answers its model, not {other:?}"),
+            }
+            if let Some(state) = state {
+                assert!(state.lock().unwrap().events.iter().any(|e| e == "commit"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn step_models_over_the_answer_limit_roll_back_before_the_provider_commits() {
+        let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
+        let program = step_insert(&Arc::new(registry));
+        let (mut tx, state) = fixture(TransactionOptions::default());
+        state.lock().unwrap().snapshot_documents = Some(vec![
+            serde_json::json!({"_iid":"0x01", "_type":"person", "attributes":{}}),
+        ]);
+        let staged = program
+            .stage(
+                &mut tx,
+                crate::QueryExecutionResourceLimits {
+                    items: 0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let error = tx.commit().await.unwrap_err();
+        assert_eq!(error.diagnostic().code(), ErrorCode::PROCESSED_ITEM_LIMIT);
+        assert!(staged.outcome().is_err());
+        let events = state.lock().unwrap().events.clone();
+        assert!(!events.iter().any(|event| event == "commit"), "{events:?}");
+        assert!(events.iter().any(|event| event == "rollback"), "{events:?}");
+    }
+
+    #[test]
+    fn a_plan_authority_alone_builds_statements_without_models() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::{StepResult, Thing};
+        let declared = crate::query_plan_exec::race::schema();
+        let authority = crate::plan_authority::QueryAuthority::from_declared_bytes(
+            &type_bridge_contract::schema::encode_declared_schema(&declared).unwrap(),
+            "step-authority",
+            "typedb-3.13.6/v1",
+        )
+        .unwrap();
+        let item = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        let counted = crate::step_program::StepProgram::without_models(
+            &authority,
+            item.step().count().record().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(counted.result(), &StepResult::Count);
+        assert!(!counted.writes());
+        let error = crate::step_program::StepProgram::without_models(
+            &authority,
+            item.step().record().unwrap(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.code().as_str(), "plan_returning_models_shape");
+    }
 }

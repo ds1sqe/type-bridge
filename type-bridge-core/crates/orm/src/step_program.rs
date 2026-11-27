@@ -1,0 +1,432 @@
+//! The program a statement recorded as steps runs as.
+//!
+//! [`StepProgram::new`] builds a statement recorded by
+//! [`type_bridge_contract::query_steps`] under a model registry: one plan,
+//! or one plan with the statements that fetch its models. Every statement
+//! is fixed when the program is built, so the program is the same on every
+//! target. A statement that answers no models needs only a plan authority
+//! ([`StepProgram::without_models`]). [`StepProgram::explain`] shows it
+//! without a connection, and
+//! [`StepProgram::stage`] queues it in a transaction, direct or proxy,
+//! through the same staged entries; the staged call's
+//! `type_bridge.plan.program` TRACE event carries the same explanation.
+
+use std::sync::Arc;
+
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::query_plan::{QueryOutput, QueryPlan};
+use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
+
+use crate::_registry::DescriptorRegistry;
+use crate::QueryExecutionResourceLimits;
+use crate::execution_program::{ExecutionProgram, ExecutionProgramExplanation};
+use crate::match_request::descriptor_plan::MatchRequestAdapterAuthority;
+use crate::match_request::{DescriptorId, OwnedPlanFetchResult, PlanFetchStack};
+use crate::plan_authority::QueryAuthority;
+use crate::query_plan_exec::PlanAnswer;
+use crate::session::database::Database;
+use crate::session::staged::{
+    CommitError, Pending, PendingError, Transaction, TransactionKind, TransactionOptions,
+};
+
+pub(crate) fn descriptor(type_id: &TypeId) -> DescriptorId {
+    let kind = match type_id.kind() {
+        TypeKind::Relation => "relation",
+        _ => "entity",
+    };
+    DescriptorId::new(format!("{kind}:{}", type_id.label().as_str()))
+}
+
+/// A model fetch staged as one group; it keeps the stack's plan slice.
+struct StepModels(PlanFetchStack);
+
+impl AsRef<[QueryPlan]> for StepModels {
+    fn as_ref(&self) -> &[QueryPlan] {
+        self.0.plans()
+    }
+}
+
+impl AsRef<PlanFetchStack> for StepModels {
+    fn as_ref(&self) -> &PlanFetchStack {
+        &self.0
+    }
+}
+
+enum Body {
+    Plan(Box<QueryPlan>),
+    Models(Arc<StepModels>, Arc<DescriptorRegistry>),
+}
+
+/// A recorded statement built under a model registry, or under a plan
+/// authority when it answers no models.
+pub struct StepProgram {
+    result: StepResult,
+    default_window: bool,
+    body: Body,
+}
+
+impl StepProgram {
+    /// Build `recorded` under `registry`'s installed schema authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns plan validation failures, or a model projection the fetch
+    /// stack cannot prove complete.
+    pub fn new(registry: Arc<DescriptorRegistry>, recorded: Recorded) -> Result<Self, Diagnostic> {
+        let authority = MatchRequestAdapterAuthority::from_registry(&registry)?;
+        let semantics = authority
+            .context()
+            .managed_state()
+            .managed_semantic_schema()
+            .clone();
+        let Recorded {
+            mut builder,
+            result,
+            models,
+            default_window,
+        } = recorded;
+        let body = match models {
+            Models::None => Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
+            Models::Columns => {
+                let plan = builder.build(authority.declared(), semantics)?;
+                let QueryOutput::Rows { columns } = plan.output() else {
+                    return Err(Diagnostic::new(
+                        ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                        "a step plan's models come from its output columns",
+                    ));
+                };
+                let shapes = match &result {
+                    StepResult::Rows(shapes)
+                    | StepResult::Optional(shapes)
+                    | StepResult::One(shapes) => shapes.as_slice(),
+                    _ => &[],
+                };
+                let slots: Vec<_> = columns
+                    .iter()
+                    .zip(shapes)
+                    .filter_map(|(binding, shape)| match shape {
+                        ResultColumn::Model { type_id, .. } => {
+                            Some((*binding, descriptor(type_id)))
+                        }
+                        ResultColumn::Value => None,
+                    })
+                    .collect();
+                let stack = crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?;
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+            }
+            Models::Written { thing, type_id } => {
+                let roles = crate::match_request::plan_fetch_stack::model_document_roles(
+                    &registry, &authority, &type_id,
+                )?;
+                // Before a delete of the thing, this is its snapshot.
+                builder.fetch_held(thing, roles);
+                let plan = builder.build(authority.declared(), semantics)?;
+                let stack = crate::match_request::build_plan_fetch_stack(
+                    &registry,
+                    &plan,
+                    &[(thing, descriptor(&type_id))],
+                )?;
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+            }
+        };
+        Ok(Self {
+            result,
+            default_window,
+            body,
+        })
+    }
+
+    /// Build `recorded` under a plan authority alone, for a statement that
+    /// answers no models: a count, existence, values, or a write ending in
+    /// `count`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a statement that answers models
+    /// (`plan_returning_models_shape`); returns plan validation failures.
+    pub fn without_models(
+        authority: &QueryAuthority,
+        recorded: Recorded,
+    ) -> Result<Self, Diagnostic> {
+        let Recorded {
+            builder,
+            result,
+            models,
+            default_window,
+        } = recorded;
+        if models != Models::None {
+            return Err(Diagnostic::new(
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                "a statement that answers models is built under its model registry",
+            ));
+        }
+        let semantics = authority
+            .context()
+            .managed_state()
+            .managed_semantic_schema()
+            .clone();
+        Ok(Self {
+            result,
+            default_window,
+            body: Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
+        })
+    }
+
+    /// What the statement answers.
+    #[must_use]
+    pub fn result(&self) -> &StepResult {
+        &self.result
+    }
+
+    /// The program's plans, in execution order.
+    #[must_use]
+    pub fn plans(&self) -> &[QueryPlan] {
+        match &self.body {
+            Body::Plan(plan) => std::slice::from_ref(plan.as_ref()),
+            Body::Models(models, _) => models.0.plans(),
+        }
+    }
+
+    /// Whether the statement writes.
+    #[must_use]
+    pub fn writes(&self) -> bool {
+        self.plans().iter().any(QueryPlan::writes)
+    }
+
+    /// The program this statement runs as, without a connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lowering failure.
+    pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
+        ExecutionProgram::Bound(self.plans()).explain()
+    }
+
+    /// Queue the statement in `transaction`; its outcome resolves after
+    /// commit. `limits` bound the model answer, which is proved before the
+    /// provider commits on a direct target and inside the atomic reply on a
+    /// proxy, so models over them refuse the commit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a closed transaction, a write in a read transaction, or a
+    /// program over the statement limit.
+    pub fn stage(
+        &self,
+        transaction: &mut Transaction,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StagedStep, PendingError> {
+        crate::execution_program::trace_program(|| {
+            self.explain()
+                .map_err(|error| error.code().as_str().to_owned())
+        });
+        let pending = match &self.body {
+            Body::Plan(plan) => StagedPending::Plan(transaction.stage_plan(plan)?),
+            Body::Models(models, registry) => StagedPending::Models(transaction.stage_plan_fetch(
+                Arc::clone(models),
+                Arc::clone(registry),
+                limits,
+            )?),
+        };
+        Ok(StagedStep {
+            result: self.result.clone(),
+            default_window: self.default_window,
+            pending,
+        })
+    }
+}
+
+impl Database {
+    /// Run a read statement in its own read transaction, its models
+    /// bounded by `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a statement that writes; returns staging, commit and answer
+    /// failures.
+    pub async fn read_step(
+        &self,
+        program: &StepProgram,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StepOutcome, StepError> {
+        self.fire_step(program, TransactionKind::Read, limits).await
+    }
+
+    /// Run a statement in its own write transaction and commit it, its
+    /// models bounded by `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns staging, commit and answer failures.
+    pub async fn write_step(
+        &self,
+        program: &StepProgram,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StepOutcome, StepError> {
+        self.fire_step(program, TransactionKind::Write, limits)
+            .await
+    }
+
+    async fn fire_step(
+        &self,
+        program: &StepProgram,
+        kind: TransactionKind,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StepOutcome, StepError> {
+        let mut transaction = self.transaction(TransactionOptions {
+            kind: Some(kind),
+            ..TransactionOptions::default()
+        });
+        let staged = program
+            .stage(&mut transaction, limits)
+            .map_err(StepError::Pending)?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| StepError::Commit(Box::new(error)))?;
+        staged.outcome()
+    }
+}
+
+enum StagedPending {
+    Plan(Pending<PlanAnswer>),
+    Models(Pending<OwnedPlanFetchResult>),
+}
+
+/// A queued statement; its outcome resolves after commit.
+pub struct StagedStep {
+    result: StepResult,
+    default_window: bool,
+    pending: StagedPending,
+}
+
+/// A committed statement's answer, checked against its [`StepResult`].
+pub enum StepOutcome {
+    /// A count: of a read's rows, or of the rows a write wrote.
+    Count(u64),
+    /// Whether a read matched.
+    Exists(bool),
+    /// Rows of values: reductions and value selections.
+    Values(Arc<PlanAnswer>),
+    /// Rows of models and values, proved against the schema.
+    Models(Arc<OwnedPlanFetchResult>),
+}
+
+impl std::fmt::Debug for StepOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Count(count) => formatter.debug_tuple("Count").field(count).finish(),
+            Self::Exists(exists) => formatter.debug_tuple("Exists").field(exists).finish(),
+            Self::Values(answer) => formatter.debug_tuple("Values").field(answer).finish(),
+            Self::Models(models) => formatter
+                .debug_struct("Models")
+                .field("rows", &models.row_count())
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl StepOutcome {
+    /// The outcome as JSON, for bindings that decode it themselves:
+    /// `{"kind": "count" | "exists", "value": ..}`, `{"kind": "values",
+    /// "rows": [..]}` or `{"kind": "models", "rows": n, "models": ..}` with
+    /// the validated model result.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Self::Count(count) => serde_json::json!({"kind": "count", "value": count}),
+            Self::Exists(exists) => serde_json::json!({"kind": "exists", "value": exists}),
+            Self::Values(answer) => match answer.as_ref() {
+                PlanAnswer::Rows(rows) | PlanAnswer::Documents(rows) => {
+                    serde_json::json!({"kind": "values", "rows": rows})
+                }
+                PlanAnswer::Count(count) | PlanAnswer::Matched(count) => {
+                    serde_json::json!({"kind": "count", "value": count})
+                }
+                PlanAnswer::Exists(exists) => {
+                    serde_json::json!({"kind": "exists", "value": exists})
+                }
+            },
+            Self::Models(models) => serde_json::json!({
+                "kind": "models",
+                "rows": models.row_count(),
+                "models": models.result().result(),
+            }),
+        }
+    }
+}
+
+impl StagedStep {
+    /// The committed outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns the pending failure, `query_model_exactly_one` when a
+    /// one-row result has none or several (or an at-most-one result has
+    /// several), or `query_model_complete_rows_exceeded` when a read without
+    /// a limit of its own matched more than [`DEFAULT_ROWS`] rows.
+    pub fn outcome(&self) -> Result<StepOutcome, StepError> {
+        let outcome = match &self.pending {
+            StagedPending::Plan(pending) => {
+                let answer = pending.get().map_err(StepError::Pending)?;
+                match answer.as_ref() {
+                    PlanAnswer::Count(count) | PlanAnswer::Matched(count) => {
+                        StepOutcome::Count(*count)
+                    }
+                    PlanAnswer::Exists(exists) => StepOutcome::Exists(*exists),
+                    _ => StepOutcome::Values(answer),
+                }
+            }
+            StagedPending::Models(pending) => {
+                StepOutcome::Models(pending.get().map_err(StepError::Pending)?)
+            }
+        };
+        let rows = match &outcome {
+            StepOutcome::Values(answer) => match answer.as_ref() {
+                PlanAnswer::Rows(rows) => Some(rows.len()),
+                _ => None,
+            },
+            StepOutcome::Models(models) => Some(models.row_count()),
+            _ => None,
+        };
+        if let Some(rows) = rows {
+            let exactly_one = || {
+                StepError::Answer(
+                    Diagnostic::new(
+                        ErrorCode::QUERY_MODEL_EXACTLY_ONE,
+                        "The query did not select exactly one result",
+                    )
+                    .with_detail("actual", i64::try_from(rows).unwrap_or(i64::MAX)),
+                )
+            };
+            match &self.result {
+                StepResult::One(_) if rows != 1 => return Err(exactly_one()),
+                StepResult::Optional(_) if rows > 1 => return Err(exactly_one()),
+                StepResult::Rows(_)
+                    if self.default_window
+                        && u64::try_from(rows).unwrap_or(u64::MAX) > DEFAULT_ROWS =>
+                {
+                    return Err(StepError::Answer(Diagnostic::new(
+                        ErrorCode::QUERY_MODEL_COMPLETE_ROWS_EXCEEDED,
+                        "more distinct rows matched than the complete fetch accepts",
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(outcome)
+    }
+}
+
+/// Why a statement has no outcome.
+#[derive(Debug)]
+pub enum StepError {
+    /// Staging refused the statement, or its answer failed.
+    Pending(PendingError),
+    /// The transaction did not commit.
+    Commit(Box<CommitError>),
+    /// The committed answer breaks the statement's result shape.
+    Answer(Diagnostic),
+}
