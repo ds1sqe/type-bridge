@@ -1188,16 +1188,22 @@ fn display_workspace(error: TypeBridgeWorkspaceError) -> String {
     }
 }
 
-/// Render an offline contract diagnostic with its `hint` detail.
+/// Render an offline contract diagnostic with its `leftover` and `hint`
+/// details.
 fn display_diagnostic(diagnostic: Diagnostic) -> String {
     with_hint(diagnostic.to_string(), &diagnostic)
 }
 
-fn with_hint(rendered: String, diagnostic: &Diagnostic) -> String {
-    match diagnostic.details().get("hint") {
-        Some(DiagnosticDetailValue::Text(hint)) => format!("{rendered}\n  hint: {hint}"),
-        _ => rendered,
+fn with_hint(mut rendered: String, diagnostic: &Diagnostic) -> String {
+    if let Some(DiagnosticDetailValue::TextList(files)) = diagnostic.details().get("leftover") {
+        for file in files {
+            rendered.push_str(&format!("\n  leftover: {file}"));
+        }
     }
+    if let Some(DiagnosticDetailValue::Text(hint)) = diagnostic.details().get("hint") {
+        rendered.push_str(&format!("\n  hint: {hint}"));
+    }
+    rendered
 }
 
 /// Render one secure lifecycle failure after credentials have been resolved.
@@ -3685,6 +3691,29 @@ mod migration_command_tests {
         migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
         migration(make("noop")).expect("the join reaches the workspace schema");
         assert!(!migrations.join("0004_noop.tbmigration.json").exists());
+    }
+
+    #[test]
+    fn a_diagnostic_prints_its_leftover_files_then_its_hint() {
+        let diagnostic = Diagnostic::new(
+            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
+            type_bridge_contract::diagnostic::DiagnosticCode::new(
+                "workspace_migration_rebase_remove_failed",
+            )
+            .unwrap(),
+            "rebased branch file could not be removed",
+        )
+        .with_detail(
+            "leftover",
+            vec![
+                "m/0003_unit.typeql".to_owned(),
+                "m/0002_team.typeql".to_owned(),
+            ],
+        )
+        .with_detail("hint", "delete them");
+        assert!(display_diagnostic(diagnostic).ends_with(
+            "\n  leftover: m/0003_unit.typeql\n  leftover: m/0002_team.typeql\n  hint: delete them"
+        ));
     }
 
     #[test]

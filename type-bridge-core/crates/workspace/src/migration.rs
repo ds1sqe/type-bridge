@@ -531,25 +531,7 @@ impl TypeBridgeWorkspace {
                 .map(|rebased| rebased.migration())
                 .zip(previews.iter().map(String::as_str)),
         )?;
-        for id in rebase.removed().iter().rev() {
-            for name in [
-                format!("{}.tbmigration.json", id.name().as_str()),
-                format!("{}.typeql", id.name().as_str()),
-            ] {
-                match directory
-                    .directory()
-                    .remove_file(std::ffi::OsStr::new(&name))
-                {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(history_file_error(
-                            "workspace_migration_rebase_remove_failed",
-                            format!("rebased branch file {name} could not be removed: {error}"),
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-        }
+        delete_branch_files(directory, rebase.removed())?;
         Ok(MigrationRebaseOutcome::Rebased(Box::new(rebase)))
     }
 
@@ -885,6 +867,64 @@ fn publish_all<'a>(
     Ok(())
 }
 
+/// Delete the manifest and preview of each replaced branch migration, from
+/// the branch tip down. A failure names, as `leftover`, the failing file and
+/// every branch file after it that still exists.
+fn delete_branch_files(
+    directory: &MigrationDirectoryAuthority,
+    removed: &[MigrationId],
+) -> Result<(), TypeBridgeWorkspaceError> {
+    let names = removed
+        .iter()
+        .rev()
+        .flat_map(|id| {
+            [
+                format!("{}.tbmigration.json", id.name().as_str()),
+                format!("{}.typeql", id.name().as_str()),
+            ]
+        })
+        .collect::<Vec<_>>();
+    for (index, name) in names.iter().enumerate() {
+        match directory
+            .directory()
+            .remove_file(std::ffi::OsStr::new(name))
+        {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                let leftover = names[index..]
+                    .iter()
+                    .filter(|name| {
+                        !matches!(
+                            directory
+                                .directory()
+                                .entry_exists(std::ffi::OsStr::new(name)),
+                            Ok(false)
+                        )
+                    })
+                    .map(|name| directory.display_path().join(name).display().to_string())
+                    .collect::<Vec<_>>();
+                return Err(TypeBridgeWorkspaceError::Contract(
+                    Diagnostic::new(
+                        type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
+                        type_bridge_contract::diagnostic::DiagnosticCode::new(
+                            "workspace_migration_rebase_remove_failed",
+                        )
+                        .expect("static workspace diagnostic code"),
+                        format!("rebased branch file {name} could not be removed: {error}"),
+                    )
+                    .with_detail("leftover", leftover)
+                    .with_detail(
+                        "hint",
+                        "delete them; do not rerun the rebase: the rebased migrations are \
+                         published, and a rerun would transplant their steps again",
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn history_file_error(code: &'static str, message: String) -> TypeBridgeWorkspaceError {
     TypeBridgeWorkspaceError::Contract(Diagnostic::new(
         type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
@@ -1075,4 +1115,61 @@ fn preview_publish_error(message: String) -> TypeBridgeWorkspaceError {
         .expect("static code"),
         message,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_branch_deletion_names_every_remaining_branch_file() {
+        let root = std::env::temp_dir().join(format!(
+            "type-bridge-workspace-branch-deletion-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for file in [
+            "0002_team.tbmigration.json",
+            "0002_team.typeql",
+            "0003_unit.tbmigration.json",
+        ] {
+            std::fs::write(root.join(file), "{}").unwrap();
+        }
+        // The tip's preview cannot be removed as a file.
+        std::fs::create_dir(root.join("0003_unit.typeql")).unwrap();
+        let directory = MigrationDirectoryAuthority {
+            directory: MigrationDirectory::open_ambient(&root).unwrap(),
+            configured_path: root.clone(),
+            owner: Arc::new(()),
+        };
+        let removed = ["0002_team", "0003_unit"].map(|name| MigrationId::new("app", name).unwrap());
+        let Err(TypeBridgeWorkspaceError::Contract(error)) =
+            delete_branch_files(&directory, &removed)
+        else {
+            panic!("the tip's preview stays");
+        };
+        assert_eq!(
+            error.code().as_str(),
+            "workspace_migration_rebase_remove_failed"
+        );
+        let Some(DiagnosticDetailValue::TextList(leftover)) = error.details().get("leftover")
+        else {
+            panic!("the remaining files are named: {error}");
+        };
+        let leftover = leftover
+            .iter()
+            .map(|path| Path::new(path).file_name().unwrap().to_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            leftover,
+            [
+                "0003_unit.typeql",
+                "0002_team.tbmigration.json",
+                "0002_team.typeql"
+            ]
+        );
+        assert!(!root.join("0003_unit.tbmigration.json").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

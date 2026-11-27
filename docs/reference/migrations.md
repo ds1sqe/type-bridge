@@ -764,6 +764,10 @@ rewrites an unpublished branch as new migrations on top of another head.
 6. Publish the rebased migrations with their previews, then delete each
    removed manifest and preview from the branch tip down; every intermediate
    directory is a valid history. A failed publication withdraws its files.
+   A failed deletion (`workspace_migration_rebase_remove_failed`) names the
+   failing file and every branch file still present (`leftover`): delete
+   them by hand and do not rerun the rebase, which would transplant the
+   branch again onto history that already holds it.
 
 The environment read is not a lease: an environment that applies the branch
 between the read and the deletion is not detected. An environment that
