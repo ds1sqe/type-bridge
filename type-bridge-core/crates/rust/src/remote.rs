@@ -922,14 +922,14 @@ fn connect_error(error: type_bridge_contract::sdk_diagnostic::SdkExecutionDiagno
 }
 
 fn remote_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    Error::from_sdk(lower_remote_query_diagnostic(error))
+    Error::from_remote_sdk(lower_remote_query_diagnostic(error))
 }
 
 fn remote_model_input_error(error: RemoteModelQueryError) -> Error {
     match error {
         RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
         RemoteModelQueryError::Diagnostic(error) => {
-            Error::from_sdk(lower_remote_query_diagnostic(error))
+            Error::from_remote_sdk(lower_remote_query_diagnostic(error))
         }
         RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
@@ -939,7 +939,7 @@ fn remote_model_hydration_error(error: RemoteModelQueryError) -> Error {
     match error {
         RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
         RemoteModelQueryError::Diagnostic(error) => {
-            Error::from_sdk(lower_remote_query_diagnostic(error))
+            Error::from_remote_sdk(lower_remote_query_diagnostic(error))
         }
         RemoteModelQueryError::Match(error) => Error::from_match(error),
     }

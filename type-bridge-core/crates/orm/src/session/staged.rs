@@ -646,6 +646,12 @@ impl CommitError {
             context: self.context.clone(),
         }
     }
+    /// The server's signed refusal, when a proxy commit was refused.
+    #[must_use]
+    pub fn remote_refusal(&self) -> Option<&SdkExecutionDiagnostic> {
+        self.remote.as_deref()
+    }
+
     /// Canonical diagnostic retaining structural staged index and schema context.
     #[must_use]
     pub fn diagnostic(&self) -> SdkExecutionDiagnostic {

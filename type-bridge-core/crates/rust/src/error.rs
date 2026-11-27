@@ -194,14 +194,10 @@ impl Error {
         message: impl Into<String>,
         source: Option<Box<dyn StdError + Send + Sync + 'static>>,
     ) -> Self {
-        let known = ErrorCode::find(code).unwrap_or(ErrorCode::REMOTE_CODE_UNKNOWN);
+        let mut details = BTreeMap::new();
+        let known = remote_code(code, &mut details);
         let mut error = Self::coded(known, Vec::new(), message, source);
-        if known == ErrorCode::REMOTE_CODE_UNKNOWN && code != known.as_str() {
-            error
-                .0
-                .details
-                .insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
-        }
+        error.0.details = details;
         error.0.commit_failure = match known {
             ErrorCode::COMMIT_OUTCOME_UNKNOWN => Some(CommitFailure::OutcomeUnknown),
             ErrorCode::COMMIT_DEFINITELY_ABORTED => Some(CommitFailure::Rejected),
@@ -315,17 +311,24 @@ impl Error {
 
     /// The error for a core execution diagnostic, as every SDK reports it.
     pub(crate) fn from_sdk(diagnostic: SdkExecutionDiagnostic) -> Self {
-        Self::from_sdk_with_path(diagnostic, typed_sdk_path)
+        Self::from_sdk_with_path(diagnostic, typed_sdk_path, known_code)
+    }
+
+    /// A server's refusal: a code the table lacks is `remote_code_unknown`,
+    /// as for [`Self::remote`].
+    pub(crate) fn from_remote_sdk(diagnostic: SdkExecutionDiagnostic) -> Self {
+        Self::from_sdk_with_path(diagnostic, typed_sdk_path, remote_code)
     }
 
     /// A projected batch diagnostic; its argument segments stay arguments.
     pub(crate) fn from_projected_batch(diagnostic: SdkExecutionDiagnostic) -> Self {
-        Self::from_sdk_with_path(diagnostic, typed_projected_batch_path)
+        Self::from_sdk_with_path(diagnostic, typed_projected_batch_path, known_code)
     }
 
     fn from_sdk_with_path(
         diagnostic: SdkExecutionDiagnostic,
         path: fn(&SdkDiagnosticPathSegment) -> ErrorPathSegment,
+        table_code: fn(&str, &mut BTreeMap<String, ErrorDetail>) -> ErrorCode,
     ) -> Self {
         let mut details: BTreeMap<String, ErrorDetail> = diagnostic
             .error_details()
@@ -333,7 +336,7 @@ impl Error {
             .collect();
         let raw_code = diagnostic.code().as_str().to_owned();
         Self(Box::new(Inner {
-            code: known_code(&raw_code, &mut details),
+            code: table_code(&raw_code, &mut details),
             message: diagnostic.error_message().to_owned(),
             path: diagnostic.path().iter().map(path).collect(),
             details,
@@ -430,7 +433,11 @@ impl Error {
 
     /// A failed commit, naming how it ended.
     pub(crate) fn from_commit(error: type_bridge_orm::session::staged::CommitError) -> Self {
-        let mut commit = Self::from_sdk(error.diagnostic());
+        let mut commit = if error.remote_refusal().is_some() {
+            Self::from_remote_sdk(error.diagnostic())
+        } else {
+            Self::from_sdk(error.diagnostic())
+        };
         commit.0.source = Some(Box::new(error));
         commit
     }
@@ -442,6 +449,8 @@ impl Error {
             PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
                 Self::from_contract_diagnostic(*diagnostic)
             }
+            // A refused pending answer carries the server's refusal.
+            PendingError::Refused { diagnostic, .. } => Self::from_remote_sdk(*diagnostic),
             error => Self::from_sdk(
                 error
                     .sdk_diagnostic()
@@ -578,6 +587,16 @@ fn known_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorC
     ErrorCode::find(code).unwrap_or_else(|| {
         details.insert("code".into(), ErrorDetail::Text(code.to_owned()));
         ErrorCode::INTERNAL_FAILURE
+    })
+}
+
+/// The table code for a `code` a server or an application transport sent;
+/// one the table lacks is `remote_code_unknown`, with the code in detail
+/// `remote_code`.
+fn remote_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorCode {
+    ErrorCode::find(code).unwrap_or_else(|| {
+        details.insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
+        ErrorCode::REMOTE_CODE_UNKNOWN
     })
 }
 
@@ -929,6 +948,26 @@ mod tests {
         let refused = Error::remote("commit_definitely_aborted", "STC2", None);
         assert_eq!(refused.commit_failure(), Some(CommitFailure::Rejected));
         assert!(refused.retry_safe());
+    }
+
+    #[test]
+    fn a_server_refusal_under_an_unknown_code_is_remote_code_unknown() {
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
+        let refusal = SdkExecutionDiagnostic::transaction_failure(
+            SdkDiagnosticCode::new("application_policy_refusal").unwrap(),
+            SdkDiagnosticMessage::new("The server refused the staged transaction").unwrap(),
+        );
+        let error = Error::from_pending(type_bridge_orm::session::staged::PendingError::Refused {
+            op_index: None,
+            diagnostic: Box::new(refusal.clone()),
+        });
+        assert_eq!(error.code(), ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(
+            error.details().get("remote_code"),
+            Some(&ErrorDetail::Text("application_policy_refusal".into()))
+        );
+        // The same unknown code raised locally is a TypeBridge bug.
+        assert_eq!(Error::from_sdk(refusal).code(), ErrorCode::INTERNAL_FAILURE);
     }
 
     #[test]
