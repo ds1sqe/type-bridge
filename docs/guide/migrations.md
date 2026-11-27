@@ -246,7 +246,10 @@ type-bridge migration merge --name sync \
 Repeat `--accept-drop` per change; there is no flag that accepts them all.
 
 `--output json` prints `typebridge.migration-merge-report/v1`. If a merge is
-interrupted before the join is written, delete its arms and rerun.
+interrupted before the join is written, delete its arms and rerun. Two
+developers who merge the same two branches separately leave two joins that
+cannot be merged again (`migration_apply_join_unreachable`): keep one, and
+redo the other's follow-up work on top of it.
 
 ## Rebase an unpublished branch
 

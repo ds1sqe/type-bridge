@@ -709,6 +709,15 @@ is offline:
    steps again.
 6. Print the report.
 
+Known limit: when the common ancestors end in two migrations that declare one
+schema (two independent merges of the same two branches, say), each arm of a
+join on the other head's path continues only one of them, so no walk from the
+common ancestors reaches that join. The merge is refused with
+`migration_apply_join_unreachable` rather than replay a branch the head
+already holds. Keep one of the two merges: delete the other where no
+environment has applied it, and author what followed it again on top of the
+one kept.
+
 Arms are ordinary manifests for approval: an arm carrying the other side's
 destructive, backfill or data steps is approved by its own identity in every
 environment that applies it. The journal is unchanged by a merge; the join's

@@ -879,3 +879,45 @@ fn rebase_heads_are_selected_and_branches_must_be_linear() {
     };
     assert_eq!(code(&error), "migration_rebase_nonlinear_branch");
 }
+
+/// Two independent merges of the same two branches, whose tips declare one
+/// schema, leave common ancestors with two frontier members. Each arm of the
+/// other head's join continues only one of them, so joining the two merges
+/// fails closed rather than replay a branch the head already holds.
+#[test]
+fn joining_two_merges_of_equal_branch_tips_fails_closed() {
+    let mut history = History::default();
+    let base = history.make(None, "base", "entity person;");
+    let tip = "entity person; entity company;";
+    history.make(Some(&base), "left", tip);
+    history.make(Some(&base), "right", tip);
+    let graph = history.graph();
+    let heads = select_merge_heads(&graph, None).unwrap();
+    let merged = "entity person; entity company; entity unit;";
+    let merges = ["align", "sync"].map(|name| {
+        generate_merge_migration(
+            &graph,
+            &MigrationMergeRequest {
+                app_label: "example",
+                base_name: name,
+                heads: &heads,
+                genesis_source: &schema(""),
+                desired: &schema(merged),
+                accepted_drops: &BTreeSet::new(),
+                context: &context(),
+            },
+        )
+        .unwrap()
+    });
+    for merge in &merges {
+        assert_eq!(merge.arms().len(), 2);
+        for arm in merge.arms() {
+            history.push(arm.manifest().clone());
+        }
+        history.push(merge.join().manifest().clone());
+    }
+    let Err(MigrationMergeError::Contract(error)) = history.merge(merged) else {
+        panic!("the criss-cross join is refused");
+    };
+    assert_eq!(error.code().as_str(), "migration_apply_join_unreachable");
+}
