@@ -58,7 +58,7 @@ where
         ProjectedManagerFilterExecutor::new(installed)
             .all_including_subtypes_on_target(target, &id, manager_read_control(target))
             .await
-            .map_err(crate::remote::target_error)?
+            .map_err(crate::remote::read_target_error)?
             .into_iter()
             .map(|thing| {
                 let hydrated =
@@ -84,7 +84,7 @@ where
         ProjectedManagerFilterExecutor::new(installed)
             .count_including_subtypes_on_target(target, &id, manager_read_control(target))
             .await
-            .map_err(crate::remote::target_error)
+            .map_err(crate::remote::read_target_error)
     }
 }
 

@@ -182,19 +182,29 @@ impl Error {
     ///
     /// A `code` the code table does not know is reported as
     /// `remote_code_unknown`, with the given code in detail `remote_code`.
+    /// `commit_outcome_unknown` (a lost reply) and
+    /// `commit_definitely_aborted` (a refused commit) carry their commit
+    /// outcome.
     #[must_use]
     pub fn remote(
         code: &str,
         message: impl Into<String>,
         source: Option<Box<dyn StdError + Send + Sync + 'static>>,
     ) -> Self {
-        Self::coded(
-            known_code(code, &mut BTreeMap::new()),
-            Vec::new(),
-            message,
-            source,
-        )
-        .with_unknown_code(code)
+        let known = ErrorCode::find(code).unwrap_or(ErrorCode::REMOTE_CODE_UNKNOWN);
+        let mut error = Self::coded(known, Vec::new(), message, source);
+        if known == ErrorCode::REMOTE_CODE_UNKNOWN && code != known.as_str() {
+            error
+                .0
+                .details
+                .insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
+        }
+        error.0.commit_failure = match known {
+            ErrorCode::COMMIT_OUTCOME_UNKNOWN => Some(CommitFailure::OutcomeUnknown),
+            ErrorCode::COMMIT_DEFINITELY_ABORTED => Some(CommitFailure::Rejected),
+            _ => None,
+        };
+        error
     }
 
     /// A Rust-side refusal with its code, a flat generated path and text.
@@ -441,6 +451,7 @@ impl Error {
         Self::from_sdk(type_bridge_orm::lower_match_error(&error))
     }
 
+    /// An ORM failure of a write, a connection or a local check.
     pub(crate) fn from_orm(error: type_bridge_orm::OrmError) -> Self {
         use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
         let operation = if matches!(error, type_bridge_orm::OrmError::Connection(_)) {
@@ -448,6 +459,15 @@ impl Error {
         } else {
             SdkProviderOperation::Write
         };
+        Self::from_orm_at(error, operation)
+    }
+
+    /// An ORM failure of a provider `operation`, which names it in detail
+    /// `operation`.
+    pub(crate) fn from_orm_at(
+        error: type_bridge_orm::OrmError,
+        operation: type_bridge_contract::sdk_diagnostic::SdkProviderOperation,
+    ) -> Self {
         Self::from_sdk(type_bridge_orm::lower_execution_error(error, operation))
     }
 
@@ -480,22 +500,16 @@ impl Error {
         );
         self
     }
-
-    fn with_unknown_code(mut self, code: &str) -> Self {
-        if self.0.code == ErrorCode::REMOTE_CODE_UNKNOWN && self.0.code.as_str() != code {
-            self.0
-                .details
-                .insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
-        }
-        self
-    }
 }
 
 impl Error {
     /// The code a validator or transport reported, in the table or not.
     pub(crate) fn reported_code(&self) -> &str {
-        match self.0.details.get("remote_code") {
-            Some(ErrorDetail::Text(code)) => code,
+        match (
+            self.0.details.get("remote_code"),
+            self.0.details.get("code"),
+        ) {
+            (Some(ErrorDetail::Text(code)), _) | (_, Some(ErrorDetail::Text(code))) => code,
             _ => self.0.code.as_str(),
         }
     }
@@ -553,12 +567,14 @@ impl Error {
     }
 }
 
-/// The table code for `code`; a code the table does not know is
-/// `remote_code_unknown`, with the received code in detail `remote_code`.
+/// The table code for a locally raised `code`. Every code TypeBridge
+/// raises is in the table (a source scan checks it); one that is not is a
+/// TypeBridge bug, reported as `internal_failure` with the code in detail
+/// `code`.
 fn known_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorCode {
     ErrorCode::find(code).unwrap_or_else(|| {
-        details.insert("remote_code".into(), ErrorDetail::Text(code.to_owned()));
-        ErrorCode::REMOTE_CODE_UNKNOWN
+        details.insert("code".into(), ErrorDetail::Text(code.to_owned()));
+        ErrorCode::INTERNAL_FAILURE
     })
 }
 
@@ -903,6 +919,44 @@ mod tests {
         );
         assert_eq!(unknown.message(), "connection reset");
         assert_eq!(unknown.to_string(), "remote_code_unknown: connection reset");
+        assert_eq!(unknown.commit_failure(), None);
+        let lost = Error::remote("commit_outcome_unknown", "reply lost", None);
+        assert_eq!(lost.commit_failure(), Some(CommitFailure::OutcomeUnknown));
+        assert!(!lost.retry_safe());
+        let refused = Error::remote("commit_definitely_aborted", "STC2", None);
+        assert_eq!(refused.commit_failure(), Some(CommitFailure::Rejected));
+        assert!(refused.retry_safe());
+    }
+
+    #[test]
+    fn a_local_code_outside_the_table_is_an_internal_failure() {
+        let error = Error::named("not_a_table_code", "bug", None);
+        assert_eq!(error.code(), ErrorCode::INTERNAL_FAILURE);
+        assert_eq!(
+            error.details().get("code"),
+            Some(&ErrorDetail::Text("not_a_table_code".into()))
+        );
+        assert!(!error.details().contains_key("remote_code"));
+    }
+
+    #[test]
+    fn an_sdk_refusal_keeps_its_own_text_and_a_query_refusal_its_code_text() {
+        use type_bridge_contract::sdk_diagnostic::{
+            SdkDiagnosticCode, SdkDiagnosticMessage, SdkQueryDiagnosticCategory,
+        };
+        let own = Error::from_sdk(SdkExecutionDiagnostic::invalid_input(
+            SdkDiagnosticCode::new("thing_deleted").unwrap(),
+            SdkDiagnosticMessage::new("A deleted snapshot, as the site words it").unwrap(),
+        ));
+        assert_eq!(own.message(), "A deleted snapshot, as the site words it");
+        let query = Error::from_sdk(SdkExecutionDiagnostic::query_failure(
+            SdkQueryDiagnosticCategory::InvalidPlan,
+            SdkDiagnosticCode::new("query_plan_duration_range").unwrap(),
+        ));
+        assert_eq!(
+            query.message(),
+            ErrorCode::QUERY_PLAN_DURATION_RANGE.message()
+        );
     }
 }
 

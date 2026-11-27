@@ -190,7 +190,7 @@ impl<'s, 'db, S: Schema, Shape: SelectedShape<S>, Target: QueryTarget>
             .await;
         self.session.check_invocation(deadline)?;
         self.ensure_open()?;
-        let (validated, result) = result.map_err(crate::remote::target_error)?;
+        let (validated, result) = result.map_err(crate::remote::read_target_error)?;
         decode(self, &validated, &result, deadline).map(Target::immediate)
     }
 }

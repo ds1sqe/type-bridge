@@ -22,7 +22,7 @@ use type_bridge_contract::failure::Failure;
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::query_remote::{SdkDiagnosticProjection, StagedPlan, StagedRequest};
 use type_bridge_contract::sdk_diagnostic::{
-    FailureContext, SdkExecutionDiagnostic, SdkProviderOperation,
+    FailureContext, SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
 };
 
 /// Provider transaction kind. An omitted kind is inferred from staged writes.
@@ -656,12 +656,26 @@ impl CommitError {
             Some(failure) => {
                 SdkExecutionDiagnostic::from_failure(failure, self.context.as_ref().clone())
             }
-            None => match self.error.as_ref() {
-                ClassifiedCommitError::Orm(error) => {
-                    crate::execution_diagnostic::lower_orm_error(error, SdkProviderOperation::Write)
+            None => {
+                let diagnostic = match self.error.as_ref() {
+                    ClassifiedCommitError::Orm(error) => {
+                        crate::execution_diagnostic::lower_orm_error(
+                            error,
+                            SdkProviderOperation::Write,
+                        )
+                    }
+                    error => crate::execution_diagnostic::lower_commit_error(error),
+                };
+                // The failing staged plan's index ends the path, as a typed
+                // failure's does.
+                match self.op_index.and_then(|index| u64::try_from(index).ok()) {
+                    Some(index) => diagnostic
+                        .clone()
+                        .try_at(SdkDiagnosticPathSegment::Index(index))
+                        .unwrap_or(diagnostic),
+                    None => diagnostic,
                 }
-                error => crate::execution_diagnostic::lower_commit_error(error),
-            },
+            }
         }
     }
 }
@@ -2799,6 +2813,32 @@ mod tests {
     fn signed(diagnostic: &SdkExecutionDiagnostic) -> SdkDiagnosticProjection {
         let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
         serde_json::from_value(host).expect("a valid projection")
+    }
+
+    #[test]
+    fn a_commit_failure_without_a_typed_failure_keeps_its_staged_index() {
+        let error = CommitError::new(
+            ClassifiedCommitError::Orm(crate::OrmError::QueryExecution("x".into())),
+            Some(3),
+            FailureContext::default(),
+        );
+        assert!(error.failure.is_none());
+        assert_eq!(
+            error.diagnostic().path().last(),
+            Some(&SdkDiagnosticPathSegment::Index(3))
+        );
+        let opening = CommitError::new(
+            ClassifiedCommitError::Orm(crate::OrmError::QueryExecution("x".into())),
+            None,
+            FailureContext::default(),
+        );
+        assert!(
+            !opening
+                .diagnostic()
+                .path()
+                .iter()
+                .any(|segment| matches!(segment, SdkDiagnosticPathSegment::Index(_)))
+        );
     }
 
     #[test]

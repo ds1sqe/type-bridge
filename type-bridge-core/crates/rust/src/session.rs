@@ -422,7 +422,12 @@ impl<S: Schema> Database<S> {
 
     /// Return whether the one configured database exists.
     pub async fn database_exists(&self) -> Result<bool> {
-        self.inner.database_exists().await.map_err(Error::from_orm)
+        self.inner.database_exists().await.map_err(|error| {
+            Error::from_orm_at(
+                error,
+                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+            )
+        })
     }
 
     /// Return whether the managed database exists, honoring execution controls.

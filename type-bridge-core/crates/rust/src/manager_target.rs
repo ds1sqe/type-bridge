@@ -47,9 +47,7 @@ impl ManagerTarget<'_> {
                     return Err(error);
                 }
             };
-            tx.commit_classified()
-                .await
-                .map_err(|error| Error::from_orm(error.into_orm_error()))?;
+            tx.commit_sdk().await.map_err(Error::from_sdk)?;
             return Ok(value);
         }
         crate::projected_batch::execute_target_single(

@@ -22,12 +22,12 @@ impl<S: Schema, Target: QueryTarget> QuerySession<'_, S, Target> {
                     validated,
                     self.resources,
                 )
-                .map_err(crate::remote::target_error);
+                .map_err(crate::remote::read_target_error);
             }
         };
         target
             .explain_match(&self.registry, validated, self.resources)
-            .map_err(crate::remote::target_error)
+            .map_err(crate::remote::read_target_error)
     }
 }
 

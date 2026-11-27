@@ -199,12 +199,22 @@ impl<'db, S: Schema> WriteTransaction<'db, S> {
 
     /// Roll back every operation performed in this transaction, consuming it.
     pub async fn rollback(self) -> Result<()> {
-        self.tx.rollback().await.map_err(Error::from_orm)
+        self.tx.rollback().await.map_err(|error| {
+            Error::from_orm_at(
+                error,
+                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Rollback,
+            )
+        })
     }
 
     /// Roll back writes while retaining this transaction for more work.
     pub async fn rollback_keep(&mut self) -> Result<()> {
-        self.tx.rollback().await.map_err(Error::from_orm)
+        self.tx.rollback().await.map_err(|error| {
+            Error::from_orm_at(
+                error,
+                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Rollback,
+            )
+        })
     }
 }
 

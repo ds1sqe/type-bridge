@@ -886,6 +886,17 @@ pub(crate) fn remote_not_bound() -> Error {
     )
 }
 
+/// Lower a read terminal's failure: a direct provider failure was a read.
+pub(crate) fn read_target_error(error: QueryTargetError) -> Error {
+    match error {
+        QueryTargetError::Direct(error) => Error::from_orm_at(
+            error,
+            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+        ),
+        other => target_error(other),
+    }
+}
+
 /// Lower a terminal failure, keeping the phase it happened in.
 pub(crate) fn target_error(error: QueryTargetError) -> Error {
     match error {
@@ -3065,6 +3076,59 @@ mod tests {
                 let request: serde_json::Value = serde_json::from_slice(request).unwrap();
                 assert_eq!(request["query"], query);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_raw_exchange_keeps_the_commit_outcome_its_error_names() {
+        use crate::raw::TransactionKind;
+        struct Failing(&'static str);
+        impl ProxyExchange for Failing {
+            fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+                panic!("raw fetched capabilities")
+            }
+            fn exchange<'a>(
+                &'a self,
+                _: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                panic!("raw used typed exchange")
+            }
+            fn exchange_raw<'a>(
+                &'a self,
+                _: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                let code = self.0;
+                Box::pin(async move { Err(Error::remote(code, "transport text", None)) })
+            }
+        }
+        for (code, outcome, retry_safe) in [
+            (
+                "commit_outcome_unknown",
+                Some(crate::CommitFailure::OutcomeUnknown),
+                false,
+            ),
+            (
+                "commit_definitely_aborted",
+                Some(crate::CommitFailure::Rejected),
+                true,
+            ),
+            ("proxy_transport_failure", None, true),
+        ] {
+            let advertisement = sdk_queries_transport(0x71)
+                .0
+                .advertisement_contract
+                .encode()
+                .unwrap();
+            let options =
+                ProxyConnectionPolicy::with_exchange(Failing(code)).advertisement(advertisement);
+            let database = ProxyDatabase::connect(options).await.unwrap();
+            let error = database
+                .execute_query("insert", TransactionKind::Write)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.commit_failure(), outcome, "{code}");
+            assert_eq!(error.retry_safe(), retry_safe, "{code}");
         }
     }
 }
