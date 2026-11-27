@@ -3462,7 +3462,7 @@ plays:
                     &mut diagnostics,
                 )
             },
-            TypeBridgeStatus::ExecutionFailed
+            TypeBridgeStatus::CommitRejected
         );
         assert!(result.is_null());
         close_diagnostics(&mut diagnostics);
@@ -4546,7 +4546,7 @@ plays:
                     &mut diagnostics,
                 )
             },
-            TypeBridgeStatus::ExecutionFailed
+            TypeBridgeStatus::CommitConflict
         );
         assert!(result.is_null());
         let mut failure = std::mem::MaybeUninit::<crate::TypeBridgeExecutionFailureV1>::uninit();

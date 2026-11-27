@@ -457,7 +457,7 @@ static int emit_terminals_observation(
 static int emit_structured_query_diagnostic_observation(
     const sdk_not_unique_observation_t *observation) {
   if (observation == NULL ||
-      observation->category != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT ||
+      observation->category != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY ||
       observation->path_kind !=
           TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_QUERY_RESULT ||
       observation->detail_kind != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COUNT ||
@@ -466,10 +466,10 @@ static int emit_structured_query_diagnostic_observation(
   }
   return emit_observationf(
       "structured_query_diagnostic", "diagnostic",
-      "{\"category\":\"invalid_input\",\"code\":\"%s\",\"details\":{"
+      "{\"category\":\"cardinality\",\"code\":\"%s\",\"details\":{"
       "\"%s\":{\"kind\":\"count\",\"value\":\"%" PRIu64
       "\"}},\"message\":\"%s\",\"path\":[{\"kind\":\"result\"}],"
-      "\"query_category\":\"cardinality\",\"redacted\":true}",
+      "\"redacted\":true}",
       observation->code, observation->detail_key, observation->actual,
       observation->message);
 }
@@ -606,19 +606,19 @@ static int check_not_unique_diagnostic(
     const type_bridge_execution_diagnostics_t *diagnostics,
     sdk_not_unique_observation_t *observation) {
   static const char expected_message[] =
-      "The typed query result does not satisfy the requested cardinality";
+      "The query selected more than one distinct result where exactly one was "
+      "required";
   type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
   type_bridge_execution_diagnostic_path_view_v1_t path = {0};
   type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
-  type_bridge_execution_diagnostic_detail_view_v1_t category_detail = {0};
   CHECK(diagnostics != NULL && observation != NULL);
   memset(observation, 0, sizeof(*observation));
   CHECK(type_bridge_execution_diagnostics_get_v1(
             diagnostics, 0u, &diagnostic) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(diagnostic.category == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT);
+  CHECK(diagnostic.category == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY);
   CHECK(same_text(diagnostic.code, "not_unique"));
   CHECK(same_text(diagnostic.message, expected_message));
-  CHECK(diagnostic.path_count == 1u && diagnostic.detail_count == 2u);
+  CHECK(diagnostic.path_count == 1u && diagnostic.detail_count == 1u);
   CHECK(type_bridge_execution_diagnostics_path_get_v1(
             diagnostics, 0u, 0u, &path) == TYPE_BRIDGE_STATUS_OK);
   CHECK(path.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_QUERY_RESULT);
@@ -626,11 +626,6 @@ static int check_not_unique_diagnostic(
             diagnostics, 0u, 0u, &detail) == TYPE_BRIDGE_STATUS_OK);
   CHECK(detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COUNT);
   CHECK(same_text(detail.key, "actual") && detail.unsigned_value == 2u);
-  CHECK(type_bridge_execution_diagnostics_detail_get_v1(
-            diagnostics, 0u, 1u, &category_detail) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(category_detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT);
-  CHECK(same_text(category_detail.key, "query_category") &&
-        same_text(category_detail.primary, "cardinality"));
   CHECK(strstr(expected_message, "query-ada") == NULL &&
         strstr(expected_message, "query-dana") == NULL);
   observation->category = diagnostic.category;

@@ -531,23 +531,6 @@ static type_bridge_status_t run_step(const connection_t *connection, const step_
 }
 /* --8<-- [end:stage] */
 
-/* 1 when the first typed failure in `diagnostics` is a retry-safe conflict:
- * the commit lost the race and stored nothing. */
-static int retry_safe_conflict(const type_bridge_execution_diagnostics_t *diagnostics) {
-  size_t count = 0u, index;
-  if (type_bridge_execution_diagnostics_count(diagnostics, &count) != TYPE_BRIDGE_STATUS_OK)
-    return 0;
-  for (index = 0u; index < count; ++index) {
-    type_bridge_execution_failure_v1_t failure;
-    if (type_bridge_execution_diagnostics_failure_get_v1(diagnostics, index, &failure) !=
-        TYPE_BRIDGE_STATUS_OK)
-      return 0;
-    if (failure.outcome != TYPE_BRIDGE_FAILURE_OUTCOME_NONE)
-      return failure.reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT && failure.retry_safe != 0;
-  }
-  return 0;
-}
-
 /* One racing buyer. Its connection, plan and transactions are its own: the
  * ABI does not document a handle as shareable across threads. */
 typedef struct buyer {
@@ -583,8 +566,8 @@ static void *buy(void *argument) {
     if (attempt == 0u) (void)pthread_barrier_wait(buyer->ready);
     if (status == TYPE_BRIDGE_STATUS_OK) {
       status = type_bridge_staged_transaction_commit(transaction, &diagnostics);
-      retry = status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED && attempt + 1u < ATTEMPTS &&
-              retry_safe_conflict(diagnostics);
+      /* A lost race stored nothing: run the whole transaction again. */
+      retry = status == TYPE_BRIDGE_STATUS_COMMIT_CONFLICT && attempt + 1u < ATTEMPTS;
     }
     if (status == TYPE_BRIDGE_STATUS_OK) {
       type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;

@@ -49,6 +49,12 @@ typedef int32_t type_bridge_status_t;
 #define TYPE_BRIDGE_STATUS_CANCELLED ((type_bridge_status_t)6)
 #define TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN ((type_bridge_status_t)7)
 #define TYPE_BRIDGE_STATUS_IN_USE ((type_bridge_status_t)8)
+/* A failed commit: REJECTED when the provider proves it did not commit,
+ * CONFLICT when it lost a concurrent commit (a rejection that a rerun on a
+ * fresh snapshot can fix), OUTCOME_UNKNOWN when it may have applied. Every
+ * commit path (direct, staged, proxy and raw) reports these three. */
+#define TYPE_BRIDGE_STATUS_COMMIT_REJECTED ((type_bridge_status_t)9)
+#define TYPE_BRIDGE_STATUS_COMMIT_CONFLICT ((type_bridge_status_t)10)
 #define TYPE_BRIDGE_STATUS_PANIC ((type_bridge_status_t)255)
 
 typedef struct type_bridge_byte_view {
@@ -752,6 +758,8 @@ typedef struct type_bridge_projected_thing_descriptor_v1 {
   uint64_t reserved[4];
 } type_bridge_projected_thing_descriptor_v1_t;
 
+/* The code's category in the shared error code table, the same in every SDK;
+ * contract diagnostics JSON spells the same thirteen in snake case. */
 typedef int32_t type_bridge_execution_diagnostic_category_t;
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT                         \
   ((type_bridge_execution_diagnostic_category_t)1)
@@ -769,6 +777,16 @@ typedef int32_t type_bridge_execution_diagnostic_category_t;
   ((type_bridge_execution_diagnostic_category_t)7)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTERNAL                              \
   ((type_bridge_execution_diagnostic_category_t)8)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT                      \
+  ((type_bridge_execution_diagnostic_category_t)9)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_PLAN                          \
+  ((type_bridge_execution_diagnostic_category_t)10)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY                           \
+  ((type_bridge_execution_diagnostic_category_t)11)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_STALE_SCHEMA                          \
+  ((type_bridge_execution_diagnostic_category_t)12)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESULT_DECODE                         \
+  ((type_bridge_execution_diagnostic_category_t)13)
 
 typedef int32_t type_bridge_execution_diagnostic_path_kind_t;
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_ARGUMENT                         \
@@ -981,7 +999,10 @@ type_bridge_schema_package_semantic_profile(
 /*
  * Diagnostics are an opaque Rust-owned allocation. The JSON view is borrowed
  * until diagnostics_close and is canonical UTF-8 containing an ordered array
- * of Diagnostic objects (category, code, message, path, and details).
+ * of Diagnostic objects (category, code, message, path, and details). The
+ * category is the code's: invalid_input, invalid_plan, invalid_contract,
+ * cardinality, unsupported_capability, stale_schema, resource_limit,
+ * integrity, result_decode, provider, transaction, cancelled or internal.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_diagnostics_json(
@@ -1191,7 +1212,8 @@ type_bridge_write_transaction_close(
  * release. After every commit outcome the handle stages new work;
  * committing with nothing staged is a no-op success. After
  * TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN (such as a lost proxy reply) the
- * writes may have applied, and the caller reads the database to find out.
+ * writes may have applied, and the caller reads the database to find out;
+ * after COMMIT_REJECTED or COMMIT_CONFLICT nothing applied.
  * Rollback discards staged plans. Stage, commit and rollback on a null handle
  * return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; close and the frees accept a
  * null owner and clear the owner they release. The open handle keeps its
@@ -4732,10 +4754,15 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
 /* Raw results own provider JSON bytes. The view returned by raw_result_json
  * stays valid until raw_result_close. Numeric JSON tokens retain full precision.
- * Raw errors reuse diagnostics_json/diagnostics_close: an array containing code,
- * verbatim message, category "provider", path [], and details with status,
+ * Raw errors reuse diagnostics_json/diagnostics_close: an array containing the
+ * code and its category, verbatim message, path [], and details with status,
  * provider_code (nullable) and commit_outcome (nullable, "unknown" or
- * "definitely_aborted"). Byte-limit details also include scope (http_request or
+ * "definitely_aborted"). A provider refusal is provider_operation_failed
+ * (category provider) with TypeDB's code in provider_code; byte limits are
+ * resource_limit and lifecycle refusals transaction. An error with a
+ * commit_outcome returns COMMIT_REJECTED or COMMIT_OUTCOME_UNKNOWN (a conflict
+ * is not told apart from other rejections); any other raw error returns
+ * EXECUTION_FAILED. Byte-limit details also include scope (http_request or
  * raw_reply), actual and maximum bytes, and actual_is_lower_bound.
  * These provider fields are not redacted or bounded by
  * the typed diagnostic policy. All outputs must be disjoint from live inputs.

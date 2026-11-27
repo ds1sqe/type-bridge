@@ -718,6 +718,8 @@ fn rust_abi_layout() -> Vec<usize> {
         TypeBridgeStatus::Cancelled as usize,
         TypeBridgeStatus::CommitOutcomeUnknown as usize,
         TypeBridgeStatus::InUse as usize,
+        TypeBridgeStatus::CommitRejected as usize,
+        TypeBridgeStatus::CommitConflict as usize,
         TypeBridgeStatus::Panic as usize,
         1,  // generated alias-preflight descriptor version
         1,  // bytes
@@ -863,6 +865,11 @@ fn rust_abi_layout() -> Vec<usize> {
         TypeBridgeExecutionDiagnosticCategory::Transaction as usize,
         TypeBridgeExecutionDiagnosticCategory::Cancelled as usize,
         TypeBridgeExecutionDiagnosticCategory::Internal as usize,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract as usize,
+        TypeBridgeExecutionDiagnosticCategory::InvalidPlan as usize,
+        TypeBridgeExecutionDiagnosticCategory::Cardinality as usize,
+        TypeBridgeExecutionDiagnosticCategory::StaleSchema as usize,
+        TypeBridgeExecutionDiagnosticCategory::ResultDecode as usize,
         TypeBridgeExecutionDiagnosticPathKind::Argument as usize,
         TypeBridgeExecutionDiagnosticPathKind::Index as usize,
         TypeBridgeExecutionDiagnosticPathKind::Type as usize,
@@ -1794,6 +1801,8 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_STATUS_CANCELLED);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_IN_USE);
+  PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_REJECTED);
+  PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_CONFLICT);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_PANIC);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_ALIAS_PREFLIGHT_VERSION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_BYTES);
@@ -1937,6 +1946,11 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CANCELLED);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTERNAL);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_PLAN);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_STALE_SCHEMA);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESULT_DECODE);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_ARGUMENT);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_INDEX);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_TYPE);
@@ -5262,8 +5276,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
+  /* A snapshot's duplicate reports its rule code's table category. */
   CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
+      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
       "ordered_distinct_duplicate"));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -5344,8 +5359,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
+  /* A snapshot's duplicate reports its rule code's table category. */
   CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
+      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
       "ordered_distinct_duplicate"));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -5841,7 +5857,7 @@ fn schema_package_open_preserves_narrow_structural_statuses() {
     assert_v2_flat_rejected(
         &flat_layout,
         TypeBridgeStatus::InvalidArgument,
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract,
         "c_schema_descriptor_layout_mismatch",
         0,
         0,
@@ -5889,7 +5905,7 @@ fn schema_package_open_preserves_narrow_structural_statuses() {
     assert_v2_chunked_rejected(
         &chunked_layout,
         TypeBridgeStatus::InvalidArgument,
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract,
         "c_schema_chunked_descriptor_layout_mismatch",
         0,
         0,

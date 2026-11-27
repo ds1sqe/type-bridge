@@ -1914,7 +1914,7 @@ mod tests {
         let mut transaction = open(&conflict, TYPE_BRIDGE_TRANSACTION_WRITE);
         let mut pending = stage(transaction, plan);
         let (status, mut diagnostics) = commit(transaction);
-        assert_eq!(status, TypeBridgeStatus::ExecutionFailed);
+        assert_eq!(status, TypeBridgeStatus::CommitConflict);
         let mut released = Box::into_raw(Box::new(execution_diagnostics_handle(vec![
             SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::DefinitelyAborted),
         ])));

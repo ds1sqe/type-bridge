@@ -5026,7 +5026,7 @@ entities:
                     &mut diagnostics,
                 )
             },
-            TypeBridgeStatus::ExecutionFailed
+            TypeBridgeStatus::CommitRejected
         );
         assert!(write.is_null());
         assert_eq!(

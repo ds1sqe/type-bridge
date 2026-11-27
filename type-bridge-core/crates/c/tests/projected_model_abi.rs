@@ -3448,7 +3448,8 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         status,
         TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        TypeBridgeExecutionDiagnosticCategory::Integrity,
+        // A snapshot's rule refusal reports its rule code's table category.
+        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
         "missing_required_role",
     );
 
@@ -3501,7 +3502,8 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         status,
         TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        TypeBridgeExecutionDiagnosticCategory::Integrity,
+        // A snapshot's rule refusal reports its rule code's table category.
+        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
         "role_cardinality_violation",
     );
     // SAFETY: this slot uniquely owns the player reference.

@@ -1138,7 +1138,7 @@ functions:
         for (behavior, expected_status, expected_code) in [
             (
                 COMMIT_ABORTED,
-                TypeBridgeStatus::ExecutionFailed,
+                TypeBridgeStatus::CommitRejected,
                 "commit_definitely_aborted",
             ),
             (
@@ -2881,7 +2881,7 @@ functions:
         for (behavior, expected_status, expected_code) in [
             (
                 COMMIT_ABORTED,
-                TypeBridgeStatus::ExecutionFailed,
+                TypeBridgeStatus::CommitRejected,
                 "commit_definitely_aborted",
             ),
             (

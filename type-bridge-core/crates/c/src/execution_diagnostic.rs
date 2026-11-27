@@ -1,5 +1,6 @@
 use std::ptr;
 
+use type_bridge_contract::error_code::{CommitFailure, ErrorCategory};
 use type_bridge_contract::failure::{AnnotationKind, Failure, LockKind, Phase, Reason};
 use type_bridge_contract::sdk_diagnostic::{
     SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticPathSegment,
@@ -9,7 +10,8 @@ use type_bridge_contract::sdk_diagnostic::{
 use crate::abi::{TypeBridgeByteView, TypeBridgeStatus, close_box, guarded};
 use crate::generated_preflight::{DirectOutputPreflight, direct_output_preflight};
 
-/// Stable C category for one SDK execution diagnostic.
+/// Stable C category for one SDK execution diagnostic: the code's category
+/// in the shared error code table, the same in every SDK.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TypeBridgeExecutionDiagnosticCategory {
@@ -19,7 +21,8 @@ pub enum TypeBridgeExecutionDiagnosticCategory {
     UnsupportedCapability = 2,
     /// A stable resource ceiling was exceeded.
     ResourceLimit = 3,
-    /// Schema, projection, request, or result identity disagreed.
+    /// A package, projection, fingerprint, signature or evidence identity
+    /// does not match.
     Integrity = 4,
     /// The provider failed an operation.
     Provider = 5,
@@ -29,6 +32,36 @@ pub enum TypeBridgeExecutionDiagnosticCategory {
     Cancelled = 7,
     /// TypeBridge failed internally.
     Internal = 8,
+    /// Canonical bytes, a handle or a wire value are malformed or inconsistent.
+    InvalidContract = 9,
+    /// A plan or query is invalid; it was refused before any I/O.
+    InvalidPlan = 10,
+    /// A terminal's required count was not met.
+    Cardinality = 11,
+    /// The provider's schema no longer matches the caller's schema authority.
+    StaleSchema = 12,
+    /// Provider evidence does not match the validated request.
+    ResultDecode = 13,
+}
+
+impl From<ErrorCategory> for TypeBridgeExecutionDiagnosticCategory {
+    fn from(value: ErrorCategory) -> Self {
+        match value {
+            ErrorCategory::InvalidInput => Self::InvalidInput,
+            ErrorCategory::UnsupportedCapability => Self::UnsupportedCapability,
+            ErrorCategory::ResourceLimit => Self::ResourceLimit,
+            ErrorCategory::Integrity => Self::Integrity,
+            ErrorCategory::Provider => Self::Provider,
+            ErrorCategory::Transaction => Self::Transaction,
+            ErrorCategory::Cancelled => Self::Cancelled,
+            ErrorCategory::Internal => Self::Internal,
+            ErrorCategory::InvalidContract => Self::InvalidContract,
+            ErrorCategory::InvalidPlan => Self::InvalidPlan,
+            ErrorCategory::Cardinality => Self::Cardinality,
+            ErrorCategory::StaleSchema => Self::StaleSchema,
+            ErrorCategory::ResultDecode => Self::ResultDecode,
+        }
+    }
 }
 
 /// Stable C kind for one typed execution-diagnostic path segment.
@@ -637,10 +670,6 @@ impl OwnedDetail {
                 output.kind = TypeBridgeExecutionDiagnosticDetailKind::Signed;
                 output.signed_value = *value;
             }
-            SdkDiagnosticDetailValue::QueryCategory(value) => {
-                output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
-                output.text[0] = bytes(value.as_str());
-            }
             SdkDiagnosticDetailValue::QueryIdentity(value) => {
                 output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
                 output.text[0] = bytes(value.as_str());
@@ -657,35 +686,17 @@ impl OwnedDetail {
 
 impl From<SdkExecutionDiagnostic> for OwnedDiagnostic {
     fn from(value: SdkExecutionDiagnostic) -> Self {
-        let category = match value.category() {
-            SdkDiagnosticCategory::InvalidInput => {
-                TypeBridgeExecutionDiagnosticCategory::InvalidInput
-            }
-            SdkDiagnosticCategory::UnsupportedCapability => {
-                TypeBridgeExecutionDiagnosticCategory::UnsupportedCapability
-            }
-            SdkDiagnosticCategory::ResourceLimit => {
-                TypeBridgeExecutionDiagnosticCategory::ResourceLimit
-            }
-            SdkDiagnosticCategory::Integrity => TypeBridgeExecutionDiagnosticCategory::Integrity,
-            SdkDiagnosticCategory::Provider => TypeBridgeExecutionDiagnosticCategory::Provider,
-            SdkDiagnosticCategory::Transaction => {
-                TypeBridgeExecutionDiagnosticCategory::Transaction
-            }
-            SdkDiagnosticCategory::Cancelled => TypeBridgeExecutionDiagnosticCategory::Cancelled,
-            SdkDiagnosticCategory::Internal => TypeBridgeExecutionDiagnosticCategory::Internal,
-            _ => TypeBridgeExecutionDiagnosticCategory::Internal,
-        };
         Self {
             version: u32::from(value.version().get()),
-            category,
+            category: value.error_category().into(),
             code: bytes(value.code().as_str()),
             message: bytes(value.message().as_str()),
             path: value.path().iter().map(OwnedPath::from).collect(),
-            // ABI 1.6 consumers count and index details, so typed-failure
-            // details stay out until an ABI minor adds them.
+            // Typed-failure details are read through the failure accessor,
+            // and the category view already reports the query category.
             details: value
                 .released_details()
+                .filter(|(_, detail)| !matches!(detail, SdkDiagnosticDetailValue::QueryCategory(_)))
                 .map(|(key, detail)| OwnedDetail::from_sdk(key, detail))
                 .collect(),
             // ABI 1.7 reads the typed failure through its own accessor.
@@ -713,18 +724,14 @@ pub(crate) fn admission_diagnostics_handle(
     )
 }
 
-/// Raw callback causes preserve provider spelling and category without treating
-/// provider text as a canonical contract diagnostic code.
+/// Raw callback causes keep the raw failure's contract-JSON object, with the
+/// provider's message and code, beside the redacted SDK diagnostic.
 pub(crate) fn raw_execution_diagnostics_handle(
     diagnostic: SdkExecutionDiagnostic,
     error: type_bridge_orm::session::raw::RawQueryError,
 ) -> TypeBridgeExecutionDiagnostics {
-    let cause = serde_json::to_vec(&serde_json::json!([{
-        "category": diagnostic.category().as_str(), "code": error.code,
-        "message": error.message, "path": [],
-        "details": {"status": error.status, "provider_code": error.provider_code},
-    }]))
-    .expect("raw error fields are JSON primitives");
+    let cause = serde_json::to_vec(&serde_json::json!([crate::raw::raw_error_json(&error)]))
+        .expect("raw error fields are JSON primitives");
     diagnostics_with_encoded_cause(diagnostic, cause)
 }
 
@@ -747,12 +754,18 @@ fn diagnostics_with_encoded_cause(
     TypeBridgeExecutionDiagnostics { items: vec![item] }
 }
 
+/// The status of a failed commit, from the core's one commit classification.
+pub(crate) fn commit_status(failure: Option<CommitFailure>) -> Option<TypeBridgeStatus> {
+    failure.map(|failure| match failure {
+        CommitFailure::Rejected => TypeBridgeStatus::CommitRejected,
+        CommitFailure::Conflict => TypeBridgeStatus::CommitConflict,
+        CommitFailure::OutcomeUnknown => TypeBridgeStatus::CommitOutcomeUnknown,
+    })
+}
+
 pub(crate) fn status_for(diagnostic: &SdkExecutionDiagnostic) -> TypeBridgeStatus {
-    if matches!(
-        diagnostic.commit_outcome(),
-        Some(type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome::Unknown)
-    ) {
-        return TypeBridgeStatus::CommitOutcomeUnknown;
+    if let Some(status) = commit_status(diagnostic.commit_failure_kind()) {
+        return status;
     }
     match diagnostic.category() {
         SdkDiagnosticCategory::ResourceLimit => TypeBridgeStatus::ResourceLimit,
@@ -1723,19 +1736,99 @@ mod typed_failure_status_tests {
             status_for(&spelling_only),
             TypeBridgeStatus::ExecutionFailed
         );
-        let failure = type_bridge_contract::failure::Failure::Rejected {
-            phase: type_bridge_contract::failure::Phase::Commit,
-            reason: type_bridge_contract::failure::Reason::Conflict {
-                lock: type_bridge_contract::failure::LockKind::Exclusive,
-            },
-            op_index: None,
+        let aborted =
+            SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::DefinitelyAborted);
+        assert_eq!(status_for(&aborted), TypeBridgeStatus::CommitRejected);
+        use type_bridge_contract::failure::{Code, Failure, LockKind, Phase, Reason};
+        let rejected = |phase, reason| {
+            status_for(&SdkExecutionDiagnostic::from_failure(
+                &Failure::Rejected {
+                    phase,
+                    reason,
+                    op_index: None,
+                },
+                Default::default(),
+            ))
+        };
+        let conflict = || Reason::Conflict {
+            lock: LockKind::Exclusive,
         };
         assert_eq!(
+            rejected(Phase::Commit, conflict()),
+            TypeBridgeStatus::CommitConflict
+        );
+        assert_eq!(
+            rejected(Phase::Commit, Reason::Unique),
+            TypeBridgeStatus::CommitRejected
+        );
+        // A query-phase rejection is not a commit failure.
+        assert_eq!(
+            rejected(Phase::Query, conflict()),
+            TypeBridgeStatus::ExecutionFailed
+        );
+        assert_eq!(
             status_for(&SdkExecutionDiagnostic::from_failure(
-                &failure,
+                &Failure::Indeterminate {
+                    code: Code::new("STC5")
+                },
                 Default::default()
             )),
-            TypeBridgeStatus::ExecutionFailed
+            TypeBridgeStatus::CommitOutcomeUnknown
+        );
+    }
+
+    #[test]
+    fn categories_come_from_the_code_table_without_a_query_category_detail() {
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkQueryDiagnosticCategory};
+        let query = |category, code: &str| {
+            SdkExecutionDiagnostic::query_failure(category, SdkDiagnosticCode::new(code).unwrap())
+        };
+        // The query category reaches C only as the view category, no longer
+        // as a detail; statuses are unchanged.
+        for (diagnostic, category, status) in [
+            (
+                query(
+                    SdkQueryDiagnosticCategory::InvalidPlan,
+                    "query_plan_duration_range",
+                ),
+                TypeBridgeExecutionDiagnosticCategory::InvalidPlan,
+                TypeBridgeStatus::InvalidArgument,
+            ),
+            (
+                query(SdkQueryDiagnosticCategory::Cardinality, "not_unique"),
+                TypeBridgeExecutionDiagnosticCategory::Cardinality,
+                TypeBridgeStatus::InvalidArgument,
+            ),
+            (
+                SdkExecutionDiagnostic::stale_schema(),
+                TypeBridgeExecutionDiagnosticCategory::StaleSchema,
+                TypeBridgeStatus::ExecutionFailed,
+            ),
+        ] {
+            assert_eq!(status_for(&diagnostic), status);
+            let mut handle =
+                Box::into_raw(Box::new(execution_diagnostics_handle(vec![diagnostic])));
+            let mut view = empty_diagnostic_view();
+            // SAFETY: a live handle and one writable view.
+            assert_eq!(
+                unsafe { type_bridge_execution_diagnostics_get_v1(handle, 0, &mut view) },
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(view.category, category);
+            assert_eq!(view.detail_count, 0);
+            // SAFETY: return the unique diagnostics owner.
+            assert_eq!(
+                unsafe { type_bridge_execution_diagnostics_close(&mut handle) },
+                TypeBridgeStatus::Ok
+            );
+        }
+        assert_eq!(
+            TypeBridgeExecutionDiagnosticCategory::InvalidContract as i32,
+            9
+        );
+        assert_eq!(
+            TypeBridgeExecutionDiagnosticCategory::ResultDecode as i32,
+            13
         );
     }
 
@@ -1984,8 +2077,16 @@ mod typed_failure_status_tests {
             // Other bindings still see the additive typed details.
             assert!(typed.failure().is_some());
             assert!(typed.details().len() > released.details().len());
-            let status = status_for(&typed);
-            assert_eq!(status, status_for(&released));
+            // The typed failure tells a conflict apart from other rejections.
+            let status = match status_for(&released) {
+                TypeBridgeStatus::CommitRejected
+                    if typed.commit_failure_kind() == Some(CommitFailure::Conflict) =>
+                {
+                    TypeBridgeStatus::CommitConflict
+                }
+                status => status,
+            };
+            assert_eq!(status_for(&typed), status);
             assert_eq!(c_shape(typed), c_shape(released));
         }
         assert_eq!(
@@ -2013,10 +2114,17 @@ mod typed_failure_live;
 async fn live_provider_failures_reach_c_status() {
     for (case, error) in typed_failure_live::observations("tb_failure_c").await {
         let diagnostic = typed_failure_live::diagnostic(error);
-        let expected = if case == "paused" {
-            TypeBridgeStatus::CommitOutcomeUnknown
-        } else {
-            TypeBridgeStatus::ExecutionFailed
+        let expected = match (case, diagnostic.failure()) {
+            ("paused", _) => TypeBridgeStatus::CommitOutcomeUnknown,
+            ("stc2", _) => TypeBridgeStatus::CommitConflict,
+            (
+                _,
+                Some(Failure::Rejected {
+                    phase: Phase::Commit,
+                    ..
+                }),
+            ) => TypeBridgeStatus::CommitRejected,
+            _ => TypeBridgeStatus::ExecutionFailed,
         };
         assert_eq!(status_for(&diagnostic), expected);
         assert!(!format!("{diagnostic} {diagnostic:?}").contains("SECRET_SENTINEL"));

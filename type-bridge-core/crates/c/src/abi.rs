@@ -52,6 +52,11 @@ pub enum TypeBridgeStatus {
     CommitOutcomeUnknown = 7,
     /// A resource remains in use by an operation that prevents closing it.
     InUse = 8,
+    /// The provider proves the transaction did not commit.
+    CommitRejected = 9,
+    /// The transaction lost a concurrent commit and did not commit; running
+    /// it again on a fresh snapshot can succeed.
+    CommitConflict = 10,
     /// A Rust panic was contained at the ABI boundary.
     Panic = 255,
 }
@@ -558,6 +563,8 @@ pub(crate) fn return_schema_package_open_error(
         | TypeBridgeStatus::ExecutionFailed
         | TypeBridgeStatus::Cancelled
         | TypeBridgeStatus::CommitOutcomeUnknown
+        | TypeBridgeStatus::CommitRejected
+        | TypeBridgeStatus::CommitConflict
         | TypeBridgeStatus::InUse
         | TypeBridgeStatus::Ok => schema_package_admission_rejected(presence),
     };

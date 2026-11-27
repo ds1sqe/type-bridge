@@ -728,7 +728,12 @@ static type_bridge_status_t run_program(const suite_t *suite, const target_t *ta
     if (status == TYPE_BRIDGE_STATUS_OK) {
       type_bridge_execution_failure_v1_t failure;
       status = type_bridge_staged_transaction_commit(transaction, &diagnostics);
-      if (status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED && typed_failure(diagnostics, &failure)) {
+      /* A rejected step stored nothing: a query rejection (EXECUTION_FAILED)
+       * or a commit rejection (COMMIT_REJECTED, COMMIT_CONFLICT). */
+      if ((status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED ||
+           status == TYPE_BRIDGE_STATUS_COMMIT_REJECTED ||
+           status == TYPE_BRIDGE_STATUS_COMMIT_CONFLICT) &&
+          typed_failure(diagnostics, &failure)) {
         print_failure(suite, step, &failure);
         status = TYPE_BRIDGE_STATUS_OK;
         goto next;

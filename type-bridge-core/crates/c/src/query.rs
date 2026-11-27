@@ -9415,7 +9415,7 @@ mod tests {
         let diagnostic = unsafe { diagnostic.assume_init() };
         assert_eq!(
             diagnostic.category,
-            TypeBridgeExecutionDiagnosticCategory::Integrity,
+            TypeBridgeExecutionDiagnosticCategory::Provider,
         );
         let code = unsafe { view_string(diagnostic.code) };
         let message = unsafe { view_string(diagnostic.message) };
@@ -9452,7 +9452,6 @@ mod tests {
                 other => panic!("unexpected proof diagnostic path {other:?}"),
             });
         }
-        let mut query_category = None;
         let mut details = serde_json::Map::new();
         for index in 0..diagnostic.detail_count {
             let mut detail =
@@ -9471,9 +9470,6 @@ mod tests {
             let detail = unsafe { detail.assume_init() };
             let key = unsafe { view_string(detail.key) };
             match key.as_str() {
-                "query_category" => {
-                    query_category = Some(unsafe { view_string(detail.primary) });
-                }
                 "attempt" => {
                     let mut value = 0_i64;
                     assert_eq!(
@@ -9588,8 +9584,7 @@ mod tests {
         );
 
         serde_json::json!({
-            "category": "integrity",
-            "query_category": query_category.expect("query category is retained"),
+            "category": "provider",
             "code": code,
             "message": message,
             "path": path_values,

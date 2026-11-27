@@ -4,11 +4,10 @@
 //! `tests/contracts/typed_query/corpus-v1.json`,
 //! `tests/contracts/enum-spellings.json`, and
 //! `tests/contracts/diagnostic-json.json` that C can express, and asserts
-//! the same code and details Python, Node, and Rust report. C reports the SDK
-//! category plus the query category as a `query_category` detail; the
-//! corpus's `invalid_plan` query category is SDK `invalid_input`. Cases C
-//! cannot express are skipped by id with a reason, and the skip lists are
-//! exact, so a new corpus case must be placed.
+//! the same code, category and details Python, Node, and Rust report. C's
+//! view category is the code's category in the shared error code table.
+//! Cases C cannot express are skipped by id with a reason, and the skip
+//! lists are exact, so a new corpus case must be placed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
@@ -880,10 +879,23 @@ const TYPED_QUERY_CASES: &[&str] = &[
     "reachability.depth-ceiling",
 ];
 
-fn sdk_category(query_category: &str) -> TypeBridgeExecutionDiagnosticCategory {
-    match query_category {
-        "invalid_plan" | "invalid_input" => TypeBridgeExecutionDiagnosticCategory::InvalidInput,
-        other => panic!("no C category for corpus category {other}"),
+fn category(spelling: &str) -> TypeBridgeExecutionDiagnosticCategory {
+    use TypeBridgeExecutionDiagnosticCategory as Category;
+    match spelling {
+        "invalid_input" => Category::InvalidInput,
+        "invalid_plan" => Category::InvalidPlan,
+        "invalid_contract" => Category::InvalidContract,
+        "cardinality" => Category::Cardinality,
+        "unsupported_capability" => Category::UnsupportedCapability,
+        "stale_schema" => Category::StaleSchema,
+        "resource_limit" => Category::ResourceLimit,
+        "integrity" => Category::Integrity,
+        "result_decode" => Category::ResultDecode,
+        "provider" => Category::Provider,
+        "transaction" => Category::Transaction,
+        "cancelled" => Category::Cancelled,
+        "internal" => Category::Internal,
+        other => panic!("no C category for {other}"),
     }
 }
 
@@ -912,13 +924,10 @@ fn window_cap_and_depth_cases_have_the_corpus_codes() {
         );
         assert_eq!(
             refusal.category,
-            sdk_category(expected["error_category"].as_str().unwrap()),
+            category(expected["error_category"].as_str().unwrap()),
             "{id}"
         );
-        assert_eq!(
-            refusal.details["query_category"]["value"], expected["error_category"],
-            "{id}"
-        );
+        assert!(!refusal.details.contains_key("query_category"), "{id}");
     }
     assert!(
         unplaced.is_empty(),
@@ -937,7 +946,7 @@ fn window_cap_and_depth_cases_have_the_corpus_codes() {
 }
 
 /// The C half of `group_keys.seventeen` in `diagnostic-json.json`: C
-/// reports the same code, path, and details as the host JSON.
+/// reports the same category, code, path, and details as the error form.
 #[test]
 fn group_key_refusal_matches_the_diagnostic_golden() {
     let golden: Value = serde_json::from_str(DIAGNOSTIC_JSON).unwrap();
@@ -969,18 +978,15 @@ fn group_key_refusal_matches_the_diagnostic_golden() {
     let expected = &cases
         .iter()
         .find(|case| case["id"] == "group_keys.seventeen")
-        .unwrap()["diagnostic"];
+        .unwrap()["error"];
     let refusal = run_case(&Fixture::new(), "aggregate.seventeen-group-keys");
     assert_eq!(refusal.code, expected["code"].as_str().unwrap());
     assert_eq!(
         refusal.category,
-        sdk_category(expected["sdk_category"].as_str().unwrap())
+        category(expected["category"].as_str().unwrap())
     );
     assert_eq!(Value::Array(refusal.path), expected["path"]);
-    let mut details: serde_json::Map<String, Value> = refusal.details.into_iter().collect();
-    // C carries the query category as a detail; the host JSON as a field.
-    let query_category = details.remove("query_category").unwrap();
-    assert_eq!(query_category["value"], expected["query_category"]);
+    let details: serde_json::Map<String, Value> = refusal.details.into_iter().collect();
     assert_eq!(Value::Object(details), expected["details"]);
 }
 

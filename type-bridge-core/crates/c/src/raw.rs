@@ -95,21 +95,22 @@ fn local_error(code: &str, message: &str) -> RawQueryError {
     }
 }
 
-unsafe fn publish_error(
-    error: RawQueryError,
-    out: *mut *mut TypeBridgeDiagnostics,
-) -> TypeBridgeStatus {
-    let status = if error.commit_outcome == Some(CommitFailureCertainty::Unknown) {
-        TypeBridgeStatus::CommitOutcomeUnknown
-    } else {
-        TypeBridgeStatus::ExecutionFailed
-    };
+/// The contract-JSON object of a raw failure: the core's table code and its
+/// category (`provider_operation_failed` for a provider refusal, whose own
+/// code is detail `provider_code`), the provider message verbatim, and the
+/// provider's fields as plain JSON details, without the typed diagnostic
+/// limits or redaction.
+pub(crate) fn raw_error_json(error: &RawQueryError) -> serde_json::Value {
+    let code = error.error_code();
     let certainty = error.commit_outcome.map(|value| match value {
         CommitFailureCertainty::Unknown => "unknown",
         CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
     });
-    // Raw diagnostics preserve provider fields without the typed diagnostic limits/redaction.
-    let mut details = serde_json::json!({"status": error.status, "provider_code": error.provider_code, "commit_outcome": certainty});
+    let mut details = serde_json::json!({
+        "status": error.status,
+        "provider_code": error.provider_code(),
+        "commit_outcome": certainty,
+    });
     if let Some(measure) = error.details {
         let value = serde_json::to_value(measure).expect("raw byte counters serialize");
         details
@@ -117,11 +118,20 @@ unsafe fn publish_error(
             .unwrap()
             .extend(value.as_object().unwrap().clone());
     }
-    let encoded = serde_json::to_vec(&serde_json::json!([{
-        "category": "provider", "code": error.code, "message": error.message, "path": [],
-        "details": details
-    }]))
-    .expect("raw errors contain JSON primitives");
+    serde_json::json!({
+        "category": code.category().as_str(), "code": code.as_str(),
+        "message": error.message, "path": [], "details": details,
+    })
+}
+
+unsafe fn publish_error(
+    error: RawQueryError,
+    out: *mut *mut TypeBridgeDiagnostics,
+) -> TypeBridgeStatus {
+    let status = crate::execution_diagnostic::commit_status(error.commit_failure())
+        .unwrap_or(TypeBridgeStatus::ExecutionFailed);
+    let encoded = serde_json::to_vec(&serde_json::json!([raw_error_json(&error)]))
+        .expect("raw errors contain JSON primitives");
     // SAFETY: all callers preflight and initialize this output slot.
     unsafe { out.write_unaligned(Box::into_raw(Box::new(TypeBridgeDiagnostics { encoded }))) };
     status
@@ -750,7 +760,7 @@ mod tests {
                         message: "verbatim provider endpoint and secret".repeat(1000),
                         status: 409,
                         details: None,
-                        provider_code: Some("original".into()),
+                        provider_code: None,
                         commit_outcome: Some(CommitFailureCertainty::DefinitelyAborted),
                     })
                 } else {
@@ -837,7 +847,7 @@ mod tests {
                         message: "original raw cause".into(),
                         status,
                         details: None,
-                        provider_code: Some("native-code".into()),
+                        provider_code: None,
                         commit_outcome: None,
                     })
                 })
@@ -866,13 +876,16 @@ mod tests {
             assert!(result.is_null());
             status
         }
-        for (index, status, category, label, http_status) in [
+        // The cause is the raw failure's contract object: a table code
+        // keeps its spelling, and a provider code moves to provider_code.
+        for (index, status, category, label, http_status, raw_code) in [
             (
                 0,
                 TypeBridgeStatus::Cancelled,
                 Category::Cancelled,
                 "cancelled",
                 499,
+                r#""code":"provider_cancelled""#,
             ),
             (
                 1,
@@ -880,6 +893,7 @@ mod tests {
                 Category::ResourceLimit,
                 "resource_limit",
                 504,
+                r#""code":"transaction_deadline_exceeded""#,
             ),
             (
                 2,
@@ -887,6 +901,7 @@ mod tests {
                 Category::Provider,
                 "provider",
                 409,
+                r#""provider_code":"provider.CODE/23""#,
             ),
         ] {
             let package = package("raw_callback");
@@ -925,7 +940,7 @@ mod tests {
                 cause.contains(&format!("\"status\":{http_status}")),
                 "{cause}"
             );
-            assert!(cause.contains("native-code"));
+            assert!(cause.contains(raw_code), "{cause}");
             // SAFETY: return the unique diagnostics owner.
             assert_eq!(
                 unsafe {
@@ -1040,11 +1055,15 @@ mod tests {
                     &mut result,
                     &mut errors
                 ),
-                TypeBridgeStatus::ExecutionFailed
+                TypeBridgeStatus::CommitRejected
             );
             assert!(result.is_null());
             let json = error_json(errors);
-            assert_eq!(json[0]["code"], "provider.CODE/23");
+            // A provider refusal names the table code; TypeDB's own code is
+            // the provider_code detail.
+            assert_eq!(json[0]["code"], "provider_operation_failed");
+            assert_eq!(json[0]["category"], "provider");
+            assert_eq!(json[0]["details"]["provider_code"], "provider.CODE/23");
             assert_eq!(
                 json[0]["message"],
                 "verbatim provider endpoint and secret".repeat(1000)

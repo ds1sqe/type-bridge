@@ -55,9 +55,21 @@ pub(crate) fn authority_diagnostics(error: SchemaAuthorityError) -> Vec<Diagnost
     )]
 }
 
+/// Encode contract diagnostics as the canonical JSON array C reads, each
+/// `category` the code's category in the shared error code table.
 pub(crate) fn diagnostics_handle(diagnostics: Vec<Diagnostic>) -> TypeBridgeDiagnostics {
-    let encoded = to_canonical_json(&diagnostics).unwrap_or_else(|_| {
-        br#"[{"category":"invalid_contract","code":"c_diagnostic_encoding_failed","details":{},"message":"structured C diagnostic encoding failed","path":[]}]"#.to_vec()
-    });
+    let encoded = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let mut item = serde_json::to_value(diagnostic)?;
+            item["category"] = diagnostic.error_category().as_str().into();
+            Ok(item)
+        })
+        .collect::<Result<Vec<_>, serde_json::Error>>()
+        .ok()
+        .and_then(|items| to_canonical_json(&items).ok())
+        .unwrap_or_else(|| {
+            br#"[{"category":"invalid_contract","code":"c_diagnostic_encoding_failed","details":{},"message":"structured C diagnostic encoding failed","path":[]}]"#.to_vec()
+        });
     TypeBridgeDiagnostics { encoded }
 }
