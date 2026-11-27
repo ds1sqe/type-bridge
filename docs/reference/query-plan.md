@@ -198,9 +198,10 @@ under `query.pipeline.rematch`. Writes may follow in any order before the read
 tail. A read segment (`select`, `require`, `distinct`, `sort`, `offset`, `limit`,
 in their one order) may also come before a write stage: it shapes the rows the
 write runs over, and a `select` keeps only the selected bindings and their type
-scope. `select`, `distinct` directly before a write requires
-`query.pipeline.write-projection`. A `reduce` before a write and a match after a
-write are refused. Write stage payloads are nonempty.
+scope. Any read stage directly before a write requires
+`query.pipeline.write-projection`, so an executor without it refuses the plan
+before running it. A `reduce` before a write and a match after a write are
+refused. Write stage payloads are nonempty.
 
 | `kind` | Additional members |
 | --- | --- |

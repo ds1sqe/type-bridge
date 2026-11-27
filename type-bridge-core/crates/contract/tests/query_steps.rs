@@ -564,6 +564,12 @@ fn first_and_one_narrow_only_the_last_step() {
         .position(|stage| stage == "update")
         .expect("an update");
     assert!(limit < update, "{stages:?}");
+    // An executor that runs no read stage before a write refuses it.
+    assert!(
+        one.required_capabilities()
+            .iter()
+            .any(|capability| capability.as_str() == "query.pipeline.write-projection")
+    );
 }
 
 /// Patterns of the leading match, and of every nested conjunction, as

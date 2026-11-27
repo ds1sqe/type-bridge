@@ -973,8 +973,18 @@ impl QueryPlan {
         {
             insert_capability(&mut required_capabilities, "query.write.delete-snapshot")?;
         }
-        if spec.pipeline.windows(3).any(|stages| {
-            matches!(&stages[..2], [Stage::Select { .. }, Stage::Distinct]) && stages[2].is_write()
+        // Any read stage before a write: an older executor runs only
+        // `select; distinct` there, so it refuses the plan up front.
+        if spec.pipeline.windows(2).any(|stages| {
+            matches!(
+                stages[0],
+                Stage::Select { .. }
+                    | Stage::Require { .. }
+                    | Stage::Distinct
+                    | Stage::Sort { .. }
+                    | Stage::Offset { .. }
+                    | Stage::Limit { .. }
+            ) && stages[1].is_write()
         }) {
             insert_capability(
                 &mut required_capabilities,
