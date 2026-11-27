@@ -112,11 +112,12 @@ pub enum SchemaMergeOutcome {
     /// together with some of the same side's other dropped changes, keeps the
     /// workspace valid. Any dropped entry refuses the merge.
     Dropped(SchemaMergeSide),
-    /// The workspace holds the base value and no searched set of the same
+    /// The workspace holds the base value and no examined set of the same
     /// side's dropped changes lets it take the change: the workspace's other
     /// content (the other head's changes or its own resolutions) rejects it.
     /// `cause` is the validator code for the change and the dropped changes
-    /// it is connected to.
+    /// it is connected to. See [`merge_declared_schemas`] for which sets are
+    /// examined.
     Structural {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
@@ -329,16 +330,26 @@ impl From<Diagnostic> for MigrationMergeError {
 /// Each key's three values give its change: unchanged, changed by one head,
 /// changed alike by both, or a [`SchemaConflictKind`]. The workspace value
 /// then classifies it as a [`SchemaMergeOutcome`]. A changed key the workspace
-/// left at the base value is re-applied to the workspace together with the
-/// same side's other such keys it is connected to (the prerequisites of an
-/// added or redefined fact in that side's head, the dependents of a removed or
-/// redefined fact in the base) and validated with the fact assembler, the
-/// declared-schema checks, the resolver and dependency completeness. When
-/// that fails, sets of the same side's other reverted keys are searched as
-/// well, since a head's changes may be valid only together without a
-/// dependency edge. A valid set means the change was dropped, which refuses
-/// the merge with [`MigrationMergeError::Refused`]; otherwise it is a
-/// structural conflict reported with the validator code. Nothing else
+/// left at the base value is a drop candidate. It is *dropped* when some set
+/// of candidates of the same side (any candidate when both heads made it)
+/// that contains it re-applies to a valid workspace (fact assembler,
+/// declared-schema checks, resolver, dependency completeness); that refuses
+/// the merge with [`MigrationMergeError::Refused`]. Otherwise it is a
+/// *structural* conflict, reported with the validator code of the change and
+/// the candidates it is connected to (the prerequisites of a changed fact in
+/// that side's head, the dependents of a replaced fact in the base).
+///
+/// The decision, in order: the connected set validates (dropped); the
+/// candidate is infeasible, because an intrinsic prerequisite of its changed
+/// fact is neither in the workspace nor supplied by a feasible candidate, or
+/// the workspace keeps an intrinsic dependent of the fact it removes that no
+/// feasible candidate removes, decided to a fixed point (structural); all
+/// feasible candidates together validate (dropped). Otherwise a bounded
+/// search tries the candidate with every one that validates on its own, and
+/// all feasible candidates less one failing candidate and those connected
+/// to it; a candidate none of these validates is reported structural, which
+/// can miss a valid set that leaves out two colliding candidates at once.
+/// For `N` candidates this validates at most `5N + 4` schemas. Nothing else
 /// blocks: the workspace is the resolution of every conflict.
 ///
 /// All four schemas are read under `context`; the workspace must validate
@@ -390,6 +401,7 @@ pub fn merge_declared_schemas(
             base: FactEdges::of(base)?,
             ours: FactEdges::of(ours)?,
             theirs: FactEdges::of(theirs)?,
+            workspace: FactEdges::of(workspace)?,
         };
         let mut probe = Probe {
             workspace: &w,
@@ -407,12 +419,20 @@ pub fn merge_declared_schemas(
                 )
             })
             .collect::<BTreeMap<_, _>>();
+        let mut search = Search {
+            drops: &drops,
+            base: &b,
+            workspace: &w,
+            graphs: &graphs,
+            connected: &connected,
+            pools: [None, None, None],
+        };
         for entry in &mut entries {
             let SchemaMergeOutcome::Dropped(side) = entry.outcome else {
                 continue;
             };
             if let Err(cause) = probe.check(&connected[&entry.key])
-                && !re_addable(&entry.key, side, &connected, &mut probe)
+                && !search.re_addable(&entry.key, side, &mut probe)
             {
                 entry.outcome = SchemaMergeOutcome::Structural { side, cause };
             }
@@ -540,6 +560,8 @@ fn validated(
     format: FormatVersion,
     context: &ManagedDeltaContext,
 ) -> Result<DeclaredSchema, DeltaError> {
+    #[cfg(test)]
+    tests::VALIDATIONS.with(|count| count.set(count.get() + 1));
     let span = SourceSpan::new(
         DocumentId::new("typebridge.schema-merge.candidate")?,
         0,
@@ -602,6 +624,7 @@ struct Graphs {
     base: FactEdges,
     ours: FactEdges,
     theirs: FactEdges,
+    workspace: FactEdges,
 }
 
 /// Validation of the workspace with some drop candidates re-applied, cached
@@ -640,63 +663,165 @@ fn compatible(side: SchemaMergeSide, other: SchemaMergeSide) -> bool {
     side == SchemaMergeSide::Both || other == side || other == SchemaMergeSide::Both
 }
 
-/// Search for a valid workspace that re-applies `root`, after `root` with its
-/// connected drops failed.
+/// Whether `prerequisite` is required by the fact `id` in every schema, so
+/// that dependency completeness refuses any schema holding `id` without it.
+/// An ownership's value-type path, a specialization's subtype path and a
+/// function's references depend on the rest of the schema and are not.
+fn intrinsic(id: &SchemaFactId, prerequisite: &SchemaFactId) -> bool {
+    match id {
+        SchemaFactId::Owns(_) => matches!(prerequisite, SchemaFactId::Type(_)),
+        SchemaFactId::Relates(_) => {
+            matches!(
+                prerequisite,
+                SchemaFactId::Type(_) | SchemaFactId::Relates(_)
+            )
+        }
+        SchemaFactId::Function(_) => false,
+        _ => true,
+    }
+}
+
+/// Decides whether a drop candidate whose connected set fails re-applies
+/// together with other compatible candidates.
 ///
 /// A head's changes are valid together (they form that head), so a failure
-/// comes from either a change the root needs without a dependency edge (two
-/// annotations on related subjects, say) or a compatible drop that collides
-/// with the workspace's other content. The candidates are every compatible
-/// drop; every drop that validates on its own plus one or two that do not;
-/// and every compatible drop but one or two of those that do not.
-fn re_addable(
-    root: &SchemaMergeKey,
-    side: SchemaMergeSide,
-    connected: &BTreeMap<SchemaMergeKey, BTreeSet<SchemaMergeKey>>,
-    probe: &mut Probe<'_>,
-) -> bool {
-    let drops = probe.drops;
-    let all = drops
-        .iter()
-        .filter(|(_, (other, _))| compatible(side, *other))
-        .map(|(key, _)| key.clone())
-        .collect::<BTreeSet<_>>();
-    let closure = |keys: &[&SchemaMergeKey]| {
-        keys.iter()
-            .flat_map(|key| &connected[*key])
-            .filter(|key| all.contains(*key))
-            .cloned()
-            .collect::<BTreeSet<_>>()
-    };
-    let (passing, failing): (Vec<_>, Vec<_>) = all
-        .iter()
-        .filter(|key| *key != root)
-        .partition(|key| connected[*key].is_subset(&all) && probe.check(&connected[*key]).is_ok());
-    let mut groups = vec![Vec::new()];
-    for (index, first) in failing.iter().enumerate() {
-        groups.push(vec![*first]);
-        groups.extend(
-            failing[index + 1..]
-                .iter()
-                .map(|second| vec![*first, *second]),
-        );
-    }
-    // ponytail: only groups of one or two failing drops are searched, so a
-    // root needing three or more unlinked failing drops beside three or more
-    // colliding ones reads as structural; a full subset search is exponential.
-    let base = closure(&[root])
-        .union(&closure(&passing))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    groups.iter().any(|group| {
-        let with = base.union(&closure(group)).cloned().collect();
-        let without = all
-            .iter()
-            .filter(|key| !group.contains(key))
+/// comes from a change the root needs without a dependency edge (two
+/// annotations on related subjects, say) or from a candidate that collides
+/// with the workspace's other content.
+struct Search<'a> {
+    drops: &'a Drops,
+    base: &'a Items,
+    workspace: &'a Items,
+    graphs: &'a Graphs,
+    connected: &'a BTreeMap<SchemaMergeKey, BTreeSet<SchemaMergeKey>>,
+    /// The feasible candidates compatible with an ours, theirs or both root.
+    pools: [Option<BTreeSet<SchemaMergeKey>>; 3],
+}
+
+impl Search<'_> {
+    /// Whether some set of feasible compatible candidates holding `root`
+    /// validates.
+    ///
+    /// An infeasible root never does. Otherwise the whole feasible pool is
+    /// tried, then, as a bounded fallback, the root with every candidate that
+    /// validates on its own, and the pool less each failing candidate and the
+    /// candidates connected to it. Each pool set is shared by every root, so
+    /// the whole classification validates at most `5 * drops + 4` schemas.
+    fn re_addable(
+        &mut self,
+        root: &SchemaMergeKey,
+        side: SchemaMergeSide,
+        probe: &mut Probe<'_>,
+    ) -> bool {
+        let pool = self.feasible(side).clone();
+        if !pool.contains(root) {
+            return false;
+        }
+        if probe.check(&pool).is_ok() {
+            return true;
+        }
+        let connected = self.connected;
+        let (passing, failing): (Vec<_>, Vec<_>) =
+            pool.iter().filter(|key| *key != root).partition(|key| {
+                connected[*key].is_subset(&pool) && probe.check(&connected[*key]).is_ok()
+            });
+        // ponytail: a valid set that leaves out two or more colliding
+        // candidates at once is not searched; that root reads as structural.
+        let with = std::iter::once(root)
+            .chain(passing)
+            .flat_map(|key| &connected[key])
+            .filter(|key| pool.contains(*key))
             .cloned()
             .collect();
-        probe.check(&with).is_ok() || probe.check(&without).is_ok()
-    })
+        probe.check(&with).is_ok()
+            || failing
+                .into_iter()
+                .filter(|failing| !connected[root].contains(*failing))
+                .any(|failing| {
+                    let without = pool
+                        .iter()
+                        .filter(|key| !connected[*key].contains(failing))
+                        .cloned()
+                        .collect();
+                    probe.check(&without).is_ok()
+                })
+    }
+
+    /// Return the candidates compatible with a `side` root that some set of
+    /// them could re-apply, removing unsupported ones to a fixed point.
+    fn feasible(&mut self, side: SchemaMergeSide) -> &BTreeSet<SchemaMergeKey> {
+        let index = match side {
+            SchemaMergeSide::Ours => 0,
+            SchemaMergeSide::Theirs => 1,
+            SchemaMergeSide::Both => 2,
+        };
+        if self.pools[index].is_none() {
+            let mut pool = self
+                .drops
+                .iter()
+                .filter(|(_, (other, _))| compatible(side, *other))
+                .map(|(key, _)| key.clone())
+                .collect::<BTreeSet<_>>();
+            while let Some(unsupported) =
+                pool.iter().find(|key| !self.supported(key, &pool)).cloned()
+            {
+                pool.remove(&unsupported);
+            }
+            self.pools[index] = Some(pool);
+        }
+        self.pools[index].as_ref().expect("the pool was computed")
+    }
+
+    /// Whether `key` could validate with candidates of `pool`: each intrinsic
+    /// prerequisite of its changed fact is in the workspace or supplied by a
+    /// candidate of `pool`, and each intrinsic dependent, in the workspace, of
+    /// the fact it removes is removed by a candidate of `pool`.
+    fn supported(&self, key: &SchemaMergeKey, pool: &BTreeSet<SchemaMergeKey>) -> bool {
+        let holds = |id: &SchemaFactId, item: Option<&SchemaMergeItem>| matches!(item, Some(SchemaMergeItem::Fact(fact)) if fact.id() == *id);
+        let (side, changed) = &self.drops[key];
+        if let Some(SchemaMergeItem::Fact(fact)) = changed {
+            let head = match side {
+                SchemaMergeSide::Theirs => &self.graphs.theirs,
+                SchemaMergeSide::Ours | SchemaMergeSide::Both => &self.graphs.ours,
+            };
+            let id = fact.id();
+            let supplied = |prerequisite: &SchemaFactId| {
+                let at = fact_key(prerequisite.clone());
+                holds(prerequisite, self.workspace.get(&at))
+                    || (pool.contains(&at) && holds(prerequisite, self.drops[&at].1.as_ref()))
+            };
+            if head
+                .prerequisites
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .any(|prerequisite| intrinsic(&id, prerequisite) && !supplied(prerequisite))
+            {
+                return false;
+            }
+        }
+        if let Some(SchemaMergeItem::Fact(removed)) = self.base.get(key)
+            && !holds(&removed.id(), changed.as_ref())
+        {
+            let id = removed.id();
+            let removable = |dependent: &SchemaFactId| {
+                let at = fact_key(dependent.clone());
+                at == *key || (pool.contains(&at) && !holds(dependent, self.drops[&at].1.as_ref()))
+            };
+            if self
+                .graphs
+                .workspace
+                .dependents
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .any(|dependent| intrinsic(dependent, &id) && !removable(dependent))
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// Return `root` and the drop candidates it needs, transitively: the
@@ -741,4 +866,113 @@ fn connected_drops(
         }
     }
     included
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use type_bridge_contract::capability::CapabilitySet;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::managed_scope::ManagedScopeId;
+    use type_bridge_schema_compat::typeql_to_declared;
+
+    use super::*;
+
+    thread_local! {
+        /// Schemas validated by this thread, counted by `validated`.
+        pub(super) static VALIDATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn schema(text: &str) -> DeclaredSchema {
+        typeql_to_declared(
+            DocumentId::new("merge-cost.tql").unwrap(),
+            &format!("define {text}"),
+        )
+        .unwrap()
+    }
+
+    fn counted(
+        base: &str,
+        ours: &str,
+        theirs: &str,
+        workspace: &str,
+    ) -> (Result<SchemaMergeReport, MigrationMergeError>, usize) {
+        let context = ManagedDeltaContext::new(
+            ManagedScopeId::new("merge-cost").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            type_bridge_schema::BUILTIN_SCHEMA_CAPABILITY_IDS
+                .iter()
+                .map(|id| CapabilityId::new(*id).unwrap())
+                .collect::<CapabilitySet>(),
+        );
+        let [base, ours, theirs, workspace] = [base, ours, theirs, workspace].map(schema);
+        VALIDATIONS.with(|count| count.set(0));
+        let result = merge_declared_schemas(&base, &ours, &theirs, &workspace, &context);
+        (result, VALIDATIONS.with(Cell::get))
+    }
+
+    /// Ours gives `company` `n` ownerships and theirs removes `company`: each
+    /// ownership is infeasible and costs only its own connected check.
+    #[test]
+    fn infeasible_drops_cost_one_validation_each() {
+        let n = 100;
+        let attributes = (0..n)
+            .map(|index| format!("attribute n{index}, value string;"))
+            .collect::<String>();
+        let owns = (0..n)
+            .map(|index| format!(", owns n{index}"))
+            .collect::<String>();
+        let base = format!("entity person; entity company; {attributes}");
+        let ours = format!("entity person; entity company{owns}; {attributes}");
+        let theirs = format!("entity person; {attributes}");
+        let (result, validations) = counted(&base, &ours, &theirs, &theirs);
+        let report = result.expect("every ownership is structural");
+        let structural = report
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry.outcome(), SchemaMergeOutcome::Structural { .. }))
+            .count();
+        assert_eq!(structural, n);
+        // The workspace itself, then one connected check per ownership.
+        assert_eq!(validations, n + 1);
+    }
+
+    /// Four specialization cardinalities valid only together, beside three
+    /// ownerships of a type the other side removed, and a key that collides
+    /// with the workspace: the cardinalities are found without a subset
+    /// search, within the bound.
+    #[test]
+    fn the_fallback_stays_within_the_linear_bound() {
+        let relations = |cards: [&str; 4]| {
+            format!(
+                "relation r0, relates m0 @card({}); relation r1 sub r0, relates m1 as m0 @card({}); \
+                 relation r2 sub r1, relates m2 as m1 @card({}); \
+                 relation r3 sub r2, relates m3 as m2 @card({});",
+                cards[0], cards[1], cards[2], cards[3]
+            )
+        };
+        let old = relations(["0..10", "0..9", "0..8", "0..7"]);
+        let new = relations(["100..110", "101..109", "102..108", "103..107"]);
+        let attributes = "attribute n1, value string; attribute n2, value string; \
+            attribute n3, value string; attribute code, value string;";
+        let base = format!("{old} entity company; entity person, owns code; {attributes}");
+        let ours = format!(
+            "{new} entity company, owns n1, owns n2, owns n3; \
+             entity person, owns code @key; {attributes}"
+        );
+        let theirs = format!("{old} entity person, owns code @card(0..5); {attributes}");
+        let (result, validations) = counted(&base, &ours, &theirs, &theirs);
+        let Err(MigrationMergeError::Refused(report)) = result else {
+            panic!("the four cardinalities can be kept together");
+        };
+        let dropped = report
+            .entries()
+            .iter()
+            .filter(|entry| entry.outcome() == &SchemaMergeOutcome::Dropped(SchemaMergeSide::Ours))
+            .count();
+        assert_eq!(dropped, 4);
+        let candidates = 4 + 3 + 1;
+        assert!(validations <= 5 * candidates + 4, "{validations}");
+    }
 }

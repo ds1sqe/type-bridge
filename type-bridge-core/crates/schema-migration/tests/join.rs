@@ -425,6 +425,143 @@ fn apply_takes_the_arm_above_the_frontier() {
 }
 
 #[test]
+fn a_second_merge_on_a_joined_history_follows_each_database_path() {
+    const W2: &[&str] = &["company", "person", "team", "x", "y"];
+    let mut manifests = merged();
+    let sync = manifests[5].clone();
+    let c = manifest(
+        "0004_c",
+        &["0003_sync"],
+        W,
+        &["company", "person", "team", "x"],
+    );
+    let d = manifest(
+        "0004_d",
+        &["0003_sync"],
+        W,
+        &["company", "person", "team", "y"],
+    );
+    let arm1 = manifest(
+        "0005_sync-arm-1",
+        &["0004_c"],
+        &["company", "person", "team", "x"],
+        W2,
+    );
+    let arm2 = manifest(
+        "0005_sync-arm-2",
+        &["0004_d"],
+        &["company", "person", "team", "y"],
+        W2,
+    );
+    let second = join("0005_sync", &[&arm1, &arm2]);
+    assert!(sync.is_join() && second.is_join());
+    manifests.extend([c, d, arm1, arm2, second]);
+    let history = graph(manifests);
+    assert_eq!(history.heads(), list(&["0005_sync"]));
+    let target = ids(&["0005_sync"]);
+    let cases: [(&[&str], &[&str]); 3] = [
+        // Each database keeps the arm it took through the first join.
+        (
+            &[
+                "0001_base",
+                "0002_b",
+                "0003_sync-arm-2",
+                "0003_sync",
+                "0004_c",
+            ],
+            &["0005_sync-arm-1", "0005_sync"],
+        ),
+        (
+            &[
+                "0001_base",
+                "0002_a",
+                "0003_sync-arm-1",
+                "0003_sync",
+                "0004_d",
+            ],
+            &["0005_sync-arm-2", "0005_sync"],
+        ),
+        (
+            &[],
+            &[
+                "0001_base",
+                "0002_a",
+                "0003_sync-arm-1",
+                "0003_sync",
+                "0004_c",
+                "0005_sync-arm-1",
+                "0005_sync",
+            ],
+        ),
+    ];
+    for (applied, planned) in cases {
+        let applied = ids(applied);
+        let plan = history.plan_apply(&applied, &target).unwrap();
+        assert_eq!(plan, list(planned));
+        let done = applied.into_iter().chain(plan).collect();
+        history.validate_applied(&done).unwrap();
+        assert_eq!(
+            history.applied_frontier(&done).unwrap(),
+            list(&["0005_sync"])
+        );
+    }
+}
+
+#[test]
+fn a_join_may_name_a_join_as_a_parent() {
+    let mut manifests = merged();
+    let first = manifests[5].clone();
+    let e = manifest("0002_e", &["0001_base"], &["person"], &["person", "zone"]);
+    let arm = manifest("0004_all-arm-2", &["0002_e"], &["person", "zone"], W);
+    let second = join("0004_all", &[&first, &arm]);
+    assert_eq!(second.parents(), list(&["0003_sync", "0004_all-arm-2"]));
+    manifests.extend([e, arm, second]);
+    let history = graph(manifests);
+    assert_eq!(history.heads(), list(&["0004_all"]));
+    let target = ids(&["0004_all"]);
+    let cases: [(&[&str], &[&str]); 3] = [
+        // A database at the first join applies the second directly.
+        (
+            &["0001_base", "0002_b", "0003_sync-arm-2", "0003_sync"],
+            &["0004_all"],
+        ),
+        (&["0001_base", "0002_e"], &["0004_all-arm-2", "0004_all"]),
+        // A fresh database goes through the first join's smallest arm.
+        (
+            &[],
+            &[
+                "0001_base",
+                "0002_a",
+                "0003_sync-arm-1",
+                "0003_sync",
+                "0004_all",
+            ],
+        ),
+    ];
+    for (applied, planned) in cases {
+        let applied = ids(applied);
+        let plan = history.plan_apply(&applied, &target).unwrap();
+        assert_eq!(plan, list(planned));
+        let done = applied.into_iter().chain(plan).collect();
+        history.validate_applied(&done).unwrap();
+    }
+    // Rolling back the second join from the first leaves the first applied.
+    let at_first = ids(&[
+        "0001_base",
+        "0002_a",
+        "0003_sync-arm-1",
+        "0003_sync",
+        "0004_all",
+    ]);
+    assert_eq!(
+        history
+            .plan_rollback(&at_first, &ids(&["0004_all"]))
+            .unwrap(),
+        list(&["0004_all"])
+    );
+}
+
+#[test]
 fn a_superseded_branch_and_an_unreachable_join_are_refused() {
     let via_a = ids(&["0001_base", "0002_a", "0003_sync-arm-1", "0003_sync"]);
     let history = graph(merged());

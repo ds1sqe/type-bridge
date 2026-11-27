@@ -679,6 +679,69 @@ fn changes_valid_only_together_are_dropped_beside_a_structural_one() {
     );
 }
 
+/// Four specialization cardinalities that are valid only all together.
+fn chained_cardinalities(cards: [&str; 4]) -> String {
+    format!(
+        "relation r0, relates m0 @card({}); relation r1 sub r0, relates m1 as m0 @card({}); \
+         relation r2 sub r1, relates m2 as m1 @card({}); \
+         relation r3 sub r2, relates m3 as m2 @card({});",
+        cards[0], cards[1], cards[2], cards[3]
+    )
+}
+
+#[test]
+fn changes_needing_three_unlinked_partners_are_dropped_beside_impossible_ones() {
+    // Each cardinality needs the other three, with no dependency edge
+    // between them. The ownerships of the company theirs removed can never
+    // return, so they leave the candidates before the four are tried together.
+    let attributes = "attribute n1, value string; attribute n2, value string; \
+                      attribute n3, value string;";
+    let old = chained_cardinalities(["0..10", "0..9", "0..8", "0..7"]);
+    let new = chained_cardinalities(["100..110", "101..109", "102..108", "103..107"]);
+    let base = format!("{old} entity company; {attributes}");
+    let ours = format!("{new} entity company, owns n1, owns n2, owns n3; {attributes}");
+    let theirs = format!("{old} {attributes}");
+    let report = refused(merge(&base, &ours, &theirs, &theirs));
+    let outcomes = |prefix: &str| {
+        report
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(_, outcome)| outcome.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(outcomes("relates "), vec![Dropped(Ours); 4]);
+    assert_eq!(
+        outcomes("owns company "),
+        vec![structural(Ours, "unknown_schema_fact_reference"); 3]
+    );
+}
+
+#[test]
+fn changes_are_dropped_when_leaving_out_one_colliding_change_validates() {
+    // Ours also keys an ownership theirs gave a cardinality: the key collides
+    // with the workspace, so all of ours fails together; without the key,
+    // the four cardinalities validate.
+    let old = chained_cardinalities(["0..10", "0..9", "0..8", "0..7"]);
+    let new = chained_cardinalities(["100..110", "101..109", "102..108", "103..107"]);
+    let base = format!("{old} attribute code, value string; entity person, owns code;");
+    let ours = format!("{new} attribute code, value string; entity person, owns code @key;");
+    let theirs =
+        format!("{old} attribute code, value string; entity person, owns code @card(0..5);");
+    let report = refused(merge(&base, &ours, &theirs, &theirs));
+    assert_eq!(
+        report
+            .iter()
+            .filter(|(key, _)| key.starts_with("relates "))
+            .map(|(_, outcome)| outcome.clone())
+            .collect::<Vec<_>>(),
+        vec![Dropped(Ours); 4]
+    );
+    assert!(report.contains(&entry(
+        "owns person code @key",
+        structural(Ours, "key_annotation_conflict")
+    )));
+}
+
 #[test]
 fn an_attribute_range_wider_than_the_other_heads_ownership_range_is_structural() {
     let base = "attribute age, value integer; entity person, owns age;";
