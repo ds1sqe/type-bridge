@@ -3056,7 +3056,9 @@ fn c_step_purchase_stages_and_fires_on_a_direct_transaction() {
         .expect("TYPEDB_HTTP_PORT")
         .parse()
         .unwrap();
-    let name = format!("tb270_p3_c_steps_{}", std::process::id());
+    let prefix =
+        std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
+    let name = format!("{prefix}c_steps_{}", std::process::id());
     let setup = tokio::runtime::Runtime::new().unwrap();
     let admin = setup.block_on(async {
         let mut options = type_bridge_orm::ConnectOptions::default();
