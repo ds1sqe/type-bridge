@@ -1194,6 +1194,7 @@ codes! {
     MIGRATION_UPGRADE_PROFILE_RETIRED_HISTORY = "migration_upgrade_profile_retired_history", UnsupportedCapability, "the migration history is on the retired profile typedb-3.12.1/v1; this release cannot bridge it";
     MIGRATION_UPGRADE_PROFILE_SAME_PROFILE = "migration_upgrade_profile_same_profile", InvalidContract, "the migration history is already on the workspace profile";
     MIGRATION_UPGRADE_PROFILE_TARGET_MISMATCH = "migration_upgrade_profile_target_mismatch", InvalidContract, "the profile bridge does not move to a newer profile equal to the execution profile";
+    MIGRATION_UPGRADE_PROFILE_TARGET_NOT_WORKSPACE_PROFILE = "migration_upgrade_profile_target_not_workspace_profile", InvalidContract, "The upgrade target is not the workspace semantic profile";
     MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_HISTORY = "migration_upgrade_profile_unsupported_history", InvalidContract, "the migration history is on a profile with no migration registry";
     MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_TARGET = "migration_upgrade_profile_unsupported_target", InvalidContract, "the workspace semantic profile is not a migration profile";
     // Several sites use this code with different texts.
@@ -2132,6 +2133,7 @@ codes! {
     SCHEMA_MANIFEST_NOT_UTF8 = "schema_manifest_not_utf8", InvalidContract, "schema-set manifest content must be valid UTF-8";
     SCHEMA_MANIFEST_ROOT_ESCAPE = "schema_manifest_root_escape", InvalidContract, "schema-set manifest resolves outside its schema root";
     SCHEMA_MANIFEST_SELECTED_AS_SOURCE = "schema_manifest_selected_as_source", InvalidContract, "schema source pattern may not select the schema-set manifest";
+    SCHEMA_MANIFEST_SIZE_LIMIT = "schema_manifest_size_limit", ResourceLimit, "schema-set manifest exceeds its configured byte limit";
     SCHEMA_MANIFEST_UNAVAILABLE = "schema_manifest_unavailable", InvalidContract, "schema-set manifest resolves outside its schema root";
     SCHEMA_MAPPING_REQUIRED = "schema_mapping_required", InvalidContract, "schema value must be a mapping";
     SCHEMA_NOT_BOUND = "schema_not_bound", InvalidInput, "database is not schema-bound";

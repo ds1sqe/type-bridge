@@ -5202,6 +5202,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "migration_upgrade_profile_target_not_workspace_profile",
+      "message": "The upgrade target is not the workspace semantic profile"
+    },
+    {
+      "category": "invalid_contract",
       "code": "migration_upgrade_profile_unsupported_history",
       "message": "the migration history is on a profile with no migration registry"
     },
@@ -9254,6 +9259,11 @@
       "category": "invalid_contract",
       "code": "schema_manifest_selected_as_source",
       "message": "schema source pattern may not select the schema-set manifest"
+    },
+    {
+      "category": "resource_limit",
+      "code": "schema_manifest_size_limit",
+      "message": "schema-set manifest exceeds its configured byte limit"
     },
     {
       "category": "invalid_contract",
