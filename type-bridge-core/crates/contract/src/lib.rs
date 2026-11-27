@@ -57,6 +57,7 @@ pub mod query_plan;
 pub mod query_remote;
 /// Bounded structured diagnostics shared by remote plan transports.
 pub mod query_remote_diagnostic;
+pub mod query_steps;
 pub mod reserved;
 
 mod query_plan_wire;

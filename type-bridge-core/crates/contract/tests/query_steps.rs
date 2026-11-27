@@ -1,0 +1,492 @@
+//! A statement written as steps records the same plan as the builder calls
+//! it stands for, whatever order its values were made in.
+
+#[path = "support/plan.rs"]
+#[allow(dead_code)]
+mod support;
+
+use support::*;
+use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+use type_bridge_contract::migration_assertion::ValueComparator;
+use type_bridge_contract::query_plan::{
+    ArithOp, Expr, Operation, PlanBuilder, QueryOperand, QueryPlan, Reducer, Site, Stage,
+    WriteReturns,
+};
+use type_bridge_contract::query_steps::{
+    Column, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan, select,
+};
+use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+
+fn attribute(name: &str) -> AttributeId {
+    AttributeId::new(name).unwrap()
+}
+fn purchase_type() -> TypeId {
+    TypeId::new(TypeKind::Relation, "purchase").unwrap()
+}
+fn owns(owner: TypeId, name: &str) -> OwnsFactId {
+    OwnsFactId::new(owner, attribute(name)).unwrap()
+}
+fn text(value: &str) -> CanonicalValue {
+    CanonicalValue::String(CanonicalString::new(value).unwrap())
+}
+fn long(value: i64) -> Value {
+    Value::literal(CanonicalValue::Long(value))
+}
+fn buyer_role() -> RoleId {
+    RoleId::new("purchase", "buyer").unwrap()
+}
+fn item_role() -> RoleId {
+    RoleId::new("purchase", "item").unwrap()
+}
+fn build(step: &Step) -> QueryPlan {
+    step.record()
+        .unwrap()
+        .builder
+        .build(&schema(), semantics())
+        .unwrap()
+}
+fn bytes(step: &Step) -> Vec<u8> {
+    build(step).canonical_bytes().unwrap()
+}
+fn refusal(step: &Step) -> String {
+    let error = match step.record() {
+        Ok(recorded) => recorded.builder.build(&schema(), semantics()).unwrap_err(),
+        Err(error) => error,
+    };
+    error.code().as_str().to_owned()
+}
+
+/// The purchase's things: the item in stock, and a buyer who can pay for it.
+fn purchase_things() -> (Thing, Thing) {
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("item-1")),
+    );
+    let item = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let buyer = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("buyer-1")),
+    );
+    let buyer = buyer.and(buyer.field(attribute("balance")).compare(
+        ValueComparator::GreaterOrEqual,
+        &item.field(attribute("price")),
+    ));
+    (item, buyer)
+}
+
+/// The purchase as the design writes it: two updates and an insert.
+fn purchase_steps() -> Vec<Step> {
+    let (item, buyer) = purchase_things();
+    let take = item.set(vec![(
+        owns(entity("item"), "stock"),
+        Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
+    )]);
+    let pay = buyer.set(vec![(
+        owns(entity("account"), "balance"),
+        Value::arith(
+            ArithOp::Sub,
+            buyer.field(attribute("balance")),
+            item.field(attribute("price")),
+        ),
+    )]);
+    let (order, _) = insert(
+        purchase_type(),
+        vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text("purchase-1")),
+        )],
+        vec![(buyer_role(), buyer), (item_role(), item)],
+    );
+    vec![take, pay, order]
+}
+
+/// The same purchase recorded through the builder, every value bound in
+/// place as generated code does.
+fn purchase_recording() -> QueryPlan {
+    let binding = |binding| QueryOperand::Binding { binding };
+    let sub = |left, right| Expr::Arith {
+        op: ArithOp::Sub,
+        lhs: Box::new(Expr::Operand(left)),
+        rhs: Box::new(Expr::Operand(right)),
+    };
+    let mut p = PlanBuilder::new();
+    let item = p.exact(entity("item"));
+    let key = p.field(item, attribute("item-id"));
+    let value = p.bind_value(Site::new(item, "item-id"), text("item-1"));
+    p.compare(binding(key), ValueComparator::Equal, value);
+    let stock = p.field(item, attribute("stock"));
+    let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
+    p.compare(binding(stock), ValueComparator::Greater, zero);
+    let buyer = p.exact(entity("account"));
+    let id = p.field(buyer, attribute("id"));
+    let value = p.bind_value(Site::new(buyer, "id"), text("buyer-1"));
+    p.compare(binding(id), ValueComparator::Equal, value);
+    let balance = p.field(buyer, attribute("balance"));
+    let price = p.field(item, attribute("price"));
+    p.compare(
+        binding(balance),
+        ValueComparator::GreaterOrEqual,
+        binding(price),
+    );
+    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
+    let next = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
+    p.update(item, owns(entity("item"), "stock"), binding(next));
+    let next = p.let_value(
+        Site::new(buyer, "balance"),
+        sub(binding(balance), binding(price)),
+    );
+    p.update(buyer, owns(entity("account"), "balance"), binding(next));
+    let order = p.insert(purchase_type());
+    let value = p.bind_value(Site::new(order, "purchase-id"), text("purchase-1"));
+    p.thing_field(order, owns(purchase_type(), "purchase-id"), value);
+    p.thing_player(order, buyer_role(), buyer);
+    p.thing_player(order, item_role(), item);
+    p.build(&schema(), semantics()).unwrap()
+}
+
+#[test]
+fn the_purchase_as_three_steps_records_the_builder_plan() {
+    let steps = plan(&purchase_steps());
+    let recorded = steps.record().unwrap();
+    let order_type = purchase_type();
+    assert_eq!(
+        recorded.result,
+        StepResult::Rows(vec![ResultColumn::Model {
+            type_id: order_type.clone(),
+            optional: false,
+        }])
+    );
+    assert!(matches!(&recorded.models, Models::Written { type_id, .. } if *type_id == order_type));
+    assert!(!recorded.default_window);
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    assert_eq!(
+        built.operation(),
+        Operation::Write {
+            returns: WriteReturns::Matched
+        }
+    );
+    let recording = purchase_recording();
+    assert_eq!(
+        built.canonical_bytes().unwrap(),
+        recording.canonical_bytes().unwrap()
+    );
+    assert_eq!(
+        built.fingerprint().unwrap(),
+        recording.fingerprint().unwrap()
+    );
+}
+
+#[test]
+fn bytes_do_not_depend_on_the_order_values_are_made_in() {
+    let make = |reverse: bool| {
+        let item = Thing::exact(entity("item"));
+        let mut conditions = vec![
+            item.field(attribute("stock"))
+                .compare(ValueComparator::Greater, &long(0)),
+            item.field(attribute("price"))
+                .compare(ValueComparator::Less, &long(10)),
+        ];
+        if reverse {
+            conditions.reverse();
+        }
+        conditions
+            .into_iter()
+            .fold(item.clone(), |thing, condition| thing.and(condition))
+    };
+    assert_eq!(bytes(&make(false).step()), bytes(&make(true).step()));
+
+    // The purchase's values made in another order: the buyer first, its
+    // condition added after the item exists.
+    let buyer = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("buyer-1")),
+    );
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("item-1")),
+    );
+    let item = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let buyer = buyer.and(buyer.field(attribute("balance")).compare(
+        ValueComparator::GreaterOrEqual,
+        &item.field(attribute("price")),
+    ));
+    let charge = buyer.set(vec![(
+        owns(entity("account"), "balance"),
+        Value::arith(
+            ArithOp::Sub,
+            buyer.field(attribute("balance")),
+            item.field(attribute("price")),
+        ),
+    )]);
+    let take = item.set(vec![(
+        owns(entity("item"), "stock"),
+        Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
+    )]);
+    let (order, _) = insert(
+        purchase_type(),
+        vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text("purchase-1")),
+        )],
+        vec![(buyer_role(), buyer), (item_role(), item)],
+    );
+    assert_eq!(
+        bytes(&plan(&purchase_steps())),
+        bytes(&plan(&[take, charge, order]))
+    );
+}
+
+#[test]
+fn refinements_share_one_variable_and_roots_do_not() {
+    let item = Thing::exact(entity("item"));
+    let in_stock = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let cheap = item.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(10)),
+    );
+    assert!(in_stock.same(&cheap));
+    // Each refinement mentioned in one plan adds its conditions to the one
+    // variable: the same plan as both conditions on one value.
+    let both = in_stock.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(10)),
+    );
+    // A sort reads the second refinement, so its condition joins the first.
+    let price = |thing: &Thing| {
+        vec![(
+            thing.field(attribute("price")),
+            type_bridge_contract::query_plan::OrderDirection::Ascending,
+        )]
+    };
+    let one = build(&in_stock.step().sort(price(&cheap)));
+    let things = |plan: &QueryPlan| {
+        plan.bindings()
+            .iter()
+            .filter(|binding| {
+                plan.binding_types(binding.id())
+                    .is_some_and(|types| types.contains(&entity("item")))
+            })
+            .count()
+    };
+    assert_eq!(things(&one), 1);
+    assert_eq!(
+        one.fingerprint().unwrap(),
+        build(&both.step().sort(price(&both)))
+            .fingerprint()
+            .unwrap()
+    );
+    // Two roots are two variables; nothing connects them, so the plan needs
+    // a cross join.
+    let other = Thing::exact(entity("item"));
+    assert!(!other.same(&item));
+    let apart = select(vec![
+        Column::Model(item.clone()),
+        Column::Model(other.clone()),
+    ]);
+    assert_eq!(refusal(&apart), "query_plan_disconnected");
+    let crossed = build(&cross(&item, &other));
+    assert_eq!(things(&crossed), 2);
+}
+
+#[test]
+fn a_key_lookup_needs_no_connection() {
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("item-1")),
+    );
+    let buyer = Thing::exact(entity("account"));
+    let rows = select(vec![Column::Model(item), Column::Model(buyer)]);
+    assert_eq!(build(&rows).operation(), Operation::Rows);
+}
+
+#[test]
+fn the_last_step_decides_the_result() {
+    let item = Thing::exact(entity("item"));
+    let model = |optional| ResultColumn::Model {
+        type_id: entity("item"),
+        optional,
+    };
+    let shape = |step: Step| step.record().unwrap().result;
+
+    let all = item.step().record().unwrap();
+    assert_eq!(all.result, StepResult::Rows(vec![model(false)]));
+    assert_eq!(all.models, Models::Columns);
+    assert!(all.default_window);
+    let limits = |plan: &QueryPlan| {
+        plan.pipeline()
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Limit { rows } => Some(*rows),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let built = all.builder.build(&schema(), semantics()).unwrap();
+    assert_eq!(limits(&built), vec![100_001]);
+    // Distinct rows of what it returns, ordered by IID, as a typed read.
+    assert!(matches!(
+        built.pipeline(),
+        [
+            Stage::Match { .. },
+            Stage::Select { .. },
+            Stage::Distinct,
+            Stage::Sort { .. },
+            Stage::Limit { .. }
+        ]
+    ));
+
+    let page = item
+        .step()
+        .sort(vec![(
+            item.field(attribute("price")),
+            type_bridge_contract::query_plan::OrderDirection::Ascending,
+        )])
+        .limit(10)
+        .record()
+        .unwrap();
+    assert!(!page.default_window);
+    assert_eq!(
+        limits(&page.builder.build(&schema(), semantics()).unwrap()),
+        vec![10]
+    );
+
+    let key = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("item-1")),
+    );
+    assert_eq!(shape(key.step()), StepResult::Optional(vec![model(false)]));
+    assert_eq!(limits(&build(&key.step())), vec![2]);
+    assert_eq!(
+        shape(item.step().first()),
+        StepResult::Optional(vec![model(false)])
+    );
+    assert_eq!(limits(&build(&item.step().first())), vec![1]);
+    assert_eq!(
+        shape(item.step().one()),
+        StepResult::One(vec![model(false)])
+    );
+    assert_eq!(shape(item.step().count()), StepResult::Count);
+    assert_eq!(build(&item.step().count()).operation(), Operation::Count);
+    assert_eq!(shape(item.step().exists()), StepResult::Exists);
+    assert_eq!(
+        shape(item.step().reduce(
+            vec![],
+            vec![
+                (Reducer::Count, None),
+                (Reducer::Sum, Some(item.field(attribute("stock"))))
+            ]
+        )),
+        StepResult::Values {
+            groups: 0,
+            reducers: vec![Reducer::Count, Reducer::Sum],
+        }
+    );
+    assert_eq!(
+        shape(select(vec![
+            Column::Model(item.clone()),
+            Column::Value(item.field(attribute("price"))),
+        ])),
+        StepResult::Rows(vec![model(false), ResultColumn::Value])
+    );
+
+    // A write answers the models it wrote; `.count()` only their number.
+    let restock = item.set(vec![(owns(entity("item"), "stock"), long(10))]);
+    let written = restock.record().unwrap();
+    assert_eq!(written.result, StepResult::Rows(vec![model(false)]));
+    assert!(matches!(written.models, Models::Written { .. }));
+    assert_eq!(
+        shape(restock.first()),
+        StepResult::Optional(vec![model(false)])
+    );
+    let counted = restock.count().record().unwrap();
+    assert_eq!(counted.result, StepResult::Count);
+    assert_eq!(counted.models, Models::None);
+    assert_eq!(
+        counted
+            .builder
+            .build(&schema(), semantics())
+            .unwrap()
+            .operation(),
+        Operation::Write {
+            returns: WriteReturns::Matched
+        }
+    );
+
+    // An insert of literals answers its one model; one that reads a matched
+    // thing answers a row per match.
+    let (literal, _) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "item-id"),
+            Value::literal(text("item-9")),
+        )],
+        vec![],
+    );
+    assert_eq!(shape(literal), StepResult::One(vec![model(false)]));
+    let (copied, _) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "stock"),
+            item.field(attribute("stock")),
+        )],
+        vec![],
+    );
+    assert_eq!(shape(copied), StepResult::Rows(vec![model(false)]));
+}
+
+#[test]
+fn an_optional_column_is_matched_in_its_try() {
+    let buyer = Thing::exact(entity("account"));
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &buyer));
+    let rows = select(vec![Column::Model(buyer), Column::Optional(order)]);
+    let recorded = rows.record().unwrap();
+    assert_eq!(
+        recorded.result,
+        StepResult::Rows(vec![
+            ResultColumn::Model {
+                type_id: entity("account"),
+                optional: false,
+            },
+            ResultColumn::Model {
+                type_id: purchase_type(),
+                optional: true,
+            },
+        ])
+    );
+    recorded.builder.build(&schema(), semantics()).unwrap();
+}
+
+#[test]
+fn a_created_thing_is_visible_only_after_its_step() {
+    let (create, created) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "item-id"),
+            Value::literal(text("item-9")),
+        )],
+        vec![],
+    );
+    let early = created.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    assert_eq!(
+        refusal(&plan(&[early.clone(), create.clone()])),
+        "query_plan_builder_not_created"
+    );
+    plan(&[create, early]).record().unwrap();
+}
