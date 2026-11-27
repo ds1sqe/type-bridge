@@ -51,8 +51,9 @@ typedef int32_t type_bridge_status_t;
 #define TYPE_BRIDGE_STATUS_IN_USE ((type_bridge_status_t)8)
 /* A failed commit: REJECTED when the provider proves it did not commit,
  * CONFLICT when it lost a concurrent commit (a rejection that a rerun on a
- * fresh snapshot can fix), OUTCOME_UNKNOWN when it may have applied. Every
- * commit path (direct, staged, proxy and raw) reports these three. */
+ * fresh snapshot can fix), OUTCOME_UNKNOWN when it may have applied. Direct,
+ * staged and proxy commits report all three. Raw errors carry no typed
+ * failure, so a raw commit reports a lost race as REJECTED, never CONFLICT. */
 #define TYPE_BRIDGE_STATUS_COMMIT_REJECTED ((type_bridge_status_t)9)
 #define TYPE_BRIDGE_STATUS_COMMIT_CONFLICT ((type_bridge_status_t)10)
 #define TYPE_BRIDGE_STATUS_PANIC ((type_bridge_status_t)255)
@@ -4760,11 +4761,13 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  * code and its category, verbatim message, path [], and details with status,
  * provider_code (nullable) and commit_outcome (nullable, "unknown" or
  * "definitely_aborted"). A provider refusal is provider_operation_failed
- * (category provider) with TypeDB's code in provider_code; byte limits are
- * resource_limit and lifecycle refusals transaction. An error with a
- * commit_outcome returns COMMIT_REJECTED or COMMIT_OUTCOME_UNKNOWN (a conflict
- * is not told apart from other rejections); any other raw error returns
- * EXECUTION_FAILED. Byte-limit details also include scope (http_request or
+ * (category provider) with TypeDB's code in provider_code; a commit TypeDB
+ * rejected (such as STC2) is commit_definitely_aborted (category transaction)
+ * with TypeDB's code in provider_code; byte limits are resource_limit and
+ * lifecycle refusals transaction. Only a commit, or a proxy query that
+ * commits, has a commit_outcome; it returns COMMIT_REJECTED or
+ * COMMIT_OUTCOME_UNKNOWN (a conflict is not told apart from other
+ * rejections). Any other raw error returns EXECUTION_FAILED. Byte-limit details also include scope (http_request or
  * raw_reply), actual and maximum bytes, and actual_is_lower_bound.
  * These provider fields are not redacted or bounded by
  * the typed diagnostic policy. All outputs must be disjoint from live inputs.

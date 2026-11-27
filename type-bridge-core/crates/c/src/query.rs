@@ -4774,6 +4774,18 @@ pub unsafe extern "C" fn type_bridge_staged_query_stage(
     })
 }
 
+/// The status a pending reader reports for its answer's failure: a commit
+/// rejection reads as `EXECUTION_FAILED`, as before the typed commit
+/// statuses, which only the commit itself returns.
+fn pending_read_status(status: TypeBridgeStatus) -> TypeBridgeStatus {
+    match status {
+        TypeBridgeStatus::CommitRejected | TypeBridgeStatus::CommitConflict => {
+            TypeBridgeStatus::ExecutionFailed
+        }
+        status => status,
+    }
+}
+
 /// Publish a typed query result after commit; IN_USE means it has not committed.
 /// The result retains its proof independently of the pending and authoring handles.
 #[unsafe(no_mangle)]
@@ -4817,10 +4829,13 @@ pub unsafe extern "C" fn type_bridge_pending_query_result(
                 return TypeBridgeStatus::InUse;
             }
             Err(error) => {
-                return return_execution_error(
+                // The commit already reported its typed status. A pending
+                // reader keeps the statuses it had before them: a rejected
+                // commit reads as EXECUTION_FAILED, everything else as before.
+                return pending_read_status(return_execution_error(
                     crate::staged::pending_diagnostic(&error),
                     out_diagnostics,
-                );
+                ));
             }
         };
         let reservation = match ReservedBox::try_new(AllocationSite::QueryResultHandle) {
@@ -16024,5 +16039,29 @@ mod tests {
                 + database.events.queries.load(Ordering::Acquire),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod pending_read_status_tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_reader_keeps_its_statuses_and_hides_the_commit_statuses() {
+        assert_eq!(
+            pending_read_status(TypeBridgeStatus::CommitRejected),
+            TypeBridgeStatus::ExecutionFailed
+        );
+        assert_eq!(
+            pending_read_status(TypeBridgeStatus::CommitConflict),
+            TypeBridgeStatus::ExecutionFailed
+        );
+        for status in [
+            TypeBridgeStatus::CommitOutcomeUnknown,
+            TypeBridgeStatus::ResourceLimit,
+            TypeBridgeStatus::ExecutionFailed,
+        ] {
+            assert_eq!(pending_read_status(status), status);
+        }
     }
 }
