@@ -33,6 +33,10 @@ pub struct PlanFetchStack {
     pub(crate) partitions: Vec<super::plan_adapter::HydrationPartition>,
     pub(crate) hydration: HydrationProjection,
     pub(crate) model_slots: Vec<(BindingId, DescriptorId)>,
+    /// The rows the caller accepts, proved with the models: before the
+    /// provider commits on a direct target, so a write answering too few
+    /// or too many rows is rolled back.
+    pub(crate) rows: Option<std::ops::RangeInclusive<usize>>,
     schema_proof: Option<(
         Vec<crate::_registry::DescriptorFingerprintRoot>,
         super::SchemaFingerprint,
@@ -383,6 +387,7 @@ pub(crate) fn build_under_authority(
                     model_slots: slots,
                     schema_proof: None,
                     manager_hydration: None,
+                    rows: None,
                     bulk: None,
                 });
             }
@@ -533,6 +538,7 @@ pub(crate) fn build_under_authority(
         model_slots: slots,
         schema_proof: None,
         manager_hydration: None,
+        rows: None,
         bulk: None,
     })
 }
@@ -1067,6 +1073,15 @@ impl PlanFetchStack {
                 owned.columns = columns.clone();
             }
         }
+        if let Some(rows) = &self.rows
+            && !rows.contains(&owned.row_count())
+        {
+            return Err(super::MatchError::new(
+                ErrorCode::QUERY_MODEL_EXACTLY_ONE,
+                "The query did not select exactly one result",
+            )
+            .with_detail("actual", owned.row_count() as u64));
+        }
         Ok(owned)
     }
 
@@ -1473,6 +1488,7 @@ fn build_single_fetch(
         model_slots: model_slots.to_vec(),
         schema_proof: None,
         manager_hydration: None,
+        rows: None,
         bulk: None,
     })
 }

@@ -87,6 +87,13 @@ impl StepProgram {
             models,
             default_window,
         } = recorded;
+        // One and at-most-one model results are proved with the models,
+        // so a write that answers otherwise is refused before it commits.
+        let rows = match &result {
+            StepResult::One(_) => Some(1..=1),
+            StepResult::Optional(_) => Some(0..=1),
+            _ => None,
+        };
         let body = match models {
             Models::None => Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
             Models::Columns => {
@@ -113,7 +120,9 @@ impl StepProgram {
                         ResultColumn::Value => None,
                     })
                     .collect();
-                let stack = crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?;
+                let mut stack =
+                    crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?;
+                stack.rows = rows;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {
@@ -123,11 +132,12 @@ impl StepProgram {
                 // Before a delete of the thing, this is its snapshot.
                 builder.fetch_held(thing, roles);
                 let plan = builder.build(authority.declared(), semantics)?;
-                let stack = crate::match_request::build_plan_fetch_stack(
+                let mut stack = crate::match_request::build_plan_fetch_stack(
                     &registry,
                     &plan,
                     &[(thing, descriptor(&type_id))],
                 )?;
+                stack.rows = rows;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
         };

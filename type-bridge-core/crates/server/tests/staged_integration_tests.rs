@@ -3106,3 +3106,62 @@ async fn step_models_over_the_answer_limit_are_refused_before_commit() {
     drop_database(borrowed).await;
     drop_database(proxied).await;
 }
+
+/// A write whose result is exactly one model is refused before it commits
+/// when it matches two: directly and in a borrowed transaction the model
+/// proof runs before the provider commits, so neither item is changed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_write_of_one_model_matching_two_is_refused_before_commit() {
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Thing, Value};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepError, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_write_of_one_model_matching_two_is_refused_before_commit",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, _) = step_registry();
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let restock = Thing::exact(item.clone())
+        .set(vec![(
+            OwnsFactId::new(item, AttributeId::new("stock").unwrap()).unwrap(),
+            Value::literal(CanonicalValue::Long(5)),
+        )])
+        .one();
+    let program = StepProgram::new(Arc::clone(&registry), restock.record().unwrap()).unwrap();
+    let restocked = "match $i isa item, has stock 5; select $i;";
+    for borrowed in [false, true] {
+        let (_, db) = seeded(if borrowed {
+            "step-one-borrowed"
+        } else {
+            "step-one-direct"
+        })
+        .await;
+        seed(&db, "I2", "A2").await;
+        let error = if borrowed {
+            let mut tx = db.transaction(TransactionOptions::default());
+            let staged = program
+                .stage(&mut tx, QueryExecutionResourceLimits::default())
+                .expect("staged");
+            let error = tx.commit().await.expect_err("refused before commit");
+            assert!(staged.outcome().is_err());
+            error.diagnostic().code().as_str().to_owned()
+        } else {
+            match db
+                .write_step(&program, QueryExecutionResourceLimits::default())
+                .await
+            {
+                Err(StepError::Commit(error)) => error.diagnostic().code().as_str().to_owned(),
+                other => panic!("expected a refused commit, got {other:?}"),
+            }
+        };
+        assert_eq!(error, "query_model_exactly_one");
+        assert_eq!(row_count(&db, restocked).await, 0, "borrowed={borrowed}");
+        drop_database(db).await;
+    }
+}
