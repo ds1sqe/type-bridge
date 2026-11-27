@@ -74,6 +74,20 @@ def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
         ARTIFACT.runtime_abi(header)
 
 
+def test_build_refuses_a_generated_archive_name_that_moved_from_its_pin() -> None:
+    ARTIFACT.require_pinned_generated(ARTIFACT.GENERATED_ARCHIVE)
+    moved = f"{ARTIFACT.PACKAGE_NAME}-c-{'0' * 64}.tar.gz"
+    with pytest.raises(ARTIFACT.ArtifactError) as refused:
+        ARTIFACT.require_pinned_generated(moved)
+    message = str(refused.value)
+    assert moved in message and ARTIFACT.GENERATED_ARCHIVE in message
+    assert "uv run python scripts/ci/c_release_policy.py" in message
+    # The suggested re-pin rewrites the literal pin and every CI consumer.
+    assert ARTIFACT.GENERATED_ARCHIVE.startswith(f"{ARTIFACT.PACKAGE_NAME}-c-")
+    for pinned in ("scripts/ci/c_package_artifacts.py", ".github/workflows/ci.yml"):
+        assert ARTIFACT.GENERATED_ARCHIVE in (ROOT / pinned).read_text(encoding="utf-8")
+
+
 def test_runtime_probes_configure_the_real_version_file() -> None:
     template = ARTIFACT.RUNTIME_CONFIG_VERSION_TEMPLATE.read_text(encoding="utf-8")
     assert ARTIFACT.RUNTIME_VERSION_PROBES == {"2.0.0": False, "3.1.0": True, "4.0.0": False}

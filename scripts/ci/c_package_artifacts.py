@@ -88,6 +88,13 @@ ABI_LINE = f"{ABI_MAJOR}.{ABI_MINOR}"
 ABI_VERSION = f"{ABI_LINE}.0"
 ABI_CEILING = f"{ABI_MAJOR + 1}.0.0"
 RUNTIME_ARCHIVE = f"{RUNTIME_NAME}-abi-{ABI_LINE}-{TARGET}.tar.gz"
+# The generated example's projection-bound archive name, which CI and the
+# release policy consume; `build` refuses any other.
+GENERATED_ARCHIVE = (
+    "tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz"
+)
+
+
 RUNTIME_CONFIG_VERSION_TEMPLATE = CORE / "crates/c/cmake/TypeBridgeConfigVersion.cmake.in"
 # A generated package accepts a newer minor of its runtime major, never another major.
 RUNTIME_VERSION_PROBES = {
@@ -106,6 +113,17 @@ def runtime_config_version(template: str, version: str) -> str:
         "TYPE_BRIDGE_C_ABI_OLDEST": f"{major}.0.0",
     }
     return re.sub(r"@(\w+)@", lambda match: values[match[1]], template)
+
+
+def require_pinned_generated(filename: str) -> None:
+    """Refuse a generated example archive whose name moved from the pin."""
+    if filename != GENERATED_ARCHIVE:
+        raise ArtifactError(
+            f"generated archive {filename} differs from the pinned {GENERATED_ARCHIVE}; "
+            f"re-pin with: sed -i 's/{GENERATED_ARCHIVE}/{filename}/g' "
+            "scripts/ci/c_package_artifacts.py .github/workflows/ci.yml "
+            "&& uv run python scripts/ci/c_release_policy.py"
+        )
 
 
 def run(
@@ -576,6 +594,7 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         )
     )
     filename = f"{PACKAGE_NAME}-c-{projection_digest}.tar.gz"
+    require_pinned_generated(filename)
     manifest = {
         "artifact-id": f"sha256:{identity}",
         "declared-schema-source": "tests/contracts/sdk_conformance/models/schema.yaml",
