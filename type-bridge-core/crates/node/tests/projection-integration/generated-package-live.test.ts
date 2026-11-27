@@ -4207,7 +4207,9 @@ test(
       try {
         oneWritten(employmentManager.insert(Employment.create({ employee: detached })));
       } catch (error) {
-        detachedCode = String(error).match(/"code":"([a-z0-9_]+)"/)?.[1];
+        assert.ok(error instanceof Error);
+        assert.equal(error.name, "PlanError");
+        detachedCode = (error as PlanError).code;
       }
       assert.equal(detachedCode, "projected_snapshot_detached");
       const rebound = personManager
