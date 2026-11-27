@@ -183,7 +183,8 @@ Node events are queued while JavaScript is busy, so memory grows with event
 volume only while a listener is attached. Python delivers logging asynchronously
 through a bounded queue; a slow logger can lose debug records when it fills.
 Logging never blocks a transaction. Queued records may arrive after an operation
-returns or a Node listener is cleared.
+returns or a Node listener is cleared; [flush](#wait-for-queued-records) to wait
+for them.
 
 Rust applications keep ownership of their `tracing` subscriber. Enable the
 `type_bridge` targets through the host's filter. An existing subscriber keeps
@@ -223,6 +224,73 @@ Python forwards Rust TRACE at numeric logging level 5; enable level 5 on the
 host logger as well when you want statement text there. Private `perf-stages`
 Python builds keep subscriber ownership with their stage recorder.
 
+## Wait for queued records
+
+In Python and Node a record can arrive after the operation that emitted it
+returns, so wait before reading records. When Python's `type_bridge.debug.flush()`
+returns, or Node's `debug.flush()` resolves, every record emitted before the
+call has reached the logger or listener, in emission order. That includes every
+record of an operation whose result you already hold. With nothing queued, or no
+Node listener, the flush returns at once.
+
+With `RUST_LOG=type_bridge=trace` set, this collects the statements of one read:
+
+=== "Python"
+
+    ```python
+    import json
+    import logging
+
+    from type_bridge import debug
+
+    statements: list[str] = []
+
+
+    class Statements(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            event = json.loads(record.getMessage())  # name, target, level, fields
+            if event["name"] == "type_bridge.io.provider.statement":
+                statements.append(event["fields"]["statement"])
+
+
+    io = logging.getLogger("type_bridge.io")
+    io.setLevel(5)  # Rust TRACE
+    io.addHandler(Statements(level=5))
+
+    rows = await query.rows(limit=100)
+    debug.flush()
+    assert statements  # every statement of the read
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    import { debug, setDebugListener } from "@type-bridge/node";
+
+    const statements: string[] = [];
+    setDebugListener((event) => {
+      if (event.name === "type_bridge.io.provider.statement") statements.push(String(event.fields.statement));
+    });
+
+    const rows = await query.rows({ limit: 100n });
+    await debug.flush(); // every statement of the read
+    setDebugListener(null);
+    ```
+
+Flush before you assert on or print an operation's records, before you replace
+or clear a Node listener, and before a short Node script ends: queued records do
+not keep Node running, but a pending flush does. A Node flush waits only for the
+current listener's records.
+
+Python's flush blocks and releases the GIL while it waits, so it works the same
+in synchronous code and in coroutines. It raises `RuntimeError` when called from
+a handler that is receiving a TypeBridge record, because that wait could never
+finish. It cannot recover records that a full queue dropped. Node's flush is
+asynchronous only: listeners run when the event loop turns.
+
+Rust and C have no flush. A Rust subscriber's layers and a C database callback
+run before the call that emitted the record returns.
+
 ## Follow an execution
 
 | Name | Useful metadata |
@@ -238,6 +306,7 @@ Python builds keep subscriber ownership with their stage recorder.
 | `type_bridge.plan.hydrate` | Concrete type label, generated model name, counts, refusal code |
 | `type_bridge.io.request` | Bytes in, decode outcome, nonce, kind, plan count, remaining deadline |
 | `type_bridge.io.provider` | Statement index, write flag, bytes sent, items and bytes received, duration |
+| `type_bridge.io.provider.statement` | Canonical statement text (TRACE), emitted before each send |
 | `type_bridge.io.reply` | Bytes out, outcome, signing key identity, duration |
 
 Use the plan-shape fingerprint to connect construction, staging and answer events.
