@@ -536,7 +536,7 @@ For base value `b`, ours `o` and theirs `t`:
 | Change | `W`'s value | Outcome |
 | --- | --- | --- |
 | changed | the merged value | `kept` (side) |
-| changed | `b` | a drop candidate: `dropped` or `structural` (side, cause) |
+| changed | `b` | a drop candidate: `dropped` (side), `structural` or `undecided` (side, cause) |
 | changed | another value | `overridden` (side) |
 | conflict | any | `conflict` (kind) |
 | unchanged | not `b` | `workspace_only` |
@@ -545,20 +545,32 @@ Unchanged keys are not reported. `W` must validate under the same pipeline as
 any candidate below, else the merge is a contract error with that validator's
 diagnostic.
 
-A drop candidate is **dropped** when some set of candidates of its side
-(candidates of both heads alike count for either side; any candidate when
-both heads made the change) that contains it re-applies to `W` validly, and
-**structural** otherwise. Validation runs, in order: the fact assembler and
-declared-schema checks; the managed state (capabilities, scope, resolver);
-dependency completeness; function-body references. The cause of a structural
-entry is the code of its connected set's validation.
+A drop candidate is tried by re-applying it, with a set of other candidates
+of its side (candidates of both heads alike count for either side; any
+candidate when both heads made the change), to `W` and validating the result.
+Validation runs, in order: the fact assembler and declared-schema checks; the
+managed state (capabilities, scope, resolver); dependency completeness;
+function-body references. The workspaces considered are exactly these: `W`
+with some set of the candidate's side re-applied. A candidate is:
+
+- **dropped** when a tried set validates. Exact: that workspace keeps the
+  change.
+- **structural** when no considered workspace keeps it, proven by
+  infeasibility (step 2) or by trying every set (step 3). Exact.
+- **undecided** otherwise: the search found no valid set and proved none
+  impossible.
+
+The cause of a structural or undecided entry is the code of its connected
+set's validation.
 
 A candidate's **connected set** is the candidate and, transitively, the
 candidates it needs: the prerequisites of its changed fact in its side's head
 (function-body references included) and the dependents of a replaced base
 fact in the base, restricted to candidates of its side or of both heads (any
-candidate when both heads made the root change). An **intrinsic prerequisite**
-is one every schema requires: every dependency edge except an ownership's
+candidate when both heads made the root change). Its **reduced connected
+set** leaves out the value changes of facts `W` already holds, which a
+prerequisite edge pulls in by identity alone. An **intrinsic prerequisite** is
+one every schema requires: every dependency edge except an ownership's
 value-type path, a specialization's subtype path and function references.
 
 The decision, per candidate:
@@ -568,26 +580,37 @@ The decision, per candidate:
    prerequisite of its changed fact is neither in `W` (same fact identity)
    nor the changed fact of a feasible candidate, or when `W` keeps an
    intrinsic dependent of the fact it removes that no feasible candidate
-   removes. Feasibility is decided to a fixed point for each side's pool.
-3. It validates with only the connected candidates `W` cannot do without:
-   its connected set less the value changes of facts `W` already holds (a
-   prerequisite edge pulls those in by identity alone): dropped.
-4. All feasible candidates of its pool validate together: dropped.
-5. A bounded search: the candidate with every candidate that validates on
-   its own; then all feasible candidates less one failing candidate and every
-   candidate whose connected set contains it. Any valid set: dropped;
-   otherwise structural.
+   removes. Feasibility is decided to a fixed point for each side's pool;
+   only feasible candidates are tried below.
+3. Its reduced connected set, or all feasible candidates of its pool
+   together, validate: dropped. Otherwise, with at most two feasible
+   candidates in the pool, the candidate alone is tried; those were every set
+   holding it, so it is dropped or structural.
+4. A bounded search: the candidate with every candidate whose connected set
+   validates; then all feasible candidates less one failing candidate (not
+   in the root's reduced connected set) and every candidate whose reduced
+   connected set holds it. Any valid set: dropped; otherwise undecided.
 
 For `N` candidates the classification validates at most `6N + 4` schemas.
-Steps 1 to 4 are exact; step 5 can miss a valid set that leaves out two or
-more colliding candidates at once, which then reports structural. A workspace
-equal to the base, beside another head equal to the base, never reports a
-structural entry.
+Step 4 can miss a valid set that leaves out two or more colliding candidates
+at once; that candidate is then undecided, never structural. A workspace
+equal to the base, beside another head equal to the base, reports every
+candidate dropped.
 
-Any dropped entry refuses with `migration_merge_dropped_change` (detail
-`dropped`, the count) and the full report. Nothing else blocks: conflicts,
-structural, overridden and workspace-only entries are reported, never applied
-silently.
+**Blocking and accepting.** Dropped and undecided entries block: the merge
+refuses with `migration_merge_dropped_change` (details `dropped` and
+`undecided`, the counts) and the full report, unless each of them is
+accepted. A developer who drops a change on purpose names its key, exactly
+as the text report prints it (`declaration L`, `sub {TYPE}`, a fact identity's
+canonical JSON, or `capability ID`), with `--accept-drop <key>` (repeatable;
+`migration merge` and `migration rebase`); the entry is reported as
+`accepted` and no longer blocks. A key that names no dropped or undecided
+entry is `migration_merge_unknown_accepted_drop`. There is no way to accept
+every entry at once. So a merge never succeeds while a dropped change that
+some considered workspace keeps is unaccepted. Conflicts, structural,
+accepted, overridden and workspace-only entries never block; they are
+reported, never applied silently. The join preview re-derives the report of
+a committed join and prints each entry its merge accepted as `accepted`.
 
 Typical structural causes (the set is not closed): `unknown_schema_fact_reference`
 (one side removed a type, role, value or annotation subject the other's
@@ -614,8 +637,8 @@ A report is the array of entries in key order. Each entry is
 an absent value being `null`. `KEY` is `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`
 (a label, a type, a fact identity or a capability id); `ITEM` is
 `{"kind":"fact","value":FACT}` or `{"kind":"capability","value":ID}`;
-`OUTCOME` is `{"kind":"kept"|"dropped"|"overridden","value":SIDE}`,
-`{"kind":"structural","value":{"cause":CODE,"side":SIDE}}`,
+`OUTCOME` is `{"kind":"kept"|"dropped"|"accepted"|"overridden","value":SIDE}`,
+`{"kind":"structural"|"undecided","value":{"cause":CODE,"side":SIDE}}`,
 `{"kind":"conflict","value":"add_add"|"modify_modify"|"modify_delete"}` or
 `{"kind":"workspace_only"}`, with `SIDE` `ours`, `theirs` or `both`. The text
 form prints each entry as `<outcome> <side>: <key>` followed by indented
@@ -627,12 +650,12 @@ canonical JSON, or `required`).
 Merge and rebase both replay one side's migrations onto another schema, in
 order, keeping backfills and data steps. Inputs: the head `H` the steps
 continue, its target `X0` (fixed for the whole transplant), `B`, `W` and the
-keys the report found structural. `current` starts at `X0`. For each manifest
+keys the report found structural or accepted (the changes `W` does not keep). `current` starts at `X0`. For each manifest
 `m` replayed, for each step of `m`, with `Y` the side's schema after that step
 (replayed from `m`'s own source):
 
 - **schema_delta**: let `Z` be the per-key merge of `B`, `X0` and `Y`, where a
-  conflicting key or a structural key takes `W`'s value. If `Z` does not
+  conflicting, structural or accepted key takes `W`'s value. If `Z` does not
   validate it is skipped (a later delta reaches it). If `Z`'s managed state
   differs from `current`'s, author `current -> Z` as `make` would:
   verifier-derived assertions, then the delta, with its reverse when the
@@ -653,7 +676,7 @@ collection-mode or `@distinct` transitions) is
 
 ## Merge
 
-`type-bridge migration merge --name N [--head app/name --head app/name] [--output text|json]`
+`type-bridge migration merge --name N [--head app/name --head app/name] [--accept-drop KEY ...] [--output text|json]`
 is offline:
 
 1. Under the authoring lock, discover. The heads are the two given with
@@ -662,7 +685,8 @@ is offline:
    `--head`, a named migration that is not a head, or one head twice is
    `migration_merge_heads_required` (with `heads`); an identity outside
    history is `migration_merge_unknown_head`.
-2. Compute `B` and check `W`; any dropped entry refuses.
+2. Compute `B` and check `W`; a dropped or undecided entry that no
+   `--accept-drop` names refuses.
 3. Allocate `NNNN` once, as `make` does. For head `i` in identity order,
    transplant the other head's exclusive path onto it, then author
    `current -> W` as `resolve-schema-delta`. The exclusive path is the other
@@ -706,7 +730,7 @@ with `migration_merge_dropped_change`.
 
 ## Rebase
 
-`type-bridge migration rebase --onto app/name [--branch app/name] --environment E [--environment ...] [--output text|json]`
+`type-bridge migration rebase --onto app/name [--branch app/name] --environment E [--environment ...] [--accept-drop KEY ...] [--output text|json]`
 rewrites an unpublished branch as new migrations on top of another head.
 
 1. `--onto` and the branch must be distinct heads; `--branch` defaults to the
@@ -727,7 +751,8 @@ rewrites an unpublished branch as new migrations on top of another head.
    migration refuses (`migration_rebase_branch_applied`, with `environment`,
    `migrations` and `hint`).
 4. `B` is the fork point; `W` is checked with ours = `--onto`'s target and
-   theirs = the branch head's target. Any dropped entry refuses.
+   theirs = the branch head's target. A dropped or undecided entry that no
+   `--accept-drop` names refuses.
 5. Each `r` in `R` is transplanted alone, in order, with `X0` fixed at
    `--onto`'s target and `current` continuing; its steps keep their ids. The
    rebased `r'` has parent the previous `r'` (the first: `--onto`) and name

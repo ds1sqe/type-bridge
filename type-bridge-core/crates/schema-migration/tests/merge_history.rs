@@ -131,6 +131,7 @@ impl History {
                 environments,
                 genesis_source: &schema(""),
                 desired: &schema(workspace),
+                accepted_drops: &BTreeSet::new(),
                 context: &context(),
             },
         )
@@ -147,6 +148,7 @@ impl History {
                 heads: &heads,
                 genesis_source: &schema(""),
                 desired: &schema(workspace),
+                accepted_drops: &BTreeSet::new(),
                 context: &context(),
             },
         )
@@ -868,6 +870,7 @@ fn rebase_heads_are_selected_and_branches_must_be_linear() {
             environments: &[],
             genesis_source: &schema(""),
             desired: &schema(MERGED),
+            accepted_drops: &BTreeSet::new(),
             context: &context(),
         },
     );

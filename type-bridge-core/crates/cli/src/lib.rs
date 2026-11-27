@@ -100,6 +100,10 @@ enum MigrationCommand {
         /// A head to join (app/name); give two, or none to join the only two heads.
         #[arg(long = "head")]
         heads: Vec<String>,
+        /// A dropped or undecided change to drop on purpose, by its report
+        /// key; repeat for each.
+        #[arg(long = "accept-drop")]
+        accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.
         #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
         output: ReportOutput,
@@ -115,6 +119,10 @@ enum MigrationCommand {
         /// An environment that must not hold the branch; repeat for each.
         #[arg(long = "environment", required = true)]
         environments: Vec<String>,
+        /// A dropped or undecided change to drop on purpose, by its report
+        /// key; repeat for each.
+        #[arg(long = "accept-drop")]
+        accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.
         #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
         output: ReportOutput,
@@ -404,16 +412,23 @@ fn run_with_escapes(
                 MigrationCommand::Merge {
                     name,
                     heads,
+                    accepted_drops,
                     output,
-                } => run_migration_merge(&workspace, name, heads, *output),
+                } => run_migration_merge(&workspace, name, heads, accepted_drops, *output),
                 MigrationCommand::Rebase {
                     onto,
                     branch,
                     environments,
+                    accepted_drops,
                     output,
-                } => {
-                    run_migration_rebase(&workspace, onto, branch.as_deref(), environments, *output)
-                }
+                } => run_migration_rebase(
+                    &workspace,
+                    onto,
+                    branch.as_deref(),
+                    environments,
+                    accepted_drops,
+                    *output,
+                ),
                 MigrationCommand::Unbundle { bundle } => run_migration_unbundle(&workspace, bundle),
                 MigrationCommand::Apply {
                     environment,
@@ -513,6 +528,7 @@ fn run_migration_merge(
     workspace: &TypeBridgeWorkspace,
     name: &str,
     heads: &[String],
+    accepted_drops: &[String],
     output: ReportOutput,
 ) -> Result<(), String> {
     let heads = match heads {
@@ -525,7 +541,12 @@ fn run_migration_merge(
     };
     let directory = workspace.open_migration_directory().map_err(display)?;
     let outcome = workspace
-        .migration_merge_in(&directory, name, heads.as_ref())
+        .migration_merge_in(
+            &directory,
+            name,
+            heads.as_ref(),
+            &accepted_drops.iter().cloned().collect(),
+        )
         .map_err(display_workspace)?;
     let (heads, base, report, merge) = match &outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(merge) => {
@@ -597,7 +618,7 @@ fn run_migration_merge(
     match outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
         type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => Err(format!(
-            "{}\n  hint: keep each dropped change in the Split-YAML (or resolve it with another value) and rerun",
+            "{}\n  hint: keep each dropped or undecided change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
     }
@@ -744,6 +765,7 @@ fn run_migration_rebase(
     onto: &str,
     branch: Option<&str>,
     environments: &[String],
+    accepted_drops: &[String],
     output: ReportOutput,
 ) -> Result<(), String> {
     use type_bridge_workspace::MigrationRebaseOutcome;
@@ -781,7 +803,13 @@ fn run_migration_rebase(
         .map(|(name, set)| (*name, set))
         .collect::<Vec<_>>();
     let outcome = workspace
-        .migration_rebase_in(&directory, &onto, branch.as_ref(), &applied)
+        .migration_rebase_in(
+            &directory,
+            &onto,
+            branch.as_ref(),
+            &applied,
+            &accepted_drops.iter().cloned().collect(),
+        )
         .map_err(display_workspace)?;
     let names = environments
         .iter()
@@ -874,7 +902,7 @@ fn run_migration_rebase(
     match outcome {
         MigrationRebaseOutcome::Rebased(_) => Ok(()),
         MigrationRebaseOutcome::Refused { report, .. } => Err(format!(
-            "{}\n  hint: keep each dropped change in the Split-YAML (or resolve it with another value) and rerun",
+            "{}\n  hint: keep each dropped or undecided change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
     }
@@ -3470,6 +3498,7 @@ mod migration_command_tests {
         let merge = |heads: &[&str]| MigrationCommand::Merge {
             name: "sync".to_owned(),
             heads: heads.iter().map(|head| (*head).to_owned()).collect(),
+            accepted_drops: Vec::new(),
             output: ReportOutput::Text,
         };
         let move_company = |from: &Path, to: &Path| {
@@ -3557,6 +3586,108 @@ mod migration_command_tests {
     }
 
     #[test]
+    fn merge_accepts_an_undecided_change_named_with_accept_drop() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        // Narrow moves both age ranges (valid only together) and bounds
+        // `level` at 150; bounded bounds person's `level` at 200, which the
+        // attribute bound collides with. The workspace keeps bounded.
+        let schema = |age: [u32; 4], level: &str, owns_level: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!(
+                    "format: typebridge.schema/v2\nattributes:\n  age: {{ value: {{ type: integer, \
+                     range: {{ min: {}, max: {} }} }} }}\n  level: {{ value: {{ type: integer{level} }} }}\n\
+                     entities:\n  person:\n    owns:\n      \
+                     age: {{ range: {{ min: {}, max: {} }} }}\n      level: {{{owns_level}}}\n",
+                    age[0], age[1], age[2], age[3]
+                ),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let merge = |accepted_drops: &BTreeSet<String>| MigrationCommand::Merge {
+            name: "sync".to_owned(),
+            heads: Vec::new(),
+            accepted_drops: accepted_drops.iter().cloned().collect(),
+            output: ReportOutput::Text,
+        };
+        let move_narrow = |from: &Path, to: &Path| {
+            for file in ["0002_narrow.tbmigration.json", "0002_narrow.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema([0, 10, 0, 5], "", "");
+        migration(make("initial")).expect("initial");
+        schema([100, 200, 150, 160], ", range: { min: 0, max: 150 }", "");
+        migration(make("narrow")).expect("narrow");
+        move_narrow(&migrations, &held);
+        schema([0, 10, 0, 5], "", " range: { min: 0, max: 200 } ");
+        migration(make("bounded")).expect("bounded");
+        move_narrow(&held, &migrations);
+
+        let error = migration(merge(&BTreeSet::new())).expect_err("both ranges are dropped");
+        assert!(
+            error.contains("drops 2 non-conflicting change(s)")
+                && error.contains("and 1 the merge could not decide")
+                && error.contains("`--accept-drop <key>`"),
+            "{error}"
+        );
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let directory_authority = workspace.open_migration_directory().expect("directory");
+        let type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } = workspace
+            .migration_merge_in(&directory_authority, "sync", None, &BTreeSet::new())
+            .expect("the merge classifies")
+        else {
+            panic!("the workspace drops changes it could keep");
+        };
+        let keys = |undecided_only: bool| {
+            report
+                .entries()
+                .iter()
+                .filter(|entry| match entry.outcome() {
+                    type_bridge_schema_migration::SchemaMergeOutcome::Undecided { .. } => true,
+                    type_bridge_schema_migration::SchemaMergeOutcome::Dropped(_) => !undecided_only,
+                    _ => false,
+                })
+                .map(|entry| entry.key().to_string())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(keys(true).len(), 1);
+        drop(directory_authority);
+
+        let error = migration(merge(&keys(true))).expect_err("the ranges still block");
+        assert!(
+            error.contains("drops 2 non-conflicting change(s)"),
+            "{error}"
+        );
+        migration(merge(&keys(false))).expect("every blocking change is accepted");
+        let preview =
+            fs::read_to_string(migrations.join("0003_sync.typeql")).expect("join preview");
+        assert_eq!(
+            preview.matches("--   accepted theirs: ").count(),
+            3,
+            "{preview}"
+        );
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+        migration(make("noop")).expect("the join reaches the workspace schema");
+        assert!(!migrations.join("0004_noop.tbmigration.json").exists());
+    }
+
+    #[test]
     fn rebase_moves_a_branch_and_unbundle_recovers_a_history() {
         let directory = tempfile::tempdir().expect("workspace directory");
         let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
@@ -3602,6 +3733,7 @@ mod migration_command_tests {
             onto: "commandtest/0009_absent".to_owned(),
             branch: None,
             environments: vec!["dev".to_owned()],
+            accepted_drops: Vec::new(),
             output: ReportOutput::Text,
         })
         .expect_err("unknown onto");
@@ -3616,7 +3748,7 @@ mod migration_command_tests {
         let onto = parse_migration_id("commandtest/0002_company", "onto").unwrap();
         let none = BTreeSet::new();
         let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
-            .migration_rebase_in(&authority, &onto, None, &[("dev", &none)])
+            .migration_rebase_in(&authority, &onto, None, &[("dev", &none)], &BTreeSet::new())
             .expect("rebase")
         else {
             panic!("the workspace keeps both sides");
@@ -3740,7 +3872,7 @@ mod migration_command_tests {
         let (_merged, workspace) = branched();
         let authority = workspace.open_migration_directory().unwrap();
         let type_bridge_workspace::MigrationMergeOutcome::Merged(merge) = workspace
-            .migration_merge_in(&authority, "sync", None)
+            .migration_merge_in(&authority, "sync", None, &BTreeSet::new())
             .unwrap()
         else {
             panic!("the reference merge keeps both sides");
@@ -3753,7 +3885,13 @@ mod migration_command_tests {
         let none = BTreeSet::new();
         let onto = id("example/0002_company");
         let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
-            .migration_rebase_in(&authority, &onto, None, &[("staging", &none)])
+            .migration_rebase_in(
+                &authority,
+                &onto,
+                None,
+                &[("staging", &none)],
+                &BTreeSet::new(),
+            )
             .unwrap()
         else {
             panic!("the reference rebase keeps both sides");

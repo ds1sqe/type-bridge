@@ -23,8 +23,7 @@ use crate::generate::{
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
 use crate::manifest::{SchemaMigrationDraft, build_verified_manifest, delta_diagnostic};
 use crate::merge::{
-    MigrationMergeError, SchemaMergeKey, SchemaMergeOutcome, SchemaMergeReport,
-    merge_declared_schemas, merged_schema,
+    MigrationMergeError, SchemaMergeKey, SchemaMergeReport, merge_declared_schemas, merged_schema,
 };
 
 /// Inputs joining two heads of one application lineage.
@@ -40,6 +39,9 @@ pub struct MigrationMergeRequest<'a> {
     pub genesis_source: &'a DeclaredSchema,
     /// The workspace's declared schema: the merged result.
     pub desired: &'a DeclaredSchema,
+    /// The dropped or undecided changes dropped on purpose, by report key
+    /// (see [`merge_declared_schemas`]).
+    pub accepted_drops: &'a BTreeSet<String>,
     /// Managed scope, semantic profile, and available capabilities.
     pub context: &'a ManagedDeltaContext,
 }
@@ -153,14 +155,15 @@ pub fn select_merge_heads(
 /// Author the arms and the join that merge two divergent heads.
 ///
 /// The base is [`MigrationHistoryGraph::merge_base`]; the workspace schema is
-/// checked with [`merge_declared_schemas`] and a dropped change refuses with
+/// checked with [`merge_declared_schemas`]: a dropped or undecided change
+/// that `accepted_drops` does not name refuses with
 /// [`MigrationMergeError::Refused`]. For each head (in identity order) the
 /// other head's exclusive path (its apply path from a database holding the
 /// common ancestors of both heads) is transplanted step by step:
 ///
 /// - a schema step moves the arm to the per-key merge of the base, this
-///   head's target and the other side after that step, where a conflicting
-///   or structural key takes the workspace's value; the arm authors that move
+///   head's target and the other side after that step, where a conflicting,
+///   structural or accepted key takes the workspace's value; the arm authors that move
 ///   as `make` would (assertions, then the delta with its verified reverse).
 ///   A merged schema that does not validate is skipped and reached later;
 /// - a backfill or query-plan program is re-bound to the arm's schema at
@@ -209,6 +212,7 @@ pub fn generate_merge_migration(
         targets[0],
         targets[1],
         request.desired,
+        request.accepted_drops,
         request.context,
     )?;
 
@@ -228,12 +232,7 @@ pub fn generate_merge_migration(
         .into());
     }
 
-    let structural = report
-        .entries()
-        .iter()
-        .filter(|entry| matches!(entry.outcome(), SchemaMergeOutcome::Structural { .. }))
-        .map(|entry| entry.key().clone())
-        .collect::<BTreeSet<_>>();
+    let unkept = report.unkept();
     let mut arms = Vec::new();
     let mut parents = Vec::new();
     let mut opaque_transplants = Vec::new();
@@ -251,7 +250,7 @@ pub fn generate_merge_migration(
             graph,
             base: base_schema,
             workspace: request.desired,
-            structural: &structural,
+            unkept: &unkept,
             context: request.context,
             head,
             start: targets[index],
@@ -320,6 +319,9 @@ pub struct MigrationRebaseRequest<'a> {
     pub genesis_source: &'a DeclaredSchema,
     /// The workspace's declared schema, the resolution of every conflict.
     pub desired: &'a DeclaredSchema,
+    /// The dropped or undecided changes dropped on purpose, by report key
+    /// (see [`merge_declared_schemas`]).
+    pub accepted_drops: &'a BTreeSet<String>,
     /// Managed scope, semantic profile, and available capabilities.
     pub context: &'a ManagedDeltaContext,
 }
@@ -465,8 +467,9 @@ pub fn select_rebase_branch(
 /// (`migration_rebase_nonlinear_branch`) of which no environment has applied
 /// one (`migration_rebase_branch_applied`, with the `environment`, the
 /// `migrations` and a `hint`). The workspace is checked against the fork
-/// point, `onto` and the branch head as for a merge, so a dropped change
-/// refuses with [`MigrationMergeError::Refused`]. Each branch migration is
+/// point, `onto` and the branch head as for a merge, so a dropped or
+/// undecided change that `accepted_drops` does not name refuses with
+/// [`MigrationMergeError::Refused`]. Each branch migration is
 /// then transplanted alone onto `onto`, in order, as a merge transplants a
 /// path (keeping its step ids), without a final resolution: a rebased
 /// migration replays its original, and an unreached workspace schema is left
@@ -560,19 +563,15 @@ pub fn generate_rebase(
         start,
         manifest(&branch).target_schema(),
         request.desired,
+        request.accepted_drops,
         request.context,
     )?;
-    let structural = report
-        .entries()
-        .iter()
-        .filter(|entry| matches!(entry.outcome(), SchemaMergeOutcome::Structural { .. }))
-        .map(|entry| entry.key().clone())
-        .collect::<BTreeSet<_>>();
+    let unkept = report.unkept();
     let transplant = Transplant {
         graph,
         base: base_schema,
         workspace: request.desired,
-        structural: &structural,
+        unkept: &unkept,
         context: request.context,
         head: onto,
         start,
@@ -721,10 +720,12 @@ pub fn render_join_preview(
         target(ours),
         target(theirs),
         manifest.target_schema(),
+        &BTreeSet::new(),
         context,
     ) {
         Ok(report) => report,
-        Err(MigrationMergeError::Refused(report)) => *report,
+        // The join exists, so its merge accepted every blocking entry.
+        Err(MigrationMergeError::Refused(report)) => report.into_merged(),
         Err(MigrationMergeError::Contract(diagnostic)) => return Err(diagnostic),
     };
     if report.entries().is_empty() {
@@ -746,7 +747,8 @@ struct Transplant<'a> {
     graph: &'a MigrationHistoryGraph,
     base: &'a DeclaredSchema,
     workspace: &'a DeclaredSchema,
-    structural: &'a BTreeSet<SchemaMergeKey>,
+    /// The changes the workspace does not keep and no step re-applies.
+    unkept: &'a BTreeSet<SchemaMergeKey>,
     context: &'a ManagedDeltaContext,
     /// The head the replayed steps continue, and its target schema.
     head: &'a MigrationId,
@@ -826,7 +828,7 @@ impl Transplant<'_> {
                     self.start,
                     &side,
                     self.workspace,
-                    self.structural,
+                    self.unkept,
                     self.context,
                 )?
                 else {

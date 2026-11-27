@@ -223,13 +223,27 @@ The report lists every key a head changed, with the workspace's value:
   the value;
 - `conflict add_add | modify_modify | modify_delete`: the heads disagree and
   the workspace's value resolves it;
-- `structural`: the workspace keeps the base value because the change cannot
-  return beside the other side's changes (the validator code says why);
-- `dropped`: the workspace lost a change it could have kept. Any dropped entry
-  refuses the merge (`migration_merge_dropped_change`); restore the change in
-  the Split-YAML and rerun;
+- `structural`: the workspace keeps the base value because the change
+  provably cannot return beside the other side's changes (the validator code
+  says why);
+- `dropped`: the workspace lost a change it could have kept;
+- `undecided`: the workspace lost a change, and the merge could neither find
+  a schema that keeps it nor prove that none exists;
+- `accepted`: a dropped or undecided change you dropped on purpose;
 - `opaque transplant`: a TypeQL or user program copied onto a schema it was
   not written for. Review it.
+
+A dropped or undecided entry refuses the merge
+(`migration_merge_dropped_change`). Restore the change in the Split-YAML and
+rerun, or, when you drop it on purpose, name its key exactly as the report
+prints it after the outcome:
+
+```bash
+type-bridge migration merge --name sync \
+  --accept-drop '{"kind":"annotation","value":{"kind":{"kind":"range"},"subject":{"kind":"value","value":"age"}}}'
+```
+
+Repeat `--accept-drop` per change; there is no flag that accepts them all.
 
 `--output json` prints `typebridge.migration-merge-report/v1`. If a merge is
 interrupted before the join is written, delete its arms and rerun.
@@ -251,7 +265,8 @@ type-bridge migration apply --environment local
 The rebase checks every named environment first and refuses while one holds a
 branch migration (`migration_rebase_branch_applied`). It writes each branch
 migration again on top of `--onto` with a new ordinal and the same base name,
-then deletes the old files; commit both. When the rebased head stops short of
+then deletes the old files; commit both. It checks the Split-YAML as a merge
+does and takes `--accept-drop` the same way. When the rebased head stops short of
 the Split-YAML schema, the report says so: author the rest with `migration
 make`. The local journal keeps reading its rolled-back records of the deleted
 migrations; `verify` lists them as `retired`.

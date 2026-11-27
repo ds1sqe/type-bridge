@@ -2,6 +2,7 @@
 //! are re-derived by the engine, decode and re-encode byte for byte, and the
 //! reference embeds their exact bytes and checksums.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -95,6 +96,7 @@ fn example_history() -> (
             heads: &heads,
             genesis_source: &schema(""),
             desired: &schema("entity person; entity company; entity team;"),
+            accepted_drops: &BTreeSet::new(),
             context: &context(),
         },
     )

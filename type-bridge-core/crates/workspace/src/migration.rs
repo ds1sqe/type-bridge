@@ -413,7 +413,8 @@ impl TypeBridgeWorkspace {
     /// and publish the result, under one history lock.
     ///
     /// `heads` defaults to the history's two heads. The workspace's declared
-    /// schema is the merged result; see
+    /// schema is the merged result, `accepted_drops` the report keys of the
+    /// changes it drops on purpose; see
     /// [`type_bridge_schema_migration::generate_merge_migration`]. Each arm is
     /// published with its preview, then the join with its comment preview, so
     /// an interruption leaves at most heads that a rerun joins.
@@ -422,6 +423,7 @@ impl TypeBridgeWorkspace {
         directory: &MigrationDirectoryAuthority,
         base_name: &str,
         heads: Option<&[MigrationId; 2]>,
+        accepted_drops: &BTreeSet<String>,
     ) -> Result<MigrationMergeOutcome, TypeBridgeWorkspaceError> {
         self.require_migration_directory(directory)?;
         let authoring_lock = try_acquire_migration_authoring_lock(directory.directory())?;
@@ -433,6 +435,7 @@ impl TypeBridgeWorkspace {
             heads: &heads,
             genesis_source: &genesis,
             desired: self.declared_schema(),
+            accepted_drops,
             context: self.delta_context(),
         };
         let merge = match generate_merge_migration(&graph, &request) {
@@ -471,7 +474,8 @@ impl TypeBridgeWorkspace {
     ///
     /// `branch` defaults to the history's only other head. `environments`
     /// holds the applied set read from each named environment (as `verify`
-    /// reads it) before this call; see
+    /// reads it) before this call, `accepted_drops` the report keys of the
+    /// changes the workspace drops on purpose; see
     /// [`type_bridge_schema_migration::generate_rebase`]. The rebased
     /// migrations are published with their previews first, then the branch
     /// manifests and previews are deleted from its tip down, so the directory
@@ -483,6 +487,7 @@ impl TypeBridgeWorkspace {
         onto: &MigrationId,
         branch: Option<&MigrationId>,
         environments: &[(&str, &BTreeSet<MigrationId>)],
+        accepted_drops: &BTreeSet<String>,
     ) -> Result<MigrationRebaseOutcome, TypeBridgeWorkspaceError> {
         self.require_migration_directory(directory)?;
         let authoring_lock = try_acquire_migration_authoring_lock(directory.directory())?;
@@ -495,6 +500,7 @@ impl TypeBridgeWorkspace {
             environments,
             genesis_source: &genesis,
             desired: self.declared_schema(),
+            accepted_drops,
             context: self.delta_context(),
         };
         let rebase = match generate_rebase(&graph, &request) {

@@ -1,6 +1,8 @@
 //! Three-way merge of declared schemas: clean merges, one case per outcome,
 //! conflict kind and structural code, and merge-base selection.
 
+use std::collections::BTreeSet;
+
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::FormatVersion;
 use type_bridge_contract::diagnostic::{DiagnosticCode, DiagnosticDetailValue};
@@ -66,6 +68,7 @@ fn merge(
         &schema(ours),
         &schema(theirs),
         &schema(workspace),
+        &BTreeSet::new(),
         &context(),
     )
 }
@@ -95,6 +98,13 @@ fn outcomes(report: &SchemaMergeReport) -> Vec<(String, SchemaMergeOutcome)> {
 
 fn structural(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
     SchemaMergeOutcome::Structural {
+        side,
+        cause: DiagnosticCode::new(code).unwrap(),
+    }
+}
+
+fn undecided(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
+    SchemaMergeOutcome::Undecided {
         side,
         cause: DiagnosticCode::new(code).unwrap(),
     }
@@ -397,6 +407,7 @@ fn a_dropped_required_capability_is_refused() {
         &ours,
         &schema(base),
         &schema(base),
+        &BTreeSet::new(),
         &context(),
     );
     assert_eq!(
@@ -720,7 +731,8 @@ fn changes_needing_three_unlinked_partners_are_dropped_beside_impossible_ones() 
 fn changes_are_dropped_when_leaving_out_one_colliding_change_validates() {
     // Ours also keys an ownership theirs gave a cardinality: the key collides
     // with the workspace, so all of ours fails together; without the key,
-    // the four cardinalities validate.
+    // the four cardinalities validate. Among five candidates the search
+    // cannot prove the key impossible, so it stays undecided.
     let old = chained_cardinalities(["0..10", "0..9", "0..8", "0..7"]);
     let new = chained_cardinalities(["100..110", "101..109", "102..108", "103..107"]);
     let base = format!("{old} attribute code, value string; entity person, owns code;");
@@ -738,8 +750,99 @@ fn changes_are_dropped_when_leaving_out_one_colliding_change_validates() {
     );
     assert!(report.contains(&entry(
         "owns person code @key",
-        structural(Ours, "key_annotation_conflict")
+        undecided(Ours, "key_annotation_conflict")
     )));
+}
+
+/// Ours narrows both ranges (valid only together, with no dependency edge)
+/// and makes the ownership unordered, which collides with theirs
+/// `@distinct`. The workspace keeps theirs.
+const HELD_COLLIDER: [&str; 3] = [
+    "attribute age, value integer @range(0..10); entity person, owns age[] @range(0..5);",
+    "attribute age, value integer @range(100..200); entity person, owns age @range(150..160);",
+    "attribute age, value integer @range(0..10); entity person, owns age[] @range(0..5) @distinct;",
+];
+
+#[test]
+fn ranges_are_dropped_when_leaving_out_the_held_ownership_change_validates() {
+    // The owns range is connected to its ownership, a value change of a fact
+    // the workspace holds; leaving that one change out, theirs plus both
+    // ranges validates.
+    let [base, ours, theirs] = HELD_COLLIDER;
+    assert_eq!(
+        refused(merge(base, ours, theirs, theirs)),
+        [
+            entry(
+                "owns person age",
+                undecided(Ours, "distinct_requires_ordered_collection")
+            ),
+            entry("value age @range", Dropped(Ours)),
+            entry("owns person age @distinct", Kept(Theirs)),
+            entry("owns person age @range", Dropped(Ours)),
+        ]
+    );
+}
+
+#[test]
+fn named_drops_are_accepted_and_every_other_one_still_blocks() {
+    let [base, ours, theirs] = HELD_COLLIDER;
+    let Err(MigrationMergeError::Refused(report)) = merge(base, ours, theirs, theirs) else {
+        panic!("the workspace drops changes it could keep");
+    };
+    let keys = |outcome: fn(&SchemaMergeOutcome) -> bool| {
+        report
+            .entries()
+            .iter()
+            .filter(|entry| outcome(entry.outcome()))
+            .map(|entry| entry.key().to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let undecided = keys(|outcome| matches!(outcome, SchemaMergeOutcome::Undecided { .. }));
+    let blocking =
+        keys(|outcome| matches!(outcome, Dropped(_) | SchemaMergeOutcome::Undecided { .. }));
+    let accepting = |accepted: &BTreeSet<String>| {
+        merge_declared_schemas(
+            &schema(base),
+            &schema(ours),
+            &schema(theirs),
+            &schema(theirs),
+            accepted,
+            &context(),
+        )
+    };
+
+    // Accepting the undecided change alone leaves both ranges blocking.
+    let still = refused(accepting(&undecided));
+    assert!(still.contains(&entry(
+        "owns person age",
+        SchemaMergeOutcome::Accepted(Ours)
+    )));
+    assert_eq!(
+        still
+            .iter()
+            .filter(|(_, outcome)| *outcome == Dropped(Ours))
+            .count(),
+        2
+    );
+
+    let accepted = clean(accepting(&blocking));
+    assert_eq!(
+        accepted
+            .iter()
+            .filter(|(_, outcome)| *outcome == SchemaMergeOutcome::Accepted(Ours))
+            .count(),
+        3
+    );
+
+    let mut unknown = blocking.clone();
+    unknown.insert("declaration nobody".to_owned());
+    match accepting(&unknown) {
+        Err(MigrationMergeError::Contract(diagnostic)) => assert_eq!(
+            diagnostic.code().as_str(),
+            "migration_merge_unknown_accepted_drop"
+        ),
+        other => panic!("an unknown accepted key is refused, got {other:?}"),
+    }
 }
 
 #[test]
@@ -824,7 +927,14 @@ fn a_schema_with_one_label_of_two_kinds_is_a_contract_error() {
     let ambiguous =
         DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), facts).unwrap();
     let head = schema("entity person;");
-    match merge_declared_schemas(&ambiguous, &head, &head, &head, &context()) {
+    match merge_declared_schemas(
+        &ambiguous,
+        &head,
+        &head,
+        &head,
+        &BTreeSet::new(),
+        &context(),
+    ) {
         Err(MigrationMergeError::Contract(diagnostic)) => {
             assert_eq!(diagnostic.code().as_str(), "migration_merge_ambiguous_key");
         }
