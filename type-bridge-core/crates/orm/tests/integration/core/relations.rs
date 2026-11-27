@@ -124,7 +124,11 @@ async fn dynamic_relation_crud_against_typedb() {
     assert_eq!(aggregate_i64(&aggregate_rows[0], "count"), Some(3));
 
     let grouped_rows = relation_manager
-        .group_by_aggregate(&[], &[schema.since_attr.clone()], &[count_aggregate()])
+        .group_by_aggregate(
+            &[],
+            std::slice::from_ref(&schema.since_attr),
+            &[count_aggregate()],
+        )
         .await
         .expect("relation group_by_aggregate should work");
     assert_eq!(grouped_rows.len(), 3);
