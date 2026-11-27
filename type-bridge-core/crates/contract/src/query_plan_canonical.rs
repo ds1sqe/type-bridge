@@ -895,53 +895,12 @@ impl ReadPlan {
     }
 
     fn sort_patterns(&mut self) {
-        let mut keys = Keys::new(self);
-        let derived: Vec<_> = (0..self.bindings.len())
-            .filter(|index| !matches!(self.origins[*index], Origin::Thing(_)))
-            .collect();
-        let mut base: Vec<String> = (0..self.bindings.len()).map(|n| keys.key(id(n))).collect();
-        // Derived bindings with one definition are told apart by what else
-        // constrains them; any left tied are interchangeable.
-        let mut counts = BTreeMap::<&str, usize>::new();
-        for index in &derived {
-            *counts.entry(base[*index].as_str()).or_default() += 1;
-        }
-        let tied: Vec<_> = derived
-            .iter()
-            .filter(|index| counts[base[**index].as_str()] > 1)
-            .copied()
-            .collect();
         let inputs: Vec<String> = self
             .inputs
             .iter()
             .map(|input| input.public_name().as_str().to_owned())
             .collect();
-        let mut refined = base.clone();
-        for index in tied {
-            let mut signature = Vec::new();
-            for pattern in &self.patterns {
-                let Pattern::Read(pattern) = pattern else {
-                    continue;
-                };
-                let mut mentions = false;
-                let mut probe = pattern.clone();
-                pattern_bindings(&mut probe, &mut |binding| {
-                    mentions |= usize::from(binding.get()) == index;
-                });
-                let defines = matches!(pattern,
-                    QueryPattern::Has { attribute, .. } | QueryPattern::HasType { attribute, .. }
-                        if usize::from(attribute.get()) == index);
-                if mentions && !defines {
-                    let mut key = |request: &QueryOperandOrBinding| {
-                        key_of(request, &base, Some(index), &inputs)
-                    };
-                    signature.push(canonical_pattern(pattern.clone(), &mut key).1);
-                }
-            }
-            signature.sort();
-            refined[index] = format!("{}|{}", refined[index], signature.join(";"));
-        }
-        base = refined;
+        let base = self.refined_keys(&inputs);
         let mut key = |request: &QueryOperandOrBinding| key_of(request, &base, None, &inputs);
         let mut keyed: Vec<(Pattern, String)> = std::mem::take(&mut self.patterns)
             .into_iter()
@@ -992,6 +951,112 @@ impl ReadPlan {
         }
         ordered.extend(pending.into_iter().map(|(pattern, _)| pattern));
         self.patterns = ordered;
+    }
+
+    /// Binding keys free of derived ids. Derived bindings that share a key
+    /// are told apart by the patterns and lets that define or read them,
+    /// repeated to a fixpoint. A class refinement cannot split is broken at its lowest id:
+    /// canonical when its members are interchangeable (a renaming maps the
+    /// plan onto itself and one member onto another). Ceiling: reads whose
+    /// tied bindings refinement cannot split yet are not interchangeable
+    /// (regular structures of equal fields) can still follow recording
+    /// order.
+    fn refined_keys(&self, inputs: &[String]) -> Vec<String> {
+        let count = self.bindings.len();
+        let mut keys = Keys::new(self);
+        let initial: Vec<String> = (0..count).map(|n| keys.key(id(n))).collect();
+        let derived: Vec<usize> = (0..count)
+            .filter(|index| !matches!(self.origins[*index], Origin::Thing(_)))
+            .collect();
+        // The root patterns and lets that mention each binding. Its own
+        // definition is one of them, so a `let` or call whose operands
+        // split splits with them.
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for (position, pattern) in self.patterns.iter().enumerate() {
+            let mut read = BTreeSet::new();
+            match pattern {
+                Pattern::Read(pattern) => {
+                    pattern_bindings(&mut pattern.clone(), &mut |binding| {
+                        read.insert(usize::from(binding.get()));
+                    });
+                }
+                Pattern::Let { binding, expr } => {
+                    read.insert(usize::from(binding.get()));
+                    expr_bindings(&mut expr.clone(), &mut |binding| {
+                        read.insert(usize::from(binding.get()));
+                    });
+                }
+                Pattern::Iid { .. } => {}
+            }
+            for index in read.into_iter().filter(|index| *index < count) {
+                readers[index].push(position);
+            }
+        }
+        let classes = |keys: &[String]| {
+            derived
+                .iter()
+                .map(|index| keys[*index].as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+        };
+        let mut base = initial.clone();
+        loop {
+            let mut sizes = BTreeMap::<&str, usize>::new();
+            for index in &derived {
+                *sizes.entry(base[*index].as_str()).or_default() += 1;
+            }
+            let tied: Vec<usize> = derived
+                .iter()
+                .filter(|index| sizes[base[**index].as_str()] > 1)
+                .copied()
+                .collect();
+            if tied.is_empty() {
+                return base;
+            }
+            let mut signatures = base.clone();
+            for &index in &tied {
+                let mut key =
+                    |request: &QueryOperandOrBinding| key_of(request, &base, Some(index), inputs);
+                let mut signature: Vec<String> = readers[index]
+                    .iter()
+                    .map(|position| match &self.patterns[*position] {
+                        Pattern::Read(pattern) => canonical_pattern(pattern.clone(), &mut key).1,
+                        Pattern::Let { binding, expr } => format!(
+                            "{RANK_LET}let:{}={}",
+                            key(&QueryOperandOrBinding::Binding(*binding)),
+                            expr_key(expr, &mut key)
+                        ),
+                        Pattern::Iid { .. } => String::new(),
+                    })
+                    .collect();
+                signature.sort();
+                signatures[index] = format!("{}|{}", base[index], signature.join(";"));
+            }
+            // A rank among the signatures keeps keys short; it depends only
+            // on the signatures, never on ids.
+            let order: Vec<&str> = derived
+                .iter()
+                .map(|index| signatures[*index].as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let mut next = base.clone();
+            for index in &derived {
+                let rank = order
+                    .binary_search(&signatures[*index].as_str())
+                    .expect("every signature is ranked");
+                next[*index] = format!("{}#{rank:05}", initial[*index]);
+            }
+            if classes(&next) == classes(&base) {
+                let first = tied
+                    .iter()
+                    .copied()
+                    .min_by(|left, right| base[*left].cmp(&base[*right]).then(left.cmp(right)))
+                    .expect("a tied binding");
+                next[first].push('!');
+            }
+            base = next;
+        }
     }
 
     /// Give derived bindings the ids created bindings leave, in first
@@ -1277,6 +1342,21 @@ fn positive_groups(
                 .collect()
         }
         _ => vec![],
+    }
+}
+
+/// The key text of a `let` expression.
+fn expr_key(expr: &Expr, key: &mut dyn FnMut(&QueryOperandOrBinding) -> String) -> String {
+    match expr {
+        Expr::Operand(operand) => key(&QueryOperandOrBinding::Operand(operand.clone())),
+        Expr::Iid { binding } => format!("iid({})", key(&QueryOperandOrBinding::Binding(*binding))),
+        Expr::Arith { op, lhs, rhs } => {
+            format!("({}{}{})", expr_key(lhs, key), json(op), expr_key(rhs, key))
+        }
+        Expr::Call { func, args } => {
+            let args: Vec<_> = args.iter().map(|arg| expr_key(arg, key)).collect();
+            format!("{}({})", json(func), args.join(","))
+        }
     }
 }
 

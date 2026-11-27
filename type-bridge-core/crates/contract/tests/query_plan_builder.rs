@@ -2152,6 +2152,48 @@ fn a_disjunction_connects_what_each_branch_joins_through_its_own_things() {
 }
 
 #[test]
+fn tied_fields_refine_to_a_fixpoint_through_comparisons_and_lets() {
+    let build = |swap: bool, through_let: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let fields: Vec<_> = (0..4)
+            .map(|_| plan.field(account, attribute("score")))
+            .collect();
+        let mut pairs = [(fields[0], fields[1]), (fields[2], fields[3])];
+        if swap {
+            pairs.reverse();
+        }
+        for (low, high) in pairs {
+            if through_let {
+                let gap = plan.let_value(
+                    Site::new(account, "gap"),
+                    sub(binding_operand(low.get()), binding_operand(high.get())),
+                );
+                plan.compare(
+                    binding_operand(gap.get()),
+                    ValueComparator::Greater,
+                    literal(0),
+                );
+            } else {
+                plan.compare(
+                    binding_operand(low.get()),
+                    ValueComparator::Less,
+                    binding_operand(high.get()),
+                );
+            }
+        }
+        plan.returning(vec![account]);
+        plan.build(&schema(), semantics())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+    for through_let in [false, true] {
+        assert_eq!(build(false, through_let), build(true, through_let));
+    }
+}
+
+#[test]
 fn a_count_after_a_window_selects_what_the_sort_reads() {
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
     let mut plan = PlanBuilder::new();
