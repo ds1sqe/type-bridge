@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::backend::{
     AnswerLimits, BoundedAnswerLimits, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TxType,
@@ -13,8 +14,8 @@ use crate::_registry::DescriptorRegistry;
 use crate::error::{ClassifiedCommitError, OrmError};
 use crate::match_request::selected_result_executor::SelectedResultExecutor;
 use crate::match_request::{
-    MatchError, MatchErrorCategory, MatchErrorPathSegment, MatchExecutionLimits,
-    ValidatedMatchRequest, ValidatedMatchResult,
+    MatchError, MatchErrorPathSegment, MatchExecutionLimits, ValidatedMatchRequest,
+    ValidatedMatchResult,
 };
 pub use crate::query_plan_exec::{PlanAnswer, merge_plan_answers};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
@@ -439,8 +440,7 @@ async fn collect_counted(
             | (QueryResult::Rows(values), AnswerItem::Row(value)) => values.push(value),
             _ => {
                 return Err(crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::ResultDecode,
-                    "query_plan_batch_answer",
+                    ErrorCode::QUERY_PLAN_BATCH_ANSWER,
                     "Returning deletion received the wrong provider answer kind",
                 )
                 .into());
@@ -1284,8 +1284,7 @@ impl Drop for Execution {
 /// Keep a malformed plan answer's structured code in the commit error.
 pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
     MatchError::new(
-        MatchErrorCategory::ResultDecode,
-        diagnostic.code().as_str(),
+        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
         diagnostic.message(),
     )
     .at(MatchErrorPathSegment::Result)
@@ -1303,13 +1302,13 @@ pub(crate) async fn bounded<T>(
 ) -> Result<T, OrmError> {
     let cancelled = || {
         super::backend::cancelled_error(
-            "provider_cancelled",
+            ErrorCode::PROVIDER_CANCELLED,
             "provider answer processing was cancelled",
         )
     };
     let expired = || {
         super::backend::resource_error(
-            "transaction_deadline_exceeded",
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "provider transaction deadline expired",
         )
     };
@@ -2456,9 +2455,7 @@ impl Transaction {
                 let mut error = CommitError::new(
                     OrmError::from(
                         MatchError::new(
-                            MatchErrorCategory::ResourceLimit,
-                            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
-                                .as_str(),
+                            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                             "Statement count limit exceeded",
                         )
                         .measurement(

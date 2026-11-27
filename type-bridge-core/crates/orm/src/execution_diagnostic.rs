@@ -483,8 +483,7 @@ pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
         return OrmError::ExecutionDiagnostic(Box::new(put_ambiguous_match()));
     }
     crate::match_request::MatchError::new(
-        crate::match_request::MatchErrorCategory::ResultDecode,
-        diagnostic.code().as_str(),
+        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
         diagnostic.message(),
     )
     .into()
@@ -505,7 +504,6 @@ fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
 
 #[cfg(test)]
 mod tests {
-    use crate::match_request::MatchErrorCategory;
     use type_bridge_contract::diagnostic::DiagnosticCategory;
     use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::sdk_diagnostic::{
@@ -572,10 +570,11 @@ mod tests {
             ErrorCode::PROCESSED_ITEM_LIMIT,
             ErrorCode::STATEMENT_COUNT_LIMIT,
         ] {
-            let native = lower_match_error(
-                &MatchError::new(MatchErrorCategory::ResourceLimit, code.as_str(), "limit")
-                    .measurement(scope::ANSWER_STREAM, 7, 6),
-            );
+            let native = lower_match_error(&MatchError::new(code, "limit").measurement(
+                scope::ANSWER_STREAM,
+                7,
+                6,
+            ));
             let remote =
                 lower_remote_query_diagnostic(diagnostic(code, scope::ANSWER_STREAM, 7, 6));
             for key in ["scope", "actual", "maximum"] {
@@ -593,11 +592,8 @@ mod tests {
             ErrorCode::PROVIDER_CANCELLED,
             ErrorCode::REQUEST_TOKEN_MISMATCH,
         ] {
-            let diagnostic = lower_match_error(&MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                code.as_str(),
-                "dynamic message is discarded",
-            ));
+            let diagnostic =
+                lower_match_error(&MatchError::new(code, "dynamic message is discarded"));
             assert_eq!(diagnostic.code(), code);
             assert_eq!(diagnostic.category(), code.category());
             assert_eq!(diagnostic.message().as_str(), code.message());
@@ -609,8 +605,7 @@ mod tests {
     fn schema_function_given_capability_retains_direct_sdk_structure() {
         let diagnostic = lower_match_error(
             &MatchError::new(
-                MatchErrorCategory::UnsupportedCapability,
-                "schema_function_given_rows_unsupported",
+                ErrorCode::SCHEMA_FUNCTION_GIVEN_ROWS_UNSUPPORTED,
                 "dynamic provider context is discarded",
             )
             .at(MatchErrorPathSegment::Operation)
@@ -640,24 +635,19 @@ mod tests {
 
     #[test]
     fn in_flight_cancellation_is_cancelled_while_timeout_remains_resource_limit() {
-        for (category, code, sdk_category) in [
+        for (code, category) in [
+            (ErrorCode::PROVIDER_CANCELLED, ErrorCategory::Cancelled),
             (
-                MatchErrorCategory::Cancelled,
-                "provider_cancelled",
-                ErrorCategory::Cancelled,
-            ),
-            (
-                MatchErrorCategory::ResourceLimit,
-                "transaction_deadline_exceeded",
+                ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 ErrorCategory::ResourceLimit,
             ),
         ] {
             let diagnostic = lower_match_error(
-                &MatchError::new(category, code, "dynamic provider context is discarded")
+                &MatchError::new(code, "dynamic provider context is discarded")
                     .at(MatchErrorPathSegment::ProviderEvidence),
             );
-            assert_eq!(diagnostic.category(), sdk_category);
-            assert_eq!(diagnostic.code().as_str(), code);
+            assert_eq!(diagnostic.category(), category);
+            assert_eq!(diagnostic.code(), code);
             assert_eq!(
                 diagnostic.path(),
                 &[SdkDiagnosticPathSegment::Query(
@@ -824,36 +814,32 @@ mod tests {
             crate::match_request::DescriptorId::new("relation:membership"),
             "member",
         );
-        let error = MatchError::new(
-            MatchErrorCategory::ResultDecode,
-            "hydrated_result_mismatch",
-            SECRET,
-        )
-        .with_path(crate::match_request::MatchErrorPath::from_segments([
-            MatchErrorPathSegment::Request,
-            MatchErrorPathSegment::Plan,
-            MatchErrorPathSegment::Operation,
-            MatchErrorPathSegment::Predicate,
-            MatchErrorPathSegment::Output,
-            MatchErrorPathSegment::ProviderEvidence,
-            MatchErrorPathSegment::Result,
-            MatchErrorPathSegment::Binding(crate::match_request::BindingId::new(2)),
-            MatchErrorPathSegment::Field(field),
-            MatchErrorPathSegment::Role(role),
-            MatchErrorPathSegment::RoleEdge(crate::match_request::RoleEdgeId::new(4)),
-            MatchErrorPathSegment::OutputSlot(3),
-            MatchErrorPathSegment::OutputName("people".to_owned()),
-            MatchErrorPathSegment::Index(9),
-        ]))
-        .with_detail("actual", "entity:employee")
-        .with_detail("answer_bytes", 17_u64)
-        .with_detail("delta", MatchErrorDetailValue::Signed(-3))
-        .with_detail("complete", true)
-        .with_detail("missing", vec!["email".to_owned(), "identifier".to_owned()])
-        .with_detail("cause", SECRET)
-        .with_detail("endpoint", SECRET)
-        .with_detail("credential", SECRET)
-        .with_detail("arbitrary_text", "must-not-cross");
+        let error = MatchError::new(ErrorCode::HYDRATED_RESULT_MISMATCH, SECRET)
+            .with_path(crate::match_request::MatchErrorPath::from_segments([
+                MatchErrorPathSegment::Request,
+                MatchErrorPathSegment::Plan,
+                MatchErrorPathSegment::Operation,
+                MatchErrorPathSegment::Predicate,
+                MatchErrorPathSegment::Output,
+                MatchErrorPathSegment::ProviderEvidence,
+                MatchErrorPathSegment::Result,
+                MatchErrorPathSegment::Binding(crate::match_request::BindingId::new(2)),
+                MatchErrorPathSegment::Field(field),
+                MatchErrorPathSegment::Role(role),
+                MatchErrorPathSegment::RoleEdge(crate::match_request::RoleEdgeId::new(4)),
+                MatchErrorPathSegment::OutputSlot(3),
+                MatchErrorPathSegment::OutputName("people".to_owned()),
+                MatchErrorPathSegment::Index(9),
+            ]))
+            .with_detail("actual", "entity:employee")
+            .with_detail("answer_bytes", 17_u64)
+            .with_detail("delta", MatchErrorDetailValue::Signed(-3))
+            .with_detail("complete", true)
+            .with_detail("missing", vec!["email".to_owned(), "identifier".to_owned()])
+            .with_detail("cause", SECRET)
+            .with_detail("endpoint", SECRET)
+            .with_detail("credential", SECRET)
+            .with_detail("arbitrary_text", "must-not-cross");
 
         let diagnostic = lower_match_error(&error);
         assert_eq!(diagnostic.code().as_str(), "hydrated_result_mismatch");

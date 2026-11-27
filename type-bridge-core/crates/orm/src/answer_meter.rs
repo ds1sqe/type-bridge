@@ -1,7 +1,8 @@
 //! One per-item byte and row budget for provider and semantic answer readers.
 use crate::error::OrmError;
-use crate::match_request::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use crate::match_request::{MatchError, MatchErrorPathSegment};
 use crate::session::backend::{AnswerItem, BoundedAnswerLimits};
+use type_bridge_contract::error_code::ErrorCode;
 
 pub(crate) struct AnswerMeter {
     items: u64,
@@ -41,7 +42,7 @@ impl AnswerMeter {
             .checked_add(1_u64.saturating_add(nested))
             .ok_or_else(|| {
                 limit(
-                    "processed_item_counter_overflow",
+                    ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
                     "processed provider item counter overflowed",
                     u64::MAX,
                     self.max_items,
@@ -49,7 +50,7 @@ impl AnswerMeter {
             })?;
         if items > self.max_items {
             return Err(limit(
-                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 "provider answer exceeded the processed-item ceiling",
                 items,
                 self.max_items,
@@ -60,7 +61,7 @@ impl AnswerMeter {
             .checked_add(
                 u64::try_from(serde_json::to_vec(value)?.len()).map_err(|_| {
                     limit(
-                        "answer_byte_counter_overflow",
+                        ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                         "encoded provider answer length exceeds the counter range",
                         u64::MAX,
                         self.max_bytes,
@@ -69,7 +70,7 @@ impl AnswerMeter {
             )
             .ok_or_else(|| {
                 limit(
-                    "answer_byte_counter_overflow",
+                    ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                     "provider answer byte counter overflowed",
                     u64::MAX,
                     self.max_bytes,
@@ -77,7 +78,7 @@ impl AnswerMeter {
             })?;
         if bytes > self.max_bytes {
             return Err(limit(
-                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                 "provider answer exceeded the response-byte ceiling",
                 bytes,
                 self.max_bytes,
@@ -96,9 +97,9 @@ impl AnswerMeter {
     }
 }
 
-fn limit(code: &'static str, message: &'static str, actual: u64, maximum: u64) -> OrmError {
-    let error = MatchError::new(MatchErrorCategory::ResourceLimit, code, message);
-    let error = if type_bridge_contract::execution_limits::message(code).is_some() {
+fn limit(code: ErrorCode, message: &'static str, actual: u64, maximum: u64) -> OrmError {
+    let error = MatchError::new(code, message);
+    let error = if type_bridge_contract::execution_limits::message(code.as_str()).is_some() {
         error.with_detail(
             "scope",
             type_bridge_contract::execution_limits::scope::ANSWER_STREAM,
@@ -155,10 +156,10 @@ impl PlanMeter {
         answer: &type_bridge_contract::query_remote::StagedAnswer,
     ) -> Result<(), OrmError> {
         let codes = [
-            "hydrated_thing_limit",
-            "hydrated_attribute_value_limit",
-            "collected_concept_limit",
-            "hydrated_role_player_limit",
+            ErrorCode::HYDRATED_THING_LIMIT,
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_LIMIT,
+            ErrorCode::COLLECTED_CONCEPT_LIMIT,
+            ErrorCode::HYDRATED_ROLE_PLAYER_LIMIT,
         ];
         for (index, count) in answer.resource_counts().into_iter().enumerate() {
             self.totals[index] = self.totals[index].saturating_add(count);

@@ -1,8 +1,8 @@
 //! Stable structured errors for canonical match requests and results.
 //!
-//! Error categories are part of the cross-language contract. Human-readable
-//! messages may improve over time, while callers key behavior on the category,
-//! stable code, structured path, and deterministic detail map.
+//! Each error carries a table code, whose category it reports. Human-readable
+//! messages may improve over time, while callers key behavior on the code,
+//! structured path, and deterministic detail map.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -10,74 +10,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use type_bridge_contract::error_code::{ErrorCategory, ErrorCode};
+
 use super::ids::{BindingId, FieldId, RoleEdgeId, RoleId};
-
-/// Stable high-level failure categories preserved across language bindings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchErrorCategory {
-    /// The request is structurally or semantically invalid.
-    InvalidPlan,
-    /// A terminal's required row cardinality was not satisfied.
-    Cardinality,
-    /// The provider cannot execute a feature required by the validated request.
-    UnsupportedCapability,
-    /// Relevant descriptors changed after canonical request validation.
-    StaleSchema,
-    /// A canonical or provider/session resource ceiling was exceeded.
-    ResourceLimit,
-    /// Cooperative cancellation interrupted query processing.
-    Cancelled,
-    /// The provider failed before it could produce complete evidence.
-    Provider,
-    /// Provider evidence or hydrated output did not match the validated request.
-    ResultDecode,
-}
-
-impl MatchErrorCategory {
-    /// Return the stable language-neutral category spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidPlan => "invalid_plan",
-            Self::Cardinality => "cardinality",
-            Self::UnsupportedCapability => "unsupported_capability",
-            Self::StaleSchema => "stale_schema",
-            Self::ResourceLimit => "resource_limit",
-            Self::Cancelled => "cancelled",
-            Self::Provider => "provider",
-            Self::ResultDecode => "result_decode",
-        }
-    }
-}
-
-impl fmt::Display for MatchErrorCategory {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-/// A stable machine-readable code within one [`MatchErrorCategory`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct MatchErrorCode(String);
-
-impl MatchErrorCode {
-    /// Construct a code inside the canonical request/result implementation.
-    pub(crate) fn new(code: impl Into<String>) -> Self {
-        Self(code.into())
-    }
-
-    /// Return the stable code spelling.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for MatchErrorCode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
 
 /// One typed segment in the location of a match error.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -228,10 +163,9 @@ impl From<Vec<String>> for MatchErrorDetailValue {
 }
 
 /// One stable structured match-request or result failure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchError {
-    category: MatchErrorCategory,
-    code: MatchErrorCode,
+    code: ErrorCode,
     message: String,
     path: MatchErrorPath,
     details: BTreeMap<String, MatchErrorDetailValue>,
@@ -239,18 +173,12 @@ pub struct MatchError {
 
 impl MatchError {
     /// Construct an error inside the canonical match implementation.
-    pub(crate) fn new(
-        category: MatchErrorCategory,
-        code: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
-        let code = code.into();
-        let message = type_bridge_contract::execution_limits::message(&code)
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        let message = type_bridge_contract::execution_limits::message(code.as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| message.into());
         Self {
-            category,
-            code: MatchErrorCode::new(code),
+            code,
             message,
             path: MatchErrorPath::new(),
             details: BTreeMap::new(),
@@ -285,14 +213,14 @@ impl MatchError {
         self
     }
 
-    /// Return the stable high-level category.
-    pub const fn category(&self) -> MatchErrorCategory {
-        self.category
+    /// Return the code's table category.
+    pub fn category(&self) -> ErrorCategory {
+        self.code.category()
     }
 
     /// Return the stable machine-readable code.
-    pub fn code(&self) -> &MatchErrorCode {
-        &self.code
+    pub const fn code(&self) -> ErrorCode {
+        self.code
     }
 
     /// Return the human-readable diagnostic.
@@ -316,7 +244,10 @@ impl fmt::Display for MatchError {
         write!(
             formatter,
             "{} [{}] at {}: {}",
-            self.category, self.code, self.path, self.message
+            self.category(),
+            self.code,
+            self.path,
+            self.message
         )
     }
 }
@@ -328,35 +259,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn categories_have_stable_language_neutral_spellings() {
-        let categories = [
-            (MatchErrorCategory::InvalidPlan, "invalid_plan"),
-            (MatchErrorCategory::Cardinality, "cardinality"),
-            (
-                MatchErrorCategory::UnsupportedCapability,
-                "unsupported_capability",
-            ),
-            (MatchErrorCategory::StaleSchema, "stale_schema"),
-            (MatchErrorCategory::ResourceLimit, "resource_limit"),
-            (MatchErrorCategory::Cancelled, "cancelled"),
-            (MatchErrorCategory::Provider, "provider"),
-            (MatchErrorCategory::ResultDecode, "result_decode"),
-        ];
-
-        for (category, spelling) in categories {
-            assert_eq!(category.as_str(), spelling);
-            assert_eq!(
-                serde_json::to_string(&category).unwrap(),
-                format!(r#""{spelling}""#)
-            );
-        }
-    }
-
-    #[test]
     fn error_keeps_typed_path_and_deterministic_details() {
         let error = MatchError::new(
-            MatchErrorCategory::InvalidPlan,
-            "duplicate_selection",
+            ErrorCode::DUPLICATE_SELECTION,
             "one binding cannot occupy two output slots",
         )
         .with_path(MatchErrorPath::from_segments([
@@ -367,7 +272,7 @@ mod tests {
         .with_detail("binding", "2")
         .with_detail("first_slot", 0_u64);
 
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error.code().as_str(), "duplicate_selection");
         assert_eq!(error.path().to_string(), "request.output.slot[1]");
         assert_eq!(
@@ -382,10 +287,5 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["binding", "first_slot"]
         );
-
-        let encoded = serde_json::to_value(&error).unwrap();
-        assert_eq!(encoded["category"], "invalid_plan");
-        assert_eq!(encoded["code"], "duplicate_selection");
-        assert_eq!(encoded["path"][2]["kind"], "output_slot");
     }
 }

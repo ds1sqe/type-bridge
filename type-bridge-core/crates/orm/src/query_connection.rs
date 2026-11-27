@@ -6,6 +6,7 @@
 //! choice of transport are decided here once.
 
 use std::sync::{Arc, Mutex};
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 
@@ -781,8 +782,7 @@ impl ProxyQueryConnection {
         {
             return Err(QueryTargetError::Direct(
                 crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::InvalidPlan,
-                    "query_plan_read_only",
+                    ErrorCode::QUERY_PLAN_READ_ONLY,
                     "manager reads require read-only plans",
                 )
                 .into(),
@@ -1259,8 +1259,7 @@ impl QueryTarget<'_> {
         {
             return Err(OrmError::from(
                 crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::InvalidPlan,
-                    "borrowed_target_not_read_only",
+                    ErrorCode::BORROWED_TARGET_NOT_READ_ONLY,
                     "manager reads require a borrowed read or write transaction",
                 )
                 .at(crate::match_request::MatchErrorPathSegment::Operation),

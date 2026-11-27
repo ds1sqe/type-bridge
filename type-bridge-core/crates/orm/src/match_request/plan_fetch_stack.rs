@@ -10,6 +10,8 @@ use super::{
 use crate::_registry::DescriptorRegistry;
 use std::collections::{BTreeMap, BTreeSet};
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use type_bridge_contract::query_plan::{
@@ -911,8 +913,7 @@ impl PlanFetchStack {
     ) -> Result<PlanFetchResult<'a>, super::MatchError> {
         if self.bulk.is_some() {
             return Err(super::MatchError::new(
-                super::MatchErrorCategory::ResultDecode,
-                "plan_batch_requires_staging",
+                ErrorCode::PLAN_BATCH_REQUIRES_STAGING,
                 "bulk model proofs require the staged group path",
             ));
         }
@@ -962,15 +963,13 @@ impl PlanFetchStack {
         {
             if answers.len() != 1 {
                 return Err(super::MatchError::new(
-                    super::MatchErrorCategory::ResultDecode,
-                    "query_plan_result_stack",
+                    ErrorCode::QUERY_PLAN_RESULT_STACK,
                     "single model fetch requires one answer",
                 ));
             }
             let crate::query_plan_exec::PlanAnswer::Documents(documents) = &answers[0] else {
                 return Err(super::MatchError::new(
-                    super::MatchErrorCategory::ResultDecode,
-                    "query_plan_result_documents",
+                    ErrorCode::QUERY_PLAN_RESULT_DOCUMENTS,
                     "single model fetch did not return documents",
                 ));
             };
@@ -984,15 +983,13 @@ impl PlanFetchStack {
         if let Some((roots, expected)) = &self.schema_proof {
             let actual = registry.request_relevant_fingerprint(roots).map_err(|_| {
                 super::MatchError::new(
-                    super::MatchErrorCategory::StaleSchema,
-                    "stale_schema",
+                    ErrorCode::STALE_SCHEMA,
                     "model descriptors changed after plan construction",
                 )
             })?;
             if &actual != expected {
                 return Err(super::MatchError::new(
-                    super::MatchErrorCategory::StaleSchema,
-                    "stale_schema",
+                    ErrorCode::STALE_SCHEMA,
                     "model descriptors changed after plan construction",
                 )
                 .with_detail("expected", expected.as_str())
@@ -1689,8 +1686,8 @@ fn budget_failure(
         return integrity("query_plan_result_state", "plan answer metering failed");
     };
     let category = match error.category() {
-        super::MatchErrorCategory::ResourceLimit => DiagnosticCategory::ResourceLimit,
-        super::MatchErrorCategory::Cancelled => DiagnosticCategory::Cancelled,
+        ErrorCategory::ResourceLimit => DiagnosticCategory::ResourceLimit,
+        ErrorCategory::Cancelled => DiagnosticCategory::Cancelled,
         _ => DiagnosticCategory::Integrity,
     };
     let mut diagnostic = Diagnostic::new(

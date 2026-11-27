@@ -6,6 +6,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, OnceLock};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::managed_scope::ManagedScopeId;
@@ -642,7 +643,7 @@ async fn managed_control_answer(
     let result = await_authority_stage(query, deadline, cancellation)
         .await?
         .map_err(|error| {
-            if matches!(&error, crate::OrmError::Match(error) if matches!(error.category(), crate::match_request::MatchErrorCategory::ResultDecode)) {
+            if matches!(&error, crate::OrmError::Match(error) if matches!(error.category(), ErrorCategory::ResultDecode)) {
                 return failure(DiagnosticCategory::Integrity, "query_prepared_control_invalid", "the executor managed control row is malformed");
             }
             failure(

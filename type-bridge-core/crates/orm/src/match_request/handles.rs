@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::projection::{
@@ -23,7 +24,7 @@ use crate::error::{OrmError, Result};
 use crate::projected_model::ProjectedAttributeValue;
 use crate::value::AttributeValue;
 
-use super::error::{MatchError, MatchErrorCategory};
+use super::error::MatchError;
 use super::ids::{
     BindingId, BoundFieldId, DescriptorId, FieldId, RoleEdgeId, RoleId, SessionBindingToken,
     SessionId,
@@ -59,13 +60,13 @@ fn next_token(domain: u64) -> [u8; 16] {
     token
 }
 
-fn handle_error(code: &'static str, message: impl Into<String>) -> OrmError {
-    MatchError::new(MatchErrorCategory::InvalidPlan, code, message).into()
+fn handle_error(code: ErrorCode, message: impl Into<String>) -> OrmError {
+    MatchError::new(code, message).into()
 }
 
 fn function_value_package_mismatch() -> OrmError {
     handle_error(
-        "generated_token_package_mismatch",
+        ErrorCode::GENERATED_TOKEN_PACKAGE_MISMATCH,
         "The generated token belongs to a different installed schema package",
     )
 }
@@ -115,14 +116,14 @@ impl SessionHandle {
     pub fn binding(&self, type_name: &str, match_mode: MatchMode) -> Result<BindingHandle> {
         let descriptor = self.0.registry.get(type_name).ok_or_else(|| {
             handle_error(
-                "unknown_descriptor",
+                ErrorCode::UNKNOWN_DESCRIPTOR,
                 format!("descriptor '{type_name}' is not registered in this session"),
             )
         })?;
         super::validation::validate_binding_mode(&descriptor, match_mode)?;
         let descriptor_id = self.0.registry.descriptor_id(type_name).ok_or_else(|| {
             handle_error(
-                "unknown_descriptor",
+                ErrorCode::UNKNOWN_DESCRIPTOR,
                 format!("descriptor '{type_name}' is not registered in this session"),
             )
         })?;
@@ -159,26 +160,26 @@ impl SessionHandle {
     pub fn function(&self, id: &FunctionId) -> Result<FunctionHandle> {
         let projection = self.0.registry.projected_function(id).ok_or_else(|| {
             handle_error(
-                "unknown_projected_function",
+                ErrorCode::UNKNOWN_PROJECTED_FUNCTION,
                 "function token is not present in this generated projection",
             )
         })?;
         validate_function_argument_count(projection.parameters().len(), self.0.limits.structural)?;
         let FunctionReturnProjection::Scalar(result) = projection.returns() else {
             return Err(handle_error(
-                "function_return_shape_unsupported",
+                ErrorCode::FUNCTION_RETURN_SHAPE_UNSUPPORTED,
                 "generated match functions require one scalar return",
             ));
         };
         if result.optional() {
             return Err(handle_error(
-                "optional_function_return_unsupported",
+                ErrorCode::OPTIONAL_FUNCTION_RETURN_UNSUPPORTED,
                 "generated match functions require a non-optional scalar return",
             ));
         }
         let ProjectedTypeRef::Scalar(return_type) = result.type_ref() else {
             return Err(handle_error(
-                "function_return_domain_unsupported",
+                ErrorCode::FUNCTION_RETURN_DOMAIN_UNSUPPORTED,
                 "generated match functions require a built-in scalar return",
             ));
         };
@@ -188,7 +189,7 @@ impl SessionHandle {
             .any(|parameter| matches!(parameter.type_ref(), ProjectedTypeRef::Struct(_)))
         {
             return Err(handle_error(
-                "function_parameter_domain_unsupported",
+                ErrorCode::FUNCTION_PARAMETER_DOMAIN_UNSUPPORTED,
                 "generated match functions do not yet admit struct parameters",
             ));
         }
@@ -207,7 +208,7 @@ impl SessionHandle {
             .projected_function_schema_fingerprint()
             .ok_or_else(|| {
                 handle_error(
-                    "function_authority_unavailable",
+                    ErrorCode::FUNCTION_AUTHORITY_UNAVAILABLE,
                     "this session has no generated function authority",
                 )
             })?;
@@ -263,7 +264,7 @@ impl SessionHandle {
             .descriptor_id(relation_type)
             .ok_or_else(|| {
                 handle_error(
-                    "unknown_descriptor",
+                    ErrorCode::UNKNOWN_DESCRIPTOR,
                     format!("descriptor '{relation_type}' is not registered in this session"),
                 )
             })?;
@@ -271,7 +272,7 @@ impl SessionHandle {
             Some(TypeDescriptorRef::Relation(relation)) => relation,
             Some(TypeDescriptorRef::Entity(_)) => {
                 return Err(handle_error(
-                    "reachable_relation_not_relation",
+                    ErrorCode::REACHABLE_RELATION_NOT_RELATION,
                     format!(
                         "bounded reachability relation '{relation_type}' is not a relation descriptor"
                     ),
@@ -279,7 +280,7 @@ impl SessionHandle {
             }
             None => {
                 return Err(handle_error(
-                    "unknown_descriptor",
+                    ErrorCode::UNKNOWN_DESCRIPTOR,
                     format!("descriptor '{relation_type}' is not registered in this session"),
                 ));
             }
@@ -342,7 +343,7 @@ impl SessionHandle {
             validate_output_name(self.0.limits.structural, name)?;
             if !names.insert(name.clone()) {
                 return Err(handle_error(
-                    "duplicate_output_name",
+                    ErrorCode::DUPLICATE_OUTPUT_NAME,
                     format!("named output member '{name}' is declared more than once"),
                 ));
             }
@@ -371,7 +372,7 @@ impl SessionHandle {
         validate_shape_arity(self.0.limits.structural, slots.len())?;
         if declarations.len() != slots.len() {
             return Err(handle_error(
-                "named_declaration_length_mismatch",
+                ErrorCode::NAMED_DECLARATION_LENGTH_MISMATCH,
                 "named row declaration and selected output must have equal length",
             ));
         }
@@ -384,7 +385,7 @@ impl SessionHandle {
             validate_output_name(self.0.limits.structural, actual_name)?;
             if declared_name != actual_name {
                 return Err(handle_error(
-                    "named_declaration_name_mismatch",
+                    ErrorCode::NAMED_DECLARATION_NAME_MISMATCH,
                     format!(
                         "declared named row field '{declared_name}' does not match selected field '{actual_name}'"
                     ),
@@ -392,15 +393,14 @@ impl SessionHandle {
             }
             let declared_descriptor = self.0.registry.descriptor_id(declared_type).ok_or_else(|| {
                 handle_error(
-                    "unknown_declared_descriptor",
+                    ErrorCode::UNKNOWN_DECLARED_DESCRIPTOR,
                     format!(
                         "named row annotation references unregistered descriptor '{declared_type}'"
-                    ),
-                )
+                    ))
             })?;
             if declared_descriptor != selection.0.binding.0.descriptor_id {
                 return Err(handle_error(
-                    "named_declaration_descriptor_mismatch",
+                    ErrorCode::NAMED_DECLARATION_DESCRIPTOR_MISMATCH,
                     format!(
                         "named row field '{declared_name}' annotation does not match its selected descriptor"
                     ),
@@ -409,7 +409,7 @@ impl SessionHandle {
             let actual_collection = matches!(selection.0.kind, SelectionKind::Collect { .. });
             if *declared_collection != actual_collection {
                 return Err(handle_error(
-                    "named_declaration_cardinality_mismatch",
+                    ErrorCode::NAMED_DECLARATION_CARDINALITY_MISMATCH,
                     format!(
                         "named row field '{declared_name}' annotation does not match its selected cardinality"
                     ),
@@ -428,7 +428,7 @@ impl SessionHandle {
         for binding in &selected {
             if !seen.insert(binding.token()) {
                 return Err(handle_error(
-                    "duplicate_selection",
+                    ErrorCode::DUPLICATE_SELECTION,
                     "one binding handle cannot occupy multiple selected output slots",
                 ));
             }
@@ -449,7 +449,7 @@ impl SessionHandle {
             Ok(())
         } else {
             Err(handle_error(
-                "cross_session_handle",
+                ErrorCode::CROSS_SESSION_HANDLE,
                 "handles from different construction sessions cannot be combined",
             ))
         }
@@ -462,7 +462,7 @@ fn validate_output_name(limits: StructuralLimits, name: &str) -> Result<()> {
         || name.chars().any(char::is_control)
     {
         Err(handle_error(
-            "invalid_output_name",
+            ErrorCode::INVALID_OUTPUT_NAME,
             "named output members must be non-empty and within the canonical byte ceiling",
         ))
     } else {
@@ -473,7 +473,7 @@ fn validate_output_name(limits: StructuralLimits, name: &str) -> Result<()> {
 fn validate_shape_arity(limits: StructuralLimits, count: usize) -> Result<()> {
     if count == 0 {
         return Err(handle_error(
-            "empty_output",
+            ErrorCode::EMPTY_OUTPUT,
             "typed queries must select at least one output binding",
         ));
     }
@@ -488,20 +488,20 @@ fn validate_reachability_bounds(
 ) -> Result<()> {
     if min_depth > max_depth {
         return Err(handle_error(
-            "reachable_bounds",
+            ErrorCode::REACHABLE_BOUNDS,
             "reachability minimum depth must not exceed its maximum depth",
         ));
     }
     if usize::from(max_depth) > limits.predicate_depth {
         return Err(handle_error(
-            "reachable_depth_limit",
+            ErrorCode::REACHABLE_DEPTH_LIMIT,
             "reachability maximum depth exceeds the canonical predicate-depth ceiling",
         ));
     }
     let expanded = reachability_expanded_clauses(min_depth, max_depth);
     if expanded > limits.predicate_nodes {
         return Err(handle_error(
-            "reachable_expansion_limit",
+            ErrorCode::REACHABLE_EXPANSION_LIMIT,
             "reachability expansion exceeds the canonical predicate-node ceiling",
         ));
     }
@@ -526,7 +526,7 @@ fn resolve_reachability_role(
 ) -> Result<RoleId> {
     registry.role_id(relation, role_name).ok_or_else(|| {
         handle_error(
-            "unknown_role",
+            ErrorCode::UNKNOWN_ROLE,
             format!("relation descriptor '{relation}' has no registered role '{role_name}'"),
         )
     })
@@ -550,7 +550,7 @@ fn require_reachable_endpoint(
         Ok(())
     } else {
         Err(handle_error(
-            "incompatible_reachable_endpoint",
+            ErrorCode::INCOMPATIBLE_REACHABLE_ENDPOINT,
             format!(
                 "reachability {endpoint} binding '{}' cannot play role '{}'",
                 binding.0.descriptor_id, role.role_name
@@ -612,7 +612,7 @@ impl BindingHandle {
         let iid = iid.into();
         if !is_canonical_thing_iid(&iid) {
             return Err(handle_error(
-                "invalid_iid",
+                ErrorCode::INVALID_IID,
                 "IID predicates require a canonical TypeDB thing IID",
             ));
         }
@@ -633,19 +633,19 @@ impl BindingHandle {
         let iids = iids.into_iter().map(Into::into).collect::<Vec<String>>();
         if iids.is_empty() {
             return Err(handle_error(
-                "empty_iid_set",
+                ErrorCode::EMPTY_IID_SET,
                 "IID-set predicates require at least one IID",
             ));
         }
         if iids.len() > self.0.session.limits.structural.boolean_terms {
             return Err(handle_error(
-                "iid_set_limit",
+                ErrorCode::IID_SET_LIMIT,
                 "IID-set predicate exceeds the canonical boolean-term ceiling",
             ));
         }
         if iids.iter().any(|iid| !is_canonical_thing_iid(iid)) {
             return Err(handle_error(
-                "invalid_iid",
+                ErrorCode::INVALID_IID,
                 "IID-set predicates require canonical TypeDB thing IIDs",
             ));
         }
@@ -679,7 +679,7 @@ impl BindingHandle {
             &field_id.name,
         ) {
             return Err(handle_error(
-                "cross_owner_field",
+                ErrorCode::CROSS_OWNER_FIELD,
                 format!(
                     "field '{}.{}' does not belong to binding descriptor '{}'",
                     owner_id, field_id.name, self.0.descriptor_id
@@ -697,7 +697,7 @@ impl BindingHandle {
     pub fn role(&self, role_name: &str) -> Result<RoleHandle> {
         if self.0.thing_kind != ThingKind::Relation {
             return Err(handle_error(
-                "role_on_entity",
+                ErrorCode::ROLE_ON_ENTITY,
                 format!(
                     "entity descriptor '{}' cannot own relation roles",
                     self.0.descriptor_id
@@ -711,7 +711,7 @@ impl BindingHandle {
             .role_id(&self.0.descriptor_id, role_name)
             .ok_or_else(|| {
                 handle_error(
-                    "unknown_role",
+                    ErrorCode::UNKNOWN_ROLE,
                     format!(
                         "relation descriptor '{}' has no registered role '{role_name}'",
                         self.0.descriptor_id
@@ -729,7 +729,7 @@ impl BindingHandle {
     pub fn role_owned_by(&self, owner_type: &str, role_name: &str) -> Result<RoleHandle> {
         if self.0.thing_kind != ThingKind::Relation {
             return Err(handle_error(
-                "role_on_entity",
+                ErrorCode::ROLE_ON_ENTITY,
                 format!(
                     "entity descriptor '{}' cannot own relation roles",
                     self.0.descriptor_id
@@ -744,7 +744,7 @@ impl BindingHandle {
             .role_id(&owner_id, role_name)
             .ok_or_else(|| {
                 handle_error(
-                    "unknown_role",
+                    ErrorCode::UNKNOWN_ROLE,
                     format!(
                         "relation descriptor '{owner_id}' has no registered role '{role_name}'"
                     ),
@@ -756,7 +756,7 @@ impl BindingHandle {
             &role_id.name,
         ) {
             return Err(handle_error(
-                "cross_owner_role",
+                ErrorCode::CROSS_OWNER_ROLE,
                 format!(
                     "role '{}.{}' does not belong to binding descriptor '{}'",
                     owner_id, role_id.name, self.0.descriptor_id
@@ -803,11 +803,10 @@ impl BindingHandle {
             .descriptor_id(owner_type)
             .ok_or_else(|| {
                 handle_error(
-                    "unknown_descriptor",
+                    ErrorCode::UNKNOWN_DESCRIPTOR,
                     format!(
                         "{member_kind} reference owner '{owner_type}' is not registered in this session"
-                    ),
-                )
+                    ))
             })
     }
 
@@ -818,7 +817,7 @@ impl BindingHandle {
     ) -> Result<(FieldId, ValueTypeTag)> {
         let missing = || {
             handle_error(
-                "unknown_field",
+                ErrorCode::UNKNOWN_FIELD,
                 format!("descriptor '{owner_id}' has no registered field '{field_name}'"),
             )
         };
@@ -893,7 +892,7 @@ impl FunctionHandle {
         let arguments = arguments.into_iter().collect::<Vec<_>>();
         if arguments.len() != self.0.projection.parameters().len() {
             return Err(handle_error(
-                "function_argument_arity",
+                ErrorCode::FUNCTION_ARGUMENT_ARITY,
                 "function call argument count does not match the projected signature",
             ));
         }
@@ -1068,7 +1067,7 @@ fn require_function_argument_type(
         Ok(())
     } else {
         Err(handle_error(
-            "function_argument_type",
+            ErrorCode::FUNCTION_ARGUMENT_TYPE,
             "function argument does not match the exact projected signature",
         ))
     }
@@ -1079,7 +1078,7 @@ fn require_same_function_domain(left: ValueTypeTag, right: ValueTypeTag) -> Resu
         Ok(())
     } else {
         Err(handle_error(
-            "function_comparison_type",
+            ErrorCode::FUNCTION_COMPARISON_TYPE,
             "schema-function comparison operands must have the same scalar domain",
         ))
     }
@@ -1104,7 +1103,7 @@ fn require_function_comparison_operator(
         Ok(())
     } else {
         Err(handle_error(
-            "function_comparison_operator_unsupported",
+            ErrorCode::FUNCTION_COMPARISON_OPERATOR_UNSUPPORTED,
             "schema-function comparisons admit only equality and scalar ordering operators",
         ))
     }
@@ -1496,7 +1495,7 @@ impl SelectionHandle {
     pub fn distinct(&self, distinct: bool) -> Result<Self> {
         let SelectionKind::Collect { order, .. } = &self.0.kind else {
             return Err(handle_error(
-                "distinct_on_singular_selection",
+                ErrorCode::DISTINCT_ON_SINGULAR_SELECTION,
                 "distinctness applies only to collection selections",
             ));
         };
@@ -1514,7 +1513,7 @@ impl SelectionHandle {
         require_same_session(self.session_id(), order.session_id())?;
         if self.0.binding.token() != order.binding_token() {
             return Err(handle_error(
-                "collection_order_binding_mismatch",
+                ErrorCode::COLLECTION_ORDER_BINDING_MISMATCH,
                 "collection ordering must reference the collected binding",
             ));
         }
@@ -1524,7 +1523,7 @@ impl SelectionHandle {
         } = &self.0.kind
         else {
             return Err(handle_error(
-                "order_on_singular_selection",
+                ErrorCode::ORDER_ON_SINGULAR_SELECTION,
                 "collection-member ordering applies only to collection selections",
             ));
         };
@@ -1673,7 +1672,7 @@ impl QueryHandle {
         self.require_session(binding.session_id())?;
         if self.is_attached(binding.token()) {
             return Err(handle_error(
-                "duplicate_binding",
+                ErrorCode::DUPLICATE_BINDING,
                 "one binding handle cannot be declared more than once",
             ));
         }
@@ -1697,7 +1696,7 @@ impl QueryHandle {
             .any(|token| !self.is_attached(*token))
         {
             return Err(handle_error(
-                "unattached_binding",
+                ErrorCode::UNATTACHED_BINDING,
                 "predicate references a binding not attached to this query",
             ));
         }
@@ -1718,13 +1717,13 @@ impl QueryHandle {
         self.require_session(right.session_id())?;
         if !self.is_attached(left.token()) || !self.is_attached(right.token()) {
             return Err(handle_error(
-                "unattached_binding",
+                ErrorCode::UNATTACHED_BINDING,
                 "cross-join permission references a binding not attached to this query",
             ));
         }
         if left.token() == right.token() {
             return Err(handle_error(
-                "self_cross_join",
+                ErrorCode::SELF_CROSS_JOIN,
                 "cross-join permission requires two distinct binding handles",
             ));
         }
@@ -1855,7 +1854,7 @@ impl QueryHandle {
             .copied()
             .ok_or_else(|| {
                 handle_error(
-                    "unattached_binding",
+                    ErrorCode::UNATTACHED_BINDING,
                     "reduction group field binding is not attached to this query",
                 )
             })?;
@@ -1909,7 +1908,7 @@ impl QueryHandle {
                     .copied()
                     .ok_or_else(|| {
                         handle_error(
-                            "unattached_binding",
+                            ErrorCode::UNATTACHED_BINDING,
                             "reduction group field binding is not attached to this query",
                         )
                     })?;
@@ -1945,7 +1944,7 @@ impl QueryHandle {
             self.require_session(binding.session_id())?;
             if binding.token() != root.token() {
                 return Err(handle_error(
-                    "reduce_count_binding_mismatch",
+                    ErrorCode::REDUCE_COUNT_BINDING_MISMATCH,
                     "count must name the query's selected root binding",
                 ));
             }
@@ -1998,7 +1997,7 @@ impl QueryHandle {
                         .copied()
                         .ok_or_else(|| {
                             handle_error(
-                                "unattached_binding",
+                                ErrorCode::UNATTACHED_BINDING,
                                 "reducer input binding is not attached to this query",
                             )
                         })?;
@@ -2052,7 +2051,7 @@ impl QueryHandle {
         self.require_session(binding.session_id())?;
         binding_ids.get(&binding.token()).copied().ok_or_else(|| {
             handle_error(
-                "unattached_binding",
+                ErrorCode::UNATTACHED_BINDING,
                 "terminal root binding is not attached to this query",
             )
         })
@@ -2065,7 +2064,7 @@ impl QueryHandle {
         for (index, binding) in declared.into_iter().enumerate() {
             let ordinal = u16::try_from(index).map_err(|_| {
                 handle_error(
-                    "binding_ordinal_overflow",
+                    ErrorCode::BINDING_ORDINAL_OVERFLOW,
                     "query contains more bindings than canonical ordinals can represent",
                 )
             })?;
@@ -2139,7 +2138,7 @@ fn require_same_session(expected: SessionId, actual: SessionId) -> Result<()> {
         Ok(())
     } else {
         Err(handle_error(
-            "cross_session_handle",
+            ErrorCode::CROSS_SESSION_HANDLE,
             "handles from different construction sessions cannot be combined",
         ))
     }
@@ -2151,7 +2150,7 @@ fn lookup_binding_id(
 ) -> Result<BindingId> {
     binding_ids.get(&token).copied().ok_or_else(|| {
         handle_error(
-            "unattached_binding",
+            ErrorCode::UNATTACHED_BINDING,
             "handle references a binding not attached to this query",
         )
     })
@@ -2215,7 +2214,7 @@ fn lower_expression(
         } => {
             let ordinal = u16::try_from(*next_role_edge).map_err(|_| {
                 handle_error(
-                    "role_edge_ordinal_overflow",
+                    ErrorCode::ROLE_EDGE_ORDINAL_OVERFLOW,
                     "predicate contains more role edges than canonical ordinals can represent",
                 )
             })?;

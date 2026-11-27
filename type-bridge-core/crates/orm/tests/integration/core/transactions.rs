@@ -6,6 +6,7 @@ use std::env;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use type_bridge_contract::error_code::ErrorCategory;
 
 use crate::common::dynamic_crud::*;
 use crate::common::typedb::connect_options_from_env;
@@ -346,7 +347,7 @@ fn selected_person_string_predicate_request(
 fn adversarial_limits() -> Vec<(
     &'static str,
     MatchExecutionLimits,
-    MatchErrorCategory,
+    ErrorCategory,
     &'static str,
 )> {
     let cancellation = AnswerCancellation::default();
@@ -355,7 +356,7 @@ fn adversarial_limits() -> Vec<(
         (
             "pre-cancelled",
             MatchExecutionLimits::tightened(100, 64 * 1024, Duration::from_secs(5), cancellation),
-            MatchErrorCategory::Cancelled,
+            ErrorCategory::Cancelled,
             "provider_cancelled",
         ),
         (
@@ -368,7 +369,7 @@ fn adversarial_limits() -> Vec<(
                 AnswerCancellation::default(),
             )
             .with_absolute_deadline(QueryExecutionDeadline::expired()),
-            MatchErrorCategory::ResourceLimit,
+            ErrorCategory::ResourceLimit,
             "transaction_deadline_exceeded",
         ),
         (
@@ -379,7 +380,7 @@ fn adversarial_limits() -> Vec<(
                 Duration::from_secs(5),
                 AnswerCancellation::default(),
             ),
-            MatchErrorCategory::ResourceLimit,
+            ErrorCategory::ResourceLimit,
             type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
         ),
     ]
@@ -387,7 +388,7 @@ fn adversarial_limits() -> Vec<(
 
 fn assert_bounded_execution_error(
     error: OrmError,
-    expected_category: MatchErrorCategory,
+    expected_category: ErrorCategory,
     expected_code: &str,
 ) {
     // Deadline and cancellation refusals carry the invocation timeline as a
@@ -398,13 +399,7 @@ fn assert_bounded_execution_error(
             "transaction_deadline_exceeded" | "provider_cancelled"
         )
     {
-        use type_bridge_contract::error_code::ErrorCategory;
-        let category = match expected_category {
-            MatchErrorCategory::Cancelled => ErrorCategory::Cancelled,
-            MatchErrorCategory::ResourceLimit => ErrorCategory::ResourceLimit,
-            other => panic!("{other:?} refusals are not phase-decorated"),
-        };
-        assert_eq!(diagnostic.category(), category);
+        assert_eq!(diagnostic.category(), expected_category);
         assert_eq!(diagnostic.code().as_str(), expected_code);
         assert!(
             diagnostic

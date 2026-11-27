@@ -11,6 +11,7 @@ use crate::session::backend::AnswerCancellation;
 use crate::session::context::TransactionContextMutationLease;
 use crate::{QueryExecutionDeadline, QueryExecutionResourceLimits};
 use std::collections::HashMap;
+use type_bridge_contract::error_code::ErrorCode;
 
 #[expect(
     clippy::large_enum_variant,
@@ -121,7 +122,7 @@ impl DeleteSelection<'_> {
                 .and_then(|value| usize::try_from(value).ok())
                 .ok_or_else(|| {
                     invalid(
-                        "manager_result_shape",
+                        ErrorCode::MANAGER_RESULT_SHAPE,
                         "Deletion capture requires its input ordinal",
                     )
                 })?;
@@ -130,19 +131,19 @@ impl DeleteSelection<'_> {
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| {
                     invalid(
-                        "manager_result_shape",
+                        ErrorCode::MANAGER_RESULT_SHAPE,
                         "Deletion capture requires a model identity",
                     )
                 })?;
             let target = ordered.get_mut(ordinal).ok_or_else(|| {
                 invalid(
-                    "manager_result_shape",
+                    ErrorCode::MANAGER_RESULT_SHAPE,
                     "Deletion capture returned an unknown ordinal",
                 )
             })?;
             if target.replace(iid.to_owned()).is_some() {
                 return Err(invalid(
-                    "manager_result_shape",
+                    ErrorCode::MANAGER_RESULT_SHAPE,
                     "Deletion selector matched multiple models",
                 ));
             }
@@ -166,7 +167,7 @@ pub(crate) fn prepare_deletion(
 )> {
     let descriptor = plans.registry.descriptor_id(name).ok_or_else(|| {
         invalid(
-            "manager_type_unknown",
+            ErrorCode::MANAGER_TYPE_UNKNOWN,
             "Deletion descriptor is absent from the registry",
         )
     })?;
@@ -181,8 +182,7 @@ pub(crate) fn prepare_deletion(
     let policy = policy.for_adapter_statements(statement_count);
     if statement_count > policy.statement_limit() as usize {
         return Err(crate::match_request::MatchError::new(
-            crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "Statement count limit exceeded",
         )
         .measurement(
@@ -256,7 +256,7 @@ pub(crate) async fn delete_on_lease<T>(
         .map_err(query_plan_exec::plan_diagnostic_error)?
     else {
         return Err(invalid(
-            "manager_result_shape",
+            ErrorCode::MANAGER_RESULT_SHAPE,
             "Deletion capture requires documents",
         ));
     };
@@ -330,7 +330,7 @@ async fn delete_chunks_on_lease<T>(
         )?;
         let PlanAnswer::Documents(documents) = answer else {
             return Err(invalid(
-                "manager_result_shape",
+                ErrorCode::MANAGER_RESULT_SHAPE,
                 "Deletion capture requires documents",
             ));
         };
@@ -376,7 +376,7 @@ pub(crate) fn capture_rows(
     result.for_request(&request)?;
     let MatchResult::Rows { rows } = result.into_result() else {
         return Err(invalid(
-            "manager_result_shape",
+            ErrorCode::MANAGER_RESULT_SHAPE,
             "Deletion capture requires model rows",
         ));
     };
@@ -392,7 +392,7 @@ pub(crate) fn ordered_things<'row>(
     for row in rows {
         let [SlotValue::One(thing)] = row.slots() else {
             return Err(invalid(
-                "manager_result_shape",
+                ErrorCode::MANAGER_RESULT_SHAPE,
                 "Deletion capture requires one model slot",
             ));
         };
@@ -401,7 +401,7 @@ pub(crate) fn ordered_things<'row>(
             .is_some()
         {
             return Err(invalid(
-                "manager_result_shape",
+                ErrorCode::MANAGER_RESULT_SHAPE,
                 "Deletion capture repeated one identity",
             ));
         }
@@ -414,7 +414,7 @@ pub(crate) fn ordered_things<'row>(
     }
     if !by_iid.is_empty() {
         return Err(invalid(
-            "manager_result_shape",
+            ErrorCode::MANAGER_RESULT_SHAPE,
             "Deletion capture returned an unrequested identity",
         ));
     }
@@ -433,7 +433,7 @@ fn charge_request(
         .transpose()
         .map_err(|_| {
             invalid(
-                "manager_query_input",
+                ErrorCode::MANAGER_QUERY_INPUT,
                 "Deletion input size cannot be accounted",
             )
         })?
@@ -448,8 +448,7 @@ fn charge_request(
         .saturating_add(rows.saturating_mul(statements));
     if bytes > remaining.bytes {
         return Err(crate::match_request::MatchError::new(
-            crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
             "Deletion requests exceed the captured byte ceiling",
         )
         .measurement(

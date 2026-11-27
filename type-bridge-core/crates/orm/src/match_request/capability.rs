@@ -5,10 +5,11 @@
 //! validation and execution layers.
 
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::model::{
     FetchShape, FetchSlot, MatchExpr, MatchMode, MatchOperation, MatchPlan, MatchRequest,
     RowCardinality, ThingKind,
@@ -16,8 +17,7 @@ use super::model::{
 
 pub(crate) fn schema_function_given_rows_unsupported() -> MatchError {
     MatchError::new(
-        MatchErrorCategory::UnsupportedCapability,
-        "schema_function_given_rows_unsupported",
+        ErrorCode::SCHEMA_FUNCTION_GIVEN_ROWS_UNSUPPORTED,
         "schema-function execution requires native canonical given-row transport",
     )
     .at(MatchErrorPathSegment::Operation)

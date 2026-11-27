@@ -6,12 +6,13 @@
 //! result in [`ValidatedMatchResult`].
 
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 
 use crate::value::AttributeValue;
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::{BindingId, DescriptorId, FieldId, RequestToken, ResultShapeId, RoleId};
 use super::model::{ThingKind, Window};
 use super::validation::ValidatedMatchRequest;
@@ -524,16 +525,14 @@ impl ValidatedMatchResult {
     ) -> Result<&'result MatchResult, MatchError> {
         if self.request_token != validated.request_token() {
             return Err(MatchError::new(
-                MatchErrorCategory::ResultDecode,
-                "request_token_mismatch",
+                ErrorCode::REQUEST_TOKEN_MISMATCH,
                 "validated result belongs to a different request invocation",
             )
             .at(MatchErrorPathSegment::Result));
         }
         if self.shape_id != *validated.shape_id() {
             return Err(MatchError::new(
-                MatchErrorCategory::ResultDecode,
-                "result_shape_mismatch",
+                ErrorCode::RESULT_SHAPE_MISMATCH,
                 "validated result shape does not match the request invocation",
             )
             .at(MatchErrorPathSegment::Result)
@@ -558,6 +557,7 @@ impl ValidatedMatchResult {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::_attribute::ValueType;
@@ -726,7 +726,7 @@ mod tests {
 
         assert!(result.for_request(&first).is_ok());
         let error = result.for_request(&second).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::ResultDecode);
+        assert_eq!(error.category(), ErrorCategory::ResultDecode);
         assert_eq!(error.code().as_str(), "request_token_mismatch");
     }
 

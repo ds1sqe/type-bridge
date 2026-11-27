@@ -135,7 +135,7 @@ async fn dispatch_observer_counts_sent_statements_and_skips_preflight_refusals()
         assert!(matches!(
             error,
             type_bridge_typedb_runtime::RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 ..
             }
         ));
@@ -154,7 +154,7 @@ async fn dispatch_observer_counts_sent_statements_and_skips_preflight_refusals()
         assert!(matches!(
             error,
             type_bridge_typedb_runtime::RuntimeError::ResourceLimit {
-                code: "transaction_deadline_exceeded",
+                code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 ..
             }
         ));

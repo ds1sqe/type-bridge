@@ -3,6 +3,7 @@
 //! Verifies that backend failures, wrong response types, and edge-case
 //! responses are correctly surfaced as the appropriate [`OrmError`] variants.
 
+use type_bridge_contract::error_code::ErrorCategory;
 mod common;
 
 use common::*;
@@ -115,10 +116,7 @@ async fn entity_insert_returns_ok_instead_of_documents() {
     let OrmError::Match(error) = result.unwrap_err() else {
         panic!("native answer validation must reject the wrong kind");
     };
-    assert_eq!(
-        error.category(),
-        type_bridge_orm::match_request::MatchErrorCategory::ResultDecode
-    );
+    assert_eq!(error.category(), ErrorCategory::ResultDecode);
     assert_eq!(error.code().as_str(), "query_remote_answer_kind");
 }
 
@@ -137,10 +135,7 @@ async fn entity_insert_returns_rows_instead_of_documents() {
     let OrmError::Match(error) = result.unwrap_err() else {
         panic!("native answer validation must reject the wrong kind");
     };
-    assert_eq!(
-        error.category(),
-        type_bridge_orm::match_request::MatchErrorCategory::ResultDecode
-    );
+    assert_eq!(error.category(), ErrorCategory::ResultDecode);
     assert_eq!(error.code().as_str(), "query_remote_answer_kind");
 }
 
@@ -174,10 +169,7 @@ async fn entity_count_wrong_response_type() {
     let OrmError::Match(error) = result.unwrap_err() else {
         panic!("native answer validation must reject the wrong kind");
     };
-    assert_eq!(
-        error.category(),
-        type_bridge_orm::match_request::MatchErrorCategory::ResultDecode
-    );
+    assert_eq!(error.category(), ErrorCategory::ResultDecode);
     assert_eq!(error.code().as_str(), "query_remote_answer_kind");
 }
 

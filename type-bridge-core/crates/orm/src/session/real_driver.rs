@@ -8,6 +8,7 @@ compile_error!(
 );
 
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_core_lib::ast::{TypedFetchRows, TypedRootScan};
 use type_bridge_typedb_runtime as runtime;
@@ -24,9 +25,7 @@ use super::backend::{
     typed_fetch_provider_statement, typed_root_provider_statement, typed_tuple_provider_statement,
 };
 use crate::error::{ClassifiedCommitError, CommitFailureCertainty, OrmError};
-use crate::match_request::{
-    Capability, CapabilitySet, MatchError, MatchErrorCategory, MatchErrorPathSegment,
-};
+use crate::match_request::{Capability, CapabilitySet, MatchError, MatchErrorPathSegment};
 
 /// Real TypeDB backend wrapping the shared runtime.
 #[derive(Clone)]
@@ -760,21 +759,21 @@ impl TransactionOps for RealTransaction {
 
 #[derive(Clone, Copy)]
 struct ExpectedRowKind {
-    wrong_kind_code: &'static str,
+    wrong_kind_code: ErrorCode,
     wrong_kind_message: &'static str,
 }
 
 impl ExpectedRowKind {
     const SOLUTION: Self = Self {
-        wrong_kind_code: "solution_answer_kind",
+        wrong_kind_code: ErrorCode::SOLUTION_ANSWER_KIND,
         wrong_kind_message: "selected solution statement returned a document",
     };
     const TUPLE: Self = Self {
-        wrong_kind_code: "tuple_answer_kind",
+        wrong_kind_code: ErrorCode::TUPLE_ANSWER_KIND,
         wrong_kind_message: "selected tuple statement returned a document",
     };
     const ROOT: Self = Self {
-        wrong_kind_code: "root_answer_kind",
+        wrong_kind_code: ErrorCode::ROOT_ANSWER_KIND,
         wrong_kind_message: "distinct-root statement returned a document",
     };
 }
@@ -879,7 +878,6 @@ impl<'a> NormalizingAnswerConsumer<'a> {
 
     fn wrong_kind_error(&self) -> OrmError {
         MatchError::new(
-            MatchErrorCategory::ResultDecode,
             self.expected.wrong_kind_code,
             self.expected.wrong_kind_message,
         )
@@ -898,7 +896,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             Some(next_items) => next_items,
             None => {
                 return Ok(self.reject(provider_resource_error(
-                    "processed_item_counter_overflow",
+                    ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
                     "processed provider item counter overflowed",
                 )));
             }
@@ -906,8 +904,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
         if next_items > self.max_items {
             return Ok(self.reject(
                 MatchError::new(
-                    MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -927,7 +924,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
             Some(next_bytes) => next_bytes,
             None => {
                 return Ok(self.reject(provider_resource_error(
-                    "answer_byte_counter_overflow",
+                    ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                     "provider answer byte counter overflowed",
                 )));
             }
@@ -935,8 +932,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
         if next_bytes > self.max_bytes {
             return Ok(self.reject(
                 MatchError::new(
-                    MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                     "Provider answer exceeded its bound",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -965,8 +961,8 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
     }
 }
 
-fn provider_resource_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+fn provider_resource_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
@@ -977,8 +973,7 @@ fn normalize_solution_row(
 ) -> Result<serde_json::Value, OrmError> {
     let row = value.as_object().ok_or_else(|| {
         MatchError::new(
-            MatchErrorCategory::ResultDecode,
-            "malformed_solution_row",
+            ErrorCode::MALFORMED_SOLUTION_ROW,
             "TypeDB selected solution row is not an object",
         )
         .at(MatchErrorPathSegment::ProviderEvidence)
@@ -992,8 +987,7 @@ fn normalize_solution_row(
                 .or_else(|| row.get(&format!("${name}")))
                 .ok_or_else(|| {
                     MatchError::new(
-                        MatchErrorCategory::ResultDecode,
-                        "missing_provider_binding",
+                        ErrorCode::MISSING_PROVIDER_BINDING,
                         "TypeDB selected solution row omitted a positive binding",
                     )
                     .at(MatchErrorPathSegment::ProviderEvidence)
@@ -1003,16 +997,14 @@ fn normalize_solution_row(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| {
                     MatchError::new(
-                        MatchErrorCategory::ResultDecode,
-                        "missing_provider_concept_id",
+                        ErrorCode::MISSING_PROVIDER_CONCEPT_ID,
                         "TypeDB selected binding did not contain an IID",
                     )
                     .at(MatchErrorPathSegment::ProviderEvidence)
                 })?;
             if !type_bridge_contract::id::is_canonical_thing_iid(concept_id) {
                 return Err(MatchError::new(
-                    MatchErrorCategory::ResultDecode,
-                    "malformed_provider_concept_id",
+                    ErrorCode::MALFORMED_PROVIDER_CONCEPT_ID,
                     "provider concept IID must be bounded canonical hexadecimal",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence));
@@ -1096,12 +1088,7 @@ impl From<runtime::RuntimeError> for OrmError {
             runtime::RuntimeError::QueryExecution(message) => Self::QueryExecution(message),
             runtime::RuntimeError::Transaction(message) => Self::Transaction(message),
             runtime::RuntimeError::ResourceLimit { code, message } => {
-                let category = if code == "provider_cancelled" {
-                    MatchErrorCategory::Cancelled
-                } else {
-                    MatchErrorCategory::ResourceLimit
-                };
-                MatchError::new(category, code, message)
+                MatchError::new(code, message)
                     .at(MatchErrorPathSegment::ProviderEvidence)
                     .into()
             }
@@ -1111,7 +1098,7 @@ impl From<runtime::RuntimeError> for OrmError {
                 message,
                 actual,
                 maximum,
-            } => MatchError::new(MatchErrorCategory::ResourceLimit, code.as_str(), message)
+            } => MatchError::new(code, message)
                 .at(MatchErrorPathSegment::ProviderEvidence)
                 .measurement(scope, actual, maximum)
                 .into(),

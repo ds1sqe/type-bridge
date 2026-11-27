@@ -29,7 +29,7 @@ use crate::_manager::{DynamicEntityManager, DynamicRelationManager};
 use crate::_registry::DescriptorRegistry;
 use crate::WriteResult;
 use crate::execution_diagnostic::{lower_commit_error, lower_orm_error};
-use crate::match_request::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use crate::match_request::{MatchError, MatchErrorPathSegment};
 use crate::plan_builders::ValueTransport;
 use crate::plan_builders::authority::PlanAuthority;
 use crate::plan_builders::insert::relation_insert;
@@ -5351,8 +5351,7 @@ impl AnswerConsumer for ControlledAnswerCollector<'_> {
         self.values.try_reserve(1).map_err(|_| {
             OrmError::from(
                 MatchError::new(
-                    MatchErrorCategory::ResourceLimit,
-                    "projected_crud_answer_allocation_exhausted",
+                    ErrorCode::PROJECTED_CRUD_ANSWER_ALLOCATION_EXHAUSTED,
                     "controlled CRUD could not reserve bounded provider-answer storage",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence),

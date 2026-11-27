@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::migration_assertion::BindingId as ContractBindingId;
 use type_bridge_contract::query_model_evidence::HydrationGraph;
@@ -20,7 +21,7 @@ use super::descriptor_plan::{adapt_field, adapt_reducers};
 use crate::_registry::DescriptorRegistry;
 
 use super::capability::CapabilitySet;
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::BindingId;
 use super::model::{MatchOperation, Window};
 use super::result::{ReducedValue, ValidatedMatchResult};
@@ -54,7 +55,7 @@ pub enum RecordingMatchResponse {
     /// Fail at the provider callback boundary.
     ProviderFailure {
         /// Stable recording-provider error code.
-        code: String,
+        code: type_bridge_contract::error_code::ErrorCode,
         /// Human-readable recording-provider diagnostic.
         message: String,
     },
@@ -107,16 +108,14 @@ impl RecordingMatchExecutor {
 
         let response = self.responses.pop_front().ok_or_else(|| {
             MatchError::new(
-                MatchErrorCategory::Provider,
-                "recording_response_missing",
+                ErrorCode::RECORDING_RESPONSE_MISSING,
                 "recording executor has no queued provider response",
             )
             .at(MatchErrorPathSegment::ProviderEvidence)
         })?;
         self.calls = self.calls.checked_add(1).ok_or_else(|| {
             MatchError::new(
-                MatchErrorCategory::ResourceLimit,
-                "recording_call_overflow",
+                ErrorCode::RECORDING_CALL_OVERFLOW,
                 "recording executor call counter overflowed",
             )
         })?;
@@ -158,8 +157,9 @@ impl RecordingMatchExecutor {
                 model_reduction_outcome(&self.registry, validated, empty_graph()?, Vec::new())?
             }
             RecordingMatchResponse::ProviderFailure { code, message } => {
-                return Err(MatchError::new(MatchErrorCategory::Provider, code, message)
-                    .at(MatchErrorPathSegment::ProviderEvidence));
+                return Err(
+                    MatchError::new(code, message).at(MatchErrorPathSegment::ProviderEvidence)
+                );
             }
         };
 
@@ -294,6 +294,7 @@ fn page_contract(validated: &ValidatedMatchRequest) -> (BindingId, Window) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::_attribute::ValueType;
@@ -363,7 +364,7 @@ mod tests {
         executor.push(RecordingMatchResponse::EmptyRows);
 
         let error = executor.execute(&validated).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(executor.calls(), 0);
     }
 
@@ -375,7 +376,7 @@ mod tests {
         executor.push(RecordingMatchResponse::EmptyRows);
 
         let error = executor.execute(&validated).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::Cardinality);
+        assert_eq!(error.category(), ErrorCategory::Cardinality);
         assert_eq!(error.code().as_str(), "no_result");
         assert_eq!(executor.calls(), 1);
     }

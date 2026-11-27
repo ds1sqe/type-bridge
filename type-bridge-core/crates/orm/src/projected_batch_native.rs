@@ -1563,7 +1563,7 @@ fn lower_deleted_rows(
                 TypeKind::Relation => crate::_manager::dynamic::plan_relation_row(registry, thing)
                     .map(DeletedRow::Relation),
                 _ => Err(crate::plan_builders::manager::invalid(
-                    "manager_plan_invariant",
+                    ErrorCode::MANAGER_PLAN_INVARIANT,
                     "Deletion requires an entity or relation",
                 )),
             }?;
@@ -1600,8 +1600,7 @@ struct Consumer<'a, R> {
 
 fn evidence(error: Diagnostic) -> OrmError {
     crate::match_request::MatchError::new(
-        crate::match_request::MatchErrorCategory::ResultDecode,
-        error.code().as_str(),
+        ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
         "Native batch returned invalid typed evidence",
     )
     .into()
@@ -1612,8 +1611,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
             Reply::MatchedDeletion => {
                 if !matches!(item, AnswerItem::Row(_)) {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResultDecode,
-                        "query_plan_batch_answer",
+                        ErrorCode::QUERY_PLAN_BATCH_ANSWER,
                         "Native matched deletion returned documents",
                     )
                     .into());
@@ -1623,8 +1621,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
             Reply::Hydration => {
                 let AnswerItem::Document(document) = item else {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResultDecode,
-                        "query_plan_batch_answer",
+                        ErrorCode::QUERY_PLAN_BATCH_ANSWER,
                         "Native batch fetch returned rows",
                     )
                     .into());
@@ -1658,8 +1655,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                         object.remove(&format!("_role_{index}_attributes"));
                         if iid.is_some_and(|value| !value.is_null()) {
                             return Err(crate::match_request::MatchError::new(
-                                crate::match_request::MatchErrorCategory::ResultDecode,
-                                "query_plan_hydration_ordered_role",
+                                ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
                                 "populated ordered roles require provider fetch ordinals",
                             )
                             .into());
@@ -1686,8 +1682,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
             Reply::Mutation | Reply::ReferenceResolution => {
                 let AnswerItem::Row(row) = item else {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResultDecode,
-                        "query_plan_batch_answer",
+                        ErrorCode::QUERY_PLAN_BATCH_ANSWER,
                         "Native batch scalar output returned documents",
                     )
                     .into());
@@ -1787,8 +1782,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                         }
                         _ => {
                             return Err(crate::match_request::MatchError::new(
-                                crate::match_request::MatchErrorCategory::ResultDecode,
-                                "query_plan_batch_answer",
+                                ErrorCode::QUERY_PLAN_BATCH_ANSWER,
                                 "Native batch scalar output has an invalid concept",
                             )
                             .into());

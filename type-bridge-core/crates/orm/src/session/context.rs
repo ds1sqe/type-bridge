@@ -839,8 +839,7 @@ impl TransactionContext {
                 .any(type_bridge_contract::query_plan::QueryPlan::writes);
             if self.tx_type == TxType::Read && writes {
                 return Err(crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::InvalidPlan,
-                    "query_plan_read_only",
+                    ErrorCode::QUERY_PLAN_READ_ONLY,
                     "one-shot plan execution requires read-only plans",
                 )
                 .into());

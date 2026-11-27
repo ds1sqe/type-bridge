@@ -1,6 +1,7 @@
 //! Dynamic managers backed by runtime descriptors.
 
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use crate::_descriptor::{EntityDescriptor, RelationDescriptor};
 use crate::_dynamic::{
@@ -2213,8 +2214,7 @@ impl DynamicExecutionTarget<'_> {
         let result = async {
             if statement_count > policy.statement_limit() as usize {
                 return Err(crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                     "Manager batch exceeds the provider statement ceiling",
                 )
                 .measurement(
@@ -2264,8 +2264,7 @@ impl DynamicExecutionTarget<'_> {
                 executed += 1;
                 if executed > policy.statement_limit() as usize {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                         "Manager batch exceeds the provider statement ceiling",
                     )
                     .measurement(
@@ -2291,8 +2290,7 @@ impl DynamicExecutionTarget<'_> {
                 );
                 if request_bytes > remaining.bytes {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                         "Request byte limit exceeded",
                     )
                     .measurement(
@@ -2364,8 +2362,7 @@ impl DynamicExecutionTarget<'_> {
                 executed += 1;
                 if executed > policy.statement_limit() as usize {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                         "Manager key diagnostic exceeds the provider statement ceiling",
                     )
                     .measurement(
@@ -2389,8 +2386,7 @@ impl DynamicExecutionTarget<'_> {
                 );
                 if bytes > remaining.bytes {
                     return Err(crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                         "Request byte limit exceeded",
                     )
                     .measurement(
@@ -2412,7 +2408,7 @@ impl DynamicExecutionTarget<'_> {
                 remaining.items = remaining.items.saturating_sub(stats.processed_items);
                 if matches!(answer, PlanAnswer::Exists(true)) {
                     return Err(crate::plan_builders::manager::invalid(
-                        "query_plan_key_update",
+                        ErrorCode::QUERY_PLAN_KEY_UPDATE,
                         "Key ownerships cannot be updated",
                     ));
                 }
@@ -2548,8 +2544,7 @@ fn validate_returned_update_keys(
                 });
             if !same {
                 return Err(crate::match_request::MatchError::new(
-                    crate::match_request::MatchErrorCategory::InvalidPlan,
-                    "query_plan_key_update",
+                    ErrorCode::QUERY_PLAN_KEY_UPDATE,
                     "Key ownerships cannot be updated",
                 )
                 .into());
@@ -2570,8 +2565,7 @@ async fn dispatch_manager_plan<T>(
         .for_adapter_statements(1);
     if policy.statement_limit() < 1 {
         return Err(crate::match_request::MatchError::new(
-            crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "Manager write exceeds the provider statement ceiling",
         )
         .measurement(
@@ -2601,8 +2595,7 @@ async fn dispatch_manager_plan<T>(
         );
         if request_bytes > policy.bytes {
             return Err(crate::match_request::MatchError::new(
-                crate::match_request::MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Request byte limit exceeded",
             )
             .measurement(
@@ -2662,7 +2655,7 @@ fn hydrated_attributes(
             .provider_attribute_name(attribute.field())
             .ok_or_else(|| {
                 crate::plan_builders::manager::invalid(
-                    "manager_field_unknown",
+                    ErrorCode::MANAGER_FIELD_UNKNOWN,
                     "Hydrated manager field has no registered provider name",
                 )
             })?;
@@ -2744,7 +2737,7 @@ fn plan_fetch<T>(
             .map(|row| match row.slots() {
                 [SlotValue::One(thing)] => map(&plans.registry, thing),
                 _ => Err(crate::plan_builders::manager::invalid(
-                    "manager_result_shape",
+                    ErrorCode::MANAGER_RESULT_SHAPE,
                     "A manager fetch requires one model slot",
                 )),
             })
@@ -2768,7 +2761,7 @@ fn filter_expressions(filters: &[Filter]) -> Result<Vec<DynamicExpr>> {
                 "like" => Op::Like,
                 _ => {
                     return Err(crate::plan_builders::manager::invalid(
-                        "manager_filter_operator_invalid",
+                        ErrorCode::MANAGER_FILTER_OPERATOR_INVALID,
                         "A manager filter operator is not a TypeQL comparator",
                     ));
                 }
@@ -3112,13 +3105,13 @@ pub(super) fn validate_delete_iids(iids: &[String]) -> Result<()> {
     for iid in iids {
         if !type_bridge_contract::id::is_canonical_thing_iid(iid) {
             return Err(crate::plan_builders::manager::invalid(
-                "query_plan_invalid_iid",
+                ErrorCode::QUERY_PLAN_INVALID_IID,
                 "Deletion requires canonical IIDs",
             ));
         }
         if !seen.insert(iid.to_ascii_lowercase()) {
             return Err(crate::plan_builders::manager::invalid(
-                "duplicate_batch_target",
+                ErrorCode::DUPLICATE_BATCH_TARGET,
                 "The same IID appears more than once in a deletion batch",
             ));
         }

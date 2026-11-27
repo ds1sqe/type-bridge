@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -18,7 +19,7 @@ use type_bridge_core_lib::compiler::{
 
 use crate::error::{ClassifiedCommitError, OrmError};
 use crate::match_request::CapabilitySet;
-use crate::match_request::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use crate::match_request::{MatchError, MatchErrorPathSegment};
 
 /// Maximum provider items consumed after the first sticky decode failure.
 pub(crate) const MAX_ERROR_DRAIN_ITEMS: u64 = 16;
@@ -54,7 +55,7 @@ impl AnswerItem {
         };
         u64::try_from(serde_json::to_vec(value)?.len()).map_err(|_| {
             resource_error(
-                "answer_byte_counter_overflow",
+                ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                 "encoded provider answer length exceeds the counter range",
             )
         })
@@ -225,7 +226,7 @@ impl BoundedAnswerReader {
     pub fn check_before_read(&self) -> Result<(), OrmError> {
         if self.limits.cancellation.is_cancelled() {
             return Err(cancelled_error(
-                "provider_cancelled",
+                ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
         }
@@ -233,7 +234,7 @@ impl BoundedAnswerReader {
             tokio::time::Instant::now() >= tokio::time::Instant::from_std(deadline)
         }) {
             return Err(resource_error(
-                "transaction_deadline_exceeded",
+                ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
         }
@@ -892,14 +893,14 @@ pub trait TransactionOps: Send {
     fn close(&mut self) -> BoxFuture<'_, Result<(), OrmError>>;
 }
 
-pub(super) fn resource_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+pub(super) fn resource_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
 
-pub(super) fn cancelled_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::Cancelled, code, message)
+pub(super) fn cancelled_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }

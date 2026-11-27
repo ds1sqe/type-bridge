@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use type_bridge_contract::error_code::ErrorCategory;
 
 use type_bridge_orm::_registry::DescriptorFingerprintRoot;
 use type_bridge_orm::*;
@@ -656,7 +657,7 @@ fn diagnostic_errors_and_versions_fail_closed_through_public_api() {
     ];
     for (bytes, expected_code) in cases {
         let error = UnvalidatedMatchRequest::from_canonical_bytes(bytes.as_bytes()).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error_code(&error), expected_code);
         assert!(!error.path().is_empty());
     }
@@ -665,7 +666,7 @@ fn diagnostic_errors_and_versions_fail_closed_through_public_api() {
     assert_eq!(error_code(&malformed), "malformed_diagnostic");
     let oversized = vec![b' '; MAX_DIAGNOSTIC_BYTES + 1];
     let too_large = UnvalidatedMatchRequest::from_canonical_bytes(&oversized).unwrap_err();
-    assert_eq!(too_large.category(), MatchErrorCategory::ResourceLimit);
+    assert_eq!(too_large.category(), ErrorCategory::ResourceLimit);
     assert_eq!(error_code(&too_large), "diagnostic_too_large");
 }
 
@@ -733,7 +734,7 @@ fn structural_limits_pin_boundaries_and_validator_enforcement() {
     let diagnostic = UnvalidatedMatchRequest::from_request(over_limit.clone()).unwrap();
     assert_eq!(diagnostic.request(), &over_limit);
     let error = diagnostic.validate(&registry).unwrap_err();
-    assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+    assert_eq!(error.category(), ErrorCategory::InvalidPlan);
     assert_eq!(error_code(&error), "selection_cap_exceeded");
     assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Output]);
 }

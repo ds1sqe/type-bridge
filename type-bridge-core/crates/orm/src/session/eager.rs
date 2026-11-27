@@ -2,6 +2,7 @@
 
 use super::backend::{GivenRowsSpec, QueryResult, TransactionOps, TxType};
 use crate::error::{ClassifiedCommitError, OrmError, Result};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_core_lib::version::Version;
 
 /// A single TypeDB transaction.
@@ -111,8 +112,7 @@ impl EagerTransaction {
             .any(type_bridge_contract::query_plan::QueryPlan::writes);
         if writes && self.tx_type == TxType::Read {
             return Err(crate::match_request::MatchError::new(
-                crate::match_request::MatchErrorCategory::InvalidPlan,
-                "query_plan_read_only",
+                ErrorCode::QUERY_PLAN_READ_ONLY,
                 "one-shot plan execution requires read-only plans",
             )
             .into());

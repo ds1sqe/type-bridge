@@ -497,7 +497,7 @@ async fn custom_root_raw_stop_requires_force_close_before_delete_live() {
     assert!(matches!(
         runtime.force_close(),
         Err(RuntimeError::ResourceLimit {
-            code: "resource_in_use",
+            code: type_bridge_contract::error_code::ErrorCode::RESOURCE_IN_USE,
             ..
         })
     ));

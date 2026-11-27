@@ -32,10 +32,7 @@ pub use capability::{Capability, CapabilitySet, derive_required_capabilities};
 pub use diagnostic::{
     MATCH_DIAGNOSTIC_VERSION_V1, MatchDiagnosticVersion, UnvalidatedMatchRequest,
 };
-pub use error::{
-    MatchError, MatchErrorCategory, MatchErrorCode, MatchErrorDetailValue, MatchErrorPath,
-    MatchErrorPathSegment,
-};
+pub use error::{MatchError, MatchErrorDetailValue, MatchErrorPath, MatchErrorPathSegment};
 pub use handles::{
     BindingHandle, FieldHandle, FunctionArgumentHandle, FunctionCallHandle, FunctionHandle,
     FunctionValueHandle, OrderHandle, PredicateHandle, QueryHandle, RoleHandle, SelectionHandle,

@@ -96,7 +96,7 @@ pub enum RuntimeError {
     #[error("Resource limit [{code}]: {message}")]
     ResourceLimit {
         /// Stable resource code.
-        code: &'static str,
+        code: type_bridge_contract::error_code::ErrorCode,
         /// Human-readable diagnostic.
         message: &'static str,
     },
@@ -1235,7 +1235,7 @@ impl ConnectionMeter {
         };
         if control.cancellation.is_cancelled() {
             return Err(RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 message: "provider connection was cancelled",
             });
         }
@@ -1243,7 +1243,7 @@ impl ConnectionMeter {
             tokio::time::Instant::now() >= tokio::time::Instant::from_std(deadline)
         }) {
             return Err(RuntimeError::ResourceLimit {
-                code: "transaction_deadline_exceeded",
+                code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 message: "provider connection deadline expired",
             });
         }
@@ -1277,7 +1277,7 @@ impl ConnectionMeter {
             .statements
             .checked_add(1)
             .ok_or(RuntimeError::ResourceLimit {
-                code: "provider_statement_counter_overflow",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_STATEMENT_COUNTER_OVERFLOW,
                 message: "provider connection statement counter overflowed",
             })?;
         if next > control.max_statements {
@@ -1303,14 +1303,14 @@ impl ConnectionMeter {
         // reflected into a diagnostic.
         let bytes =
             u64::try_from(version.to_string().len()).map_err(|_| RuntimeError::ResourceLimit {
-                code: "response_byte_counter_overflow",
+                code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_COUNTER_OVERFLOW,
                 message: "provider connection response byte counter overflowed",
             })?;
         let next = self
             .response_bytes
             .checked_add(bytes)
             .ok_or(RuntimeError::ResourceLimit {
-                code: "response_byte_counter_overflow",
+                code: type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_COUNTER_OVERFLOW,
                 message: "provider connection response byte counter overflowed",
             })?;
         if next > control.max_bytes {
@@ -1334,7 +1334,7 @@ impl ConnectionMeter {
             .admitted_items
             .checked_add(1)
             .ok_or(RuntimeError::ResourceLimit {
-                code: "processed_item_counter_overflow",
+                code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
                 message: "provider connection item counter overflowed",
             })?;
         if next > control.max_items {
@@ -1373,11 +1373,11 @@ async fn await_connection_work<T>(
         biased;
         output = &mut future => Ok(output),
         () = &mut cancellation => Err(RuntimeError::ResourceLimit {
-            code: "provider_cancelled",
+            code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
             message: "provider connection was cancelled",
         }),
         () = &mut deadline => Err(RuntimeError::ResourceLimit {
-            code: "transaction_deadline_exceeded",
+            code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             message: "provider connection deadline expired",
         }),
     }
@@ -1667,7 +1667,7 @@ impl DriverHandle {
         };
         if self.active_transactions.load(AtomicOrdering::Acquire) != 0 {
             return Err(RuntimeError::ResourceLimit {
-                code: "resource_in_use",
+                code: type_bridge_contract::error_code::ErrorCode::RESOURCE_IN_USE,
                 message: "connection cannot close while a transaction is active",
             });
         }
@@ -2513,14 +2513,14 @@ impl Drop for RuntimeTransaction {
 
 fn runtime_cancelled_error() -> RuntimeError {
     RuntimeError::ResourceLimit {
-        code: "provider_cancelled",
+        code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
         message: "provider answer processing was cancelled",
     }
 }
 
 fn runtime_deadline_error() -> RuntimeError {
     RuntimeError::ResourceLimit {
-        code: "transaction_deadline_exceeded",
+        code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         message: "provider transaction deadline expired",
     }
 }
@@ -2575,7 +2575,7 @@ fn runtime_accept(
         .processed_items
         .checked_add(1)
         .ok_or(RuntimeError::ResourceLimit {
-            code: "processed_item_counter_overflow",
+            code: type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
             message: "processed provider item counter overflowed",
         })?;
     if next_items > limits.max_items {
@@ -2596,7 +2596,7 @@ fn runtime_accept(
             .len(),
     )
     .map_err(|_| RuntimeError::ResourceLimit {
-        code: "answer_byte_counter_overflow",
+        code: type_bridge_contract::error_code::ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
         message: "encoded provider answer length exceeds the counter range",
     })?;
     let next_bytes =
@@ -2604,7 +2604,7 @@ fn runtime_accept(
             .response_bytes
             .checked_add(encoded)
             .ok_or(RuntimeError::ResourceLimit {
-                code: "answer_byte_counter_overflow",
+                code: type_bridge_contract::error_code::ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                 message: "provider answer byte counter overflowed",
             })?;
     if next_bytes > limits.max_bytes {
@@ -3142,7 +3142,7 @@ fn document_attribute_type_to_json(label: &str, value_type: Option<&str>) -> ser
 
 fn runtime_document_member_error(message: &'static str) -> RuntimeError {
     RuntimeError::ResourceLimit {
-        code: "document_member_limit",
+        code: type_bridge_contract::error_code::ErrorCode::DOCUMENT_MEMBER_LIMIT,
         message,
     }
 }
@@ -4555,7 +4555,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::ResourceLimit {
-                code: "document_member_limit",
+                code: type_bridge_contract::error_code::ErrorCode::DOCUMENT_MEMBER_LIMIT,
                 ..
             }
         ));
@@ -4615,7 +4615,7 @@ mod tests {
         assert!(matches!(
             execution.await.unwrap().unwrap_err(),
             RuntimeError::ResourceLimit {
-                code: "transaction_deadline_exceeded",
+                code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 ..
             }
         ));
@@ -4660,7 +4660,7 @@ mod tests {
         assert!(matches!(
             execution.await.unwrap().unwrap_err(),
             RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 ..
             }
         ));
@@ -4807,7 +4807,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 ..
             }
         ));
@@ -4835,7 +4835,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 ..
             }
         ));
@@ -5149,7 +5149,7 @@ mod tests {
         assert!(matches!(
             error,
             SecureConnectError::Runtime(RuntimeError::ResourceLimit {
-                code: "provider_cancelled",
+                code: type_bridge_contract::error_code::ErrorCode::PROVIDER_CANCELLED,
                 ..
             })
         ));
@@ -5188,7 +5188,7 @@ mod tests {
         assert!(matches!(
             error,
             RuntimeError::ResourceLimit {
-                code: "transaction_deadline_exceeded",
+                code: type_bridge_contract::error_code::ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 ..
             }
         ));

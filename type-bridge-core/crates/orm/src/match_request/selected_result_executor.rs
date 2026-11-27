@@ -4,11 +4,12 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::task::Poll;
 use std::time::{Duration, Instant};
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
 
 use super::capability::{Capability, CapabilitySet};
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 #[cfg(test)]
 use super::ids::{DescriptorId, FieldId};
 use super::plan_adapter::{AdaptedMatchRequest, adapt_match_request};
@@ -222,7 +223,7 @@ impl ExecutionBudget {
     fn check_before_await(&self) -> Result<(), OrmError> {
         if self.cancellation.is_cancelled() {
             return Err(cancelled_error(
-                "provider_cancelled",
+                ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
         }
@@ -230,7 +231,7 @@ impl ExecutionBudget {
             tokio::time::Instant::now() >= tokio::time::Instant::from_std(deadline)
         }) {
             return Err(resource_error(
-                "transaction_deadline_exceeded",
+                ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
         }
@@ -271,22 +272,19 @@ impl ExecutionBudget {
                 biased;
                 result = &mut future => result,
                 () = &mut cancellation => Err(cancelled_error(
-                    "provider_cancelled",
-                    "provider answer processing was cancelled",
-                )),
+                    ErrorCode::PROVIDER_CANCELLED,
+                    "provider answer processing was cancelled")),
                 () = &mut deadline => Err(resource_error(
-                    "transaction_deadline_exceeded",
-                    "provider transaction deadline expired",
-                )),
+                    ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
+                    "provider transaction deadline expired")),
             }
         } else {
             tokio::select! {
                 biased;
                 result = &mut future => result,
                 () = &mut cancellation => Err(cancelled_error(
-                    "provider_cancelled",
-                    "provider answer processing was cancelled",
-                )),
+                    ErrorCode::PROVIDER_CANCELLED,
+                    "provider answer processing was cancelled")),
             }
         }
     }
@@ -511,7 +509,7 @@ impl<'a> SelectedResultExecutor<'a> {
     pub(crate) fn check_lifecycle_budget(&self) -> Result<(), OrmError> {
         if self.limits.cancellation.is_cancelled() {
             return Err(cancelled_error(
-                "provider_cancelled",
+                ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
         }
@@ -521,7 +519,7 @@ impl<'a> SelectedResultExecutor<'a> {
             .is_some_and(QueryExecutionDeadline::is_expired)
         {
             return Err(resource_error(
-                "transaction_deadline_exceeded",
+                ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
         }
@@ -682,21 +680,21 @@ impl<'a> SelectedResultExecutor<'a> {
     }
 }
 
-fn resource_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+fn resource_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
 
-fn cancelled_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::Cancelled, code, message)
+fn cancelled_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
 
 fn provider_transaction_open_error(_error: OrmError) -> OrmError {
     canonical_provider_error(
-        "provider_transaction_open_failed",
+        ErrorCode::PROVIDER_TRANSACTION_OPEN_FAILED,
         "provider transaction could not be opened for typed match execution",
     )
 }
@@ -711,20 +709,20 @@ fn provider_statement_error(error: OrmError) -> OrmError {
         return error;
     }
     canonical_provider_error(
-        "provider_statement_failed",
+        ErrorCode::PROVIDER_STATEMENT_FAILED,
         "provider statement failed before complete typed match evidence was produced",
     )
 }
 
 fn provider_transaction_close_error(_error: OrmError) -> OrmError {
     canonical_provider_error(
-        "provider_transaction_close_failed",
+        ErrorCode::PROVIDER_TRANSACTION_CLOSE_FAILED,
         "provider transaction could not be closed after typed match execution",
     )
 }
 
-fn canonical_provider_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::Provider, code, message)
+fn canonical_provider_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
@@ -766,8 +764,7 @@ pub(crate) fn explain_statement_budget(
 fn zero_statement_budget(policy: QueryExecutionResourceLimits) -> Result<(), OrmError> {
     if policy.statement_limit() == 0 {
         return Err(MatchError::new(
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "Statement count limit exceeded",
         )
         .at(MatchErrorPathSegment::ProviderEvidence)
@@ -790,8 +787,7 @@ fn fixed_statement_budget(
         .is_some_and(|limit| fixed_reads > limit as usize)
     {
         return Err(MatchError::new(
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "plan stack exceeds the provider-statement ceiling",
         )
         .measurement(
@@ -817,8 +813,7 @@ fn require_borrowed_read(context: &TransactionContext, allow_write: bool) -> Res
         && !((allow_write || context.is_scoped_borrow()) && context.tx_type() == TxType::Write)
     {
         return Err(MatchError::new(
-            MatchErrorCategory::InvalidPlan,
-            "borrowed_target_not_read_only",
+            ErrorCode::BORROWED_TARGET_NOT_READ_ONLY,
             "selected-row execution requires a borrowed read transaction",
         )
         .at(MatchErrorPathSegment::Operation)
@@ -830,8 +825,7 @@ fn require_borrowed_read(context: &TransactionContext, allow_write: bool) -> Res
 fn require_schema_authority(registry: &DescriptorRegistry) -> Result<(), OrmError> {
     if registry.is_installed_projection() && registry.installed_schema_authority().is_none() {
         return Err(MatchError::new(
-            MatchErrorCategory::InvalidPlan,
-            "schema_authority_required",
+            ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
             "this generated package carries no schema authority; regenerate it with the current generator",
         )
         .at(MatchErrorPathSegment::Plan)
@@ -846,15 +840,9 @@ fn adapter_diagnostic(diagnostic: Diagnostic) -> OrmError {
 
 /// Map a match-request adapter diagnostic onto the released match error.
 pub(crate) fn adapter_match_error(diagnostic: Diagnostic) -> MatchError {
-    let category = match diagnostic.category() {
-        DiagnosticCategory::InvalidContract => MatchErrorCategory::InvalidPlan,
-        DiagnosticCategory::UnsupportedCapability => MatchErrorCategory::UnsupportedCapability,
-        DiagnosticCategory::ResourceLimit => MatchErrorCategory::ResourceLimit,
-        DiagnosticCategory::Cancelled => MatchErrorCategory::Cancelled,
-        DiagnosticCategory::Integrity => MatchErrorCategory::ResultDecode,
-    };
-    let mut error = MatchError::new(category, diagnostic.code().as_str(), diagnostic.message())
-        .at(MatchErrorPathSegment::Operation);
+    let code = ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE);
+    let mut error =
+        MatchError::new(code, diagnostic.message()).at(MatchErrorPathSegment::Operation);
     // Keep what a refusal says about its limit: which one, its value, and
     // where that value came from.
     for (key, value) in diagnostic.details() {
@@ -881,7 +869,7 @@ fn plan_execution_error(error: OrmError) -> OrmError {
                 type_bridge_contract::diagnostic::DiagnosticCode::new(matched.code().as_str())
             else {
                 return canonical_provider_error(
-                    "malformed_solution_row",
+                    ErrorCode::MALFORMED_SOLUTION_ROW,
                     "provider evidence failed canonical typed match decoding",
                 );
             };
@@ -958,23 +946,17 @@ fn sanitized_provider_statement_error(error: MatchError) -> Option<OrmError> {
     ];
 
     let code = error.code().as_str();
-    let (category, message) = match error.category() {
-        MatchErrorCategory::ResourceLimit if RESOURCE_CODES.contains(&code) => (
-            MatchErrorCategory::ResourceLimit,
-            "provider resource limits prevented complete typed match evidence",
-        ),
-        MatchErrorCategory::Cancelled if CANCELLED_CODES.contains(&code) => (
-            MatchErrorCategory::Cancelled,
-            "provider cancellation prevented complete typed match evidence",
-        ),
-        MatchErrorCategory::ResultDecode if RESULT_DECODE_CODES.contains(&code) => (
-            MatchErrorCategory::ResultDecode,
-            "provider evidence failed canonical typed match decoding",
-        ),
-        _ => return None,
+    let message = if RESOURCE_CODES.contains(&code) {
+        "provider resource limits prevented complete typed match evidence"
+    } else if CANCELLED_CODES.contains(&code) {
+        "provider cancellation prevented complete typed match evidence"
+    } else if RESULT_DECODE_CODES.contains(&code) {
+        "provider evidence failed canonical typed match decoding"
+    } else {
+        return None;
     };
-    let mut sanitized = MatchError::new(category, code.to_owned(), message)
-        .at(MatchErrorPathSegment::ProviderEvidence);
+    let mut sanitized =
+        MatchError::new(error.code(), message).at(MatchErrorPathSegment::ProviderEvidence);
     if type_bridge_contract::execution_limits::message(code).is_some() {
         use crate::match_request::MatchErrorDetailValue;
         if let (
@@ -1173,7 +1155,7 @@ mod tests {
 
         let assert_released_error = |error: &OrmError| {
             let error = match_error(error);
-            assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+            assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
             assert_eq!(error.code().as_str(), "nullable_order_field_unsupported");
             assert_eq!(
                 error.message(),
@@ -1304,7 +1286,7 @@ mod tests {
             .await
             .expect_err("the shared pipeline refuses a plan past the encoding depth");
         let error = match_error(&error);
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), "canonical_json_too_deep");
         assert_eq!(
             error.details().get("limit"),
@@ -1435,7 +1417,7 @@ mod tests {
             .await
             .expect_err("there is no schema context to adapt under");
         let error = match_error(&error);
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error.code().as_str(), "schema_authority_required");
         assert_eq!(events.lock().unwrap().opens, 0);
     }
@@ -1452,7 +1434,7 @@ mod tests {
         let OrmError::Match(error) = adapter_diagnostic(refusal) else {
             panic!("an adaptation refusal is a match error");
         };
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), "canonical_json_too_deep");
         assert_eq!(
             error.details().get("limit"),
@@ -1666,9 +1648,10 @@ mod tests {
             }
             let diagnostic =
                 crate::plan_lowering::failure(DiagnosticCategory::Integrity, code, "mapping probe");
-            let (_, mapped, _) = released_execution_diagnostic(&diagnostic);
+            let (mapped, _) = released_execution_diagnostic(&diagnostic);
             assert_ne!(
-                mapped, "unmapped_model_execution_diagnostic",
+                mapped,
+                ErrorCode::UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC,
                 "{code} has no explicit released error mapping"
             );
         }
@@ -1679,8 +1662,8 @@ mod tests {
             "mapping probe",
         );
         assert_eq!(
-            released_execution_diagnostic(&future).1,
-            "unmapped_model_execution_diagnostic"
+            released_execution_diagnostic(&future).0,
+            ErrorCode::UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC
         );
 
         let role_players = crate::plan_lowering::failure(
@@ -1691,8 +1674,7 @@ mod tests {
         assert_eq!(
             released_execution_diagnostic(&role_players),
             (
-                MatchErrorCategory::ResourceLimit,
-                "hydrated_role_player_limit",
+                ErrorCode::HYDRATED_ROLE_PLAYER_LIMIT,
                 "provider result exceeded the hydrated role-player ceiling",
             )
         );
@@ -1702,7 +1684,7 @@ mod tests {
     fn model_contract_and_claim_failures_preserve_released_error_surfaces() {
         fn assert_surface(
             diagnostic: Diagnostic,
-            category: MatchErrorCategory,
+            category: ErrorCategory,
             code: &str,
             message: &str,
             path: Vec<MatchErrorPathSegment>,
@@ -1741,7 +1723,7 @@ mod tests {
         ] {
             assert_surface(
                 invalid(code),
-                MatchErrorCategory::ResultDecode,
+                ErrorCategory::ResultDecode,
                 "result_operation_mismatch",
                 "adapted V2 result variant does not match the validated released operation",
                 vec![MatchErrorPathSegment::Result],
@@ -1749,21 +1731,21 @@ mod tests {
         }
         assert_surface(
             invalid("query_model_page_total_plan"),
-            MatchErrorCategory::ResultDecode,
+            ErrorCategory::ResultDecode,
             "page_operation_mismatch",
             "typed page plan does not belong to a PageBy operation",
             vec![MatchErrorPathSegment::Result],
         );
         assert_surface(
             invalid("query_model_rows_collection"),
-            MatchErrorCategory::InvalidPlan,
+            ErrorCategory::InvalidPlan,
             "unsupported_collection_slot",
             "selected-row execution does not support collected output slots",
             vec![MatchErrorPathSegment::Operation],
         );
         assert_surface(
             resource("query_model_count_overflow"),
-            MatchErrorCategory::ResourceLimit,
+            ErrorCategory::ResourceLimit,
             "processed_item_counter_overflow",
             "provider resource limits prevented complete typed match evidence",
             vec![MatchErrorPathSegment::ProviderEvidence],
@@ -1774,7 +1756,7 @@ mod tests {
         ] {
             assert_surface(
                 invalid(code),
-                MatchErrorCategory::ResultDecode,
+                ErrorCategory::ResultDecode,
                 "malformed_hydration_document",
                 "provider evidence failed canonical typed match decoding",
                 vec![MatchErrorPathSegment::ProviderEvidence],
@@ -1797,7 +1779,7 @@ mod tests {
         ] {
             assert_surface(
                 integrity(code),
-                MatchErrorCategory::ResultDecode,
+                ErrorCategory::ResultDecode,
                 "predicate_value_type_mismatch",
                 message,
                 vec![MatchErrorPathSegment::Result],
@@ -1805,7 +1787,7 @@ mod tests {
         }
         assert_surface(
             invalid("query_model_regex"),
-            MatchErrorCategory::InvalidPlan,
+            ErrorCategory::InvalidPlan,
             "invalid_regex_pattern",
             "validated request contains an invalid regular expression",
             vec![MatchErrorPathSegment::Predicate],
@@ -1837,7 +1819,7 @@ mod tests {
                 .with_detail("field_name", "name");
             assert_surface(
                 diagnostic,
-                MatchErrorCategory::ResultDecode,
+                ErrorCategory::ResultDecode,
                 released_code,
                 message,
                 field_path.clone(),
@@ -1847,18 +1829,15 @@ mod tests {
 
     #[test]
     fn provider_boundary_sanitizes_structured_backend_errors() {
-        let forged_decode = MatchError::new(
-            MatchErrorCategory::ResultDecode,
-            "malformed_solution_row",
-            "credential=top-secret",
-        )
-        .with_path(MatchErrorPath::from_segments([
-            MatchErrorPathSegment::OutputName("credential=top-secret".into()),
-        ]))
-        .with_detail("credential", "top-secret");
+        let forged_decode =
+            MatchError::new(ErrorCode::MALFORMED_SOLUTION_ROW, "credential=top-secret")
+                .with_path(MatchErrorPath::from_segments([
+                    MatchErrorPathSegment::OutputName("credential=top-secret".into()),
+                ]))
+                .with_detail("credential", "top-secret");
         let sanitized = provider_statement_error(OrmError::Match(forged_decode.clone()));
         let sanitized = match_error(&sanitized);
-        assert_eq!(sanitized.category(), MatchErrorCategory::ResultDecode);
+        assert_eq!(sanitized.category(), ErrorCategory::ResultDecode);
         assert_eq!(sanitized.code().as_str(), "malformed_solution_row");
         assert_eq!(
             sanitized.path().segments(),
@@ -1867,14 +1846,11 @@ mod tests {
         assert!(sanitized.details().is_empty());
         assert!(!sanitized.to_string().contains("top-secret"));
 
-        let forged_unknown = MatchError::new(
-            MatchErrorCategory::ResultDecode,
-            "credential_top_secret",
-            "credential=top-secret",
-        );
+        let forged_unknown =
+            MatchError::new(ErrorCode::CREDENTIAL_TOP_SECRET, "credential=top-secret");
         let generic = provider_statement_error(OrmError::Match(forged_unknown));
         let generic = match_error(&generic);
-        assert_eq!(generic.category(), MatchErrorCategory::Provider);
+        assert_eq!(generic.category(), ErrorCategory::Provider);
         assert_eq!(generic.code().as_str(), "provider_statement_failed");
         assert!(!generic.to_string().contains("top-secret"));
 
@@ -1883,7 +1859,7 @@ mod tests {
             provider_transaction_close_error(OrmError::Match(forged_decode)),
         ] {
             let stage_error = match_error(&stage_error);
-            assert_eq!(stage_error.category(), MatchErrorCategory::Provider);
+            assert_eq!(stage_error.category(), ErrorCategory::Provider);
             assert!(stage_error.details().is_empty());
             assert!(!stage_error.to_string().contains("top-secret"));
         }
@@ -2429,7 +2405,7 @@ mod tests {
             .unwrap_err();
         let canonical = match_error(&error);
 
-        assert_eq!(canonical.category(), MatchErrorCategory::Provider);
+        assert_eq!(canonical.category(), ErrorCategory::Provider);
         assert_eq!(
             canonical.code().as_str(),
             "provider_transaction_open_failed"
@@ -3063,7 +3039,7 @@ mod tests {
                 .await
                 .unwrap_err();
             let error = match_error(&error);
-            assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+            assert_eq!(error.category(), ErrorCategory::ResourceLimit);
             if limits.policy().statements == Some(1) {
                 assert_eq!(
                     error.code().as_str(),

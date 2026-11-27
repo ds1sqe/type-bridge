@@ -1,8 +1,9 @@
 //! The orders a provider statement can express.
 
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::{BoundFieldId, FieldId};
 use super::model::{FetchShape, FetchSlot, MatchExpr, MatchOperation, MissingOrder};
 use super::validation::{StableOrderSpec, ValidatedMatchRequest};
@@ -69,16 +70,14 @@ fn check_order(
             && !predicate.is_some_and(|predicate| requires_field(predicate, &order.field))
         {
             return Err(MatchError::new(
-                MatchErrorCategory::UnsupportedCapability,
-                "nullable_order_field_unsupported",
+                ErrorCode::NULLABLE_ORDER_FIELD_UNSUPPORTED,
                 "the selected provider cannot window by a nullable order field without filtering missing roots",
             )
             .at(MatchErrorPathSegment::Field(order.field.field.clone())));
         }
         if order.missing != MissingOrder::Reject {
             return Err(MatchError::new(
-                MatchErrorCategory::UnsupportedCapability,
-                "missing_value_order_unsupported",
+                ErrorCode::MISSING_VALUE_ORDER_UNSUPPORTED,
                 "the selected provider cannot preserve first/last missing-value ordering",
             )
             .at(MatchErrorPathSegment::Operation));
@@ -111,8 +110,7 @@ fn owned_attribute(
 ) -> Result<OwnedAttributeDescriptor, MatchError> {
     let unregistered = || {
         MatchError::new(
-            MatchErrorCategory::InvalidPlan,
-            "missing_lowered_field_descriptor",
+            ErrorCode::MISSING_LOWERED_FIELD_DESCRIPTOR,
             "validated field owner is no longer registered",
         )
         .at(MatchErrorPathSegment::Operation)
@@ -128,8 +126,7 @@ fn owned_attribute(
     }
     .ok_or_else(|| {
         MatchError::new(
-            MatchErrorCategory::InvalidPlan,
-            "missing_lowered_attribute",
+            ErrorCode::MISSING_LOWERED_ATTRIBUTE,
             "validated field is no longer owned by its descriptor",
         )
         .at(MatchErrorPathSegment::Operation)
@@ -148,6 +145,7 @@ fn output_slots(output: &FetchShape) -> impl Iterator<Item = &FetchSlot> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::_attribute::ValueType;
@@ -235,7 +233,7 @@ mod tests {
             &ordered_rows(&registry, "nickname", MissingOrder::Reject),
         )
         .unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(error.code().as_str(), "nullable_order_field_unsupported");
         assert!(matches!(
             error.path().segments(),
@@ -285,7 +283,7 @@ mod tests {
         for missing in [MissingOrder::First, MissingOrder::Last] {
             let error = check_provider_orders(&registry, &ordered_rows(&registry, "name", missing))
                 .unwrap_err();
-            assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+            assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
             assert_eq!(error.code().as_str(), "missing_value_order_unsupported");
         }
     }

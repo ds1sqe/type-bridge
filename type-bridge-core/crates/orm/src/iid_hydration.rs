@@ -304,8 +304,7 @@ async fn execute(
                     == type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT
                 {
                     crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::ResourceLimit,
-                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                         "Model hydration exceeds the provider statement ceiling",
                     )
                     .measurement(

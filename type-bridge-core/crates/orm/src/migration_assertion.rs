@@ -1,6 +1,7 @@
 //! TypeDB lowering and bounded execution for validated migration assertions.
 
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -22,7 +23,7 @@ use type_bridge_core_lib::__internal as tql;
 use type_bridge_query::{BindingDomain, RowSchema, ValidatedMigrationAssertionPlan};
 
 use crate::error::OrmError;
-use crate::match_request::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use crate::match_request::{MatchError, MatchErrorPathSegment};
 use crate::session::backend::{
     AnswerCancellation, AnswerConsumer, AnswerControl, AnswerItem, AnswerLimits,
     BoundedAnswerLimits, BoundedAnswerStats, BoxFuture, TransactionOps,
@@ -279,7 +280,7 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
             None => {
                 deferred_failure = Some(MigrationAssertionExecutionError::Provider(
                     assertion_provider_resource_error(
-                        "answer_byte_counter_overflow",
+                        ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                         "provider answer byte counter overflowed",
                     ),
                 ));
@@ -289,8 +290,7 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
         if next_bytes > max_diagnostic_bytes {
             deferred_failure = Some(MigrationAssertionExecutionError::Provider(
                 MatchError::new(
-                    MatchErrorCategory::ResourceLimit,
-                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
                     "Response byte limit exceeded",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -377,8 +377,8 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
     }
 }
 
-fn assertion_provider_resource_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+fn assertion_provider_resource_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
@@ -815,6 +815,7 @@ fn assertion_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use type_bridge_contract::codec::FormatVersion;
     use type_bridge_contract::fingerprint::SemanticProfileId;
@@ -1569,7 +1570,7 @@ limit 1;\nselect $person;\n"
             error.code().as_str(),
             type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
         );
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     }
 
     #[tokio::test]

@@ -1,9 +1,9 @@
 //! Stable released diagnostics for native typed model execution.
 use super::result_validation::exactly_one_cardinality_error;
-use super::{
-    DescriptorId, FieldId, MatchError, MatchErrorCategory, MatchErrorPath, MatchErrorPathSegment,
-};
+use super::{DescriptorId, FieldId, MatchError, MatchErrorPath, MatchErrorPathSegment};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 
 /// Preserve released match errors across native plan and shared hydration diagnostics.
 ///
@@ -23,31 +23,31 @@ pub(crate) fn released_plan_execution_error(diagnostic: &Diagnostic) -> MatchErr
             .unwrap_or(usize::MAX);
         return exactly_one_cardinality_error(actual).unwrap_or_else(|| {
             MatchError::new(
-                MatchErrorCategory::ResultDecode,
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "adapted exactly-one result lost its cardinality proof",
             )
             .at(MatchErrorPathSegment::Result)
         });
     }
 
-    let (category, code, mapped_message) = released_execution_diagnostic(diagnostic);
+    let (code, mapped_message) = released_execution_diagnostic(diagnostic);
     let path = released_execution_path(diagnostic);
-    let message = match (category, code, path.segments()) {
-        (MatchErrorCategory::ResultDecode, _, [MatchErrorPathSegment::ProviderEvidence]) => {
+    let message = match (code, path.segments()) {
+        (_, [MatchErrorPathSegment::ProviderEvidence])
+            if code.category() == ErrorCategory::ResultDecode =>
+        {
             "provider evidence failed canonical typed match decoding"
         }
         (
-            MatchErrorCategory::ResourceLimit,
-            "processed_item_counter_overflow"
-            | "processed_item_limit"
-            | "answer_byte_counter_overflow"
-            | "response_byte_limit",
+            ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW
+            | ErrorCode::PROCESSED_ITEM_LIMIT
+            | ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW
+            | ErrorCode::RESPONSE_BYTE_LIMIT,
             _,
         ) => "provider resource limits prevented complete typed match evidence",
         _ => mapped_message,
     };
-    let mut error = MatchError::new(category, code, message).with_path(path);
+    let mut error = MatchError::new(code, message).with_path(path);
     // Keep what a refusal says about its limit.
     for key in [
         "limit",
@@ -115,123 +115,98 @@ fn released_execution_path(diagnostic: &Diagnostic) -> MatchErrorPath {
     MatchErrorPath::from_segments(segments)
 }
 
-pub(super) fn released_execution_diagnostic(
-    diagnostic: &Diagnostic,
-) -> (MatchErrorCategory, &'static str, &'static str) {
+pub(super) fn released_execution_diagnostic(diagnostic: &Diagnostic) -> (ErrorCode, &'static str) {
     match diagnostic.code().as_str() {
         "query_plan_hydration_ordered_role" => (
-            MatchErrorCategory::ResultDecode,
-            "query_plan_hydration_ordered_role",
+            ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
             "populated ordered roles require provider fetch ordinals",
         ),
         "hydrated_thing_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_thing_limit",
+            ErrorCode::HYDRATED_THING_LIMIT,
             "plan answer exceeded its semantic resource ceiling",
         ),
         "hydrated_attribute_value_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_attribute_value_limit",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_LIMIT,
             "plan answer exceeded its semantic resource ceiling",
         ),
         "collected_concept_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "collected_concept_limit",
+            ErrorCode::COLLECTED_CONCEPT_LIMIT,
             "plan answer exceeded its semantic resource ceiling",
         ),
         "hydrated_role_player_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_role_player_limit",
+            ErrorCode::HYDRATED_ROLE_PLAYER_LIMIT,
             "plan answer exceeded its semantic resource ceiling",
         ),
         "reduction_overflow" => (
-            MatchErrorCategory::ResourceLimit,
-            "reduction_overflow",
+            ErrorCode::REDUCTION_OVERFLOW,
             "integer sum left the canonical long domain",
         ),
         "reduction_input_bound" => (
-            MatchErrorCategory::ResourceLimit,
-            "reduction_input_bound",
+            ErrorCode::REDUCTION_INPUT_BOUND,
             "integer sum exceeds its exact native input bound",
         ),
         "statement_count_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            ErrorCode::STATEMENT_COUNT_LIMIT,
             "match execution exceeded its statement ceiling",
         ),
         "provider_cancelled" => (
-            MatchErrorCategory::Cancelled,
-            "provider_cancelled",
+            ErrorCode::PROVIDER_CANCELLED,
             "provider answer processing was cancelled",
         ),
         "transaction_deadline_exceeded" => (
-            MatchErrorCategory::ResourceLimit,
-            "transaction_deadline_exceeded",
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "provider transaction deadline expired",
         ),
         "processed_item_counter_overflow" => (
-            MatchErrorCategory::ResourceLimit,
-            "processed_item_counter_overflow",
+            ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
             "processed provider item counter overflowed",
         ),
         "processed_item_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+            ErrorCode::PROCESSED_ITEM_LIMIT,
             "provider answer exceeded the processed-item ceiling",
         ),
         "answer_byte_counter_overflow" => (
-            MatchErrorCategory::ResourceLimit,
-            "answer_byte_counter_overflow",
+            ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
             "provider answer byte counter overflowed",
         ),
         "response_byte_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+            ErrorCode::RESPONSE_BYTE_LIMIT,
             "provider answer exceeded the response-byte ceiling",
         ),
         "query_model_item_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+            ErrorCode::PROCESSED_ITEM_LIMIT,
             "provider answer exceeded the processed-item ceiling",
         ),
         "query_model_byte_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str(),
+            ErrorCode::RESPONSE_BYTE_LIMIT,
             "provider answer exceeded the response-byte ceiling",
         ),
         "query_model_collection_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "collected_concept_limit",
+            ErrorCode::COLLECTED_CONCEPT_LIMIT,
             "provider result exceeded the collected-concept ceiling",
         ),
         "query_model_graph_limit" | "query_model_hydration_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_thing_limit",
+            ErrorCode::HYDRATED_THING_LIMIT,
             "provider result exceeded the hydrated-thing ceiling",
         ),
         "query_model_attribute_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_attribute_value_limit",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_LIMIT,
             "provider result exceeded the hydrated attribute-value ceiling",
         ),
         "query_model_role_player_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            "hydrated_role_player_limit",
+            ErrorCode::HYDRATED_ROLE_PLAYER_LIMIT,
             "provider result exceeded the hydrated role-player ceiling",
         ),
         "query_model_solution_limit" => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+            ErrorCode::PROCESSED_ITEM_LIMIT,
             "provider solution ceiling was reached before result completeness was proven",
         ),
         "query_model_complete_rows_exceeded" => (
-            MatchErrorCategory::ResourceLimit,
-            "row_window_exceeded",
+            ErrorCode::ROW_WINDOW_EXCEEDED,
             "provider returned more distinct rows than the validated window permits",
         ),
         "query_model_count_overflow" => (
-            MatchErrorCategory::ResourceLimit,
-            "processed_item_counter_overflow",
+            ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
             "processed provider item counter overflowed",
         ),
         "query_plan_result_stack"
@@ -241,28 +216,23 @@ pub(super) fn released_execution_diagnostic(
         | "query_model_provider_plan_missing"
         | "query_model_provider_plan_mismatch"
         | "query_model_tuple_plan" => (
-            MatchErrorCategory::ResultDecode,
-            "result_operation_mismatch",
+            ErrorCode::RESULT_OPERATION_MISMATCH,
             "adapted V2 result variant does not match the validated released operation",
         ),
         "query_model_rows_collection" => (
-            MatchErrorCategory::InvalidPlan,
-            "unsupported_collection_slot",
+            ErrorCode::UNSUPPORTED_COLLECTION_SLOT,
             "selected-row execution does not support collected output slots",
         ),
         "query_model_page_total_plan" => (
-            MatchErrorCategory::ResultDecode,
-            "page_operation_mismatch",
+            ErrorCode::PAGE_OPERATION_MISMATCH,
             "typed page plan does not belong to a PageBy operation",
         ),
         "query_model_provider_not_exhausted" => (
-            MatchErrorCategory::ResultDecode,
-            "provider_stream_not_exhausted",
+            ErrorCode::PROVIDER_STREAM_NOT_EXHAUSTED,
             "provider stopped before the bounded typed statement reached its terminal frame",
         ),
         "query_model_solution_kind" => (
-            MatchErrorCategory::ResultDecode,
-            "solution_answer_kind",
+            ErrorCode::SOLUTION_ANSWER_KIND,
             "selected solution scan returned a document instead of a row",
         ),
         "query_plan_result_rows"
@@ -271,148 +241,119 @@ pub(super) fn released_execution_diagnostic(
         | "query_model_solution_malformed"
         | "query_model_predicate_evidence"
         | "query_model_role_edge_evidence" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_solution_row",
+            ErrorCode::MALFORMED_SOLUTION_ROW,
             "provider solution row does not match the typed evidence shape",
         ),
         "query_model_solution_binding" => (
-            MatchErrorCategory::ResultDecode,
-            "missing_provider_binding",
+            ErrorCode::MISSING_PROVIDER_BINDING,
             "provider solution omitted a required positive binding",
         ),
         "query_model_solution_unknown_binding" => (
-            MatchErrorCategory::ResultDecode,
-            "unknown_provider_binding",
+            ErrorCode::UNKNOWN_PROVIDER_BINDING,
             "provider solution contains an unknown binding",
         ),
         "query_model_solution_duplicate_binding" => (
-            MatchErrorCategory::ResultDecode,
-            "duplicate_provider_binding",
+            ErrorCode::DUPLICATE_PROVIDER_BINDING,
             "provider solution assigns one binding more than once",
         ),
         "query_model_solution_malformed_iid" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_provider_concept_id",
+            ErrorCode::MALFORMED_PROVIDER_CONCEPT_ID,
             "provider solution contains a malformed provider IID",
         ),
         "query_model_unstable_provider_order" => (
-            MatchErrorCategory::ResultDecode,
-            "unstable_provider_order",
+            ErrorCode::UNSTABLE_PROVIDER_ORDER,
             "provider solutions violate the validator-derived stable order",
         ),
         "query_model_order_non_scalar" => (
-            MatchErrorCategory::ResultDecode,
-            "non_scalar_order_evidence",
+            ErrorCode::NON_SCALAR_ORDER_EVIDENCE,
             "provider returned multiple values for a validated scalar order field",
         ),
         "query_model_order_missing" => (
-            MatchErrorCategory::ResultDecode,
-            "missing_order_value",
+            ErrorCode::MISSING_ORDER_VALUE,
             "provider omitted a value required by stable ordering",
         ),
         "query_model_order_value_type" => (
-            MatchErrorCategory::ResultDecode,
-            "order_value_type_mismatch",
+            ErrorCode::ORDER_VALUE_TYPE_MISMATCH,
             "provider order values are not mutually comparable",
         ),
         "query_model_predicate_equal_type" => (
-            MatchErrorCategory::ResultDecode,
-            "predicate_value_type_mismatch",
+            ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
             "provider predicate values do not have the same validated type",
         ),
         "query_model_predicate_order_type" => (
-            MatchErrorCategory::ResultDecode,
-            "predicate_value_type_mismatch",
+            ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
             "provider predicate values are not order-compatible",
         ),
         "query_model_predicate_string_type" => (
-            MatchErrorCategory::ResultDecode,
-            "predicate_value_type_mismatch",
+            ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
             "provider predicate values do not support the validated string operator",
         ),
         "query_model_regex" => (
-            MatchErrorCategory::InvalidPlan,
-            "invalid_regex_pattern",
+            ErrorCode::INVALID_REGEX_PATTERN,
             "validated request contains an invalid regular expression",
         ),
         "query_model_tuple_evidence" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_tuple_row",
+            ErrorCode::MALFORMED_TUPLE_ROW,
             "provider tuple proof row does not match the typed evidence shape",
         ),
         "query_model_root_kind" => (
-            MatchErrorCategory::ResultDecode,
-            "root_answer_kind",
+            ErrorCode::ROOT_ANSWER_KIND,
             "distinct-root scan returned a document instead of a row",
         ),
         "query_model_root_binding" => (
-            MatchErrorCategory::ResultDecode,
-            "root_binding_mismatch",
+            ErrorCode::ROOT_BINDING_MISMATCH,
             "distinct-root row contains the wrong binding",
         ),
         "query_plan_result_count" | "query_plan_result_exists" | "query_model_root_malformed" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_root_row",
+            ErrorCode::MALFORMED_ROOT_ROW,
             "distinct-root row does not match the typed evidence shape",
         ),
         "query_model_page_kind" => (
-            MatchErrorCategory::ResultDecode,
-            "page_rematch_answer_kind",
+            ErrorCode::PAGE_REMATCH_ANSWER_KIND,
             "page re-match returned a row instead of a hydrated document",
         ),
         "query_model_page_document" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_page_rematch_document",
+            ErrorCode::MALFORMED_PAGE_REMATCH_DOCUMENT,
             "page re-match document does not match the typed evidence shape",
         ),
         "query_model_page_binding" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_page_rematch_binding",
+            ErrorCode::MALFORMED_PAGE_REMATCH_BINDING,
             "page re-match omitted a required positive binding",
         ),
         "query_plan_result_window" | "query_model_page_root_set" => (
-            MatchErrorCategory::ResultDecode,
-            "selected_root_set_mismatch",
+            ErrorCode::SELECTED_ROOT_SET_MISMATCH,
             "page re-match root set does not exactly equal root selection",
         ),
         "query_model_page_unexpected_root" => (
-            MatchErrorCategory::ResultDecode,
-            "unexpected_hydrated_root",
+            ErrorCode::UNEXPECTED_HYDRATED_ROOT,
             "page re-match returned a root outside the selected root set",
         ),
         "query_model_page_total_length" => (
-            MatchErrorCategory::ResultDecode,
-            "page_total_length_mismatch",
+            ErrorCode::PAGE_TOTAL_LENGTH_MISMATCH,
             "provider page length is inconsistent with its same-snapshot total and window",
         ),
         "query_model_hydration_missing" => (
-            MatchErrorCategory::ResultDecode,
-            "missing_hydrated_concept",
+            ErrorCode::MISSING_HYDRATED_CONCEPT,
             "batched hydration omitted a requested binding/IID pair",
         ),
         "query_model_hydration_unexpected" => (
-            MatchErrorCategory::ResultDecode,
-            "unexpected_hydrated_concept",
+            ErrorCode::UNEXPECTED_HYDRATED_CONCEPT,
             "batched hydration returned an unrequested binding/IID pair",
         ),
         "query_model_hydration_value_type" | "query_model_hydration_value_order" => (
-            MatchErrorCategory::ResultDecode,
-            "hydrated_attribute_value_type",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_TYPE,
             "TypeDB wildcard attribute value has the wrong value type",
         ),
         "query_model_hydration_attributes" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_hydrated_attributes",
+            ErrorCode::MALFORMED_HYDRATED_ATTRIBUTES,
             "TypeDB wildcard hydration attributes are malformed",
         ),
         "query_plan_hydration_roles" | "query_model_hydration_roles" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_hydrated_roles",
+            ErrorCode::MALFORMED_HYDRATED_ROLES,
             "TypeDB nested role hydration is malformed",
         ),
         "query_model_hydration_role_player" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_hydrated_role_player",
+            ErrorCode::MALFORMED_HYDRATED_ROLE_PLAYER,
             "TypeDB nested hydration role player is malformed",
         ),
         "query_plan_result_documents"
@@ -426,40 +367,33 @@ pub(super) fn released_execution_diagnostic(
         | "query_model_hydration_iid"
         | "query_model_hydration_descriptor"
         | "query_model_hydration_kind" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_hydration_document",
+            ErrorCode::MALFORMED_HYDRATION_DOCUMENT,
             "hydration document does not match the typed evidence shape",
         ),
         "query_plan_hydration_conflict" | "query_model_hydration_conflict" => (
-            MatchErrorCategory::ResultDecode,
-            "duplicate_hydrated_concept",
+            ErrorCode::DUPLICATE_HYDRATED_CONCEPT,
             "batched hydration returned contradictory evidence for one provider concept",
         ),
         "query_model_hydration_authority" | "query_model_hydration_state" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_hydration_document",
+            ErrorCode::MALFORMED_HYDRATION_DOCUMENT,
             "hydration document does not match the typed evidence shape",
         ),
         "query_plan_result_reduction"
         | "query_model_reduction_descriptor"
         | "query_model_reduction_group" => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_reduction_row",
+            ErrorCode::MALFORMED_REDUCTION_ROW,
             "provider reduction evidence references an unexpected concrete descriptor",
         ),
         _ if diagnostic.code().as_str().starts_with("query_model_") => (
-            MatchErrorCategory::ResultDecode,
-            "unmapped_model_execution_diagnostic",
+            ErrorCode::UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC,
             "model execution emitted a diagnostic without a released compatibility mapping",
         ),
         _ if diagnostic.category() == DiagnosticCategory::ResourceLimit => (
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str(),
+            ErrorCode::PROCESSED_ITEM_LIMIT,
             "provider answer exceeded the processed-item ceiling",
         ),
         _ => (
-            MatchErrorCategory::ResultDecode,
-            "malformed_solution_row",
+            ErrorCode::MALFORMED_SOLUTION_ROW,
             "provider evidence does not match the validated request",
         ),
     }
@@ -503,9 +437,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing diagnostic migration for {code}"));
             let diagnostic =
                 crate::plan_lowering::failure(DiagnosticCategory::Integrity, code, "mapping probe");
-            let (category, released, _) = released_execution_diagnostic(&diagnostic);
-            assert_eq!(entry["new_code"], released);
-            assert_eq!(entry["category"], category.as_str());
+            let (released, _) = released_execution_diagnostic(&diagnostic);
+            assert_eq!(entry["new_code"], released.as_str());
+            assert_eq!(entry["category"], released.category().as_str());
         }
         for entry in &rows {
             assert_eq!(

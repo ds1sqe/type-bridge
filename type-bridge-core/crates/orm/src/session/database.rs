@@ -1060,6 +1060,7 @@ pub(super) fn given_stage_supported(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use type_bridge_contract::error_code::ErrorCode;
 
     use crate::error::OrmError;
 
@@ -1296,7 +1297,7 @@ mod tests {
             error,
             super::super::real_driver::SecureConnectError::Runtime(
                 type_bridge_typedb_runtime::RuntimeError::ResourceLimit {
-                    code: "provider_cancelled",
+                    code: ErrorCode::PROVIDER_CANCELLED,
                     ..
                 }
             )

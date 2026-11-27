@@ -9,8 +9,7 @@ use crate::match_request::provider_order::check_provider_orders;
 use crate::match_request::result_validation::validated_match_result_from_plan_stack;
 use crate::match_request::selected_result_executor::released_plan_execution_error;
 use crate::match_request::{
-    MatchError, MatchErrorCategory, MatchErrorPathSegment, ValidatedMatchRequest,
-    ValidatedMatchResult,
+    MatchError, MatchErrorPathSegment, ValidatedMatchRequest, ValidatedMatchResult,
 };
 use crate::plan_authority::QueryAuthority;
 use crate::plan_lowering::failure;
@@ -27,6 +26,7 @@ use std::sync::{
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{LIMIT_SOURCE_ADVERTISED, MAX_REMOTE_ENVELOPE_BYTES};
 use type_bridge_contract::query_model_limits::RemoteModelLimits;
 use type_bridge_contract::query_remote::RemoteCapabilities;
@@ -453,8 +453,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     let held = wanted.constrained_by(advertised);
     if fixed_reads > held.statement_limit() as usize {
         return Err(MatchError::new(
-            MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "model stack exceeds the provider-statement ceiling",
         )
         .with_detail("limit", "statements")
@@ -559,8 +558,7 @@ fn check_decode_cancellation(
 ) -> Result<(), RemoteModelQueryError> {
     if cancellation.is_cancelled() {
         Err(MatchError::new(
-            MatchErrorCategory::Cancelled,
-            "provider_cancelled",
+            ErrorCode::PROVIDER_CANCELLED,
             "remote model execution was cancelled",
         )
         .at(MatchErrorPathSegment::ProviderEvidence)
@@ -576,8 +574,7 @@ fn check_prepare_budget(
     check_decode_cancellation(cancellation)?;
     if deadline.is_expired() {
         return Err(MatchError::new(
-            MatchErrorCategory::ResourceLimit,
-            "transaction_deadline_exceeded",
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "remote model execution deadline expired",
         )
         .at(MatchErrorPathSegment::ProviderEvidence)
@@ -656,7 +653,7 @@ mod tests {
     use crate::_entity::Annotation;
     use crate::_schema::SchemaInfo;
     use crate::match_request::{
-        BindingId, BoundFieldId, FetchShape, FetchSlot, FieldId, MatchBinding, MatchErrorCategory,
+        BindingId, BoundFieldId, FetchShape, FetchSlot, FieldId, MatchBinding,
         MatchErrorPathSegment, MatchMode, MatchOperation, MatchOrder, MatchPlan, MatchRequest,
         MatchResult, MissingOrder, ReduceTerm, ReducedValue, Reduction, RowCardinality,
         SessionHandle, SortDirection, ThingKind, Window, validate_match_request,
@@ -664,6 +661,7 @@ mod tests {
     use crate::plan_authority::QueryAuthority;
     use crate::remote_signing::RemoteReplySigningKey;
     use crate::{InstalledRuntimeProjection, ProjectedAttributeValue};
+    use type_bridge_contract::error_code::ErrorCategory;
 
     fn native_capabilities() -> QueryCapabilitySet {
         let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
@@ -851,7 +849,7 @@ functions:
             Err(error) => panic!("expected released MatchError, got {error:?}"),
             Ok(_) => panic!("nullable V1 ordering must fail before remote preparation"),
         };
-        assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(error.code().as_str(), "nullable_order_field_unsupported");
         assert_eq!(
             error.message(),
@@ -1021,7 +1019,7 @@ functions:
         let RemoteModelQueryError::Match(error) = error else {
             panic!("a lowered structural limit refuses at request validation");
         };
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), "structural_limit_exceeded");
         let detail = |key: &str| error.details().get(key).cloned();
         assert_eq!(
@@ -1284,7 +1282,7 @@ functions:
         else {
             panic!("preparation timeout must retain MatchError authority")
         };
-        assert_eq!(expired.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(expired.category(), ErrorCategory::ResourceLimit);
         assert_eq!(expired.code().as_str(), "transaction_deadline_exceeded");
         assert_eq!(
             expired.path().segments(),

@@ -9,6 +9,7 @@
 //! Opt-in deletion snapshots first run a read-only capture pipeline with the
 //! same prefix and inputs, then delete within that same transaction.
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_core_lib::__internal as tql;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -487,8 +488,7 @@ pub(crate) fn check_fixed_statements(
     };
     if fixed_entries > policy.statement_limit() as usize {
         return Err(crate::match_request::MatchError::new(
-            crate::match_request::MatchErrorCategory::ResourceLimit,
-            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             "plan stack exceeds the provider-statement ceiling",
         )
         .measurement(
@@ -524,7 +524,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         check()?;
         if !ALLOW_WRITES && stack.plans().any(QueryPlan::writes) {
             return Err(plan_execution_error(
-                "query_plan_read_only",
+                ErrorCode::QUERY_PLAN_READ_ONLY,
                 "one-shot plan execution requires read-only plans",
             ));
         }
@@ -539,15 +539,14 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 || (!ALLOW_WRITES && queries.as_slice().iter().any(|query| query.writes)))
         {
             return Err(plan_execution_error(
-                "query_plan_read_only",
+                ErrorCode::QUERY_PLAN_READ_ONLY,
                 "Prepared captures must match the read-only plan stack",
             ));
         }
         let statements = prepared.statement_count();
         if statements > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
-                crate::match_request::MatchErrorCategory::ResourceLimit,
-                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
                 "plan stack exceeds the provider-statement ceiling",
             )
             .measurement(
@@ -577,7 +576,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             let (plan, result) = if let Some((entry, source)) = prepared.take_hydration() {
                 let selection = wire_answers.get(source).ok_or_else(|| {
                     plan_execution_error(
-                        "query_stage_hydration_source",
+                        ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                         "hydration requires an earlier selection",
                     )
                 })?;
@@ -649,18 +648,13 @@ pub(crate) fn plan_answer_limits(
 
 pub(crate) fn invalid_answer_limits() -> crate::error::OrmError {
     plan_execution_error(
-        "invalid_answer_limits",
+        ErrorCode::INVALID_ANSWER_LIMITS,
         "answer policy exceeds supported execution ceilings",
     )
 }
 
-fn plan_execution_error(code: &'static str, message: &'static str) -> crate::error::OrmError {
-    crate::match_request::MatchError::new(
-        crate::match_request::MatchErrorCategory::InvalidPlan,
-        code,
-        message,
-    )
-    .into()
+fn plan_execution_error(code: ErrorCode, message: &'static str) -> crate::error::OrmError {
+    crate::match_request::MatchError::new(code, message).into()
 }
 
 pub(crate) fn plan_diagnostic_error(diagnostic: Diagnostic) -> crate::error::OrmError {

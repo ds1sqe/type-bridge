@@ -8,6 +8,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use regex::Regex;
 use type_bridge_contract::id::{TypeId, TypeKind};
@@ -30,7 +31,7 @@ use crate::_descriptor::{OwnedAttributeDescriptor, TypeDescriptorRef};
 use crate::_registry::DescriptorRegistry;
 use crate::value::AttributeValue;
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::{BindingId, BoundFieldId, DescriptorId, RoleId};
 use super::model::{
     ComparisonOp, FetchShape, FetchSlot, MatchExpr, MatchMode, MatchOperation, ReduceTerm,
@@ -74,7 +75,7 @@ fn validate_reduction_rows(
                 None => {
                     if rows.len() != 1 || rows[0].has_group_evidence() {
                         return Err(result_error(
-                            "reduction_ungrouped_shape",
+                            ErrorCode::REDUCTION_UNGROUPED_SHAPE,
                             "ungrouped reductions require exactly one keyless row",
                         ));
                     }
@@ -83,7 +84,7 @@ fn validate_reduction_rows(
                     for row in &rows {
                         if row.group().is_none() || row.field_group().is_some() {
                             return Err(result_error(
-                                "reduction_group_key_missing",
+                                ErrorCode::REDUCTION_GROUP_KEY_MISSING,
                                 "grouped reduction rows require group evidence",
                             ));
                         }
@@ -107,20 +108,20 @@ fn validate_reduction_rows(
             for row in &rows {
                 if row.group().is_some() {
                     return Err(result_error(
-                        "field_reduction_group_kind",
+                        ErrorCode::FIELD_REDUCTION_GROUP_KIND,
                         "field-grouped reduction rows cannot carry thing group evidence",
                     ));
                 }
                 let value = row.field_group().ok_or_else(|| {
                     result_error(
-                        "field_reduction_group_key_missing",
+                        ErrorCode::FIELD_REDUCTION_GROUP_KEY_MISSING,
                         "field-grouped reduction rows require scalar group evidence",
                     )
                 })?;
                 budget.charge_attribute_values(std::slice::from_ref(value))?;
                 if field_value_type != value.value_type_name() || !safe_value(value) {
                     return Err(result_error(
-                        "field_reduction_group_value_type",
+                        ErrorCode::FIELD_REDUCTION_GROUP_VALUE_TYPE,
                         "field-grouped reduction value does not fit its projected field",
                     )
                     .at(MatchErrorPathSegment::Field(group.field.clone())));
@@ -128,14 +129,14 @@ fn validate_reduction_rows(
                 let canonical = canonicalize_provider_attribute_value(value.clone())?;
                 if canonical != *value {
                     return Err(result_error(
-                        "field_reduction_group_value_noncanonical",
+                        ErrorCode::FIELD_REDUCTION_GROUP_VALUE_NONCANONICAL,
                         "field-grouped reduction value is not canonical",
                     )
                     .at(MatchErrorPathSegment::Field(group.field.clone())));
                 }
                 if !witnessed.insert(reduction_group_value_key(value)?) {
                     return Err(result_error(
-                        "field_reduction_group_duplicate",
+                        ErrorCode::FIELD_REDUCTION_GROUP_DUPLICATE,
                         "field-grouped reduction returned one value more than once",
                     )
                     .at(MatchErrorPathSegment::Field(group.field.clone())));
@@ -161,19 +162,19 @@ fn validate_reduction_rows(
             for row in &rows {
                 if row.group().is_some() || row.field_group().is_some() {
                     return Err(result_error(
-                        "field_tuple_reduction_group_kind",
+                        ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_KIND,
                         "tuple-field-grouped reduction rows cannot carry singular group evidence",
                     ));
                 }
                 let values = row.field_groups().ok_or_else(|| {
                     result_error(
-                        "field_tuple_reduction_group_key_missing",
+                        ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_KEY_MISSING,
                         "tuple-field-grouped reduction rows require tuple group evidence",
                     )
                 })?;
                 if values.len() != groups.len() {
                     return Err(result_error(
-                        "field_tuple_reduction_group_arity",
+                        ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_ARITY,
                         "tuple-field-grouped reduction row has the wrong key arity",
                     ));
                 }
@@ -184,7 +185,7 @@ fn validate_reduction_rows(
                 {
                     if value_type != value.value_type_name() || !safe_value(value) {
                         return Err(result_error(
-                            "field_tuple_reduction_group_value_type",
+                            ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_VALUE_TYPE,
                             "tuple-field-grouped reduction value does not fit its projected field",
                         )
                         .at(MatchErrorPathSegment::Field(group.field.clone())));
@@ -192,7 +193,7 @@ fn validate_reduction_rows(
                     let canonical = canonicalize_provider_attribute_value(value.clone())?;
                     if canonical != *value {
                         return Err(result_error(
-                            "field_tuple_reduction_group_value_noncanonical",
+                            ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_VALUE_NONCANONICAL,
                             "tuple-field-grouped reduction value is not canonical",
                         )
                         .at(MatchErrorPathSegment::Field(group.field.clone())));
@@ -201,7 +202,7 @@ fn validate_reduction_rows(
                 }
                 if !witnessed.insert(key) {
                     return Err(result_error(
-                        "field_tuple_reduction_group_duplicate",
+                        ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_DUPLICATE,
                         "tuple-field-grouped reduction returned one value tuple more than once",
                     ));
                 }
@@ -215,7 +216,7 @@ fn validate_reduction_rows(
         }
         _ => {
             return Err(result_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "provider result variant does not match the validated operation",
             ));
         }
@@ -229,7 +230,7 @@ fn validate_reduction_values(
     for row in rows {
         if row.values().len() != reducers.len() {
             return Err(result_error(
-                "reduction_arity_mismatch",
+                ErrorCode::REDUCTION_ARITY_MISMATCH,
                 "reduction rows must carry one value per requested reducer",
             ));
         }
@@ -248,7 +249,7 @@ fn validate_reduction_values(
             );
             if !variant_valid {
                 return Err(result_error(
-                    "reduction_value_domain",
+                    ErrorCode::REDUCTION_VALUE_DOMAIN,
                     "reduction value variant does not fit its reducer",
                 ));
             }
@@ -269,19 +270,22 @@ fn reduction_group_field_value_type(
         .iter()
         .find(|binding| binding.id == group.binding)
         .ok_or_else(|| {
-            result_error("field_reduction_binding_missing", "group binding is absent")
+            result_error(
+                ErrorCode::FIELD_REDUCTION_BINDING_MISSING,
+                "group binding is absent",
+            )
         })?;
     let type_name = registry
         .descriptor_type_name(&binding.descriptor)
         .ok_or_else(|| {
             result_error(
-                "field_reduction_descriptor_missing",
+                ErrorCode::FIELD_REDUCTION_DESCRIPTOR_MISSING,
                 "group descriptor is absent",
             )
         })?;
     let descriptor = registry.get(&type_name).ok_or_else(|| {
         result_error(
-            "field_reduction_descriptor_missing",
+            ErrorCode::FIELD_REDUCTION_DESCRIPTOR_MISSING,
             "group descriptor is absent",
         )
     })?;
@@ -291,7 +295,7 @@ fn reduction_group_field_value_type(
         .map(|field| field.value_type.as_str().to_owned())
         .ok_or_else(|| {
             result_error(
-                "field_reduction_field_missing",
+                ErrorCode::FIELD_REDUCTION_FIELD_MISSING,
                 "group field is absent from its validated descriptor",
             )
             .at(MatchErrorPathSegment::Field(group.field.clone()))
@@ -308,7 +312,7 @@ fn reduction_group_value_key(value: &AttributeValue) -> Result<String, MatchErro
         }
         AttributeValue::Double(_) => {
             return Err(result_error(
-                "field_reduction_group_value_type",
+                ErrorCode::FIELD_REDUCTION_GROUP_VALUE_TYPE,
                 "field-grouped reduction received a non-finite double",
             ));
         }
@@ -378,8 +382,8 @@ pub(crate) fn validated_match_result_from_outcome(
                 return Err(error);
             }
             if u64::try_from(rows.len()).unwrap_or(u64::MAX) > window.limit {
-                return Err(resource_error(
-                    "row_window_exceeded",
+                return Err(result_error(
+                    ErrorCode::ROW_WINDOW_EXCEEDED,
                     "provider returned more distinct rows than the validated window permits",
                 ));
             }
@@ -405,27 +409,27 @@ pub(crate) fn validated_match_result_from_outcome(
             let actual_root = BindingId::new(root.get());
             if actual_root != *expected_root {
                 return Err(result_error(
-                    "page_root_mismatch",
+                    ErrorCode::PAGE_ROOT_MISMATCH,
                     "provider page root does not match the validated operation",
                 )
                 .at(MatchErrorPathSegment::Binding(actual_root)));
             }
             if (Window { offset, limit }) != *window {
                 return Err(result_error(
-                    "page_window_mismatch",
+                    ErrorCode::PAGE_WINDOW_MISMATCH,
                     "provider page window does not match the validated operation",
                 ));
             }
             match (*include_total, total) {
                 (true, None) => {
                     return Err(result_error(
-                        "missing_page_total",
+                        ErrorCode::MISSING_PAGE_TOTAL,
                         "provider omitted a requested same-snapshot page total",
                     ));
                 }
                 (false, Some(_)) => {
                     return Err(result_error(
-                        "unexpected_page_total",
+                        ErrorCode::UNEXPECTED_PAGE_TOTAL,
                         "provider returned a page total that was not requested",
                     ));
                 }
@@ -436,8 +440,8 @@ pub(crate) fn validated_match_result_from_outcome(
                 .map(|row| released_row_for_output(registry, &graph, row.slots(), output))
                 .collect::<Result<Vec<_>, _>>()?;
             if u64::try_from(entries.len()).unwrap_or(u64::MAX) > window.limit {
-                return Err(resource_error(
-                    "page_window_exceeded",
+                return Err(result_error(
+                    ErrorCode::PAGE_WINDOW_EXCEEDED,
                     "root selection returned more distinct roots than the validated page window permits",
                 ));
             }
@@ -446,7 +450,7 @@ pub(crate) fn validated_match_result_from_outcome(
                 let actual = u64::try_from(entries.len()).unwrap_or(u64::MAX);
                 if actual != expected {
                     return Err(result_error(
-                        "page_total_length_mismatch",
+                        ErrorCode::PAGE_TOTAL_LENGTH_MISMATCH,
                         "provider page length is inconsistent with its same-snapshot total and window",
                     ));
                 }
@@ -463,7 +467,7 @@ pub(crate) fn validated_match_result_from_outcome(
             ModelOutcome::DistinctCount { root, value },
         ) => {
             let actual = BindingId::new(root.get());
-            require_root(*expected, actual, "count_root_mismatch")?;
+            require_root(*expected, actual, ErrorCode::COUNT_ROOT_MISMATCH)?;
             MatchResult::Count {
                 root: *expected,
                 value,
@@ -474,7 +478,7 @@ pub(crate) fn validated_match_result_from_outcome(
             ModelOutcome::DistinctExists { root, value },
         ) => {
             let actual = BindingId::new(root.get());
-            require_root(*expected, actual, "exists_root_mismatch")?;
+            require_root(*expected, actual, ErrorCode::EXISTS_ROOT_MISMATCH)?;
             MatchResult::Exists {
                 root: *expected,
                 value,
@@ -496,7 +500,7 @@ pub(crate) fn validated_match_result_from_outcome(
         )?,
         _ => {
             return Err(result_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "adapted V2 result variant does not match the validated released operation",
             ));
         }
@@ -526,9 +530,10 @@ pub fn validated_match_result_from_plan(
             crate::error::PlanExecutionError::Validation(error) => {
                 super::selected_result_executor::released_plan_execution_error(&error)
             }
-            crate::error::PlanExecutionError::Provider(_) => {
-                result_error("query_plan_hydration_document", "model hydration failed")
-            }
+            crate::error::PlanExecutionError::Provider(_) => result_error(
+                ErrorCode::QUERY_PLAN_HYDRATION_DOCUMENT,
+                "model hydration failed",
+            ),
         }
     })?;
     validated_match_result_from_verified_plan(registry, plan, documents, declared, limits)
@@ -552,13 +557,13 @@ pub(crate) fn validated_match_result_from_verified_plan(
             .managed_semantic_schema()
     {
         return Err(result_error(
-            "query_plan_hydration_schema",
+            ErrorCode::QUERY_PLAN_HYDRATION_SCHEMA,
             "fetch plan and model registry have different schema authority",
         ));
     }
     let declared_type = descriptor_id_type(declared.as_str()).map_err(|_| {
         result_error(
-            "query_plan_hydration_declared",
+            ErrorCode::QUERY_PLAN_HYDRATION_DECLARED,
             "declared model descriptor is invalid",
         )
     })?;
@@ -571,13 +576,13 @@ pub(crate) fn validated_match_result_from_verified_plan(
         })
         .ok_or_else(|| {
             result_error(
-                "query_plan_hydration_fetch",
+                ErrorCode::QUERY_PLAN_HYDRATION_FETCH,
                 "model materialization requires a thing fetch",
             )
         })?;
     let domains = plan.binding_types(document.thing).ok_or_else(|| {
         result_error(
-            "query_plan_hydration_declared",
+            ErrorCode::QUERY_PLAN_HYDRATION_DECLARED,
             "fetched binding has no thing type evidence",
         )
     })?;
@@ -585,7 +590,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
         .fetch_document_shape()
         .ok_or_else(|| {
             result_error(
-                "query_plan_hydration_fetch",
+                ErrorCode::QUERY_PLAN_HYDRATION_FETCH,
                 "model plan has no terminal fetch shape",
             )
         })?
@@ -593,7 +598,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
         .map(|label| {
             TypeId::new(declared_type.kind(), label).map_err(|_| {
                 result_error(
-                    "query_plan_hydration_declared",
+                    ErrorCode::QUERY_PLAN_HYDRATION_DECLARED,
                     "fetched model type is invalid",
                 )
             })
@@ -615,7 +620,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
         })
     {
         return Err(result_error(
-            "query_plan_hydration_declared",
+            ErrorCode::QUERY_PLAN_HYDRATION_DECLARED,
             "declared model does not cover the fetched binding",
         ));
     }
@@ -632,7 +637,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
                         TypeKind::Relation => ThingKind::Relation,
                         _ => {
                             return Err(result_error(
-                                "query_plan_hydration_declared",
+                                ErrorCode::QUERY_PLAN_HYDRATION_DECLARED,
                                 "declared model is not a thing",
                             ));
                         }
@@ -663,8 +668,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
         crate::error::PlanExecutionError::Validation(error) => {
             if error.code().as_str().starts_with("query_plan_hydration_") {
                 MatchError::new(
-                    MatchErrorCategory::ResultDecode,
-                    error.code().as_str().to_owned(),
+                    ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
                     "fetch evidence cannot materialize a complete model",
                 )
                 .at(MatchErrorPathSegment::Result)
@@ -672,9 +676,10 @@ pub(crate) fn validated_match_result_from_verified_plan(
                 super::selected_result_executor::released_plan_execution_error(&error)
             }
         }
-        crate::error::PlanExecutionError::Provider(_) => {
-            result_error("query_plan_hydration_document", "model hydration failed")
-        }
+        crate::error::PlanExecutionError::Provider(_) => result_error(
+            ErrorCode::QUERY_PLAN_HYDRATION_DOCUMENT,
+            "model hydration failed",
+        ),
     })?;
     let rows = references
         .iter()
@@ -715,20 +720,20 @@ fn released_reduction_result(
             group: expected_group,
             reducers,
         } => {
-            require_root(*root, actual_root, "reduction_root_mismatch")?;
+            require_root(*root, actual_root, ErrorCode::REDUCTION_ROOT_MISMATCH)?;
             let actual_group = match group {
                 None => None,
                 Some(ModelReductionKey::Binding { binding }) => Some(BindingId::new(binding.get())),
                 Some(ModelReductionKey::Field { .. } | ModelReductionKey::Fields { .. }) => {
                     return Err(result_error(
-                        "reduction_group_mismatch",
+                        ErrorCode::REDUCTION_GROUP_MISMATCH,
                         "remote reduction echoed the wrong group contract kind",
                     ));
                 }
             };
             if actual_group != *expected_group || &echoed_reducers != reducers {
                 return Err(result_error(
-                    "reduction_contract_mismatch",
+                    ErrorCode::REDUCTION_CONTRACT_MISMATCH,
                     "remote reduction did not echo the exact validated group and reducer contract",
                 ));
             }
@@ -738,17 +743,17 @@ fn released_reduction_result(
             group: expected_group,
             reducers,
         } => {
-            require_root(*root, actual_root, "field_reduction_root_mismatch")?;
+            require_root(*root, actual_root, ErrorCode::FIELD_REDUCTION_ROOT_MISMATCH)?;
             let Some(ModelReductionKey::Field { field }) = group else {
                 return Err(result_error(
-                    "field_reduction_group_mismatch",
+                    ErrorCode::FIELD_REDUCTION_GROUP_MISMATCH,
                     "remote reduction echoed the wrong field group contract kind",
                 ));
             };
             let actual_group = released_query_field(registry, &field)?;
             if &actual_group != expected_group || &echoed_reducers != reducers {
                 return Err(result_error(
-                    "field_reduction_contract_mismatch",
+                    ErrorCode::FIELD_REDUCTION_CONTRACT_MISMATCH,
                     "remote reduction did not echo the exact validated field group and reducer contract",
                 ));
             }
@@ -758,10 +763,14 @@ fn released_reduction_result(
             groups: expected_groups,
             reducers,
         } => {
-            require_root(*root, actual_root, "field_tuple_reduction_root_mismatch")?;
+            require_root(
+                *root,
+                actual_root,
+                ErrorCode::FIELD_TUPLE_REDUCTION_ROOT_MISMATCH,
+            )?;
             let Some(ModelReductionKey::Fields { fields }) = group else {
                 return Err(result_error(
-                    "field_tuple_reduction_groups_mismatch",
+                    ErrorCode::FIELD_TUPLE_REDUCTION_GROUPS_MISMATCH,
                     "remote reduction echoed the wrong tuple-field group contract kind",
                 ));
             };
@@ -771,14 +780,14 @@ fn released_reduction_result(
                 .collect::<Result<Vec<_>, _>>()?;
             if &actual_groups != expected_groups || &echoed_reducers != reducers {
                 return Err(result_error(
-                    "field_tuple_reduction_contract_mismatch",
+                    ErrorCode::FIELD_TUPLE_REDUCTION_CONTRACT_MISMATCH,
                     "remote reduction did not echo the exact validated tuple group and reducer contract",
                 ));
             }
         }
         _ => {
             return Err(result_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "remote reduction does not match a validated reduction operation",
             ));
         }
@@ -821,7 +830,7 @@ fn released_query_field(
         .field_id(&owner, field.attribute().label().as_str())
         .ok_or_else(|| {
             result_error(
-                "reduction_contract_field_unknown",
+                ErrorCode::REDUCTION_CONTRACT_FIELD_UNKNOWN,
                 "remote reduction echoed a field outside the current registry",
             )
         })?;
@@ -875,7 +884,7 @@ fn released_reduced_value(value: &ModelReducedValue) -> Result<ReducedValue, Mat
             let value = value.map(f64::from_bits);
             if value.is_some_and(|value| !value.is_finite()) {
                 return Err(result_error(
-                    "reduction_value_nonfinite",
+                    ErrorCode::REDUCTION_VALUE_NONFINITE,
                     "remote reduction double bits are outside the finite domain",
                 ));
             }
@@ -922,7 +931,7 @@ fn released_row_for_output(
         })
     {
         return Err(result_error(
-            "result_operation_mismatch",
+            ErrorCode::RESULT_OPERATION_MISMATCH,
             "adapted V2 row shape does not match the validated released output",
         ));
     }
@@ -950,7 +959,7 @@ fn released_thing(
                 )
                 .map_err(|_| {
                     result_error(
-                        "malformed_hydrated_descriptor",
+                        ErrorCode::MALFORMED_HYDRATED_DESCRIPTOR,
                         "hydration role owner is not a valid relation descriptor",
                     )
                 })?,
@@ -1003,7 +1012,7 @@ fn graph_node<'graph>(
         .and_then(|index| graph.nodes().get(index))
         .ok_or_else(|| {
             result_error(
-                "unknown_hydrated_descriptor",
+                ErrorCode::UNKNOWN_HYDRATED_DESCRIPTOR,
                 "hydration graph reference has no dense node",
             )
         })
@@ -1017,7 +1026,7 @@ fn released_descriptor(
         .descriptor_id(descriptor.label().as_str())
         .ok_or_else(|| {
             result_error(
-                "unknown_hydrated_descriptor",
+                ErrorCode::UNKNOWN_HYDRATED_DESCRIPTOR,
                 "hydrated descriptor is not registered in the current schema",
             )
             .with_detail(
@@ -1039,7 +1048,7 @@ fn released_descriptor(
         TypeKind::Relation => "relation:",
         TypeKind::Attribute | TypeKind::Struct => {
             return Err(result_error(
-                "hydrated_descriptor_kind_mismatch",
+                ErrorCode::HYDRATED_DESCRIPTOR_KIND_MISMATCH,
                 "hydrated model descriptor is not an entity or relation",
             ));
         }
@@ -1048,7 +1057,7 @@ fn released_descriptor(
         Ok(released)
     } else {
         Err(result_error(
-            "hydrated_descriptor_kind_mismatch",
+            ErrorCode::HYDRATED_DESCRIPTOR_KIND_MISMATCH,
             "hydrated descriptor kind does not match the registered descriptor",
         ))
     }
@@ -1066,7 +1075,7 @@ fn released_attributes(
                 .field_id(concrete, attribute.attribute().label().as_str())
                 .ok_or_else(|| {
                     result_error(
-                        "unknown_hydrated_attribute",
+                        ErrorCode::UNKNOWN_HYDRATED_ATTRIBUTE,
                         "hydrated attribute is not registered on its concrete descriptor",
                     )
                 })?;
@@ -1100,7 +1109,7 @@ pub(crate) fn released_attribute_value(value: &ModelValue) -> Result<AttributeVa
     } else {
         let text = value.released_text().ok_or_else(|| {
             result_error(
-                "hydrated_attribute_value_type",
+                ErrorCode::HYDRATED_ATTRIBUTE_VALUE_TYPE,
                 "hydrated compatibility value has no released representation",
             )
         })?;
@@ -1112,7 +1121,7 @@ pub(crate) fn released_attribute_value(value: &ModelValue) -> Result<AttributeVa
             Some(ModelValueKind::Decimal) => AttributeValue::Decimal(text),
             None => {
                 return Err(result_error(
-                    "hydrated_attribute_value_type",
+                    ErrorCode::HYDRATED_ATTRIBUTE_VALUE_TYPE,
                     "hydrated compatibility value has no scalar domain",
                 ));
             }
@@ -1126,7 +1135,7 @@ pub(crate) fn canonicalize_provider_attribute_value(
 ) -> Result<AttributeValue, MatchError> {
     let malformed = || {
         result_error(
-            "hydrated_attribute_value_type",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_TYPE,
             "hydrated attribute value is outside its canonical scalar domain",
         )
     };
@@ -1211,11 +1220,7 @@ const fn released_kind(kind: HydrationNodeKind) -> ThingKind {
     }
 }
 
-fn require_root(
-    expected: BindingId,
-    actual: BindingId,
-    code: &'static str,
-) -> Result<(), MatchError> {
+fn require_root(expected: BindingId, actual: BindingId, code: ErrorCode) -> Result<(), MatchError> {
     if expected == actual {
         Ok(())
     } else {
@@ -1234,13 +1239,12 @@ fn require_root(
 /// prevents the optimized path from drifting in code, message, path, or detail.
 pub(crate) fn exactly_one_cardinality_error(actual: usize) -> Option<MatchError> {
     let code = match actual {
-        0 => "no_result",
+        0 => ErrorCode::NO_RESULT,
         1 => return None,
-        _ => "not_unique",
+        _ => ErrorCode::NOT_UNIQUE,
     };
     Some(
         MatchError::new(
-            MatchErrorCategory::Cardinality,
             code,
             "exactly-one fetch did not produce exactly one distinct selected tuple",
         )
@@ -1263,14 +1267,14 @@ pub(crate) fn validate_manager_roots(
     let request = validated.request();
     let [binding] = request.plan.bindings.as_slice() else {
         return Err(result_error(
-            "manager_filter_query_shape_invalid",
+            ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
             "generated-manager evidence requires exactly one validated binding",
         )
         .at(MatchErrorPathSegment::Plan));
     };
     if binding.id != root {
         return Err(result_error(
-            "manager_filter_query_shape_invalid",
+            ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
             "generated-manager evidence requires one selected root",
         )
         .at(MatchErrorPathSegment::Plan));
@@ -1280,7 +1284,7 @@ pub(crate) fn validate_manager_roots(
         && !collect_manager_field_predicates(predicate, root, &mut grouped)
     {
         return Err(result_error(
-            "manager_filter_query_shape_invalid",
+            ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
             "generated-manager evidence admits only a conjunction of root field literals",
         )
         .at(MatchErrorPathSegment::Predicate));
@@ -1294,7 +1298,7 @@ pub(crate) fn validate_manager_roots(
                     .provider_attribute_name(&field.field)
                     .ok_or_else(|| {
                         result_error(
-                            "manager_filter_query_shape_invalid",
+                            ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
                             "manager predicate field is no longer registered",
                         )
                         .at(MatchErrorPathSegment::Field(field.field.clone()))
@@ -1321,7 +1325,7 @@ pub(crate) fn validate_manager_roots(
             });
             if !witnessed {
                 return Err(result_error(
-                    "predicate_evidence_mismatch",
+                    ErrorCode::PREDICATE_EVIDENCE_MISMATCH,
                     "provider hydration does not contain a witness for each authored comparison",
                 )
                 .at(MatchErrorPathSegment::ProviderEvidence)
@@ -1396,7 +1400,7 @@ fn compare_values(
         ComparisonOp::Equal | ComparisonOp::NotEqual => {
             let equal = semantic_equal(left, right).ok_or_else(|| {
                 result_error(
-                    "predicate_value_type_mismatch",
+                    ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
                     "provider predicate values do not have the same validated type",
                 )
             })?;
@@ -1413,7 +1417,7 @@ fn compare_values(
             let (AttributeValue::String(left), AttributeValue::String(right)) = (left, right)
             else {
                 return Err(result_error(
-                    "predicate_value_type_mismatch",
+                    ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
                     "provider predicate values do not support the validated string operator",
                 ));
             };
@@ -1426,8 +1430,7 @@ fn compare_values(
                         .map(|regex| regex.is_match(left))
                         .map_err(|_| {
                             MatchError::new(
-                                MatchErrorCategory::InvalidPlan,
-                                "invalid_regex_pattern",
+                                ErrorCode::INVALID_REGEX_PATTERN,
                                 "validated request contains an invalid regular expression",
                             )
                             .at(MatchErrorPathSegment::Predicate)
@@ -1442,7 +1445,7 @@ fn compare_values(
         | ComparisonOp::GreaterThanOrEqual => {
             let ordering = value_order(left, right).ok_or_else(|| {
                 result_error(
-                    "predicate_value_type_mismatch",
+                    ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
                     "provider predicate values are not order-compatible",
                 )
             })?;
@@ -1747,13 +1750,13 @@ impl EvidenceBudget {
             self.attribute_values
                 .checked_add(values.len())
                 .ok_or_else(|| {
-                    resource_error(
-                        "hydrated_attribute_value_limit",
+                    result_error(
+                        ErrorCode::HYDRATED_ATTRIBUTE_VALUE_LIMIT,
                         "hydrated attribute value counter overflowed",
                     )
                 })?;
         require_limit(
-            "hydrated_attribute_value_limit",
+            ErrorCode::HYDRATED_ATTRIBUTE_VALUE_LIMIT,
             self.attribute_values,
             MAX_REDUCTION_GROUP_VALUES,
         )?;
@@ -1762,13 +1765,13 @@ impl EvidenceBudget {
                 .evidence_bytes
                 .checked_add(attribute_value_bytes(value))
                 .ok_or_else(|| {
-                    resource_error(
-                        "provider_evidence_byte_limit",
+                    result_error(
+                        ErrorCode::PROVIDER_EVIDENCE_BYTE_LIMIT,
                         "provider evidence byte counter overflowed",
                     )
                 })?;
             require_limit(
-                "provider_evidence_byte_limit",
+                ErrorCode::PROVIDER_EVIDENCE_BYTE_LIMIT,
                 self.evidence_bytes,
                 MAX_REDUCTION_GROUP_BYTES,
             )?;
@@ -1777,12 +1780,12 @@ impl EvidenceBudget {
     }
 }
 
-fn require_limit(code: &'static str, actual: usize, limit: usize) -> Result<(), MatchError> {
+fn require_limit(code: ErrorCode, actual: usize, limit: usize) -> Result<(), MatchError> {
     if actual <= limit {
         Ok(())
     } else {
         Err(
-            resource_error(code, "provider result exceeds a hard resource ceiling")
+            result_error(code, "provider result exceeds a hard resource ceiling")
                 .with_detail("limit", limit as u64)
                 .with_detail("actual", actual as u64),
         )
@@ -1802,14 +1805,8 @@ fn attribute_value_bytes(value: &AttributeValue) -> usize {
     }
 }
 
-fn result_error(code: &'static str, message: &'static str) -> MatchError {
-    MatchError::new(MatchErrorCategory::ResultDecode, code, message)
-        .at(MatchErrorPathSegment::Result)
-}
-
-fn resource_error(code: &'static str, message: &'static str) -> MatchError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
-        .at(MatchErrorPathSegment::Result)
+fn result_error(code: ErrorCode, message: &'static str) -> MatchError {
+    MatchError::new(code, message).at(MatchErrorPathSegment::Result)
 }
 
 fn validated_witness_reduction(
@@ -1827,7 +1824,7 @@ fn validated_witness_reduction(
     let result = validated_match_result_from_plan_stack(registry, request, inner, answers, limits)?;
     let MatchResult::Rows { rows } = result.for_request(request)? else {
         return Err(result_error(
-            "reduction_evidence_kind",
+            ErrorCode::REDUCTION_EVIDENCE_KIND,
             "witness evidence did not return model rows",
         ));
     };
@@ -1842,7 +1839,7 @@ fn validated_witness_reduction(
                         Ok(BoundConceptEvidence::new(binding.id, thing.clone()))
                     }
                     _ => Err(result_error(
-                        "reduction_evidence_kind",
+                        ErrorCode::REDUCTION_EVIDENCE_KIND,
                         "witness evidence omitted a singular binding",
                     )),
                 })
@@ -1888,7 +1885,7 @@ fn validated_witness_reduction(
         ),
         _ => {
             return Err(result_error(
-                "reduction_evidence_kind",
+                ErrorCode::REDUCTION_EVIDENCE_KIND,
                 "witness evidence belongs to a non-reduction operation",
             ));
         }
@@ -1904,7 +1901,7 @@ fn validated_witness_reduction(
                         super::descriptor_plan::registered_attribute(registry, &field.field)
                             .map_err(|_| {
                                 result_error(
-                                    "reduction_input_domain",
+                                    ErrorCode::REDUCTION_INPUT_DOMAIN,
                                     "reducer field is absent from the schema",
                                 )
                             })?;
@@ -1913,7 +1910,7 @@ fn validated_witness_reduction(
                         crate::ValueType::Double => ReduceDomain::Double,
                         _ => {
                             return Err(result_error(
-                                "reduction_input_domain",
+                                ErrorCode::REDUCTION_INPUT_DOMAIN,
                                 "reducer field is outside its numeric domain",
                             ));
                         }
@@ -1955,7 +1952,7 @@ fn validated_witness_reduction(
     .map_err(|error| match error {
         crate::OrmError::Match(error) => error,
         _ => result_error(
-            "reduction_evidence_invalid",
+            ErrorCode::REDUCTION_EVIDENCE_INVALID,
             "witness reduction failed canonical validation",
         ),
     })?;
@@ -1970,6 +1967,7 @@ fn validated_witness_reduction(
 
 #[cfg(test)]
 mod tests {
+    use type_bridge_contract::error_code::ErrorCategory;
     #[test]
     fn canonical_years_compare_as_filter_evidence() {
         for text in ["-0001-01-02", "0000-02-29", "+10000-01-02"] {
@@ -2727,12 +2725,12 @@ mod tests {
             ],
         );
         let error = validated_match_result_from_model(&registry, &validated, multiple).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::Cardinality);
+        assert_eq!(error.category(), ErrorCategory::Cardinality);
         assert_eq!(error_code(&error), "not_unique");
 
         let empty = hydrated_rows(&registry, vec![]);
         let error = validated_match_result_from_model(&registry, &validated, empty).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::Cardinality);
+        assert_eq!(error.category(), ErrorCategory::Cardinality);
         assert_eq!(error_code(&error), "no_result");
 
         let bounded = validate_match_request(
@@ -2766,7 +2764,7 @@ mod tests {
             vec![vec![SlotValue::One(alice)], vec![SlotValue::One(bob)]],
         );
         let error = validated_match_result_from_model(&registry, &bounded, oversized).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error_code(&error), "row_window_exceeded");
     }
 
@@ -3446,7 +3444,7 @@ mod tests {
             &AttributeValue::String("[".into()),
         )
         .unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error_code(&error), "invalid_regex_pattern");
     }
 

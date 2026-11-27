@@ -765,7 +765,7 @@ fn projected_function_open_rejects_unrepresentable_arity_before_argument_materia
     let OrmError::Match(error) = error else {
         panic!("function arity ceilings must remain structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+    assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     assert_eq!(error.code().as_str(), "structural_limit_exceeded");
     assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Predicate]);
     assert_eq!(
@@ -818,7 +818,7 @@ fn schema_function_predicates_reject_or_and_not_without_consuming_the_call() {
     ] {
         let error = validate_match_request(&registry, request)
             .expect_err("function calls are admitted only in root conjunction terms");
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error.code().as_str(), "function_not_root");
         assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Predicate]);
     }
@@ -916,7 +916,7 @@ async fn direct_model_only_schema_function_still_rejects_missing_given_capabilit
     let OrmError::Match(error) = error else {
         panic!("request-level capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -949,7 +949,7 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
     let OrmError::Match(error) = error else {
         panic!("given-row capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -987,7 +987,7 @@ async fn schema_function_server_version_rejects_with_the_same_preopen_capability
     let OrmError::Match(error) = error else {
         panic!("server feature rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -1020,7 +1020,7 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
     let OrmError::Match(error) = error else {
         panic!("given-row capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -1054,7 +1054,7 @@ async fn borrowed_schema_function_server_version_uses_the_same_structured_reject
     let OrmError::Match(error) = error else {
         panic!("server feature rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"

@@ -5,6 +5,7 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::dynamic::DynamicRelationManager;
 use super::hydration::materialize_relation_row;
@@ -47,7 +48,7 @@ impl<'db, R: TypeBridgeRelation> RelationManager<'db, R> {
     pub fn from_registry(db: &'db Database, registry: Arc<DescriptorRegistry>) -> Result<Self> {
         if registry.installed_schema_authority().is_none() {
             return Err(crate::plan_builders::manager::invalid(
-                "manager_plan_authority_unavailable",
+                ErrorCode::MANAGER_PLAN_AUTHORITY_UNAVAILABLE,
                 "A registry-backed manager requires installed schema authority",
             ));
         }

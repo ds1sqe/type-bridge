@@ -266,8 +266,7 @@ impl InstalledRuntimeProjection {
                 })()
                 .map_err(|_| {
                     crate::match_request::MatchError::new(
-                        crate::match_request::MatchErrorCategory::InvalidPlan,
-                        "manager_plan_authority_unavailable",
+                        ErrorCode::MANAGER_PLAN_AUTHORITY_UNAVAILABLE,
                         "Projection cannot form manager schema authority",
                     )
                 })
