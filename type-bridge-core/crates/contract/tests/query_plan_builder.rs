@@ -711,10 +711,23 @@ fn builder_reports_its_first_invalid_call_at_build() {
     not_created.thing_field(account, field("score"), literal(1));
     assert_eq!(code(not_created), "query_plan_builder_not_created");
 
+    // A write's count is its matched count; existence is a read question.
     let mut counted_write = PlanBuilder::new();
     let account = counted_write.exact(entity("account"));
     counted_write.delete(account).count();
-    assert_eq!(code(counted_write), "query_plan_builder_write_operation");
+    assert_eq!(
+        counted_write
+            .build(&schema(), semantics())
+            .unwrap()
+            .operation(),
+        Operation::Write {
+            returns: WriteReturns::Matched
+        }
+    );
+    let mut existing_write = PlanBuilder::new();
+    let account = existing_write.exact(entity("account"));
+    existing_write.delete(account).exists();
+    assert_eq!(code(existing_write), "query_plan_builder_write_operation");
 
     let mut untyped = PlanBuilder::new();
     let account = untyped.exact(entity("account"));

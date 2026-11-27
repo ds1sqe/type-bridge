@@ -1411,12 +1411,18 @@ mod tests {
     }
 
     impl TransactionOps for PlanTransaction {
-        fn query(&mut self, _: &str) -> BoxFuture<'_, Result<QueryResult>> {
+        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult>> {
             self.calls.queries.fetch_add(1, Ordering::SeqCst);
             let malformed = self.malformed;
+            // A counted plan answers its one reduced row, here zero.
+            let counted = typeql.contains("$PlanCount = count");
             Box::pin(async move {
                 Ok(if malformed {
                     QueryResult::Ok
+                } else if counted {
+                    QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+                        "category": "Value", "value_type": "integer", "value": 0
+                    }})])
                 } else {
                     QueryResult::Rows(vec![])
                 })

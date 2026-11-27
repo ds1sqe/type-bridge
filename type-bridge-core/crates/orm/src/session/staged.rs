@@ -5076,9 +5076,20 @@ mod tests {
                 .iter()
                 .any(|record| record.name == "type_bridge.io.provider")
         );
-        assert!(records.iter().any(|record| record.fields.get("items")
-            == Some(&serde_json::json!(2))
-            && record.fields.get("bytes") == Some(&serde_json::json!(4))));
+        // The matched write answers one server-counted row for its two
+        // matched rows.
+        let counted = serde_json::to_vec(&serde_json::json!({"PlanCount": {
+            "category": "value", "value_type": "integer", "value": 2
+        }}))
+        .unwrap()
+        .len();
+        assert!(
+            records.iter().any(
+                |record| record.fields.get("items") == Some(&serde_json::json!(1))
+                    && record.fields.get("bytes") == Some(&serde_json::json!(counted))
+            ),
+            "{records:?}"
+        );
         assert!(
             !serde_json::to_string(&*records)
                 .unwrap()

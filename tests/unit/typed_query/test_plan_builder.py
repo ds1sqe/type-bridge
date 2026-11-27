@@ -177,10 +177,10 @@ def test_content_errors_surface_at_build_with_a_stable_code() -> None:
     assert getattr(raised.value, "code", None) == "query_plan_builder_duplicate_name"
 
 
-def test_count_on_a_write_is_refused_at_build() -> None:
+def test_exists_on_a_write_is_refused_at_build() -> None:
     plan = PlanBuilder()
     item = plan.exact(Item)
-    plan.delete(item).count()
+    plan.delete(item).exists()
     with pytest.raises(TypeBridgeError) as raised:
         plan.build(_authority())
     assert getattr(raised.value, "code", None) == "query_plan_builder_write_operation"

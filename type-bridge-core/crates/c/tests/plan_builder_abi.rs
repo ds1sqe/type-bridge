@@ -330,6 +330,7 @@ unsafe extern "C" {
         count: usize,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_builder_count(b: *mut Builder) -> TypeBridgeStatus;
+    fn type_bridge_plan_builder_exists(b: *mut Builder) -> TypeBridgeStatus;
     fn type_bridge_plan_builder_build(
         b: *const Builder,
         package: *const TypeBridgeSchemaPackage,
@@ -662,7 +663,8 @@ fn invalid_arguments_surface_at_build_first_in_call_order() {
         let purchase =
             p.id(|b, out| type_bridge_plan_builder_type(b, RELATION, p.text("purchase"), out));
         p.id(|b, out| type_bridge_plan_builder_insert(b, purchase, out));
-        p.ok(|b| type_bridge_plan_builder_count(b));
+        // A write answers its count; existence is a read question.
+        p.ok(|b| type_bridge_plan_builder_exists(b));
     }
     assert_eq!(
         p.build(&package),

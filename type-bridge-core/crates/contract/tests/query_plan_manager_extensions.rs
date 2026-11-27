@@ -638,24 +638,31 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
         );
         assert_eq!(plan.statement_counts(), (0, 1));
     }
-    for middle in [
-        vec![limit()],
-        vec![sort()],
-        vec![limit(), sort()],
-        vec![sort(), Stage::Offset { rows: 1 }, limit()],
-        vec![sort(), limit(), Stage::Distinct],
+    // A read segment may shape a write's rows, in its one stage order;
+    // offset and limit still need a sort.
+    for (middle, expected) in [
+        (vec![limit()], Some("query_plan_unordered_truncation")),
+        (vec![sort()], None),
+        (vec![limit(), sort()], Some("query_plan_stage_order")),
+        (vec![sort(), Stage::Offset { rows: 1 }, limit()], None),
+        (
+            vec![sort(), limit(), Stage::Distinct],
+            Some("query_plan_stage_order"),
+        ),
     ] {
         let mut pipeline = vec![prefix()];
         pipeline.extend(middle);
         pipeline.push(attach());
         assert_eq!(
             QueryPlan::new(spec(pipeline, vec![]), &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "query_plan_stage_order"
+                .err()
+                .map(|error| error.code().as_str().to_owned())
+                .as_deref(),
+            expected
         );
     }
+    // A window after a write, and one before an update, are ordinary
+    // segments.
     for pipeline in [
         vec![prefix(), attach(), sort(), limit(), delete()],
         vec![
@@ -671,13 +678,7 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
             },
         ],
     ] {
-        assert_eq!(
-            QueryPlan::new(spec(pipeline, vec![]), &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "query_plan_stage_order"
-        );
+        QueryPlan::new(spec(pipeline, vec![]), &schema()).unwrap();
     }
 }
 

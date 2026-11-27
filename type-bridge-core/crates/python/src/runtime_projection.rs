@@ -11999,8 +11999,13 @@ class StructBase:
                         .type_by_label("person", TypeKind::Entity)
                         .unwrap()
                         .clone();
+                    // The server answers the delete's matched count.
                     let (backend, state) =
-                        OriginRecordingBackend::new(vec![QueryResult::Documents(vec![])]);
+                        OriginRecordingBackend::new(vec![QueryResult::Rows(vec![
+                            serde_json::json!({"PlanCount": {
+                                "category": "Value", "value_type": "integer", "value": 0
+                            }}),
+                        ])]);
                     let database =
                         Arc::new(Database::with_backend(Box::new(backend), "filter-delete"));
                     let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());

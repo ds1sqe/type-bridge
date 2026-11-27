@@ -1344,11 +1344,21 @@ fn lower_inner(
             stages.push(ast(tql::fetch(entries))?);
         }
         _ if plan.operation() == Operation::Exists => stages.push(tql::limit(1)),
-        // The server counts the rows; only their number comes back.
-        _ if plan.operation() == Operation::Count => stages.push(ast(tql::reduce_stage(
-            vec![(COUNT_VARIABLE, ast(tql::reducer("count", None))?)],
-            &[],
-        ))?),
+        // The server counts the rows, read or written; only their number
+        // comes back.
+        _ if matches!(
+            plan.operation(),
+            Operation::Count
+                | Operation::Write {
+                    returns: WriteReturns::Matched
+                }
+        ) =>
+        {
+            stages.push(ast(tql::reduce_stage(
+                vec![(COUNT_VARIABLE, ast(tql::reducer("count", None))?)],
+                &[],
+            ))?);
+        }
         _ => {}
     }
     let functions = lower_functions(inputs, plan.functions())?;
@@ -1768,32 +1778,33 @@ pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanA
         QueryResult::Rows(items) | QueryResult::Documents(items) => items,
         QueryResult::Ok => return Err(shape("a plan pipeline answered without a row stream")),
     };
-    let count = u64::try_from(items.len()).unwrap_or(u64::MAX);
+    // The one reduced count a count or a matched write answers.
+    let counted = |items: &[serde_json::Value]| {
+        let one = || shape("a counted plan answered without one count row");
+        let [row] = items else {
+            return Err(one());
+        };
+        match remote_value(
+            row,
+            COUNT_VARIABLE,
+            type_bridge_contract::limits::CodecLimits::CANONICAL,
+        )? {
+            RemoteValue::Value {
+                value: type_bridge_contract::value::CanonicalValue::Long(count),
+            } => u64::try_from(count).map_err(|_| one()),
+            _ => Err(one()),
+        }
+    };
     Ok(match operation {
         Operation::Rows
         | Operation::Write {
             returns: WriteReturns::Rows,
         } => PlanAnswer::Rows(items),
-        Operation::Count => {
-            let one = || shape("a count plan answered without one count row");
-            let [row] = items.as_slice() else {
-                return Err(one());
-            };
-            match remote_value(
-                row,
-                COUNT_VARIABLE,
-                type_bridge_contract::limits::CodecLimits::CANONICAL,
-            )? {
-                RemoteValue::Value {
-                    value: type_bridge_contract::value::CanonicalValue::Long(count),
-                } => PlanAnswer::Count(u64::try_from(count).map_err(|_| one())?),
-                _ => return Err(one()),
-            }
-        }
-        Operation::Exists => PlanAnswer::Exists(count != 0),
+        Operation::Count => PlanAnswer::Count(counted(&items)?),
+        Operation::Exists => PlanAnswer::Exists(!items.is_empty()),
         Operation::Write {
             returns: WriteReturns::Matched,
-        } => PlanAnswer::Matched(count),
+        } => PlanAnswer::Matched(counted(&items)?),
     })
 }
 
@@ -3311,7 +3322,7 @@ mod tests {
         assert_same_ast(
             &lowered,
             &format!(
-                "match ${owner} isa! item; ${owner} has price ${value}; delete has ${value} of ${owner};"
+                "match ${owner} isa! item; ${owner} has price ${value}; delete has ${value} of ${owner}; reduce $PlanCount = count;"
             ),
         );
         assert_eq!(plan.statement_counts(), (0, 1));
@@ -3511,7 +3522,11 @@ mod tests {
     fn purchase_lowers_to_the_one_query_race_pipeline() {
         let plan = race::purchase("O1", "I1", "A1");
         let (actual, given) = typeql(&plan);
-        assert_same_ast(&actual, race::PURCHASE_TYPEQL);
+        // A matched write counts its rows on the server.
+        assert_same_ast(
+            &actual,
+            &format!("{} reduce $PlanCount = count;", race::PURCHASE_TYPEQL),
+        );
         let given = given.unwrap();
         assert_eq!(given.variables, ["order_id", "item_id", "account_id"]);
         assert_eq!(given.rows.len(), 1);
@@ -3591,8 +3606,12 @@ mod tests {
 
     #[test]
     fn touch_and_ownership_delete_lower_to_hand_written_pipelines() {
-        assert_same_ast(&typeql(&race::touch()).0, race::TOUCH_TYPEQL);
-        assert_same_ast(&typeql(&race::drop_price()).0, race::DROP_PRICE_TYPEQL);
+        let counted = |text: &str| format!("{text} reduce $PlanCount = count;");
+        assert_same_ast(&typeql(&race::touch()).0, &counted(race::TOUCH_TYPEQL));
+        assert_same_ast(
+            &typeql(&race::drop_price()).0,
+            &counted(race::DROP_PRICE_TYPEQL),
+        );
     }
 
     #[test]
@@ -3617,7 +3636,8 @@ mod tests {
             &typeql(&race::drop_buyers()).0,
             "match $purchase isa! purchase;
              match try { $purchase links (buyer: $PlanPlayers1x0); };
-             delete try { links (buyer: $PlanPlayers1x0) of $purchase; };",
+             delete try { links (buyer: $PlanPlayers1x0) of $purchase; };
+             reduce $PlanCount = count;",
         );
     }
 
@@ -3625,7 +3645,8 @@ mod tests {
     fn attach_lowers_to_an_insert_over_bound_variables() {
         assert_same_ast(
             &typeql(&race::attach_on_call()).0,
-            "match $doctor isa! doctor; insert $doctor has on-call true;",
+            "match $doctor isa! doctor; insert $doctor has on-call true;
+             reduce $PlanCount = count;",
         );
     }
 
@@ -3772,12 +3793,13 @@ mod tests {
         let matched = Operation::Write {
             returns: WriteReturns::Matched,
         };
-        assert_eq!(resolve(matched, rows()).unwrap(), PlanAnswer::Matched(2));
-        assert_eq!(
-            resolve(matched, QueryResult::Rows(vec![])).unwrap(),
-            PlanAnswer::Matched(0)
-        );
         let counted = serde_json::json!({"PlanCount": {"category": "Value", "value_type": "integer", "value": 2}});
+        // A matched write counts on the server: one reduced row.
+        assert_eq!(
+            resolve(matched, QueryResult::Rows(vec![counted.clone()])).unwrap(),
+            PlanAnswer::Matched(2)
+        );
+        assert!(resolve(matched, rows()).is_err());
         assert_eq!(
             resolve(Operation::Count, QueryResult::Rows(vec![counted])).unwrap(),
             PlanAnswer::Count(2)

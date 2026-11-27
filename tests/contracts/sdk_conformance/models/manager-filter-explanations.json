@@ -307,7 +307,7 @@
                 "query.write.delete"
               ],
               "statements": [
-                "given $in0: integer, $in1: integer; match $root0 isa! person; $root0 has foo__bar $field1; $field1 >= $in0; $root0 has score $field2; $field2 > $in1; delete $root0;"
+                "given $in0: integer, $in1: integer; match $root0 isa! person; $root0 has foo__bar $field1; $field1 >= $in0; $root0 has score $field2; $field2 > $in1; delete $root0; reduce $PlanCount = count;"
               ],
               "write_statements": 1
             },

@@ -1477,7 +1477,9 @@ mod tests {
         assert!(
             tql::equivalent(
                 &tql::render(&plain.query).unwrap(),
-                &format!("match $thing0 isa! doctor; $thing0 iid {iid}; delete $thing0;")
+                &format!(
+                    "match $thing0 isa! doctor; $thing0 iid {iid}; delete $thing0; reduce $PlanCount = count;"
+                )
             )
             .unwrap()
         );

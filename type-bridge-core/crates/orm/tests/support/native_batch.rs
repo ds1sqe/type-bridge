@@ -57,11 +57,12 @@ fn relation(label: &str) -> bool {
 
 #[allow(dead_code)] // Shared by SDK materializing mocks and ORM streaming mocks.
 pub fn result(source: &str, result: QueryResult) -> QueryResult {
-    if let QueryResult::Rows(rows) = &result
+    if let QueryResult::Rows(rows) | QueryResult::Documents(rows) = &result
         && source.contains("$PlanCount = count")
     {
-        // A count statement answers one reduced row: a fixture's `$count`,
-        // or else its number of rows.
+        // A counted statement (a count, or a write answering its matched
+        // count) answers one reduced row: a fixture's `$count`, or else its
+        // number of rows.
         let count = rows
             .iter()
             .find_map(|row| row.get("$count").and_then(Value::as_i64))

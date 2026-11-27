@@ -177,7 +177,7 @@ test("builder calls never throw on content; build reports the first error", () =
 
   const countedWrite = new PlanBuilder();
   const item = countedWrite.exact(Item);
-  countedWrite.update(item, ItemFields.stock, 1n).count();
+  countedWrite.update(item, ItemFields.stock, 1n).exists();
   assert.equal(buildError(() => countedWrite.build(authority())).code, "query_plan_builder_write_operation");
 
   const badLiteral = new PlanBuilder();

@@ -278,3 +278,79 @@ async fn a_count_over_several_input_rows_counts_each_row() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn a_window_before_an_update_writes_only_its_rows_and_counts_them() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+    let db = database("_window").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute sku, value string; attribute stock, value integer; entity item, owns sku @key, owns stock;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa item, has sku \"a\", has stock 0; $b isa item, has sku \"b\", has stock 0; $c isa item, has sku \"c\", has stock 5;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let schema =
+                typeql_to_declared(DocumentId::new("window-live.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+            let mut builder = PlanBuilder::new();
+            let thing = builder.exact(item.clone());
+            let sku = builder.field(thing, AttributeId::new("sku").unwrap());
+            let stock = builder.field(thing, AttributeId::new("stock").unwrap());
+            // Item.where(stock == 0).sort(sku).limit(1).set(stock=10).count()
+            builder
+                .compare(
+                    QueryOperand::Binding { binding: stock },
+                    ValueComparator::Equal,
+                    QueryOperand::Literal {
+                        value: CanonicalValue::Long(0),
+                    },
+                )
+                .sort(vec![OrderTerm::new(sku, OrderDirection::Ascending)])
+                .limit(1)
+                .update(
+                    thing,
+                    OwnsFactId::new(item, AttributeId::new("stock").unwrap()).unwrap(),
+                    QueryOperand::Literal {
+                        value: CanonicalValue::Long(10),
+                    },
+                )
+                .count();
+            let plan = builder
+                .build(
+                    &schema,
+                    ManagedSemanticSchemaFingerprint::compute(
+                        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                        b"window-live",
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let mut tx = db.transaction(TransactionOptions::default());
+            let answer = tx.stage_plan(&plan).unwrap();
+            tx.commit().await.unwrap();
+            // One row was in the window; the server counted it.
+            assert_eq!(*answer.get().unwrap(), PlanAnswer::Matched(1));
+            for (query, expected) in [
+                ("match $i isa item, has sku \"a\", has stock 10; select $i;", 1),
+                ("match $i isa item, has sku \"b\", has stock 0; select $i;", 1),
+                ("match $i isa item, has stock 10; select $i;", 1),
+            ] {
+                let QueryResult::Rows(rows) = db.execute_raw(query, TxType::Read).await.unwrap()
+                else {
+                    panic!("rows");
+                };
+                assert_eq!(rows.len(), expected, "{query}");
+            }
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}

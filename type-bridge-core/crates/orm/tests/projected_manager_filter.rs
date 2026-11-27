@@ -554,10 +554,10 @@ async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_on
     let control =
         || ProjectedManagerFilterInvocationControl::capture(Default::default(), Default::default());
     for borrowed in [false, true] {
-        let backend = MockBackend::new(vec![QueryResult::Rows(vec![
-            serde_json::json!({}),
-            serde_json::json!({}),
-        ])]);
+        // The server counts the two deleted rows.
+        let backend = MockBackend::new(vec![QueryResult::Rows(vec![serde_json::json!({
+            "PlanCount": {"category": "Value", "value_type": "integer", "value": 2}
+        })])]);
         let queries = backend.queries.clone();
         let db = Database::with_backend(Box::new(backend), "filtered-delete");
         let transaction = db.transaction_context(TxType::Write).await.unwrap();

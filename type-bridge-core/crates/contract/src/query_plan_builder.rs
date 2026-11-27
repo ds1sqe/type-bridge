@@ -1084,7 +1084,8 @@ impl PlanBuilder {
         self
     }
 
-    /// Answer the number of matched rows of a read plan.
+    /// Answer the number of matched rows: of a read plan, or the rows a
+    /// write plan wrote (its matched count, read back as one number).
     pub fn count(&mut self) -> &mut Self {
         self.check_fetch_conflict();
         self.read = Some(Operation::Count);
@@ -1233,14 +1234,26 @@ impl PlanBuilder {
                     WriteReturns::Rows
                 },
             },
+            // A write's count is the number of rows it wrote; nothing is
+            // read back.
+            (false, Some(Operation::Count)) => Operation::Write {
+                returns: WriteReturns::Matched,
+            },
             (false, Some(_)) => {
                 return Err(builder_error(
                     ErrorCode::QUERY_PLAN_BUILDER_WRITE_OPERATION,
-                    "a write plan answers matched rows or projected rows",
+                    "a write plan answers its count, matched rows or projected rows",
                 ));
             }
         };
-        let columns = if matches!(operation, Operation::Count | Operation::Exists) {
+        let columns = if matches!(
+            operation,
+            Operation::Count
+                | Operation::Exists
+                | Operation::Write {
+                    returns: WriteReturns::Matched
+                }
+        ) {
             vec![]
         } else {
             columns.to_vec()

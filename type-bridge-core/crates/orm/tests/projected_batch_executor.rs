@@ -5112,6 +5112,9 @@ async fn execution_diagnostic_matrix_native_budgets() {
     // owned inline insert/update and filter-update reply-item: migration_assertion_result_value_malformed;
     // inline-delete reply-byte: projected_crud_batch_result_invalid;
     // batch-delete reply-byte: projected_batch_ordinal_invalid.
+    // A matched delete answers one server-counted row since 12.2, so the
+    // inline/filter-delete reply-item and filter-delete request-byte rows
+    // follow that one row rather than the fixture's streamed rows.
     assert_eq!(
         actual.join("\n") + "\n",
         include_str!("support/execution_diagnostic_native_budgets.txt")

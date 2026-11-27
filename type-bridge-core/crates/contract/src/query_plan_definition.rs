@@ -1392,22 +1392,17 @@ fn validate_stages(
             ));
         }
         if reading && stage.is_write() {
-            let projection = matches!(
-                read_tail.as_slice(),
-                [ReadStage::Select { .. }, ReadStage::Distinct]
-            );
-            let bounded_mutation =
-                matches!(
-                    read_tail.as_slice(),
-                    [ReadStage::Sort { .. }, ReadStage::Limit { .. }]
-                ) && matches!(stage, Stage::Attach { .. } | Stage::Delete { .. })
-                    && !spec.pipeline[..stage_index].iter().any(Stage::is_write);
-            if !(projection || bounded_mutation)
+            // A read segment shapes the rows a write runs over (select,
+            // require, distinct, sort, offset, limit, in their one order);
+            // a reduce would hand the write aggregates instead of things.
+            if read_tail
+                .iter()
+                .any(|stage| matches!(stage, ReadStage::Reduce { .. }))
                 || !matches!(spec.operation, Operation::Write { .. })
             {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                    "write stages require select/distinct or an initial sort/limit before attach/delete",
+                    "a write stage may follow select, require, distinct, sort, offset and limit, not reduce",
                 ));
             }
             (mandatory, optional) = validate_read_tail(

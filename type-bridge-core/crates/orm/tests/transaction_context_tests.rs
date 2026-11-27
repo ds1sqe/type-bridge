@@ -176,8 +176,11 @@ async fn batch_insert_many_uses_transaction_context() {
 
 #[tokio::test]
 async fn batch_delete_many_uses_transaction_context() {
-    // Native deletion packs these inputs into one plan in the shared transaction.
-    let backend = MockBackend::new(vec![QueryResult::Rows(vec![])]);
+    // Native deletion packs these inputs into one plan in the shared
+    // transaction; the server answers its matched count.
+    let backend = MockBackend::new(vec![QueryResult::Rows(vec![serde_json::json!({
+        "PlanCount": {"category": "Value", "value_type": "integer", "value": 0}
+    })])]);
     let queries = Arc::clone(&backend.queries);
     let db = Database::with_backend(Box::new(backend), "testdb");
 

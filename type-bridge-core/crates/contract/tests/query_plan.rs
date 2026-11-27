@@ -585,10 +585,16 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
             "query_plan_write_unbound_target",
         ),
         (
+            // A reduce hands a write aggregates, not things.
             vec![
                 matched(),
-                Stage::Select {
-                    bindings: vec![id(0)],
+                Stage::Reduce {
+                    assignments: vec![type_bridge_contract::query_plan::ReduceAssignment::new(
+                        id(2),
+                        type_bridge_contract::query_plan::Reducer::Count,
+                        None,
+                    )],
+                    groups: vec![id(0)],
                 },
                 Stage::Update {
                     sets: vec![Set::Field {
