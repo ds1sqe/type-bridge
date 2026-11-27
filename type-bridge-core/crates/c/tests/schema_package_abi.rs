@@ -5007,6 +5007,36 @@ static int diagnostic_is(
          memcmp(diagnostic.code.data, expected_code, expected_length) == 0;
 }
 
+/* A refused snapshot: stored_value_constraint_violation (INTEGRITY) with
+ * detail_count details, one of them the TEXT rule naming the input rule. */
+static int stored_value_is(
+    const type_bridge_execution_diagnostics_t *diagnostics,
+    const char *rule, size_t detail_count) {
+  type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
+  size_t index;
+  int found = 0;
+  if (!diagnostic_is(diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
+                     "stored_value_constraint_violation") ||
+      type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &diagnostic) !=
+          TYPE_BRIDGE_STATUS_OK ||
+      diagnostic.detail_count != detail_count) {
+    return 0;
+  }
+  for (index = 0u; index < detail_count; ++index) {
+    type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
+    if (type_bridge_execution_diagnostics_detail_get_v1(
+            diagnostics, 0u, index, &detail) != TYPE_BRIDGE_STATUS_OK) {
+      return 0;
+    }
+    if (detail.key.length == 4u && memcmp(detail.key.data, "rule", 4u) == 0) {
+      found = detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT &&
+              detail.primary.length == strlen(rule) &&
+              memcmp(detail.primary.data, rule, strlen(rule)) == 0;
+    }
+  }
+  return found;
+}
+
 int main(void) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_schema_package_t *foreign_package = NULL;
@@ -5276,10 +5306,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
-  /* A snapshot's duplicate reports its rule code's table category. */
-  CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
-      "ordered_distinct_duplicate"));
+  /* A snapshot's duplicate is stored data: first_index, duplicate_index
+   * and the rule. */
+  CHECK(stored_value_is(diagnostics, "ordered_distinct_duplicate", 3u));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
 
@@ -5359,10 +5388,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
-  /* A snapshot's duplicate reports its rule code's table category. */
-  CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
-      "ordered_distinct_duplicate"));
+  /* A snapshot's duplicate is stored data: first_index, duplicate_index
+   * and the rule. */
+  CHECK(stored_value_is(diagnostics, "ordered_distinct_duplicate", 3u));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
 

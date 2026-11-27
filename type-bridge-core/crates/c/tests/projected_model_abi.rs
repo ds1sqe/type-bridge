@@ -3444,13 +3444,12 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         )
     };
     assert!(thing.is_null());
-    assert_execution_error(
+    // A snapshot's broken rule is stored data, not the caller's input.
+    assert_stored_value_error(
         status,
-        TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        // A snapshot's rule refusal reports its rule code's table category.
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
         "missing_required_role",
+        &["actual_count", "maximum_count", "minimum_count"],
     );
 
     let person_model = model_token(&fixture.projection, TypeKind::Entity, "person");
@@ -3498,17 +3497,87 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         )
     };
     assert!(thing.is_null());
-    assert_execution_error(
+    // A snapshot's broken rule is stored data, not the caller's input.
+    assert_stored_value_error(
         status,
-        TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        // A snapshot's rule refusal reports its rule code's table category.
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
         "role_cardinality_violation",
+        &["actual_count", "maximum_count", "minimum_count"],
     );
     // SAFETY: this slot uniquely owns the player reference.
     assert_eq!(
         unsafe { type_bridge_projected_reference_close(&mut player) },
+        TypeBridgeStatus::Ok,
+    );
+}
+
+/// A refused snapshot: `stored_value_constraint_violation` (`INTEGRITY`)
+/// whose details are the input refusal's `details` plus the TEXT `rule`.
+fn assert_stored_value_error(
+    status: TypeBridgeStatus,
+    mut diagnostics: *mut TypeBridgeExecutionDiagnostics,
+    rule: &str,
+    details: &[&str],
+) {
+    assert_eq!(status, TypeBridgeStatus::ExecutionFailed);
+    assert!(!diagnostics.is_null());
+    let mut item = TypeBridgeExecutionDiagnosticViewV1 {
+        struct_size: 0,
+        version: 0,
+        category: TypeBridgeExecutionDiagnosticCategory::Internal,
+        reserved0: 0,
+        code: bytes(&[]),
+        message: bytes(&[]),
+        path_count: 0,
+        detail_count: 0,
+        reserved: [0; 4],
+    };
+    // SAFETY: diagnostics is live and output is writable.
+    assert_eq!(
+        unsafe { type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &mut item) },
+        TypeBridgeStatus::Ok,
+    );
+    assert_eq!(
+        item.category,
+        TypeBridgeExecutionDiagnosticCategory::Integrity
+    );
+    assert_eq!(copied(item.code), b"stored_value_constraint_violation");
+    let mut keys = Vec::new();
+    for index in 0..item.detail_count {
+        let mut detail = TypeBridgeExecutionDiagnosticDetailViewV1 {
+            struct_size: 0,
+            kind: TypeBridgeExecutionDiagnosticDetailKind::Unknown,
+            boolean_value: 0,
+            reserved0: [0; 7],
+            unsigned_value: 0,
+            key: bytes(&[]),
+            primary: bytes(&[]),
+            secondary: bytes(&[]),
+            tertiary: bytes(&[]),
+            quaternary: bytes(&[]),
+            reserved: [0; 4],
+        };
+        // SAFETY: diagnostics is live and output is writable.
+        assert_eq!(
+            unsafe {
+                type_bridge_execution_diagnostics_detail_get_v1(diagnostics, 0, index, &mut detail)
+            },
+            TypeBridgeStatus::Ok,
+        );
+        let key = String::from_utf8(copied(detail.key)).unwrap();
+        if key == "rule" {
+            assert_eq!(detail.kind, TypeBridgeExecutionDiagnosticDetailKind::Text);
+            assert_eq!(copied(detail.primary), rule.as_bytes());
+        }
+        keys.push(key);
+    }
+    let mut expected: Vec<String> = details.iter().map(|key| (*key).to_owned()).collect();
+    expected.push("rule".to_owned());
+    expected.sort();
+    assert_eq!(keys, expected);
+    // SAFETY: test owns this exact diagnostics slot.
+    assert_eq!(
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
 }

@@ -601,6 +601,11 @@ category in the error code table every SDK shares
 
 Each constant is `TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_` plus the name. Compare
 `code` bytes to tell refusals apart; codes are stable, messages may change.
+A value read from the database that breaks a schema rule, such as a hydrated
+snapshot repeating an ordered-distinct member, is
+`stored_value_constraint_violation` (`INTEGRITY`) with the rule's code in the
+`TEXT` detail `rule`; the same rule broken by a caller's value keeps its own
+code and `INVALID_INPUT`.
 Administration, migration and raw calls report contract diagnostics JSON
 (`type_bridge_diagnostics_json`) with the same thirteen categories spelled in
 snake case.

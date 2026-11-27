@@ -855,6 +855,8 @@ typedef int32_t type_bridge_execution_diagnostic_detail_kind_t;
   ((type_bridge_execution_diagnostic_detail_kind_t)10)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COMMIT_OUTCOME                 \
   ((type_bridge_execution_diagnostic_detail_kind_t)11)
+/* TEXT: a bounded identity, or an error code such as a stored-value
+ * refusal's rule, in primary. */
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT                           \
   ((type_bridge_execution_diagnostic_detail_kind_t)12)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_SIGNED                         \

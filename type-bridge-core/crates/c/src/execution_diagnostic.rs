@@ -138,7 +138,8 @@ pub enum TypeBridgeExecutionDiagnosticDetailKind {
     ProviderOperation = 10,
     /// A classified commit-outcome spelling in `primary`.
     CommitOutcome = 11,
-    /// A closed query category or bounded redacted query identity in `primary`.
+    /// A bounded redacted query identity or an error code (such as a stored
+    /// value's `rule`) in `primary`.
     Text = 12,
     /// A signed integer available through the signed-detail accessor.
     Signed = 13,
@@ -671,6 +672,10 @@ impl OwnedDetail {
                 output.signed_value = *value;
             }
             SdkDiagnosticDetailValue::QueryIdentity(value) => {
+                output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
+                output.text[0] = bytes(value.as_str());
+            }
+            SdkDiagnosticDetailValue::Code(value) => {
                 output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
                 output.text[0] = bytes(value.as_str());
             }
@@ -1830,6 +1835,57 @@ mod typed_failure_status_tests {
             TypeBridgeExecutionDiagnosticCategory::ResultDecode as i32,
             13
         );
+    }
+
+    #[test]
+    fn a_stored_value_refusal_reports_its_rule_as_a_text_detail() {
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticCode, SdkDiagnosticMessage};
+        let stored = SdkExecutionDiagnostic::invalid_input(
+            SdkDiagnosticCode::new("regex_constraint_violation").unwrap(),
+            SdkDiagnosticMessage::new(
+                "The canonical scalar violates a projected regular expression",
+            )
+            .unwrap(),
+        )
+        .stored_value();
+        assert_eq!(status_for(&stored), TypeBridgeStatus::ExecutionFailed);
+        let mut handle = Box::into_raw(Box::new(execution_diagnostics_handle(vec![stored])));
+        let mut view = empty_diagnostic_view();
+        let mut detail = empty_detail_view();
+        // SAFETY: a live handle and writable views; borrowed bytes are read
+        // before the handle closes.
+        unsafe {
+            assert_eq!(
+                type_bridge_execution_diagnostics_get_v1(handle, 0, &mut view),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                view.category,
+                TypeBridgeExecutionDiagnosticCategory::Integrity
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(view.code.data, view.code.length),
+                b"stored_value_constraint_violation"
+            );
+            assert_eq!(view.detail_count, 1);
+            assert_eq!(
+                type_bridge_execution_diagnostics_detail_get_v1(handle, 0, 0, &mut detail),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(detail.kind, TypeBridgeExecutionDiagnosticDetailKind::Text);
+            assert_eq!(
+                std::slice::from_raw_parts(detail.key.data, detail.key.length),
+                b"rule"
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(detail.primary.data, detail.primary.length),
+                b"regex_constraint_violation"
+            );
+            assert_eq!(
+                type_bridge_execution_diagnostics_close(&mut handle),
+                TypeBridgeStatus::Ok
+            );
+        }
     }
 
     fn failure_view(diagnostic: SdkExecutionDiagnostic) -> TypeBridgeExecutionFailureV1 {
