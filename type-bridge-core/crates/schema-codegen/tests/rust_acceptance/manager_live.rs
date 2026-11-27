@@ -435,13 +435,13 @@ fn require_diagnostic(
     category: &'static str,
     code: &'static str,
 ) -> ProducerResult<Value> {
-    if error.category().as_str() != category || error.code() != code {
+    if error.category().as_str() != category || error.code().as_str() != code {
         return Err(ProducerError::new(
             "diagnostic_mismatch",
             format!(
                 "{kind} returned {:?}/{:?}",
                 error.category().as_str(),
-                error.code(),
+                error.code().as_str(),
             ),
         ));
     }
@@ -521,7 +521,7 @@ async fn pre_io_observations(
                 &generated(ValBool::new(true), "boolean-ordering literal")?,
             ),
             "boolean_ordering",
-            "invalid_input",
+            "invalid_plan",
             "invalid_operator_for_type",
         )?,
     ];
