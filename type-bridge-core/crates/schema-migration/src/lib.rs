@@ -57,7 +57,7 @@ pub use generate::{
     BackfillMigrationGenerationRequest, GeneratedMigration, MigrationGenerationOutcome,
     MigrationGenerationRequest, MigrationPreviewError, allocate_migration_name,
     generate_backfill_migration, generate_data_migration, generate_next_migration,
-    render_migration_preview, try_acquire_migration_authoring_lock,
+    render_migration_preview, require_app_label, try_acquire_migration_authoring_lock,
     write_generated_migration_under_lock,
 };
 pub use history::{

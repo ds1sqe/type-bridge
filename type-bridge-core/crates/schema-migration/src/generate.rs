@@ -327,11 +327,9 @@ fn generate_data_steps(
     })
 }
 
-/// Refuse a history holding a migration of another application lineage.
-pub(crate) fn require_app_label(
-    graph: &MigrationHistoryGraph,
-    app_label: &str,
-) -> Result<(), Diagnostic> {
+/// Refuse a history holding a migration of another application lineage
+/// (`migration_generation_foreign_app_label`).
+pub fn require_app_label(graph: &MigrationHistoryGraph, app_label: &str) -> Result<(), Diagnostic> {
     if graph
         .manifests()
         .any(|(id, _)| id.app_label().as_str() != app_label)

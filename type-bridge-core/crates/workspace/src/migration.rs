@@ -27,9 +27,9 @@ use type_bridge_schema_migration::{
     discover_verified_migration_chain_in, encode_verified_migration_history_bundle,
     generate_backfill_migration, generate_merge_migration, generate_next_migration,
     generate_rebase, render_join_preview, render_migration_preview,
-    require_adoption_authority_pair, require_adoption_authority_pair_state, select_merge_heads,
-    select_rebase_branch, try_acquire_migration_authoring_lock, validate_portable_direct_child,
-    write_generated_migration_under_lock,
+    require_adoption_authority_pair, require_adoption_authority_pair_state, require_app_label,
+    select_merge_heads, select_rebase_branch, try_acquire_migration_authoring_lock,
+    validate_portable_direct_child, write_generated_migration_under_lock,
 };
 
 use crate::{
@@ -572,6 +572,7 @@ impl TypeBridgeWorkspace {
         }
         let bundle = decode_verified_migration_history_bundle(bundle, self.delta_context())?;
         let graph = bundle.history_graph()?;
+        require_app_label(&graph, self.config().app_label().as_str())?;
         if graph
             .manifests()
             .any(|(_, manifest)| manifest.is_legacy_bridge())

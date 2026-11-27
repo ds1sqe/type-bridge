@@ -808,7 +808,9 @@ generated package's history bundle. The bundle is decoded and replay-verified
 under the workspace context, every manifest is written in history order with
 a re-rendered preview, and the directory is discovered as ordinary history.
 The configured migration directory may hold nothing but the authoring lock
-(`workspace_migration_unbundle_directory_not_empty`). A history that starts at
+(`workspace_migration_unbundle_directory_not_empty`). Every migration must
+carry the workspace's application label
+(`migration_generation_foreign_app_label`). A history that starts at
 a legacy-frontier bridge is refused
 (`workspace_migration_unbundle_adopted_history`): a bundle has no
 adopted-genesis TypeQL. A journal cannot recover a history: it stores

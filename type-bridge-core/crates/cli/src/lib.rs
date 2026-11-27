@@ -3840,6 +3840,38 @@ mod migration_command_tests {
             error.contains("workspace_migration_unbundle_directory_not_empty"),
             "{error}"
         );
+
+        // A bundle of another application lineage is refused before any write.
+        let foreign = tempfile::tempdir().expect("foreign workspace");
+        let foreign_manifest = write_workspace_manifest(foreign.path(), "typedb-3.13.6/v1");
+        let text = fs::read_to_string(&foreign_manifest).unwrap();
+        fs::write(
+            &foreign_manifest,
+            text.replace("app-label: commandtest", "app-label: otherapp"),
+        )
+        .unwrap();
+        let error = run(&Cli {
+            manifest: foreign_manifest,
+            command: Command::Migration {
+                command: MigrationCommand::Unbundle {
+                    bundle: bundle.clone(),
+                },
+            },
+        })
+        .expect_err("another lineage");
+        assert!(
+            error.contains("migration_generation_foreign_app_label"),
+            "{error}"
+        );
+        let written = fs::read_dir(foreign.path().join("migrations/v2"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .filter(|name| name.ends_with(".tbmigration.json"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(written, 0);
     }
 
     /// The merge and rebase reports the migration reference shows: branches
