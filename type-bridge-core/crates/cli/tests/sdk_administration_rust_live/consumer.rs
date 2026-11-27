@@ -460,28 +460,28 @@ async fn main() {
                 }
             },
             "cancellation": {
-                "code": cancelled.code(),
+                "code": cancelled.code().as_str(),
                 "category": cancelled.category().as_str(),
                 "before_effect": true
             },
             "resource_limits": {
-                "code": limited.code(),
+                "code": limited.code().as_str(),
                 "category": limited.category().as_str(),
                 "bounded": true
             },
             "migration_probe": {
                 "initial_status": format!("{:?}", initial_report.status()).to_lowercase(),
-                "conflict_code": conflict.code(),
+                "conflict_code": conflict.code().as_str(),
                 "conflict_visible_destination_count": conflict_visible_destination_count,
                 "forward_changed": forward.changed(),
                 "forward_transaction_groups": forward.transaction_groups(),
                 "equal_copy_count": equal_copy_count,
                 "retry_changed": retry_changed,
-                "rollback_without_approval_code": rollback_without_approval.code(),
+                "rollback_without_approval_code": rollback_without_approval.code().as_str(),
                 "reverse_changed": reverse.changed(),
                 "remaining_destination_count": remaining_destination_count,
                 "rollback_status": format!("{:?}", rollback_report.status()).to_lowercase(),
-                "unknown_target_code": unknown_target.code(),
+                "unknown_target_code": unknown_target.code().as_str(),
                 "repeat_rollback_status": repeat_rollback_status,
                 "reapply_status": format!("{:?}", reapply_report.status()).to_lowercase()
             },
