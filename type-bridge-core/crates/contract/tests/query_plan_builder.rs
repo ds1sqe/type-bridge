@@ -412,6 +412,188 @@ fn builder_reads_choose_rows_count_or_exists() {
 }
 
 #[test]
+fn builder_read_stages_and_nested_patterns_equal_the_hand_built_plan() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, ReduceAssignment, Reducer};
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let score = plan.field(account, attribute("score"));
+    plan.not();
+    let key = plan.field(account, attribute("id"));
+    plan.compare(
+        binding_operand(key.get()),
+        ValueComparator::Equal,
+        string("gone"),
+    )
+    .end()
+    .or()
+    .compare(
+        binding_operand(score.get()),
+        ValueComparator::Greater,
+        literal(1),
+    )
+    .or_branch()
+    .compare(
+        binding_operand(score.get()),
+        ValueComparator::Less,
+        literal(-1),
+    )
+    .end()
+    .optional();
+    let balance = plan.field_value(account, attribute("balance"));
+    plan.end()
+        .select(vec![score, account, account])
+        .distinct()
+        .sort(vec![OrderTerm::new(score, OrderDirection::Ascending)])
+        .offset(1)
+        .limit(2)
+        .returning(vec![account]);
+    let match_stage = |tail: Vec<Pattern>| {
+        let mut patterns = vec![isa(0, entity("account")).into(), has(0, 1, "score")];
+        patterns.extend(tail);
+        Stage::Match { patterns }
+    };
+    let value = |pattern: Pattern| match pattern {
+        Pattern::Read(pattern) => pattern,
+        _ => unreachable!(),
+    };
+    let nested = vec![
+        QueryPattern::Not {
+            patterns: vec![
+                value(has(0, 2, "id")),
+                value(compare(
+                    ValueComparator::Equal,
+                    binding_operand(2),
+                    string("gone"),
+                )),
+            ],
+        }
+        .into(),
+        QueryPattern::Or {
+            branches: vec![
+                vec![value(compare(
+                    ValueComparator::Greater,
+                    binding_operand(1),
+                    literal(1),
+                ))],
+                vec![value(compare(
+                    ValueComparator::Less,
+                    binding_operand(1),
+                    literal(-1),
+                ))],
+            ],
+        }
+        .into(),
+        QueryPattern::Try {
+            patterns: vec![value(has(0, 3, "balance"))],
+        }
+        .into(),
+    ];
+    let spec = |pipeline, output| PlanSpec {
+        bindings: bindings(&["account", "account_score", "account_id", "account_balance"]),
+        inputs: vec![],
+        given_rows: None,
+        operation: Operation::Rows,
+        pipeline,
+        output: QueryOutput::Rows { columns: output },
+        managed_semantics: semantics(),
+        functions: vec![],
+    };
+    let expected = QueryPlan::new(
+        spec(
+            vec![
+                match_stage(nested.clone()),
+                Stage::Select {
+                    bindings: vec![id(0), id(1)],
+                },
+                Stage::Distinct,
+                Stage::Sort {
+                    terms: vec![OrderTerm::new(id(1), OrderDirection::Ascending)],
+                },
+                Stage::Offset { rows: 1 },
+                Stage::Limit { rows: 2 },
+            ],
+            vec![id(0)],
+        ),
+        &schema(),
+    )
+    .unwrap();
+    assert_eq!(balance, id(3));
+    assert_eq!(
+        plan.build(&schema(), semantics())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        expected.canonical_bytes().unwrap()
+    );
+
+    // A field first read inside a nested pattern stays local to it.
+    let mut grouped = PlanBuilder::new();
+    let account = grouped.exact(entity("account"));
+    grouped.optional();
+    grouped.field_value(account, attribute("balance"));
+    grouped.end();
+    let score = grouped.field_value(account, attribute("score"));
+    assert_eq!(grouped.field_value(account, attribute("balance")), id(3));
+    let reduced = grouped.reduce(
+        vec![account],
+        &[(Reducer::Count, None), (Reducer::Sum, Some(score))],
+    );
+    assert_eq!(reduced, vec![id(4), id(5)]);
+    grouped.returning(vec![account, reduced[0], reduced[1]]);
+    let built = grouped.build(&schema(), semantics()).unwrap();
+    assert_eq!(
+        built
+            .bindings()
+            .iter()
+            .map(|binding| binding.variable().as_str())
+            .collect::<Vec<_>>(),
+        [
+            "account",
+            "account_balance",
+            "account_score",
+            "account_balance_2",
+            "count",
+            "sum_account_score"
+        ]
+    );
+    assert_eq!(
+        built.pipeline()[1],
+        Stage::Reduce {
+            assignments: vec![
+                ReduceAssignment::new(id(4), Reducer::Count, None),
+                ReduceAssignment::new(id(5), Reducer::Sum, Some(id(2))),
+            ],
+            groups: vec![id(0)],
+        }
+    );
+}
+
+#[test]
+fn builder_refuses_unbalanced_nested_patterns() {
+    let code = |plan: &PlanBuilder| {
+        plan.build(&schema(), semantics())
+            .unwrap_err()
+            .code()
+            .as_str()
+            .to_owned()
+    };
+    let mut open = PlanBuilder::new();
+    let account = open.exact(entity("account"));
+    open.not().field(account, attribute("id"));
+    assert_eq!(code(&open), "query_plan_builder_scope");
+    open.end().returning(vec![account]);
+    open.build(&schema(), semantics()).unwrap();
+    let mut closed = PlanBuilder::new();
+    closed.exact(entity("account"));
+    closed.end();
+    assert_eq!(code(&closed), "query_plan_builder_scope");
+    let mut branch = PlanBuilder::new();
+    branch.exact(entity("account"));
+    branch.not().or_branch().end();
+    assert_eq!(code(&branch), "query_plan_builder_scope");
+}
+
+#[test]
 fn builder_write_returning_rows_and_coalesced_stages() {
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));

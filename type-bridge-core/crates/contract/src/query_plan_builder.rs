@@ -5,9 +5,13 @@
 //!
 //! - Binding identities are dense and follow creation order.
 //! - `exact`, `subtypes`, `field`, `links`, `compare` and `let_` add to the
-//!   plan's single leading `match`, in call order.
-//! - Write calls append stages in call order. Consecutive calls of the same
-//!   kind (`update`, `insert`, `put`, `delete`) share one stage.
+//!   plan's single leading `match`, in call order. `not`, `optional` and
+//!   `or` open a nested conjunction that later patterns join until `end`;
+//!   `let_` always joins the leading match, since a `let` cannot nest.
+//! - Write and read-stage calls (`select`, `distinct`, `reduce`, `sort`,
+//!   `limit`, ...) append to one stage list in call order. Consecutive
+//!   calls of the same write kind (`update`, `insert`, `put`, `delete`)
+//!   share one stage. Plan validation decides which orders are valid.
 //! - Derived variable names come from labels (`item`, `item_stock`), with
 //!   `_2`, `_3`, ... appended on collision. Explicit names (`input`, `let_`)
 //!   must be fresh.
@@ -16,7 +20,9 @@
 //! by [`PlanBuilder::build`], which also runs full plan validation.
 
 use super::*;
+use crate::id::FunctionId;
 use crate::limits::MAX_OUTPUT_NAME_BYTES;
+use crate::value::CanonicalString;
 use std::sync::Arc;
 
 /// The binding and field receiving a caller value. Use `"key"` for a
@@ -87,12 +93,32 @@ pub struct PlanBuilder {
     bulk_inputs: bool,
     bulk_model: Option<(BindingId, Arc<Vec<BulkRows>>)>,
     patterns: Vec<Pattern>,
-    writes: Vec<Stage>,
+    scopes: Vec<Scope>,
+    stages: Vec<Stage>,
     output: Vec<BindingId>,
     read: Option<Operation>,
     returning_called: bool,
     fetch: Option<(usize, ThingDocument)>,
     error: Option<Diagnostic>,
+    ordinal_names: bool,
+}
+
+/// A nested conjunction still open for patterns.
+#[derive(Clone, Copy, Debug)]
+enum ScopeKind {
+    Not,
+    Try,
+    Or,
+    /// Joins its parent on `end`; the adapter uses it to keep `let`s first.
+    Group,
+}
+
+#[derive(Clone, Debug)]
+struct Scope {
+    kind: ScopeKind,
+    patterns: Vec<QueryPattern>,
+    /// Finished branches of an `or`; `patterns` holds the open one.
+    branches: Vec<Vec<QueryPattern>>,
 }
 
 fn builder_error(code: &'static str, message: &'static str) -> Diagnostic {
@@ -166,6 +192,23 @@ impl PlanBuilder {
             .expect("an unused suffix exists")
     }
 
+    /// Declare a binding named from `stem`, or `b{n}` under ordinal names.
+    fn fresh(&mut self, stem: &str) -> BindingId {
+        let name = if self.ordinal_names {
+            format!("b{}", self.bindings.len())
+        } else {
+            self.derived_name(stem)
+        };
+        self.declare(name)
+    }
+
+    fn push_read(&mut self, pattern: QueryPattern) {
+        match self.scopes.last_mut() {
+            Some(scope) => scope.patterns.push(pattern),
+            None => self.patterns.push(pattern.into()),
+        }
+    }
+
     fn declare(&mut self, name: String) -> BindingId {
         if self.bindings.len() >= self.limits.structural.bindings {
             self.fail(failure(
@@ -208,17 +251,9 @@ impl PlanBuilder {
     }
 
     fn thing(&mut self, type_id: TypeId, include_subtypes: bool) -> BindingId {
-        let name = self.derived_name(&variable_stem(type_id.label().as_str()));
-        let binding = self.declare(name);
+        let binding = self.fresh(&variable_stem(type_id.label().as_str()));
         self.types.insert(binding, type_id.clone());
-        self.patterns.push(
-            QueryPattern::Isa {
-                binding,
-                include_subtypes,
-                type_id,
-            }
-            .into(),
-        );
+        self.isa(binding, type_id, include_subtypes);
         binding
     }
 
@@ -232,25 +267,49 @@ impl PlanBuilder {
         self.thing(type_id, true)
     }
 
+    /// Constrain an existing binding to `type_id`, or to it or a subtype.
+    pub fn isa(
+        &mut self,
+        binding: BindingId,
+        type_id: TypeId,
+        include_subtypes: bool,
+    ) -> &mut Self {
+        self.push_read(QueryPattern::Isa {
+            binding,
+            include_subtypes,
+            type_id,
+        });
+        self
+    }
+
     /// Restrict a matched thing to a canonical provider IID.
     pub fn by_iid(&mut self, binding: BindingId, iid: &str) -> &mut Self {
-        self.patterns.push(Pattern::Iid {
-            binding,
-            iid: iid.to_owned(),
-        });
+        if self.scopes.is_empty() {
+            self.patterns.push(Pattern::Iid {
+                binding,
+                iid: iid.to_owned(),
+            });
+        } else {
+            match CanonicalString::new(iid) {
+                Ok(iid) => self.push_read(QueryPattern::Iid {
+                    binding,
+                    iid: QueryOperand::Literal {
+                        value: CanonicalValue::String(iid),
+                    },
+                }),
+                Err(error) => self.fail(error),
+            }
+        }
         self
     }
 
     /// Restrict a matched thing to an IID supplied by one invocation column.
     /// The column can be authored as a staged result reference at finalization.
     pub fn by_iid_input(&mut self, binding: BindingId, column: InputColumnId) -> &mut Self {
-        self.patterns.push(
-            QueryPattern::Iid {
-                binding,
-                iid: QueryOperand::Input { column },
-            }
-            .into(),
-        );
+        self.push_read(QueryPattern::Iid {
+            binding,
+            iid: QueryOperand::Input { column },
+        });
         self
     }
 
@@ -281,8 +340,7 @@ impl PlanBuilder {
             .get(usize::from(owner.get()))
             .map_or_else(|| "v".to_owned(), |b| b.variable().as_str().to_owned());
         let stem = format!("{owner_name}_{}", variable_stem(attribute.label().as_str()));
-        let name = self.derived_name(&stem);
-        let value = self.declare(name);
+        let value = self.fresh(&stem);
         let pattern = match mode {
             None => QueryPattern::Has {
                 attribute: value,
@@ -296,19 +354,22 @@ impl PlanBuilder {
                 mode,
             },
         };
-        self.patterns.push(pattern.into());
+        self.push_read(pattern);
         value
     }
 
     /// Bind a generated handle's field on first use, reusing that binding on
     /// later accesses. Explicit [`Self::field`] calls remain independent.
+    /// A first use inside a nested pattern stays local to it.
     pub fn field_value(&mut self, owner: BindingId, attribute: AttributeId) -> BindingId {
         let key = (owner, attribute);
         if let Some(value) = self.field_values.get(&key) {
             return *value;
         }
         let value = self.field(owner, key.1.clone());
-        self.field_values.insert(key, value);
+        if self.scopes.is_empty() {
+            self.field_values.insert(key, value);
+        }
         value
     }
 
@@ -322,15 +383,63 @@ impl PlanBuilder {
             ));
             return self;
         };
-        self.patterns.push(
-            QueryPattern::Links {
-                players: vec![AssertionRolePlayer::new(role, player)],
-                relation,
-                relation_id,
-            }
-            .into(),
-        );
+        self.links_as(relation, relation_id, role, player)
+    }
+
+    /// Require `relation`, read as a `relation_id`, to link `player` in
+    /// `role`; one branch per concrete type matches a subtyped relation.
+    pub fn links_as(
+        &mut self,
+        relation: BindingId,
+        relation_id: TypeId,
+        role: RoleId,
+        player: BindingId,
+    ) -> &mut Self {
+        self.push_read(QueryPattern::Links {
+            players: vec![AssertionRolePlayer::new(role, player)],
+            relation,
+            relation_id,
+        });
         self
+    }
+
+    /// Require `target` to be reachable from `source` in `depth` hops, each
+    /// one `relation` from its `role_from` player to its `role_to` player.
+    pub fn reachable(
+        &mut self,
+        source: BindingId,
+        target: BindingId,
+        relation: TypeId,
+        role_from: RoleId,
+        role_to: RoleId,
+        depth: std::ops::RangeInclusive<u8>,
+    ) -> &mut Self {
+        self.push_read(QueryPattern::Reachable {
+            min_depth: *depth.start(),
+            max_depth: *depth.end(),
+            relation,
+            role_from,
+            role_to,
+            source,
+            target,
+        });
+        self
+    }
+
+    /// Bind the scalar result of the schema function `function` called with
+    /// `arguments`.
+    pub fn function_call(
+        &mut self,
+        function: FunctionId,
+        arguments: Vec<QueryOperand>,
+    ) -> BindingId {
+        let assigned = self.fresh(&variable_stem(function.label().as_str()));
+        self.push_read(QueryPattern::FunctionCall {
+            arguments,
+            assigned,
+            function,
+        });
+        assigned
     }
 
     /// Require `left comparator right`.
@@ -340,14 +449,83 @@ impl PlanBuilder {
         comparator: ValueComparator,
         right: QueryOperand,
     ) -> &mut Self {
-        self.patterns.push(
-            QueryPattern::Value {
-                comparator,
-                left,
-                right,
+        self.push_read(QueryPattern::Value {
+            comparator,
+            left,
+            right,
+        });
+        self
+    }
+
+    fn open(&mut self, kind: ScopeKind) -> &mut Self {
+        self.scopes.push(Scope {
+            kind,
+            patterns: vec![],
+            branches: vec![],
+        });
+        self
+    }
+
+    /// Open a negated conjunction; later patterns join it until [`Self::end`].
+    pub fn not(&mut self) -> &mut Self {
+        self.open(ScopeKind::Not)
+    }
+
+    /// Open an optional conjunction (TypeQL `try`): rows keep matching when
+    /// it does not, and its own bindings are then absent. Closed by
+    /// [`Self::end`].
+    pub fn optional(&mut self) -> &mut Self {
+        self.open(ScopeKind::Try)
+    }
+
+    /// Open a disjunction whose first branch starts here. Start each later
+    /// branch with [`Self::or_branch`]; close it with [`Self::end`].
+    pub fn or(&mut self) -> &mut Self {
+        self.open(ScopeKind::Or)
+    }
+
+    /// Start the next branch of the innermost open [`Self::or`].
+    pub fn or_branch(&mut self) -> &mut Self {
+        match self.scopes.last_mut() {
+            Some(scope) if matches!(scope.kind, ScopeKind::Or) => {
+                let branch = std::mem::take(&mut scope.patterns);
+                scope.branches.push(branch);
             }
-            .into(),
-        );
+            _ => self.fail(builder_error(
+                "query_plan_builder_scope",
+                "or_branch requires an open or",
+            )),
+        }
+        self
+    }
+
+    /// Close the innermost open `not`, `optional` or `or`.
+    pub fn end(&mut self) -> &mut Self {
+        let Some(Scope {
+            kind,
+            patterns,
+            mut branches,
+        }) = self.scopes.pop()
+        else {
+            self.fail(builder_error(
+                "query_plan_builder_scope",
+                "end requires an open nested pattern",
+            ));
+            return self;
+        };
+        match kind {
+            ScopeKind::Not => self.push_read(QueryPattern::Not { patterns }),
+            ScopeKind::Try => self.push_read(QueryPattern::Try { patterns }),
+            ScopeKind::Or => {
+                branches.push(patterns);
+                self.push_read(QueryPattern::Or { branches });
+            }
+            ScopeKind::Group => {
+                for pattern in patterns {
+                    self.push_read(pattern);
+                }
+            }
+        }
         self
     }
 
@@ -534,10 +712,120 @@ impl PlanBuilder {
 
     /// Bind an assigned expression using the shared site naming rule.
     pub fn let_value(&mut self, site: Site, expr: Expr) -> BindingId {
-        match self.site_name(&site) {
+        let name = if self.ordinal_names {
+            Some(format!("b{}", self.bindings.len()))
+        } else {
+            self.site_name(&site)
+        };
+        match name {
             Some(name) => self.let_(&name, expr),
             None => Self::placeholder(),
         }
+    }
+
+    /// Keep only the rows' `bindings`, in ascending order.
+    pub fn select(&mut self, mut bindings: Vec<BindingId>) -> &mut Self {
+        bindings.sort();
+        bindings.dedup();
+        self.stages.push(Stage::Select { bindings });
+        self
+    }
+
+    /// Keep only the rows where the optional `bindings` are present.
+    pub fn require(&mut self, mut bindings: Vec<BindingId>) -> &mut Self {
+        bindings.sort();
+        bindings.dedup();
+        self.stages.push(Stage::Require { bindings });
+        self
+    }
+
+    /// Drop duplicate rows.
+    pub fn distinct(&mut self) -> &mut Self {
+        self.stages.push(Stage::Distinct);
+        self
+    }
+
+    /// Reduce the rows to one per `groups` key (one in all without groups),
+    /// returning a fresh binding per reducer, in order. A reducer's input is
+    /// a binding for all but `count`.
+    pub fn reduce(
+        &mut self,
+        mut groups: Vec<BindingId>,
+        reducers: &[(Reducer, Option<BindingId>)],
+    ) -> Vec<BindingId> {
+        groups.sort();
+        groups.dedup();
+        let mut assignments = Vec::with_capacity(reducers.len());
+        for (reducer, input) in reducers {
+            let stem = match input.and_then(|input| self.bindings.get(usize::from(input.get()))) {
+                Some(input) => format!("{}_{}", reducer.spelling(), input.variable().as_str()),
+                None => reducer.spelling().to_owned(),
+            };
+            assignments.push(ReduceAssignment::new(self.fresh(&stem), *reducer, *input));
+        }
+        let assigned = assignments.iter().map(ReduceAssignment::assigned).collect();
+        self.stages.push(Stage::Reduce {
+            assignments,
+            groups,
+        });
+        assigned
+    }
+
+    /// Order the rows by `terms`, the first term most significant.
+    pub fn sort(&mut self, terms: Vec<OrderTerm>) -> &mut Self {
+        self.stages.push(Stage::Sort { terms });
+        self
+    }
+
+    /// Skip the first `rows` sorted rows.
+    pub fn offset(&mut self, rows: u64) -> &mut Self {
+        self.stages.push(Stage::Offset { rows });
+        self
+    }
+
+    /// Keep at most `rows` sorted rows.
+    pub fn limit(&mut self, rows: u64) -> &mut Self {
+        self.stages.push(Stage::Limit { rows });
+        self
+    }
+
+    /// Typed-read adapter compatibility, removed when the adapter adopts
+    /// this builder's conventions: bindings are named `b{n}` and built plans
+    /// carry no inspection seal.
+    #[doc(hidden)]
+    pub fn ordinal_names(&mut self) -> &mut Self {
+        self.ordinal_names = true;
+        self
+    }
+
+    /// Adapter compatibility: open a conjunction that joins its parent on
+    /// [`Self::end`], so `let`s it binds precede its patterns.
+    #[doc(hidden)]
+    pub fn group(&mut self) -> &mut Self {
+        self.open(ScopeKind::Group)
+    }
+
+    /// Adapter compatibility: the current length of the leading match.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn mark(&self) -> usize {
+        self.patterns.len()
+    }
+
+    /// Adapter compatibility: drop the leading-match patterns after `mark`,
+    /// every stage, row and terminal, keeping every declaration, so the next
+    /// plan of one stack shares the earlier plans' bindings and inputs.
+    #[doc(hidden)]
+    pub fn rewind(&mut self, mark: usize) -> &mut Self {
+        self.patterns.truncate(mark);
+        self.scopes.clear();
+        self.stages.clear();
+        self.rows.clear();
+        self.output.clear();
+        self.read = None;
+        self.returning_called = false;
+        self.fetch = None;
+        self
     }
 
     fn write_stage(&mut self, same: fn(&Stage) -> bool, fresh: Stage) -> &mut Stage {
@@ -545,14 +833,18 @@ impl PlanBuilder {
             && self
                 .fetch
                 .as_ref()
-                .is_some_and(|(after, _)| *after == self.writes.len()))
-            || !self.writes.last().is_some_and(same)
+                .is_some_and(|(after, _)| *after == self.stages.len()))
+            || !self.stages.last().is_some_and(same)
         {
-            self.writes.push(fresh);
+            self.stages.push(fresh);
         }
-        self.writes
+        self.stages
             .last_mut()
             .expect("a write stage was just ensured")
+    }
+
+    fn writes(&self) -> bool {
+        self.stages.iter().any(Stage::is_write)
     }
 
     /// Replace `owner`'s `field` value with `operand`.
@@ -610,8 +902,7 @@ impl PlanBuilder {
     }
 
     fn new_thing(&mut self, type_id: TypeId, put: bool) -> BindingId {
-        let name = self.derived_name(&variable_stem(type_id.label().as_str()));
-        let binding = self.declare(name);
+        let binding = self.fresh(&variable_stem(type_id.label().as_str()));
         self.types.insert(binding, type_id.clone());
         let thing = InsertThing {
             binding,
@@ -652,7 +943,7 @@ impl PlanBuilder {
     }
 
     fn created(&mut self, thing: BindingId) -> Option<&mut InsertThing> {
-        self.writes
+        self.stages
             .iter_mut()
             .rev()
             .filter_map(|stage| match stage {
@@ -783,7 +1074,7 @@ impl PlanBuilder {
                 "fetch cannot be combined with returning, count or exists",
             ));
         } else {
-            self.fetch = Some((self.writes.len(), ThingDocument::new(thing, roles)));
+            self.fetch = Some((self.stages.len(), ThingDocument::new(thing, roles)));
         }
         self
     }
@@ -859,6 +1150,12 @@ impl PlanBuilder {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
+        if !self.scopes.is_empty() {
+            return Err(builder_error(
+                "query_plan_builder_scope",
+                "every nested pattern must be closed with end",
+            ));
+        }
         if self.bulk_model.is_some() {
             return Err(builder_error(
                 "plan_builder_bulk_split_required",
@@ -873,14 +1170,14 @@ impl PlanBuilder {
                     .map(|(after, document)| (*after, document)),
             ),
             BuildSelection::Matched => {
-                if self.writes.is_empty() && self.fetch.is_some() {
+                if !self.writes() && self.fetch.is_some() {
                     return Err(builder_error(
                         "query_plan_builder_terminal_conflict",
                         "fetch cannot be combined with returning, count or exists",
                     ));
                 }
                 (
-                    if self.writes.is_empty() {
+                    if !self.writes() {
                         Some(Operation::Count)
                     } else {
                         self.read
@@ -926,7 +1223,7 @@ impl PlanBuilder {
             BuildSelection::Rows(columns) => columns,
             _ => &self.output,
         };
-        let operation = match (self.writes.is_empty(), read) {
+        let operation = match (!self.writes(), read) {
             (true, read) => read.unwrap_or(Operation::Rows),
             (false, None) => Operation::Write {
                 returns: if columns.is_empty() && fetch.is_none() {
@@ -942,15 +1239,15 @@ impl PlanBuilder {
                 ));
             }
         };
-        let mut pipeline = Vec::with_capacity(self.writes.len() + 1);
+        let mut pipeline = Vec::with_capacity(self.stages.len() + 2);
         if !self.patterns.is_empty() {
             pipeline.push(Stage::Match {
                 patterns: self.patterns.clone(),
             });
         }
-        pipeline.extend(self.writes.iter().cloned());
+        pipeline.extend(self.stages.iter().cloned());
         if let Some((after, document)) = fetch {
-            let deletion = self.writes[after..].iter().position(|stage| {
+            let deletion = self.stages[after..].iter().position(|stage| {
                 matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
                     matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
                 }))
@@ -981,7 +1278,9 @@ impl PlanBuilder {
             schema,
             self.limits,
         ).map(|mut plan| {
-            plan.seal_manager_parameters();
+            if !self.ordinal_names {
+                plan.seal_manager_parameters();
+            }
             plan
         }).inspect(|plan| {
             if let Ok(fingerprint) = plan.shape_fingerprint() {
@@ -1046,8 +1345,8 @@ impl PlanBuilder {
         }
         // shortcut: bulk writes are standalone entity stages; extend for a specified compound bulk program.
         if !self.patterns.is_empty()
-            || self.writes.len() != 1
-            || !matches!(&self.writes[0], Stage::Insert { things } | Stage::Put { things, .. } if things.len() == 1 && things[0].binding == *thing && things[0].type_id.kind() == TypeKind::Entity && things[0].fields.is_empty() && things[0].players.is_empty())
+            || self.stages.len() != 1
+            || !matches!(&self.stages[0], Stage::Insert { things } | Stage::Put { things, .. } if things.len() == 1 && things[0].binding == *thing && things[0].type_id.kind() == TypeKind::Entity && things[0].fields.is_empty() && things[0].players.is_empty())
         {
             return Err(builder_error(
                 "plan_builder_mixed_inputs",
