@@ -12,7 +12,6 @@
 #![recursion_limit = "256"]
 #![warn(missing_docs)]
 
-#[cfg(not(feature = "perf-stages"))]
 mod debug;
 #[allow(deprecated)] // PyO3 automatic FromPyObject for Clone pyclasses.
 mod iid;
@@ -225,8 +224,8 @@ fn run_cli(py: Python<'_>, arguments: Vec<String>) -> i32 {
 // Preserve the GIL-required module contract across the dependency migration.
 #[pymodule(gil_used = true)]
 fn type_bridge_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    #[cfg(not(feature = "perf-stages"))]
     debug::install();
+    debug::register(m)?;
     m.add_class::<iid::PyIid>()?;
     m.add_class::<TypeSchema>()?;
     m.add_function(wrap_pyfunction!(_typeql_queries_equivalent, m)?)?;

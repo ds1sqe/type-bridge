@@ -116,6 +116,7 @@ def test_generated_api_reference_has_an_exact_public_barrel_allowlist() -> None:
     )
     assert ast.literal_eval(assignment.value) == {
         "type_bridge",
+        "type_bridge.debug",
         "type_bridge.migration",
         "type_bridge.session",
         "type_bridge.typedb_driver",

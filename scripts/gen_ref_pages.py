@@ -17,6 +17,7 @@ EXCLUDE_PARTS = {
 # Reference only intentional public SDK barrels.
 PUBLIC_MODULES = {
     "type_bridge",
+    "type_bridge.debug",
     "type_bridge.migration",
     "type_bridge.session",
     "type_bridge.typedb_driver",

@@ -40,6 +40,7 @@ from type_bridge import (
     StagedResultRef,
     TransactionContext,
     WriteResult,
+    debug,
 )
 from type_bridge.migration import MigrationTransaction, migration_state_schema
 from type_bridge.plan import Handle, Value
@@ -129,6 +130,7 @@ async def public_surface(
         staged.commit()
         assert_type(pending.result(), int)
         assert_type(pending.documents(), list[dict[str, JsonValue]])
+    assert_type(debug.flush(), None)
 
     # Move a fixed rejected-call probe into negative.py.
     # Expected holes: narrowing these results or rejecting these calls retires the probe.

@@ -253,15 +253,12 @@ def test_fetch_terminal_errors_surface_from_the_core(terminal: str, fetch_first:
 
 def test_plan_build_reaches_python_logging(caplog: pytest.LogCaptureFixture) -> None:
     import logging
-    import time
+
+    from type_bridge import debug
 
     with caplog.at_level(logging.DEBUG, logger="type_bridge.plan"):
         purchase("LOG_SECRET", "I1", "A1").canonical_bytes()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not any(
-            "type_bridge.plan.build" in record.message for record in caplog.records
-        ):
-            time.sleep(0.01)
+        debug.flush()
     assert any("type_bridge.plan.build" in record.message for record in caplog.records)
     assert all("LOG_SECRET" not in record.message for record in caplog.records)
 
@@ -272,8 +269,8 @@ def test_rust_log_fallback_reaches_stderr() -> None:
     import sys
 
     code = (
-        f"import runpy,time; ns=runpy.run_path({str(Path(__file__).resolve())!r}); "
-        "ns['purchase']('FALLBACK_SECRET','I1','A1').canonical_bytes(); time.sleep(0.2)"
+        f"import runpy; from type_bridge import debug; ns=runpy.run_path({str(Path(__file__).resolve())!r}); "
+        "ns['purchase']('FALLBACK_SECRET','I1','A1').canonical_bytes(); debug.flush()"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
