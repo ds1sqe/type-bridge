@@ -57,10 +57,10 @@ use crate::lease_plan::{LeasePlans, LeaseRow};
 use crate::observation::{partition_typeql_export, partition_typeql_export_lossless};
 use crate::provider::{TypeDbExecutionBinding, require_managed_state_execution_context};
 use crate::wire::{
-    decode_applied, decode_backfill_event, decode_backfill_event_evidence, decode_event,
-    decode_plan, decode_rollback_event, decode_rollback_plan, decode_rolled_back, encode_applied,
-    encode_backfill_event, encode_event, encode_plan, encode_rollback_event, encode_rollback_plan,
-    encode_rolled_back, persisted_fence,
+    InspectedLedgerRecord, decode_applied, decode_backfill_event, decode_backfill_event_evidence,
+    decode_event, decode_plan, decode_rollback_event, decode_rollback_plan, decode_rolled_back,
+    encode_applied, encode_backfill_event, encode_event, encode_plan, encode_rollback_event,
+    encode_rollback_plan, encode_rolled_back, inspect_ledger_record, persisted_fence,
 };
 
 /// Derive the one-to-one companion journal database name.
@@ -1699,6 +1699,25 @@ impl<'a> TypeDbMigrationStore<'a> {
         &self,
         scope: &ExecutionScope,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
+        Ok(self.load_ledger_read_only(scope).await?.0)
+    }
+
+    /// Read the applied ledger as [`Self::load_applied_read_only`] does, with
+    /// the migrations of the retired pairs it accepted.
+    ///
+    /// A ledger row that matches no manifest of history is accepted only in
+    /// a retired pair: an `applied` row and a later `rolled-back` row for one
+    /// migration identity that is absent from history, with one checksum,
+    /// both well-formed records of this scope, the rolled-back endpoints the
+    /// applied ones swapped; pairs match as rollback retires records, each
+    /// rolled-back row the latest earlier unmatched applied row. Any other
+    /// unmatched row refuses the ledger with
+    /// `migration_typedb_record_identity_mismatch`, as before. Retired pairs
+    /// never enter the applied set.
+    pub async fn load_ledger_read_only(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<(Vec<JournalEntry<AppliedRecord>>, BTreeSet<MigrationId>), Diagnostic> {
         self.require_owned_scope(scope)?;
         self.require_import_complete_read_only(scope).await?;
         let export = self
@@ -1733,8 +1752,13 @@ impl<'a> TypeDbMigrationStore<'a> {
         .map_err(map_orm_error)?;
         let result = async {
             self.require_journal_owner(&mut transaction).await?;
-            self.load_applied_in_transaction(&mut transaction, scope, &holder)
-                .await
+            let ledger = self
+                .load_ledger_in_transaction(&mut transaction, scope, &holder)
+                .await?;
+            Ok((
+                active_applied_entries(ledger.applied, &ledger.rolled_back)?,
+                ledger.retired,
+            ))
         }
         .await;
         let close = transaction.close().await.map_err(map_orm_error);
@@ -1834,11 +1858,12 @@ impl<'a> TypeDbMigrationStore<'a> {
                 .await?
                 .is_empty();
         }
-        let applied = self
-            .load_applied_rows_in_transaction(&mut transaction, lease.scope(), lease.holder())
-            .await?;
-        let retired = self
-            .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
+        let Ledger {
+            applied,
+            rolled_back: retired,
+            ..
+        } = self
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await?;
         let checkpoints: BTreeMap<_, _> = if *rollback {
             retired
@@ -1987,11 +2012,12 @@ impl<'a> TypeDbMigrationStore<'a> {
                     ));
                 }
             };
-            let mut entries = self
-                .load_applied_rows_in_transaction(&mut transaction, lease.scope(), lease.holder())
-                .await?;
-            let mut retired = self
-                .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
+            let Ledger {
+                applied: mut entries,
+                rolled_back: mut retired,
+                ..
+            } = self
+                .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
                 .await?;
             entries.retain(|entry| entry.sequence() < row.sequence);
             retired.retain(|entry| entry.sequence() < row.sequence);
@@ -2065,24 +2091,24 @@ impl<'a> TypeDbMigrationStore<'a> {
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
-        let raw = self
-            .load_applied_rows_in_transaction(transaction, scope, holder)
+        let ledger = self
+            .load_ledger_in_transaction(transaction, scope, holder)
             .await?;
-        let rolled_back = self
-            .load_rolled_back_in_transaction(transaction, scope, holder)
-            .await?;
-        active_applied_entries(raw, &rolled_back)
+        active_applied_entries(ledger.applied, &ledger.rolled_back)
     }
 
-    async fn load_applied_rows_in_transaction(
+    /// Decode every `applied` and `rolled-back` row against history, and
+    /// accept the remaining rows only as retired pairs (see
+    /// [`Self::load_ledger_read_only`]).
+    async fn load_ledger_in_transaction(
         &self,
         transaction: &mut Transaction,
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
-    ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
-        let rows = load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await?;
-        let mut result = Vec::with_capacity(rows.len());
-        for row in rows {
+    ) -> Result<Ledger, Diagnostic> {
+        let mut unmatched = Vec::new();
+        let mut applied = Vec::new();
+        for row in load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await? {
             let fence = persisted_fence(&row.payload, APPLIED_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -2095,21 +2121,17 @@ impl<'a> TypeDbMigrationStore<'a> {
                     return Err(record_identity_mismatch());
                 }
             }
-            let record = decoded.ok_or_else(record_identity_mismatch)?;
-            result.push(JournalEntry::from_store(row.sequence, record));
+            match decoded {
+                Some(record) => applied.push(JournalEntry::from_store(row.sequence, record)),
+                None => unmatched.push((
+                    row.sequence,
+                    false,
+                    self.absent(&row.payload, false, scope)?,
+                )),
+            }
         }
-        Ok(result)
-    }
-
-    async fn load_rolled_back_in_transaction(
-        &self,
-        transaction: &mut Transaction,
-        scope: &ExecutionScope,
-        holder: &LeaseHolderId,
-    ) -> Result<Vec<JournalEntry<RolledBackRecord>>, Diagnostic> {
-        let rows = load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await?;
-        let mut result = Vec::with_capacity(rows.len());
-        for row in rows {
+        let mut rolled_back = Vec::new();
+        for row in load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await? {
             let fence = persisted_fence(&row.payload, ROLLED_BACK_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -2122,10 +2144,34 @@ impl<'a> TypeDbMigrationStore<'a> {
                     return Err(record_identity_mismatch());
                 }
             }
-            let record = decoded.ok_or_else(record_identity_mismatch)?;
-            result.push(JournalEntry::from_store(row.sequence, record));
+            match decoded {
+                Some(record) => rolled_back.push(JournalEntry::from_store(row.sequence, record)),
+                None => {
+                    unmatched.push((row.sequence, true, self.absent(&row.payload, true, scope)?))
+                }
+            }
         }
-        Ok(result)
+        Ok(Ledger {
+            applied,
+            rolled_back,
+            retired: retire_pairs(unmatched)?,
+        })
+    }
+
+    /// Read a row no manifest decodes: a well-formed record of a migration
+    /// absent from history, or `migration_typedb_record_identity_mismatch`.
+    fn absent(
+        &self,
+        payload: &[u8],
+        rolled_back: bool,
+        scope: &ExecutionScope,
+    ) -> Result<InspectedLedgerRecord, Diagnostic> {
+        let record = inspect_ledger_record(payload, rolled_back, scope.managed_scope_id().as_str())
+            .map_err(|_| record_identity_mismatch())?;
+        if self.catalog.get(&record.migration_id).is_some() {
+            return Err(record_identity_mismatch());
+        }
+        Ok(record)
     }
 
     async fn load_open_plan_in_transaction(
@@ -2303,11 +2349,12 @@ impl<'a> TypeDbMigrationStore<'a> {
         .await
         .map_err(map_orm_error)?;
         let current = load_active_control(&mut transaction, lease).await?;
-        let raw = self
-            .load_applied_rows_in_transaction(&mut transaction, lease.scope(), lease.holder())
-            .await?;
-        let rolled_back = self
-            .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
+        let Ledger {
+            applied: raw,
+            rolled_back,
+            ..
+        } = self
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await?;
         let active = active_applied_entries(raw, &rolled_back)?;
         let is_active = active.iter().any(|entry| {
@@ -2396,8 +2443,9 @@ impl<'a> TypeDbMigrationStore<'a> {
         .map_err(map_orm_error)?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
-            .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
-            .await;
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
+            .await
+            .map(|ledger| ledger.rolled_back);
         let close = transaction.close().await.map_err(map_orm_error);
         match (result, close) {
             (Err(error), _) => Err(error),
@@ -2658,6 +2706,49 @@ struct StoredRow {
     key: String,
     payload: Vec<u8>,
     sequence: JournalSequence,
+}
+
+/// The applied and rolled-back records of one scope.
+struct Ledger {
+    applied: Vec<JournalEntry<AppliedRecord>>,
+    rolled_back: Vec<JournalEntry<RolledBackRecord>>,
+    /// Migrations absent from history whose rows formed retired pairs.
+    retired: BTreeSet<MigrationId>,
+}
+
+/// Pair the rows of migrations absent from history: in sequence order, each
+/// rolled-back row retires the latest earlier unpaired applied row with its
+/// identity and checksum, whose endpoints it must swap. An unpaired row of
+/// either kind is `migration_typedb_record_identity_mismatch`.
+fn retire_pairs(
+    mut rows: Vec<(JournalSequence, bool, InspectedLedgerRecord)>,
+) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+    rows.sort_by_key(|(sequence, _, _)| *sequence);
+    let mut open = Vec::<InspectedLedgerRecord>::new();
+    let mut retired = BTreeSet::new();
+    for (_, rolled_back, record) in rows {
+        if !rolled_back {
+            open.push(record);
+            continue;
+        }
+        let position = open
+            .iter()
+            .rposition(|applied| {
+                applied.migration_id == record.migration_id
+                    && applied.manifest_digest == record.manifest_digest
+            })
+            .ok_or_else(record_identity_mismatch)?;
+        let applied = open.remove(position);
+        if applied.source != record.target || applied.target != record.source {
+            return Err(record_identity_mismatch());
+        }
+        retired.insert(record.migration_id);
+    }
+    if open.is_empty() {
+        Ok(retired)
+    } else {
+        Err(record_identity_mismatch())
+    }
 }
 
 /// Require an exact active fence mirror inside a managed-database transaction.
@@ -3919,6 +4010,75 @@ pub(crate) mod tests {
         });
         DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), facts)
             .expect("declared fixture")
+    }
+
+    #[test]
+    fn only_retired_pairs_of_absent_migrations_are_accepted_unmatched() {
+        let context = supported_context(ManagedScopeId::new("retired-scope").unwrap());
+        let manifest = verified_manifest_for_context(&context);
+        let scope = ExecutionScope::new(context.scope_id().clone());
+        let holder = LeaseHolderId::new("retired-test").unwrap();
+        let lease = |fence| {
+            MigrationLease::new(
+                scope.clone(),
+                holder.clone(),
+                ExecutionFence::new(fence).unwrap(),
+            )
+        };
+        let applied = encode_applied(
+            &AppliedRecord::from_verified_manifest_contract(&lease(1), &manifest).unwrap(),
+        )
+        .unwrap();
+        let rolled_back = encode_rolled_back(
+            &RolledBackRecord::from_verified_manifest_contract(&lease(2), &manifest).unwrap(),
+        )
+        .unwrap();
+        let inspect = |bytes: &[u8], rolled_back| {
+            inspect_ledger_record(bytes, rolled_back, "retired-scope").unwrap()
+        };
+        let row = |sequence, rolled_back, bytes: &[u8]| {
+            (
+                JournalSequence::new(sequence).unwrap(),
+                rolled_back,
+                inspect(bytes, rolled_back),
+            )
+        };
+        assert_eq!(
+            retire_pairs(vec![row(4, true, &rolled_back), row(3, false, &applied)]).unwrap(),
+            BTreeSet::from([manifest.id().clone()])
+        );
+        // Still applied, retired before it was applied, retired twice, or
+        // retired by a record that does not swap the endpoints: refused.
+        let mut unswapped = inspect(&rolled_back, true);
+        std::mem::swap(&mut unswapped.source, &mut unswapped.target);
+        for rows in [
+            vec![row(1, false, &applied)],
+            vec![row(1, true, &rolled_back), row(2, false, &applied)],
+            vec![
+                row(1, false, &applied),
+                row(2, true, &rolled_back),
+                row(3, true, &rolled_back),
+            ],
+            vec![
+                row(1, false, &applied),
+                (JournalSequence::new(2).unwrap(), true, unswapped),
+            ],
+        ] {
+            assert_eq!(
+                retire_pairs(rows).unwrap_err().code().as_str(),
+                "migration_typedb_record_identity_mismatch"
+            );
+        }
+        // Only a well-formed record of this scope and kind is read.
+        let mut spaced = applied.clone();
+        spaced.push(b' ');
+        for (bytes, rolled_back, scope) in [
+            (&applied, false, "other-scope"),
+            (&applied, true, "retired-scope"),
+            (&spaced, false, "retired-scope"),
+        ] {
+            assert!(inspect_ledger_record(bytes, rolled_back, scope).is_err());
+        }
     }
 
     fn verified_manifest_for_context(

@@ -808,25 +808,7 @@ impl TypeDbMigrationRunner {
         let observation_authority =
             ManagedObservationAuthority::from_adopted(adopted_authority.as_ref());
         let catalog = VerifiedMigrationCatalog::new(graph.manifests().map(|(_, m)| m))?;
-        let import_binding = graph
-            .manifests()
-            .find(|(_, manifest)| manifest.is_legacy_bridge())
-            .map(|(_, bridge)| {
-                let authority = adopted_authority.as_deref().ok_or_else(|| {
-                    legacy_import_failure(
-                        "migration_legacy_adopted_genesis_missing",
-                        "legacy import requires adopted genesis authority",
-                    )
-                })?;
-                LegacyBridgeBinding::from_bridge(
-                    bridge,
-                    authority,
-                    &self.managed_database,
-                    &self.journal_database,
-                    self.context.scope_id().as_str(),
-                )
-            })
-            .transpose()?;
+        let import_binding = self.legacy_import_binding(graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         self.validate_pending_data_read_only(&store, graph, target)
@@ -943,25 +925,7 @@ impl TypeDbMigrationRunner {
         let observation_authority =
             ManagedObservationAuthority::from_adopted(adopted_authority.as_ref());
         let catalog = VerifiedMigrationCatalog::new(graph.manifests().map(|(_, m)| m))?;
-        let import_binding = graph
-            .manifests()
-            .find(|(_, manifest)| manifest.is_legacy_bridge())
-            .map(|(_, bridge)| {
-                let authority = adopted_authority.as_deref().ok_or_else(|| {
-                    legacy_import_failure(
-                        "migration_legacy_adopted_genesis_missing",
-                        "legacy import requires adopted genesis authority",
-                    )
-                })?;
-                LegacyBridgeBinding::from_bridge(
-                    bridge,
-                    authority,
-                    &self.managed_database,
-                    &self.journal_database,
-                    self.context.scope_id().as_str(),
-                )
-            })
-            .transpose()?;
+        let import_binding = self.legacy_import_binding(&graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         self.validate_pending_data_read_only(
@@ -1030,31 +994,12 @@ impl TypeDbMigrationRunner {
         let observation_authority =
             ManagedObservationAuthority::from_adopted(adopted_authority.as_ref());
         let catalog = VerifiedMigrationCatalog::new(graph.manifests().map(|(_, m)| m))?;
-        let import_binding = graph
-            .manifests()
-            .find(|(_, manifest)| manifest.is_legacy_bridge())
-            .map(|(_, bridge)| {
-                let authority = adopted_authority.as_deref().ok_or_else(|| {
-                    legacy_import_failure(
-                        "migration_legacy_adopted_genesis_missing",
-                        "legacy import requires adopted genesis authority",
-                    )
-                })?;
-                LegacyBridgeBinding::from_bridge(
-                    bridge,
-                    authority,
-                    &self.managed_database,
-                    &self.journal_database,
-                    self.context.scope_id().as_str(),
-                )
-            })
-            .transpose()?;
+        let import_binding = self.legacy_import_binding(&graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         let scope = ExecutionScope::new(self.context.scope_id().clone());
-        let basis: BTreeSet<MigrationId> = store
-            .load_applied_read_only(&scope)
-            .await?
+        let (applied, retired) = store.load_ledger_read_only(&scope).await?;
+        let basis: BTreeSet<MigrationId> = applied
             .iter()
             .map(|entry| entry.record().migration_id().clone())
             .collect();
@@ -1112,7 +1057,34 @@ impl TypeDbMigrationRunner {
         if let Some(diagnostic) = store.open_plan_diagnostic(&scope).await? {
             report.prepend_applied_ledger_drift(diagnostic);
         }
+        report.set_retired(retired);
         Ok(report)
+    }
+
+    /// Read this environment's applied set against the history in
+    /// `directory`, as `verify` reads it: one read transaction on the
+    /// journal, after its owner, control schema and import evidence are
+    /// checked, with no lease, write, schema install or database creation.
+    /// Retired pairs are accepted as in verify and are not applied.
+    pub async fn applied_read_only_in(
+        &self,
+        directory: &MigrationDirectory,
+    ) -> Result<BTreeSet<MigrationId>, MigrationDirectoryApplyError> {
+        self.require_supported_execution_binding()?;
+        let graph = self.discover_in(directory)?;
+        let adopted = self.verify_adopted_extension_state(directory).await?;
+        require_adoption_authority_pair(&graph, adopted.is_some())?;
+        let import_binding = self.legacy_import_binding(&graph, adopted.as_deref())?;
+        let catalog = VerifiedMigrationCatalog::new(graph.manifests().map(|(_, m)| m))?;
+        let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
+            .with_import_binding(import_binding);
+        let scope = ExecutionScope::new(self.context.scope_id().clone());
+        Ok(store
+            .load_applied_read_only(&scope)
+            .await?
+            .iter()
+            .map(|entry| entry.record().migration_id().clone())
+            .collect())
     }
 
     /// Abandon an open plan only at a completed manifest boundary with no
@@ -1129,25 +1101,7 @@ impl TypeDbMigrationRunner {
         let authority = ManagedObservationAuthority::from_adopted(adopted.as_ref());
         let catalog =
             VerifiedMigrationCatalog::new(graph.manifests().map(|(_, manifest)| manifest))?;
-        let import_binding = graph
-            .manifests()
-            .find(|(_, manifest)| manifest.is_legacy_bridge())
-            .map(|(_, bridge)| {
-                let adopted = adopted.as_deref().ok_or_else(|| {
-                    legacy_import_failure(
-                        "migration_legacy_adopted_genesis_missing",
-                        "legacy import requires adopted genesis authority",
-                    )
-                })?;
-                LegacyBridgeBinding::from_bridge(
-                    bridge,
-                    adopted,
-                    &self.managed_database,
-                    &self.journal_database,
-                    self.context.scope_id().as_str(),
-                )
-            })
-            .transpose()?;
+        let import_binding = self.legacy_import_binding(&graph, adopted.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         let scope = ExecutionScope::new(self.context.scope_id().clone());
@@ -1212,25 +1166,7 @@ impl TypeDbMigrationRunner {
         let observation_authority =
             ManagedObservationAuthority::from_adopted(adopted_authority.as_ref());
         let catalog = VerifiedMigrationCatalog::new(graph.manifests().map(|(_, m)| m))?;
-        let import_binding = graph
-            .manifests()
-            .find(|(_, manifest)| manifest.is_legacy_bridge())
-            .map(|(_, bridge)| {
-                let authority = adopted_authority.as_deref().ok_or_else(|| {
-                    legacy_import_failure(
-                        "migration_legacy_adopted_genesis_missing",
-                        "legacy import requires adopted genesis authority",
-                    )
-                })?;
-                LegacyBridgeBinding::from_bridge(
-                    bridge,
-                    authority,
-                    &self.managed_database,
-                    &self.journal_database,
-                    self.context.scope_id().as_str(),
-                )
-            })
-            .transpose()?;
+        let import_binding = self.legacy_import_binding(&graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
         store.ensure_control_schema().await?;
@@ -1555,6 +1491,33 @@ impl TypeDbMigrationRunner {
             self.context.scope_id().as_str(),
         )
         .await
+    }
+
+    /// Bind the legacy-frontier bridge of `graph`, if any, for import checks.
+    fn legacy_import_binding(
+        &self,
+        graph: &MigrationHistoryGraph,
+        adopted: Option<&AdoptedGenesisAuthority>,
+    ) -> Result<Option<LegacyBridgeBinding>, Diagnostic> {
+        graph
+            .manifests()
+            .find(|(_, manifest)| manifest.is_legacy_bridge())
+            .map(|(_, bridge)| {
+                let authority = adopted.ok_or_else(|| {
+                    legacy_import_failure(
+                        "migration_legacy_adopted_genesis_missing",
+                        "legacy import requires adopted genesis authority",
+                    )
+                })?;
+                LegacyBridgeBinding::from_bridge(
+                    bridge,
+                    authority,
+                    &self.managed_database,
+                    &self.journal_database,
+                    self.context.scope_id().as_str(),
+                )
+            })
+            .transpose()
     }
 
     async fn verify_adopted_extension_state(

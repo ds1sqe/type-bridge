@@ -688,6 +688,71 @@ pub(crate) fn inspect_plan_ids(
         .collect()
 }
 
+/// An applied or rolled-back record read without a manifest.
+///
+/// Nothing in it is trusted beyond being a well-formed record of the
+/// journal's scope; only the retired-pair rule reads records this way.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct InspectedLedgerRecord {
+    pub(crate) migration_id: type_bridge_contract::migration::MigrationId,
+    pub(crate) manifest_digest: type_bridge_contract::migration::MigrationManifestDigest,
+    /// Declared identity and managed semantics before the transition.
+    pub(crate) source: [Fingerprint; 2],
+    /// Declared identity and managed semantics after the transition.
+    pub(crate) target: [Fingerprint; 2],
+}
+
+/// Read an `applied` (or, with `rolled_back`, a `rolled-back`) payload
+/// without a manifest: canonical bytes with exactly the record's members,
+/// the v1 format, the kind, the journal's `scope` and a nonzero fence, a
+/// valid identity and checksum, and four fingerprints of the declared and
+/// semantic domains.
+pub(crate) fn inspect_ledger_record(
+    bytes: &[u8],
+    rolled_back: bool,
+    scope: &str,
+) -> Result<InspectedLedgerRecord, Diagnostic> {
+    let kind = if rolled_back {
+        "rolled-back"
+    } else {
+        "applied"
+    };
+    let fence = persisted_fence(bytes, kind)?;
+    // Both kinds have one member set.
+    let wire: AppliedWire = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+    ensure_header(
+        &wire.format,
+        &wire.kind,
+        &wire.scope,
+        wire.fence,
+        kind,
+        scope,
+        fence,
+    )?;
+    let fingerprint = |value: Value, domain: &str| {
+        serde_json::from_value::<Fingerprint>(value)
+            .ok()
+            .filter(|fingerprint| fingerprint.domain().as_str() == domain)
+            .ok_or_else(identity_mismatch)
+    };
+    const DECLARED: &str = "typebridge.schema.managed-declared-identity";
+    const SEMANTICS: &str = "typebridge.schema.managed-semantic";
+    Ok(InspectedLedgerRecord {
+        migration_id: inspect_migration_id(&wire.migration_id)?,
+        manifest_digest: type_bridge_contract::migration::MigrationManifestDigest::from_hex(
+            &wire.manifest_digest,
+        )?,
+        source: [
+            fingerprint(wire.source_declared, DECLARED)?,
+            fingerprint(wire.source_semantics, SEMANTICS)?,
+        ],
+        target: [
+            fingerprint(wire.target_declared, DECLARED)?,
+            fingerprint(wire.target_semantics, SEMANTICS)?,
+        ],
+    })
+}
+
 fn inspect_migration_id(
     value: &Value,
 ) -> Result<type_bridge_contract::migration::MigrationId, Diagnostic> {

@@ -63,6 +63,7 @@ pub enum MigrationDriftFinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MigrationVerifyReport {
     findings: Vec<MigrationDriftFinding>,
+    retired: Vec<MigrationId>,
     applied_frontier: Vec<MigrationId>,
     frontier_semantics: Option<ManagedSemanticSchemaFingerprint>,
     observed_semantics: Option<ManagedSemanticSchemaFingerprint>,
@@ -92,6 +93,17 @@ impl MigrationVerifyReport {
     /// Return the observed live managed semantics, when supplied.
     pub const fn observed_semantics(&self) -> Option<&ManagedSemanticSchemaFingerprint> {
         self.observed_semantics.as_ref()
+    }
+
+    /// Return the migrations absent from history whose ledger records were
+    /// accepted as applied-then-rolled-back pairs: information, not drift.
+    pub fn retired(&self) -> &[MigrationId] {
+        &self.retired
+    }
+
+    /// Record the retired migrations a backend's ledger read accepted.
+    pub fn set_retired(&mut self, retired: impl IntoIterator<Item = MigrationId>) {
+        self.retired = retired.into_iter().collect();
     }
 
     /// Prepend one independently observed applied-ledger drift.
@@ -195,6 +207,7 @@ pub fn verify_migration_state(
     }
 
     Ok(MigrationVerifyReport {
+        retired: Vec::new(),
         findings,
         applied_frontier,
         frontier_semantics,
