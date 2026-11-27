@@ -10,9 +10,22 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- The C ABI is 3.0.0, numbered like the product and a breaking line: it
+  replaces ABI 1.x (2.3.x) and the unreleased ABI 2.0. Regenerate every C
+  package and rebuild every consumer against the ABI 3.0 runtime archive
+  (`type-bridge-c-runtime-3.0.0-abi-3.0-<target>.tar.gz`), requiring
+  `find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)` or
+  `type-bridge = 3.0.0`. A runtime admits packages of its own ABI major
+  whose minor is not newer than its own; any other package is refused
+  before I/O with `c_schema_descriptor_abi_unsupported`, whose cause names
+  both versions (`descriptor_abi`, `runtime_abi` details). Generated
+  pkg-config metadata requires `type-bridge-abi >= 3.0.0, type-bridge-abi <
+  4.0.0`. `type_bridge_c_abi_major()` returns 3;
+  `type_bridge_runtime_version()` still reports the product version.
+
 - The generated C release example uses `tb_sdk` / `TB_SDK` in place of
   `tb_sdkv3` / `TB_SDKV3`. Regenerate C consumers and update includes,
-  symbols and package names for the ABI 2.0 runtime.
+  symbols and package names for the ABI 3.0 runtime.
 
 - Migrations write the companion suffix `__tb_journal` and
   `typebridge-internal-*` labels in place of `__tbv2_journal` and
@@ -444,7 +457,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   use `type_bridge_database_open` with `type_bridge_database_config_t` and
   `TYPE_BRIDGE_DATABASE_CONFIG_VERSION` (layout 2). All-zero embedded policies
   select direct defaults; existing TLS mode values retain their meaning.
-- C ABI 2.0 removes version suffixes from package opening and database
+- C ABI 3.0 removes version suffixes from package opening and database
   configuration. Signatures and descriptor version values are unchanged:
   - `type_bridge_schema_package_open_v2` → `type_bridge_schema_package_open`.
   - `type_bridge_schema_package_open_chunked_v2` → `type_bridge_schema_package_open_chunked`.
@@ -457,7 +470,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Regenerated C manager structs store `root_filter` instead of `binding` and
   `root_query`; manager filter references expose `value` instead of `query`.
   Use the generated open/filter/terminal functions and regenerate packages
-  for ABI 2.0. Read terminals now include borrowed write and proxy targets.
+  for ABI 3.0. Read terminals now include borrowed write and proxy targets.
 - `type_bridge_query_binding_iid` accepts `const type_bridge_iid_t *`;
   `type_bridge_query_binding_iid_in` accepts an array of validated IID
   pointers. Generated query binding wrappers use the same argument types.
@@ -488,7 +501,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `TYPE_BRIDGE_STAGED_TRANSACTION_OPTIONS_V1` → `TYPE_BRIDGE_STAGED_TRANSACTION_OPTIONS_VERSION`;
   `TYPE_BRIDGE_PLAN_OPTIONS_V1_INIT` → `TYPE_BRIDGE_PLAN_OPTIONS_VERSION_INIT`;
   `TYPE_BRIDGE_PLAN_OPTIONS_V1` → `TYPE_BRIDGE_PLAN_OPTIONS_VERSION`.
-- C ABI 2.0 query and plan exports use unversioned names; regenerate C packages:
+- C ABI 3.0 query and plan exports use unversioned names; regenerate C packages:
   `type_bridge_database_query_execute_v1` → `type_bridge_database_query_execute`;
   `type_bridge_proxy_query_execute_v1` → `type_bridge_proxy_query_execute`;
   `type_bridge_query_binding_iid_in_v1` → `type_bridge_query_binding_iid_in`;
@@ -1689,10 +1702,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `item.price.le(Account.balance)` (TypeScript) or
   `item.price <= Account.balance` (Python); the handle receiving `where()`
   resolves the token, and a token of another model is refused.
-- C ABI 2.0 includes typed scalar carriers, held model/scalar/tuple selections,
+- C ABI 3.0 includes typed scalar carriers, held model/scalar/tuple selections,
   frozen recording caches, and borrowed model views checked against generated
   layout digests. Result owners may outlive recordings and transactions.
-  Regenerate old packages and rebuild consumers for the ABI 2.0 target.
+  Regenerate old packages and rebuild consumers for the ABI 3.0 target.
 
 - Generated C authoring handles stay 16 bytes regardless of model width and reuse
   per-recording model metadata. Boolean unset selections and nominal unordered
@@ -1700,7 +1713,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   during the call.
 - Explicit `fetch` terminals in the Python, TypeScript, Rust and C plan
   builders; plain writes keep their matched-count default.
-- C ABI 2.0 includes borrowed row and document cursors with typed scalar
+- C ABI 3.0 includes borrowed row and document cursors with typed scalar
   getters, attribute-kind queries and optional role-player access.
 - Fetch documents on direct and staged query-plan execution, with schema-derived
   validation, bounded answers, and Python, TypeScript and Rust answer variants.
@@ -1756,8 +1769,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `type_bridge_{scope}_projected_batch_explain_v1` and
   `..._projected_batch_explain_delete_returning`, the proxy pairs, and in
   generated packages `{prefix}_{scope}_query_explain_{kind}` and
-  `{manager}_{scope}_explain_{op}`. The 44 exports are additive; the ABI
-  version stays 2.0.0. The new generated names are reserved, so a schema
+  `{manager}_{scope}_explain_{op}`. The 44 exports are part of ABI 3.0.
+  The new generated names are reserved, so a schema
   whose names collide with them is refused at generation.
 
 ### Changed
@@ -1872,7 +1885,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   connections, with no 24-hour maximum. Signed timeout inputs of zero or
   less mean no deadline; Rust uses `QueryTimeout`. Server ceilings remain
   tighten-only, and a dispatched commit runs to its actual outcome. Raw and
-  schema calls retain their previous defaults. C ABI 2.0 uses the same
+  schema calls retain their previous defaults. C ABI 3.0 uses the same
   60,000 ms default and signed timeout semantics. Frozen parity tests pass
   their historical policy values explicitly.
 - Proxy request freshness is independent of execution duration. Configure
