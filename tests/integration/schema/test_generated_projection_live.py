@@ -2393,7 +2393,7 @@ def _sdk_models_counter_plan_lifecycle(generated: ModuleType, database: Database
     session = generated.Counter.query(transaction)
     root = session.exact(generated.Counter)
     pending = asyncio.run(session.select(root).count_by(root))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
         pending.result()
     session.close()
     _model_plan_mark("borrowed_transaction_lifecycle.staged_count")
@@ -3869,11 +3869,11 @@ def test_generated_delete_returning_preserves_stored_values_and_players_live(
     assert deleted_person.score.value == 17
     assert people.get_by_iid(person.iid) is None
     assert people.delete_many_returning([person]).items == []
-    with pytest.raises(ValueError, match="thing_deleted"):
+    with pytest.raises(TypeBridgeError, match="thing_deleted"):
         deleted_person.score = generated.Score(30)
-    with pytest.raises(ValueError, match="thing_deleted"):
+    with pytest.raises(TypeBridgeError, match="thing_deleted"):
         people.delete(deleted_person)
-    with pytest.raises(ValueError, match="thing_deleted"):
+    with pytest.raises(TypeBridgeError, match="thing_deleted"):
         memberships.delete(deleted_relation)
 
     batch_people = [
@@ -3894,9 +3894,9 @@ def test_generated_delete_returning_preserves_stored_values_and_players_live(
         assert snapshot is not original
         assert snapshot.deleted is True
         assert people.get_by_iid(snapshot.iid) is None
-        with pytest.raises(ValueError, match="thing_deleted"):
+        with pytest.raises(TypeBridgeError, match="thing_deleted"):
             snapshot.score = generated.Score(30)
-        with pytest.raises(ValueError, match="thing_deleted"):
+        with pytest.raises(TypeBridgeError, match="thing_deleted"):
             people.delete(snapshot)
 
 
@@ -4772,7 +4772,6 @@ def test_generated_projection_round_trips_live_models(
     # The core checks the member count at assignment, with its own code.
     with pytest.raises(TypeBridgeError) as too_many_aliases:
         person.aliases = [generated.Aliases(name) for name in ("a", "b", "c", "d")]
-    assert isinstance(too_many_aliases.value, ValueError)
     assert too_many_aliases.value.code == "field_cardinality_violation"
     assert too_many_aliases.value.details["actual_count"] == {"kind": "count", "value": 4}
     assert too_many_aliases.value.details["maximum_count"] == {"kind": "count", "value": 3}
@@ -5138,10 +5137,7 @@ def test_generated_projection_round_trips_live_models(
         (True, 7, (1, 7)),
         (True, 9, (1, 9)),
     ]
-    with pytest.raises(
-        TypeBridgeError,
-        match="The typed query plan does not satisfy the generated query contract",
-    ) as non_numeric_reducer_error:
+    with pytest.raises(TypeBridgeError, match="reduce_input_domain") as non_numeric_reducer_error:
         all_people_query.reduce(
             generated.sum_(person_var.field(generated.Person.identifier)),
         )
@@ -5960,7 +5956,7 @@ def test_generated_projection_round_trips_live_models(
                 query.group_by(root.field(generated.Robot.robot_id)).reduce(generated.count(root))
             )
             assert isinstance(pending, Pending)
-            with pytest.raises(RuntimeError):
+            with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
                 pending.result()
             session.close()
             del query, session
