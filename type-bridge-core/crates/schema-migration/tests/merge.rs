@@ -893,14 +893,28 @@ fn named_drops_are_accepted_and_every_other_one_still_blocks() {
         3
     );
 
-    let mut unknown = blocking.clone();
-    unknown.insert("declaration nobody".to_owned());
-    match accepting(&unknown) {
-        Err(MigrationMergeError::Contract(diagnostic)) => assert_eq!(
-            diagnostic.code().as_str(),
-            "migration_merge_unknown_accepted_drop"
-        ),
-        other => panic!("an unknown accepted key is refused, got {other:?}"),
+    // An unknown key, or one in another spelling, is refused with the
+    // nearest blocking keys.
+    for wrong in ["declaration nobody", r#"{"kind":"owns","value":"age"}"#] {
+        let mut unknown = blocking.clone();
+        unknown.insert(wrong.to_owned());
+        match accepting(&unknown) {
+            Err(MigrationMergeError::Contract(diagnostic)) => {
+                assert_eq!(
+                    diagnostic.code().as_str(),
+                    "migration_merge_unknown_accepted_drop"
+                );
+                let Some(DiagnosticDetailValue::Text(hint)) = diagnostic.details().get("hint")
+                else {
+                    panic!("the nearest keys are quoted: {diagnostic:?}");
+                };
+                assert!(
+                    hint.starts_with("the nearest blocking keys are: `"),
+                    "{hint}"
+                );
+            }
+            other => panic!("an unknown accepted key is refused, got {other:?}"),
+        }
     }
 }
 
@@ -1202,4 +1216,155 @@ fn a_redefinition_that_drops_its_specialization_frees_the_removed_role() {
         report.contains(&entry("relates r1 m1", Dropped(Ours))),
         "{report:?}"
     );
+}
+
+/// Every key kind the merge produces has one text spelling, which parses
+/// back to the same key. Labels need no escaping: the label grammar admits
+/// no space, `.`, `:`, `@` or parenthesis, so Unicode and hyphenated labels
+/// round-trip as written.
+#[test]
+fn every_key_kind_prints_and_parses_one_spelling() {
+    use type_bridge_contract::id::{AttributeId, FunctionId, Label, RoleId};
+    use type_bridge_contract::schema::{
+        AnnotationFactId, AnnotationKindId, AnnotationSubjectId, OwnsFactId, PlaysFactId,
+        RelatesFactId, SubFactId, ValueFactId,
+    };
+
+    let entity = |label: &str| TypeId::new(TypeKind::Entity, label).unwrap();
+    let relation = |label: &str| TypeId::new(TypeKind::Relation, label).unwrap();
+    let owns = OwnsFactId::new(entity("person"), AttributeId::new("nick-name").unwrap()).unwrap();
+    let relates = RelatesFactId::new(
+        relation("employment"),
+        RoleId::new("employment", "employee").unwrap(),
+    )
+    .unwrap();
+    let plays = PlaysFactId::new(
+        relation("größe"),
+        RoleId::new("employment", "employee").unwrap(),
+    )
+    .unwrap();
+    let sub = SubFactId::new(entity("employee"), entity("person")).unwrap();
+    let annotation = |subject, kind| {
+        SchemaMergeKey::Fact(SchemaFactId::Annotation(AnnotationFactId::new(
+            subject, kind,
+        )))
+    };
+    let cases = vec![
+        (
+            SchemaMergeKey::Declaration(Label::new("company").unwrap()),
+            "declaration company",
+        ),
+        (SchemaMergeKey::Sub(entity("x")), "sub entity x"),
+        (
+            SchemaMergeKey::Sub(TypeId::new(TypeKind::Attribute, "full-name").unwrap()),
+            "sub attribute full-name",
+        ),
+        (
+            SchemaMergeKey::Capability(CapabilityId::new("schema.doc-meta").unwrap()),
+            "capability schema.doc-meta",
+        ),
+        (
+            SchemaMergeKey::Fact(SchemaFactId::Value(ValueFactId::new(
+                AttributeId::new("name").unwrap(),
+            ))),
+            "value name",
+        ),
+        (
+            SchemaMergeKey::Fact(SchemaFactId::Owns(owns.clone())),
+            "owns entity person.nick-name",
+        ),
+        (
+            SchemaMergeKey::Fact(SchemaFactId::Relates(relates.clone())),
+            "relates employment:employee",
+        ),
+        (
+            SchemaMergeKey::Fact(SchemaFactId::Plays(plays.clone())),
+            "plays relation größe employment:employee",
+        ),
+        (
+            SchemaMergeKey::Fact(SchemaFactId::Function(FunctionId::new("count").unwrap())),
+            "function count",
+        ),
+        (
+            annotation(
+                AnnotationSubjectId::Type(TypeId::new(TypeKind::Struct, "point").unwrap()),
+                AnnotationKindId::Doc,
+            ),
+            "annotation type struct point @doc",
+        ),
+        (
+            annotation(
+                AnnotationSubjectId::Sub(sub),
+                AnnotationKindId::meta("owner").unwrap(),
+            ),
+            "annotation sub entity employee person @meta(owner)",
+        ),
+        (
+            annotation(
+                AnnotationSubjectId::Value(ValueFactId::new(AttributeId::new("age").unwrap())),
+                AnnotationKindId::Range,
+            ),
+            "annotation value age @range",
+        ),
+        (
+            annotation(
+                AnnotationSubjectId::Relates(relates),
+                AnnotationKindId::Card,
+            ),
+            "annotation relates employment:employee @card",
+        ),
+        (
+            annotation(AnnotationSubjectId::Plays(plays), AnnotationKindId::Card),
+            "annotation plays relation größe employment:employee @card",
+        ),
+        (
+            annotation(
+                AnnotationSubjectId::Function(FunctionId::new("count").unwrap()),
+                AnnotationKindId::Doc,
+            ),
+            "annotation function count @doc",
+        ),
+    ];
+    let mut cases = cases
+        .into_iter()
+        .map(|(key, text)| (key, text.to_owned()))
+        .collect::<Vec<_>>();
+    for (kind, text) in [
+        (AnnotationKindId::Abstract, "abstract"),
+        (AnnotationKindId::Independent, "independent"),
+        (AnnotationKindId::Key, "key"),
+        (AnnotationKindId::Unique, "unique"),
+        (AnnotationKindId::Distinct, "distinct"),
+        (AnnotationKindId::Card, "card"),
+        (AnnotationKindId::Regex, "regex"),
+        (AnnotationKindId::Range, "range"),
+        (AnnotationKindId::Values, "values"),
+        (AnnotationKindId::Doc, "doc"),
+    ] {
+        cases.push((
+            annotation(AnnotationSubjectId::Owns(owns.clone()), kind),
+            format!("annotation owns entity person.nick-name @{text}"),
+        ));
+    }
+    for (key, text) in cases {
+        assert_eq!(key.to_string(), text);
+        assert_eq!(text.parse::<SchemaMergeKey>().unwrap(), key, "{text}");
+    }
+    for malformed in [
+        r#"{"kind":"value","value":"name"}"#,
+        "value",
+        "value na me",
+        "owns person.nickname",
+        "relates employment",
+        "annotation value age @bogus",
+        "sub entity x y",
+        "declaration",
+    ] {
+        let error = malformed.parse::<SchemaMergeKey>().unwrap_err();
+        assert_eq!(
+            error.code().as_str(),
+            "migration_merge_unknown_accepted_drop",
+            "{malformed}"
+        );
+    }
 }

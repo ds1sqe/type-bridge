@@ -914,9 +914,10 @@ and changed meaning of user callbacks.
 ### Report encoding
 
 A report is the array of entries in key order. Each entry is
-`{"base":ITEM,"key":KEY,"ours":ITEM,"outcome":OUTCOME,"theirs":ITEM,"workspace":ITEM}`,
+`{"base":ITEM,"key":KEY,"key_text":S,"ours":ITEM,"outcome":OUTCOME,"theirs":ITEM,"workspace":ITEM}`,
 an absent value being `null`. `KEY` is `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`
-(a label, a type, a fact identity or a capability id); `ITEM` is
+(a label, a type, a fact identity or a capability id) and `key_text` its
+[text spelling](#key-spelling); `ITEM` is
 `{"kind":"fact","value":FACT}` or `{"kind":"capability","value":ID}`;
 `OUTCOME` is `{"kind":"kept"|"dropped"|"overridden","value":SIDE}`,
 `{"kind":"structural"|"undecided","value":{"cause":CODE,"side":SIDE}}`,
@@ -930,10 +931,43 @@ The text form prints each entry as `OUTCOME_TEXT: KEY_TEXT`, then four lines
 Entries are separated by one newline. `OUTCOME_TEXT` is `kept SIDE`,
 `dropped SIDE`, `overridden SIDE`, `structural SIDE (CODE)`,
 `undecided SIDE (CODE)`, `conflict KIND`, `unresolved KIND`,
-`accepted OUTCOME_TEXT` or `workspace_only`. `KEY_TEXT`, the spelling
-`--accept-drop` takes, is `declaration L`, `sub TYPE` (the subtype's canonical
-JSON), the fact identity's canonical JSON, or `capability ID`. The CLI
-prints the report under `report:` with each line indented by two spaces.
+`accepted OUTCOME_TEXT` or `workspace_only`, and `KEY_TEXT` is the key's
+text spelling. The CLI prints the report under `report:` with each line
+indented by two spaces.
+
+### Key spelling
+
+Every merge key has one text spelling. The text report prints it, the JSON
+report carries it as `key_text`, and `--accept-drop` takes it and nothing
+else:
+
+```text
+KEY        = "declaration " LABEL | "sub " TYPE | "capability " CAPABILITY
+           | "annotation " SUBJECT " @" ANNOTATION | FACT
+FACT       = "value " LABEL | "owns " TYPE "." LABEL | "relates " LABEL ":" LABEL
+           | "plays " TYPE " " LABEL ":" LABEL | "function " LABEL
+SUBJECT    = "type " TYPE | "sub " TYPE " " LABEL | FACT
+TYPE       = ("entity" | "relation" | "attribute" | "struct") " " LABEL
+ANNOTATION = "abstract" | "independent" | "key" | "unique" | "distinct" | "card"
+           | "regex" | "range" | "values" | "doc" | "meta(" LABEL ")"
+```
+
+`declaration` names a type or struct label, `sub` a subtype (its supertype
+is the value), `value` an attribute, `owns` an owner and attribute,
+`relates` a relation and its role, `plays` a player and a role's declaring
+relation and label, and a `sub` subject a subtype and its supertype (same
+kind). The type kind is spelled where a key could otherwise name two types
+(an owner or player may be an entity or a relation). Labels admit no space,
+`.`, `:`, `@` or parenthesis, so no spelling needs escaping; each parses
+back to the same key. Examples: `declaration company`, `sub entity
+employee`, `value name`, `owns entity person.nickname`, `relates
+employment:employee`, `plays entity person employment:employee`, `function
+count`, `annotation owns entity person.nickname @card`, `annotation value age
+@range`, `annotation type entity person @abstract`, `annotation sub entity
+employee person @meta(owner)`, `capability schema.doc-meta`. A key that does
+not parse, or names no blocking entry, is
+`migration_merge_unknown_accepted_drop`, with a `hint` quoting the nearest
+blocking keys.
 
 ## Transplanting a branch
 
@@ -1019,7 +1053,7 @@ workspace that keeps both:
 <!-- migration-example: merge-report.json -->
 
 ```json
-{"arms":[{"id":"example/0003_sync-arm-1","parent":"example/0002_company","reversible":true,"safety":"additive"},{"id":"example/0003_sync-arm-2","parent":"example/0002_team","reversible":true,"safety":"additive"}],"base":"example/0001_person","entries":[{"base":null,"key":{"kind":"declaration","value":"company"},"ours":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}},"outcome":{"kind":"kept","value":"ours"},"theirs":null,"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}}},{"base":null,"key":{"kind":"declaration","value":"team"},"ours":null,"outcome":{"kind":"kept","value":"theirs"},"theirs":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}},"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}}}],"format":"typebridge.migration-merge-report/v1","heads":["example/0002_company","example/0002_team"],"join":"example/0003_sync","opaque_transplants":[],"status":"merged"}
+{"arms":[{"id":"example/0003_sync-arm-1","parent":"example/0002_company","reversible":true,"safety":"additive"},{"id":"example/0003_sync-arm-2","parent":"example/0002_team","reversible":true,"safety":"additive"}],"base":"example/0001_person","entries":[{"base":null,"key":{"kind":"declaration","value":"company"},"key_text":"declaration company","ours":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}},"outcome":{"kind":"kept","value":"ours"},"theirs":null,"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}}},{"base":null,"key":{"kind":"declaration","value":"team"},"key_text":"declaration team","ours":null,"outcome":{"kind":"kept","value":"theirs"},"theirs":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}},"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}}}],"format":"typebridge.migration-merge-report/v1","heads":["example/0002_company","example/0002_team"],"join":"example/0003_sync","opaque_transplants":[],"status":"merged"}
 ```
 
 `base` and `join` are `null` for genesis and for a refusal; `status` is
@@ -1093,7 +1127,7 @@ environment `staging`:
 <!-- migration-example: rebase-report.json -->
 
 ```json
-{"base":"example/0001_person","branch":"example/0002_team","entries":[{"base":null,"key":{"kind":"declaration","value":"company"},"ours":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}},"outcome":{"kind":"kept","value":"ours"},"theirs":null,"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}}},{"base":null,"key":{"kind":"declaration","value":"team"},"ours":null,"outcome":{"kind":"kept","value":"theirs"},"theirs":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}},"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}}}],"environments":["staging"],"format":"typebridge.migration-rebase-report/v1","migrations":[{"id":"example/0003_team","parent":"example/0002_company","replaces":"example/0002_team","reversible":true,"safety":"additive"}],"onto":"example/0002_company","opaque_transplants":[],"reaches_workspace":true,"removed":["example/0002_team"],"skipped":[],"status":"rebased"}
+{"base":"example/0001_person","branch":"example/0002_team","entries":[{"base":null,"key":{"kind":"declaration","value":"company"},"key_text":"declaration company","ours":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}},"outcome":{"kind":"kept","value":"ours"},"theirs":null,"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}}},{"base":null,"key":{"kind":"declaration","value":"team"},"key_text":"declaration team","ours":null,"outcome":{"kind":"kept","value":"theirs"},"theirs":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}},"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}}}],"environments":["staging"],"format":"typebridge.migration-rebase-report/v1","migrations":[{"id":"example/0003_team","parent":"example/0002_company","replaces":"example/0002_team","reversible":true,"safety":"additive"}],"onto":"example/0002_company","opaque_transplants":[],"reaches_workspace":true,"removed":["example/0002_team"],"skipped":[],"status":"rebased"}
 ```
 
 `migrations` are `{id,parent,replaces,reversible,safety}`; `removed` lists the

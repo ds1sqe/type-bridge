@@ -176,7 +176,7 @@ const CONTRACT: &str = "entity person, owns person-id @key, owns full-name, \
 /// Theirs' removal of `name`'s value type cannot be proven impossible (an
 /// ownership's value-type path is not intrinsic), so merging into `MERGED`
 /// accepts it as dropped: [`KEEP_NAME`].
-const KEEP_NAME: &str = r#"{"kind":"value","value":"name"}"#;
+const KEEP_NAME: &str = "value name";
 const MERGED: &str = "entity person, owns person-id @key, owns full-name, \
     owns nickname @card(0..2); entity company, owns name; attribute person-id, value string; \
     attribute name, value string; attribute full-name, value string; \
@@ -378,7 +378,7 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
     for expected in [
         "conflict add_add: ",
         "structural theirs (",
-        "accepted undecided theirs (schema_delta_missing_dependency): {\"kind\":\"value\",\"value\":\"name\"}",
+        "accepted undecided theirs (schema_delta_missing_dependency): value name",
     ] {
         assert!(report.contains(expected), "{expected}\n{report}");
     }

@@ -100,8 +100,9 @@ enum MigrationCommand {
         /// A head to join (app/name); give two, or none to join the only two heads.
         #[arg(long = "head")]
         heads: Vec<String>,
-        /// A dropped, undecided or unresolved change to drop on purpose, by
-        /// its report key; repeat for each.
+        /// A dropped, undecided or unresolved change to give up on purpose,
+        /// by its key as the report prints it (`value name`, `owns entity
+        /// person.nickname`); repeat for each.
         #[arg(long = "accept-drop")]
         accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.
@@ -119,8 +120,9 @@ enum MigrationCommand {
         /// An environment that must not hold the branch; repeat for each.
         #[arg(long = "environment", required = true)]
         environments: Vec<String>,
-        /// A dropped, undecided or unresolved change to drop on purpose, by
-        /// its report key; repeat for each.
+        /// A dropped, undecided or unresolved change to give up on purpose,
+        /// by its key as the report prints it (`value name`, `owns entity
+        /// person.nickname`); repeat for each.
         #[arg(long = "accept-drop")]
         accepted_drops: Vec<String>,
         /// Select stable human or machine-readable output.

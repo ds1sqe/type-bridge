@@ -1262,7 +1262,7 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
         "--name",
         "sync",
         "--accept-drop",
-        r#"{"kind":"value","value":"name"}"#,
+        "value name",
     ]);
     eprintln!("migration merge --name sync:\n{merged}");
     for needle in [

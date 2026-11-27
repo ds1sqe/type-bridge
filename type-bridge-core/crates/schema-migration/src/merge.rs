@@ -16,9 +16,11 @@ use serde::Serialize;
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::codec::{FormatVersion, to_canonical_json};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
-use type_bridge_contract::id::{Label, TypeId};
+use type_bridge_contract::id::{AttributeId, FunctionId, Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
-    DeclaredSchema, DocumentId, SchemaFact, SchemaFactId, SourceSpan,
+    AnnotationFactId, AnnotationKindId, AnnotationSubjectId, DeclaredSchema, DocumentId,
+    OwnsFactId, PlaysFactId, RelatesFactId, SchemaFact, SchemaFactId, SourceSpan, SubFactId,
+    ValueFactId,
 };
 use type_bridge_schema::{
     DeltaError, FactAssembler, FactDependencyGraph, ManagedDeltaContext, managed_schema_state,
@@ -36,6 +38,24 @@ use crate::manifest::delta_diagnostic;
 /// capability by its id. Keys order by kind in this order, then by identity.
 ///
 /// Serializes as `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`.
+/// Displays and parses ([`str::parse`]) as one text spelling, the one the
+/// text report prints and `--accept-drop` takes:
+///
+/// ```text
+/// KEY     = "declaration " LABEL | "sub " TYPE | "capability " CAPABILITY
+///         | "annotation " SUBJECT " @" ANNOTATION | FACT
+/// FACT    = "value " LABEL | "owns " TYPE "." LABEL | "relates " LABEL ":" LABEL
+///         | "plays " TYPE " " LABEL ":" LABEL | "function " LABEL
+/// SUBJECT = "type " TYPE | "sub " TYPE " " LABEL | FACT
+/// TYPE    = ("entity" | "relation" | "attribute" | "struct") " " LABEL
+/// ANNOTATION = "abstract" | "independent" | "key" | "unique" | "distinct"
+///         | "card" | "regex" | "range" | "values" | "doc" | "meta(" LABEL ")"
+/// ```
+///
+/// `relates` names the relation and its role; `plays` the player and the
+/// role's declaring relation and label; a `sub` subject the subtype and its
+/// supertype (same kind). Labels never contain a space, `.`, `:`, `@` or
+/// parentheses, so no spelling needs escaping.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SchemaMergeKey {
@@ -155,9 +175,10 @@ pub enum SchemaMergeOutcome {
 
 /// One classified key of a three-way merge.
 ///
-/// Serializes with members `base`, `key`, `ours`, `outcome`, `theirs` and
-/// `workspace`; an absent value is `null`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Serializes with members `base`, `key`, `key_text` (the key's text
+/// spelling), `ours`, `outcome`, `theirs` and `workspace`; an absent value is
+/// `null`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaMergeEntry {
     key: SchemaMergeKey,
     base: Option<SchemaMergeItem>,
@@ -223,20 +244,21 @@ impl SchemaMergeReport {
 
     /// Accept the blocking entries `keys` names (see [`merge_declared_schemas`]).
     fn accept_drops(mut self, keys: &BTreeSet<String>) -> Result<Self, MigrationMergeError> {
-        for key in keys {
-            let entry = self
+        let blocking = self
+            .entries
+            .iter()
+            .filter(|entry| entry.blocks())
+            .map(|entry| entry.key.to_string())
+            .collect::<Vec<_>>();
+        for text in keys {
+            let key = parse_key(text);
+            let Some(entry) = self
                 .entries
                 .iter_mut()
-                .find(|entry| entry.blocks() && entry.key.to_string() == *key)
-                .ok_or_else(|| {
-                    Diagnostic::new(
-                        DiagnosticCategory::InvalidContract,
-                        DiagnosticCode::new("migration_merge_unknown_accepted_drop")
-                            .expect("static merge code"),
-                        "an accepted drop names no dropped, undecided or unresolved entry",
-                    )
-                    .with_detail("key", key.clone())
-                })?;
+                .find(|entry| entry.blocks() && Some(&entry.key) == key.as_ref())
+            else {
+                return Err(unknown_key(text, &blocking).into());
+            };
             entry.accept();
         }
         if self.entries.iter().any(SchemaMergeEntry::blocks) {
@@ -276,6 +298,31 @@ impl SchemaMergeReport {
     }
 }
 
+impl Serialize for SchemaMergeEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            base: &'a Option<SchemaMergeItem>,
+            key: &'a SchemaMergeKey,
+            key_text: String,
+            ours: &'a Option<SchemaMergeItem>,
+            outcome: &'a SchemaMergeOutcome,
+            theirs: &'a Option<SchemaMergeItem>,
+            workspace: &'a Option<SchemaMergeItem>,
+        }
+        Wire {
+            base: &self.base,
+            key: &self.key,
+            key_text: self.key.to_string(),
+            ours: &self.ours,
+            outcome: &self.outcome,
+            theirs: &self.theirs,
+            workspace: &self.workspace,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl SchemaMergeEntry {
     fn blocks(&self) -> bool {
         matches!(
@@ -293,18 +340,263 @@ impl SchemaMergeEntry {
     }
 }
 
-/// Displays as `declaration L`, `sub {TYPE}`, a fact identity's canonical JSON
-/// or `capability ID`: the spelling the report prints and an accepted drop
-/// names.
 impl fmt::Display for SchemaMergeKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Declaration(label) => write!(formatter, "declaration {}", label.as_str()),
-            Self::Sub(id) => write!(formatter, "sub {}", json(id)),
-            Self::Fact(id) => formatter.write_str(&json(id)),
+            Self::Declaration(label) => write!(formatter, "declaration {label}"),
+            Self::Sub(id) => write!(formatter, "sub {}", TypeText(id)),
+            Self::Fact(id) => match id {
+                SchemaFactId::Annotation(id) => {
+                    formatter.write_str("annotation ")?;
+                    match id.subject() {
+                        AnnotationSubjectId::Type(id) => write!(formatter, "type {}", TypeText(id)),
+                        AnnotationSubjectId::Sub(id) => write!(
+                            formatter,
+                            "sub {} {}",
+                            TypeText(id.subtype()),
+                            id.supertype().label()
+                        ),
+                        AnnotationSubjectId::Value(id) => {
+                            fact_text(formatter, &SchemaFactId::Value(id.clone()))
+                        }
+                        AnnotationSubjectId::Owns(id) => {
+                            fact_text(formatter, &SchemaFactId::Owns(id.clone()))
+                        }
+                        AnnotationSubjectId::Relates(id) => {
+                            fact_text(formatter, &SchemaFactId::Relates(id.clone()))
+                        }
+                        AnnotationSubjectId::Plays(id) => {
+                            fact_text(formatter, &SchemaFactId::Plays(id.clone()))
+                        }
+                        AnnotationSubjectId::Function(id) => {
+                            fact_text(formatter, &SchemaFactId::Function(id.clone()))
+                        }
+                    }?;
+                    match id.kind() {
+                        AnnotationKindId::Meta(key) => write!(formatter, " @meta({key})"),
+                        kind => write!(formatter, " @{}", annotation_text(kind)),
+                    }
+                }
+                id => fact_text(formatter, id),
+            },
             Self::Capability(id) => write!(formatter, "capability {}", id.as_str()),
         }
     }
+}
+
+/// A type as `KIND LABEL`.
+struct TypeText<'a>(&'a TypeId);
+
+impl fmt::Display for TypeText<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.0.kind() {
+            TypeKind::Entity => "entity",
+            TypeKind::Relation => "relation",
+            TypeKind::Attribute => "attribute",
+            TypeKind::Struct => "struct",
+        };
+        write!(formatter, "{kind} {}", self.0.label())
+    }
+}
+
+const ANNOTATION_KINDS: [(AnnotationKindId, &str); 10] = [
+    (AnnotationKindId::Abstract, "abstract"),
+    (AnnotationKindId::Independent, "independent"),
+    (AnnotationKindId::Key, "key"),
+    (AnnotationKindId::Unique, "unique"),
+    (AnnotationKindId::Distinct, "distinct"),
+    (AnnotationKindId::Card, "card"),
+    (AnnotationKindId::Regex, "regex"),
+    (AnnotationKindId::Range, "range"),
+    (AnnotationKindId::Values, "values"),
+    (AnnotationKindId::Doc, "doc"),
+];
+
+fn annotation_text(kind: &AnnotationKindId) -> &'static str {
+    ANNOTATION_KINDS
+        .iter()
+        .find(|(known, _)| known == kind)
+        .map_or("meta", |(_, text)| text)
+}
+
+/// Write a value, owns, relates, plays or function identity.
+fn fact_text(formatter: &mut fmt::Formatter<'_>, id: &SchemaFactId) -> fmt::Result {
+    match id {
+        SchemaFactId::Value(id) => write!(formatter, "value {}", id.attribute()),
+        SchemaFactId::Owns(id) => write!(
+            formatter,
+            "owns {}.{}",
+            TypeText(id.owner()),
+            id.attribute()
+        ),
+        SchemaFactId::Relates(id) => {
+            write!(
+                formatter,
+                "relates {}:{}",
+                id.relation().label(),
+                id.role().label()
+            )
+        }
+        SchemaFactId::Plays(id) => write!(
+            formatter,
+            "plays {} {}:{}",
+            TypeText(id.player()),
+            id.role().declaring_relation(),
+            id.role().label()
+        ),
+        SchemaFactId::Function(id) => write!(formatter, "function {id}"),
+        // Types, structs, subtypes and annotations have their own keys.
+        other => formatter.write_str(&json(other)),
+    }
+}
+
+/// Parses the spelling [`SchemaMergeKey`]'s `Display` prints; anything else,
+/// including a label the label grammar refuses, is
+/// `migration_merge_unknown_accepted_drop`.
+impl std::str::FromStr for SchemaMergeKey {
+    type Err = Diagnostic;
+
+    fn from_str(text: &str) -> Result<Self, Diagnostic> {
+        parse_key(text).ok_or_else(|| unknown_key(text, &[]))
+    }
+}
+
+fn parse_key(text: &str) -> Option<SchemaMergeKey> {
+    let (head, rest) = text.split_once(' ')?;
+    match head {
+        "declaration" => Label::new(rest).ok().map(SchemaMergeKey::Declaration),
+        "sub" => parse_type(rest).map(SchemaMergeKey::Sub),
+        "capability" => CapabilityId::new(rest).ok().map(SchemaMergeKey::Capability),
+        "annotation" => {
+            let (subject, kind) = rest.rsplit_once(" @")?;
+            let kind = match kind
+                .strip_prefix("meta(")
+                .and_then(|key| key.strip_suffix(')'))
+            {
+                Some(key) => AnnotationKindId::Meta(Label::new(key).ok()?),
+                None => ANNOTATION_KINDS
+                    .iter()
+                    .find(|(_, spelling)| *spelling == kind)?
+                    .0
+                    .clone(),
+            };
+            Some(SchemaMergeKey::Fact(SchemaFactId::Annotation(
+                AnnotationFactId::new(parse_subject(subject)?, kind),
+            )))
+        }
+        _ => parse_fact(text).map(SchemaMergeKey::Fact),
+    }
+}
+
+fn parse_type(text: &str) -> Option<TypeId> {
+    let (kind, label) = text.split_once(' ')?;
+    let kind = match kind {
+        "entity" => TypeKind::Entity,
+        "relation" => TypeKind::Relation,
+        "attribute" => TypeKind::Attribute,
+        "struct" => TypeKind::Struct,
+        _ => return None,
+    };
+    TypeId::new(kind, label).ok()
+}
+
+fn parse_fact(text: &str) -> Option<SchemaFactId> {
+    let (head, rest) = text.split_once(' ')?;
+    Some(match head {
+        "value" => SchemaFactId::Value(ValueFactId::new(AttributeId::new(rest).ok()?)),
+        "owns" => {
+            let (owner, attribute) = rest.rsplit_once('.')?;
+            SchemaFactId::Owns(
+                OwnsFactId::new(parse_type(owner)?, AttributeId::new(attribute).ok()?).ok()?,
+            )
+        }
+        "relates" => {
+            let (relation, role) = rest.split_once(':')?;
+            SchemaFactId::Relates(
+                RelatesFactId::new(
+                    TypeId::new(TypeKind::Relation, relation).ok()?,
+                    RoleId::new(relation, role).ok()?,
+                )
+                .ok()?,
+            )
+        }
+        "plays" => {
+            let (player, role) = rest.rsplit_once(' ')?;
+            let (relation, role) = role.split_once(':')?;
+            SchemaFactId::Plays(
+                PlaysFactId::new(parse_type(player)?, RoleId::new(relation, role).ok()?).ok()?,
+            )
+        }
+        "function" => SchemaFactId::Function(FunctionId::new(rest).ok()?),
+        _ => return None,
+    })
+}
+
+fn parse_subject(text: &str) -> Option<AnnotationSubjectId> {
+    let (head, rest) = text.split_once(' ')?;
+    Some(match head {
+        "type" => AnnotationSubjectId::Type(parse_type(rest)?),
+        "sub" => {
+            let (subtype, supertype) = rest.rsplit_once(' ')?;
+            let subtype = parse_type(subtype)?;
+            let supertype = TypeId::new(subtype.kind(), supertype).ok()?;
+            AnnotationSubjectId::Sub(SubFactId::new(subtype, supertype).ok()?)
+        }
+        _ => match parse_fact(text)? {
+            SchemaFactId::Value(id) => AnnotationSubjectId::Value(id),
+            SchemaFactId::Owns(id) => AnnotationSubjectId::Owns(id),
+            SchemaFactId::Relates(id) => AnnotationSubjectId::Relates(id),
+            SchemaFactId::Plays(id) => AnnotationSubjectId::Plays(id),
+            SchemaFactId::Function(id) => AnnotationSubjectId::Function(id),
+            _ => return None,
+        },
+    })
+}
+
+/// `migration_merge_unknown_accepted_drop` for `text`, naming the nearest of
+/// `candidates` (the blocking keys' spellings).
+fn unknown_key(text: &str, candidates: &[String]) -> Diagnostic {
+    let mut nearest = candidates.iter().collect::<Vec<_>>();
+    nearest.sort_by_key(|candidate| (edit_distance(text, candidate), (*candidate).clone()));
+    nearest.truncate(3);
+    let mut diagnostic = Diagnostic::new(
+        DiagnosticCategory::InvalidContract,
+        DiagnosticCode::new("migration_merge_unknown_accepted_drop").expect("static merge code"),
+        "an accepted drop names no dropped, undecided or unresolved entry",
+    )
+    .with_detail("key", text.to_owned());
+    if !nearest.is_empty() {
+        diagnostic = diagnostic.with_detail(
+            "hint",
+            format!(
+                "the nearest blocking keys are: {}",
+                nearest
+                    .iter()
+                    .map(|key| format!("`{key}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    diagnostic
+}
+
+/// Levenshtein distance over characters.
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right = right.chars().collect::<Vec<_>>();
+    let mut row = (0..=right.len()).collect::<Vec<_>>();
+    for (i, left) in left.chars().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, right) in right.iter().enumerate() {
+            let current = row[j + 1];
+            row[j + 1] = (previous + usize::from(left != *right))
+                .min(row[j] + 1)
+                .min(current + 1);
+            previous = current;
+        }
+    }
+    row[right.len()]
 }
 
 impl fmt::Display for SchemaMergeReport {

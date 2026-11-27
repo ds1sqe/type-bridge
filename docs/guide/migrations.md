@@ -241,11 +241,12 @@ unless the change is `structural`. So `dropped`, `undecided` and `unresolved`
 entries refuse the merge (`migration_merge_dropped_change`). Restore the
 change in the Split-YAML (or resolve the conflict with a value) and rerun,
 or, when you give it up on purpose, name its key exactly as the report
-prints it after the outcome:
+prints it after the outcome (`value name`, `owns entity person.nickname`,
+`annotation value age @range`; the [key
+spelling](../reference/migrations.md#key-spelling) lists every form):
 
 ```bash
-type-bridge migration merge --name sync \
-  --accept-drop '{"kind":"annotation","value":{"kind":{"kind":"range"},"subject":{"kind":"value","value":"age"}}}'
+type-bridge migration merge --name sync --accept-drop 'annotation value age @range'
 ```
 
 Expect accepts for collisions: when the other side's change makes yours
