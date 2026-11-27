@@ -13,7 +13,8 @@ use std::sync::Arc;
 use napi::bindgen_prelude::{Buffer, Env, FromNapiValue, JsValue, Unknown};
 use napi_derive::napi;
 use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{Fingerprint, MAX_FINGERPRINT_IDENTIFIER_BYTES};
 use type_bridge_contract::limits::{MAX_CANONICAL_BYTES, MAX_CANONICAL_STRING_BYTES};
 use type_bridge_orm::plan_authority::QueryAuthority;
@@ -33,7 +34,6 @@ pub(crate) fn napi_error(diagnostic: &Diagnostic) -> napi::Error {
 /// `message` replaces the table text when the site has a more specific one.
 #[napi]
 pub fn error_json(code: String, message: Option<String>) -> napi::Result<String> {
-    use type_bridge_contract::error_code::ErrorCode;
     let known = ErrorCode::find(&code).ok_or_else(|| {
         napi::Error::from_reason(format!("{code} is not a TypeBridge error code"))
     })?;
@@ -59,16 +59,8 @@ fn table_json(code: type_bridge_contract::error_code::ErrorCode, message: Option
     .to_string()
 }
 
-fn binding_diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static Node binding diagnostic code"),
-        message,
-    )
+fn binding_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 /// Opaque prepared-query schema authority handle.
@@ -251,8 +243,7 @@ pub(crate) fn bounded_string_with_unicode_error(
 
 fn managed_scope_id_too_large() -> Diagnostic {
     binding_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "malformed_managed_scope_id",
+        ErrorCode::MALFORMED_MANAGED_SCOPE_ID,
         "managed scope ID is empty or exceeds the canonical string limit",
     )
     .with_detail(
@@ -263,8 +254,7 @@ fn managed_scope_id_too_large() -> Diagnostic {
 
 fn semantic_profile_id_too_large() -> Diagnostic {
     binding_diagnostic(
-        DiagnosticCategory::Integrity,
-        "invalid_fingerprint_identifier",
+        ErrorCode::INVALID_FINGERPRINT_IDENTIFIER,
         "fingerprint metadata identifier is malformed",
     )
     .with_detail("identifier_kind", "SemanticProfileId")
@@ -272,8 +262,7 @@ fn semantic_profile_id_too_large() -> Diagnostic {
 
 fn schema_authority_too_large() -> Diagnostic {
     binding_diagnostic(
-        DiagnosticCategory::ResourceLimit,
-        "canonical_json_too_large",
+        ErrorCode::CANONICAL_JSON_TOO_LARGE,
         "canonical JSON exceeds the byte ceiling",
     )
 }
@@ -365,39 +354,33 @@ pub(crate) fn schema_authority_diagnostic(error: &SchemaAuthorityError) -> Diagn
     if let Some(contract) = error.contract() {
         return contract.clone();
     }
-    let (category, code, message) = match error.code() {
+    let (code, message) = match error.code() {
         SchemaAuthorityErrorCode::Contract => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_invalid",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
             "generated schema authority is not a valid canonical contract",
         ),
         SchemaAuthorityErrorCode::Schema => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_schema_invalid",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SCHEMA_INVALID,
             "generated schema authority cannot reconstruct its declared schema",
         ),
         SchemaAuthorityErrorCode::UnsupportedVersion => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_unsupported_version",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_UNSUPPORTED_VERSION,
             "generated schema authority uses an unsupported version",
         ),
         SchemaAuthorityErrorCode::UnsupportedCapability => (
-            DiagnosticCategory::UnsupportedCapability,
-            "generated_schema_authority_unsupported_capability",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_UNSUPPORTED_CAPABILITY,
             "generated schema authority requires an unsupported capability",
         ),
         SchemaAuthorityErrorCode::ResourceLimit => (
-            DiagnosticCategory::ResourceLimit,
-            "generated_schema_authority_resource_limit",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_RESOURCE_LIMIT,
             "generated schema authority exceeds a structural limit",
         ),
         SchemaAuthorityErrorCode::IntegrityMismatch => (
-            DiagnosticCategory::Integrity,
-            "generated_schema_authority_integrity_mismatch",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
             "generated schema authority contains stale or mismatched evidence",
         ),
     };
-    binding_diagnostic(category, code, message)
+    binding_diagnostic(code, message)
 }
 
 fn build_plan_authority_from_schema_authority(
@@ -415,16 +398,14 @@ fn build_plan_authority_from_schema_authority(
             .as_fingerprint()
     {
         return Err(binding_diagnostic(
-            DiagnosticCategory::Integrity,
-            "generated_schema_authority_semantic_mismatch",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_MISMATCH,
             "generated schema authority does not belong to the installed runtime projection",
         ));
     }
     if to_canonical_json(verified.resolved_schema().semantic_fingerprint())? != semantic_fingerprint
     {
         return Err(binding_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_semantic_noncanonical",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_NONCANONICAL,
             "generated semantic fingerprint is not canonical",
         ));
     }

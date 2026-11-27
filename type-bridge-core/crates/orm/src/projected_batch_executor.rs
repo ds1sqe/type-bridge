@@ -2678,7 +2678,7 @@ fn given_from_canonical(
     use type_bridge_contract::temporal::TimeZoneDesignator;
     if let Err(error) = type_bridge_schema::validate_provider_temporal_value(&value) {
         return Err(SdkExecutionDiagnostic::new(
-            ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
+            error.code(),
             message("Projected temporal scalar is outside the exact provider transport domain"),
         ));
     }
@@ -2801,8 +2801,7 @@ pub(crate) fn validate_provider_create_input(
             {
                 return Err(append_path(
                     SdkExecutionDiagnostic::new(
-                        ErrorCode::find(error.code().as_str())
-                            .unwrap_or(ErrorCode::INTERNAL_FAILURE),
+                        error.code(),
                         message(
                             "Projected temporal scalar is outside the exact provider transport domain",
                         ),
@@ -2824,8 +2823,7 @@ pub(crate) fn validate_provider_create_input(
                 {
                     return Err(append_path(
                         SdkExecutionDiagnostic::new(
-                            ErrorCode::find(error.code().as_str())
-                                .unwrap_or(ErrorCode::INTERNAL_FAILURE),
+                            error.code(),
                             message(
                                 "Projected temporal scalar is outside the exact provider transport domain",
                             ),

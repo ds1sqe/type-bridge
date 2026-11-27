@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -85,9 +85,8 @@ impl ManagedDeclaredIdentityFingerprint {
             || fingerprint.canonicalization().as_str() != MANAGED_DECLARED_CANONICALIZATION
             || fingerprint.semantic_profile().is_some()
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "invalid_managed_declared_identity_fingerprint",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_MANAGED_DECLARED_IDENTITY_FINGERPRINT,
                 "managed declared-identity fingerprint metadata is invalid",
             ));
         }
@@ -122,9 +121,8 @@ impl ManagedSemanticSchemaFingerprint {
             || fingerprint.canonicalization().as_str() != MANAGED_SEMANTIC_CANONICALIZATION
             || fingerprint.semantic_profile().is_none()
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "invalid_managed_semantic_schema_fingerprint",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_MANAGED_SEMANTIC_SCHEMA_FINGERPRINT,
                 "managed semantic-schema fingerprint metadata is invalid",
             ));
         }
@@ -139,9 +137,8 @@ impl SemanticSchemaFingerprint {
             || fingerprint.canonicalization().as_str() != SCHEMA_CANONICALIZATION
             || fingerprint.semantic_profile().is_none()
         {
-            return Err(crate::diagnostic::Diagnostic::stable(
-                crate::diagnostic::DiagnosticCategory::Integrity,
-                "invalid_semantic_schema_fingerprint",
+            return Err(crate::diagnostic::Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_SEMANTIC_SCHEMA_FINGERPRINT,
                 "semantic schema fingerprint wire metadata is inconsistent",
             ));
         }

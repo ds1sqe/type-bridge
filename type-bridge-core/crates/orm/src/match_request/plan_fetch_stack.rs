@@ -10,7 +10,6 @@ use super::{
 use crate::_registry::DescriptorRegistry;
 use std::collections::{BTreeMap, BTreeSet};
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
@@ -53,7 +52,7 @@ impl PlanFetchStack {
         }
         let [(root, _)] = self.model_slots.as_slice() else {
             return Err(integrity(
-                "manager_hydration_layout",
+                ErrorCode::MANAGER_HYDRATION_LAYOUT,
                 "expected one manager root",
             ));
         };
@@ -66,7 +65,7 @@ impl PlanFetchStack {
                 .any(|(index, binding, _)| *index < 2 || binding != root)
         {
             return Err(integrity(
-                "manager_hydration_layout",
+                ErrorCode::MANAGER_HYDRATION_LAYOUT,
                 "manager partitions require a unique selected root",
             ));
         }
@@ -153,7 +152,7 @@ fn build_fetch_stack(
 ) -> Result<PlanFetchStack, Diagnostic> {
     if model_slots.len() > type_bridge_contract::limits::MAX_SELECTED_SLOTS {
         return Err(integrity(
-            "plan_returning_models_slot_limit",
+            ErrorCode::PLAN_RETURNING_MODELS_SLOT_LIMIT,
             "model projection exceeds the supported model slot count",
         ));
     }
@@ -182,7 +181,7 @@ fn build_fetch_stack(
         .collect::<Result<Vec<_>, Diagnostic>>()?;
     let fingerprint = registry.request_relevant_fingerprint(&roots).map_err(|_| {
         integrity(
-            "plan_returning_models_descriptor",
+            ErrorCode::PLAN_RETURNING_MODELS_DESCRIPTOR,
             "model descriptors cannot be fingerprinted",
         )
     })?;
@@ -226,7 +225,7 @@ pub(crate) fn build_under_authority(
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
         integrity(
-            "plan_returning_models_shape",
+            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "the authored plan cannot be split into a complete static model projection",
         )
     };
@@ -235,7 +234,7 @@ pub(crate) fn build_under_authority(
     }
     if plan.writes() {
         return Err(integrity(
-            "plan_returning_models_after_write",
+            ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
             "model projection after writes requires one complete model-only terminal fetch",
         ));
     }
@@ -659,13 +658,13 @@ fn retain_inputs(
     for input in plan.inputs() {
         if input.optional() {
             return Err(integrity(
-                "plan_returning_models_optional_input",
+                ErrorCode::PLAN_RETURNING_MODELS_OPTIONAL_INPUT,
                 "splitting a model selection with optional given columns is unsupported",
             ));
         }
         let id = BindingId::new(u16::try_from(bindings.len()).map_err(|_| {
             integrity(
-                "plan_returning_models_binding_limit",
+                ErrorCode::PLAN_RETURNING_MODELS_BINDING_LIMIT,
                 "model projection exceeds the binding range",
             )
         })?)?;
@@ -694,7 +693,7 @@ fn retain_inputs(
             .any(|stage| matches!(stage, Stage::Distinct))
     {
         return Err(integrity(
-            "plan_returning_models_given_window",
+            ErrorCode::PLAN_RETURNING_MODELS_GIVEN_WINDOW,
             "splitting distinct model selections across multiple given rows is unsupported",
         ));
     }
@@ -708,7 +707,7 @@ fn retain_inputs(
     }
     let Some(Stage::Match { patterns }) = pipeline.first_mut() else {
         return Err(integrity(
-            "plan_returning_models_shape",
+            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "model selection must start with a match",
         ));
     };
@@ -1080,7 +1079,7 @@ impl PlanFetchStack {
         use crate::query_plan_exec::PlanAnswer;
         if answers.len() != self.plans().len() || normalized.len() != answers.len() {
             return Err(integrity(
-                "query_plan_result_stack",
+                ErrorCode::QUERY_PLAN_RESULT_STACK,
                 "model fetch answer count differs from its plans",
             ));
         }
@@ -1125,7 +1124,7 @@ impl PlanFetchStack {
         use type_bridge_contract::query_remote::StagedAnswer;
         let fail = || {
             integrity(
-                "query_plan_result_window",
+                ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                 "model projection evidence does not match its authored selection",
             )
         };
@@ -1378,9 +1377,9 @@ fn build_single_fetch(
     let failure = || {
         integrity(
             if plan.writes() {
-                "plan_returning_models_after_write"
+                ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE
             } else {
-                "plan_returning_models_shape"
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE
             },
             "model projection requires one complete model-only terminal fetch",
         )
@@ -1493,7 +1492,7 @@ fn unique_partition_iids(
     use type_bridge_contract::query_plan::{ReduceAssignment, Reducer};
     let exhausted = || {
         integrity(
-            "plan_returning_models_binding_limit",
+            ErrorCode::PLAN_RETURNING_MODELS_BINDING_LIMIT,
             "partition IID grouping exceeds the native binding ceiling",
         )
     };
@@ -1567,7 +1566,7 @@ pub(crate) fn append_hydration_partitions(
                 .find(|descriptor| descriptor.descriptor() == concrete)
                 .ok_or_else(|| {
                     integrity(
-                        "plan_returning_models_descriptor",
+                        ErrorCode::PLAN_RETURNING_MODELS_DESCRIPTOR,
                         "fetch partition has no descriptor authority",
                     )
                 })?;
@@ -1681,20 +1680,15 @@ fn budget_failure(
     error: crate::OrmError,
     limits: crate::QueryExecutionResourceLimits,
 ) -> Diagnostic {
-    use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticCode};
+    use type_bridge_contract::error_code::ErrorCode;
+
     let crate::OrmError::Match(error) = error else {
-        return integrity("query_plan_result_state", "plan answer metering failed");
+        return integrity(
+            ErrorCode::QUERY_PLAN_RESULT_STATE,
+            "plan answer metering failed",
+        );
     };
-    let category = match error.category() {
-        ErrorCategory::ResourceLimit => DiagnosticCategory::ResourceLimit,
-        ErrorCategory::Cancelled => DiagnosticCategory::Cancelled,
-        _ => DiagnosticCategory::Integrity,
-    };
-    let mut diagnostic = Diagnostic::new(
-        category,
-        DiagnosticCode::new(error.code().as_str()).expect("internal meter diagnostic code"),
-        error.message(),
-    );
+    let mut diagnostic = Diagnostic::new(error.code(), error.message());
     if let Some((limit, maximum, source)) = limits.refusal_details(
         crate::query_execution_limits::AnswerTransport::Direct,
         error.code().as_str(),

@@ -3,7 +3,6 @@
 //! Each error carries a table code, whose category it reports. Human-readable
 //! messages may improve over time, while callers key behavior on the code,
 //! structured path, and deterministic detail map.
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;

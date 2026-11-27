@@ -1,6 +1,7 @@
 //! Native scalar data programs over the frozen control and journal schema.
 use crate::control_schema::JOURNAL_CONTROL_SCHEMA_TYPEQL;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{
@@ -59,8 +60,7 @@ impl DataQuery {
 }
 fn shape() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("migration_typedb_data_plan_shape").expect("static code"),
+        ErrorCode::MIGRATION_TYPEDB_DATA_PLAN_SHAPE,
         "migration data program contradicts its frozen schema",
     )
 }

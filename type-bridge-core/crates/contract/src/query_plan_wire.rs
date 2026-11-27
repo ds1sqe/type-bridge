@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::id::{AttributeId, FunctionId, Label};
 use crate::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use crate::migration_assertion_wire::{
@@ -668,8 +668,7 @@ pub(crate) fn rebuild_read_stage(value: Value) -> Result<ReadStage, Diagnostic> 
     serde_json::from_value::<ReadStageWire>(value)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "invalid_canonical_value",
+                crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                 "invalid read stage",
             )
         })?
@@ -679,8 +678,7 @@ pub(crate) fn rebuild_output(value: Value) -> Result<QueryOutput, Diagnostic> {
     serde_json::from_value::<QueryOutputWire>(value)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "invalid_canonical_value",
+                crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                 "invalid output projection",
             )
         })?
@@ -702,8 +700,7 @@ pub(crate) fn rebuild_pattern(
             }
             let wire: IidWire = serde_json::from_value(value).map_err(|_| {
                 failure(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_canonical_value",
+                    crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                     "invalid nested IID pattern",
                 )
             })?;
@@ -722,8 +719,7 @@ pub(crate) fn rebuild_pattern(
             }
             let wire: OrWire = serde_json::from_value(value).map_err(|_| {
                 failure(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_canonical_value",
+                    crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                     "invalid disjunction pattern",
                 )
             })?;
@@ -750,8 +746,7 @@ pub(crate) fn rebuild_pattern(
             }
             let wire: ScopeWire = serde_json::from_value(value).map_err(|_| {
                 failure(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_canonical_value",
+                    crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                     "invalid scoped pattern",
                 )
             })?;
@@ -771,8 +766,7 @@ pub(crate) fn rebuild_pattern(
     serde_json::from_value::<ReadPatternWire<PlanScalarWire>>(value)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "invalid_canonical_value",
+                crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                 "invalid staged read pattern",
             )
         })?

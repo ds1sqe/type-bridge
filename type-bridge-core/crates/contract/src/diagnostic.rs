@@ -7,106 +7,18 @@ use std::fmt;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Stable high-level contract failure categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DiagnosticCategory {
-    /// Contract bytes or values are malformed or internally inconsistent.
-    InvalidContract,
-    /// A required open capability is not advertised.
-    UnsupportedCapability,
-    /// A canonical structural ceiling was exceeded.
-    ResourceLimit,
-    /// Cooperative cancellation interrupted execution.
-    Cancelled,
-    /// An integrity algorithm, digest, or canonicalization contract failed.
-    Integrity,
-}
-
-impl DiagnosticCategory {
-    /// Return the stable language-neutral category spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidContract => "invalid_contract",
-            Self::UnsupportedCapability => "unsupported_capability",
-            Self::ResourceLimit => "resource_limit",
-            Self::Cancelled => "cancelled",
-            Self::Integrity => "integrity",
-        }
-    }
-}
-
-impl fmt::Display for DiagnosticCategory {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
+use crate::error_code::{ErrorCategory, ErrorCode};
 
 /// Longest diagnostic code, in bytes.
 pub const MAX_DIAGNOSTIC_CODE_BYTES: usize = 128;
 
-/// Error returned when a diagnostic code is not canonical snake case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiagnosticCodeError;
-
-impl fmt::Display for DiagnosticCodeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "diagnostic code must be 1-{MAX_DIAGNOSTIC_CODE_BYTES} lowercase snake-case bytes"
-        )
-    }
-}
-
-impl Error for DiagnosticCodeError {}
-
-/// A validated stable machine-readable diagnostic code.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DiagnosticCode(String);
-
-impl DiagnosticCode {
-    /// Validate and construct one code.
-    pub fn new(value: impl Into<String>) -> Result<Self, DiagnosticCodeError> {
-        let value = value.into();
-        let mut bytes = value.bytes();
-        let valid = value.len() <= MAX_DIAGNOSTIC_CODE_BYTES
-            && bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
-            && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-        if valid {
-            Ok(Self(value))
-        } else {
-            Err(DiagnosticCodeError)
-        }
-    }
-
-    /// Return the canonical code spelling.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for DiagnosticCode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl Serialize for DiagnosticCode {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for DiagnosticCode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Self::new(String::deserialize(deserializer)?).map_err(D::Error::custom)
-    }
+/// Whether `value` has the shape of a code: 1 to
+/// [`MAX_DIAGNOSTIC_CODE_BYTES`] lowercase snake-case bytes.
+pub(crate) fn is_canonical_code(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    value.len() <= MAX_DIAGNOSTIC_CODE_BYTES
+        && bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 /// One typed segment in a contract diagnostic path.
@@ -229,42 +141,23 @@ impl From<Vec<String>> for DiagnosticDetailValue {
 }
 
 /// One stable structured contract failure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
-    category: DiagnosticCategory,
-    code: DiagnosticCode,
+    code: ErrorCode,
     message: String,
     path: DiagnosticPath,
     details: BTreeMap<String, DiagnosticDetailValue>,
 }
 
 impl Diagnostic {
-    /// Construct a diagnostic from a validated code.
-    pub fn new(
-        category: DiagnosticCategory,
-        code: DiagnosticCode,
-        message: impl Into<String>,
-    ) -> Self {
+    /// Construct a diagnostic under a table code with the site's message.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
-            category,
             code,
             message: message.into(),
             path: DiagnosticPath::new(),
             details: BTreeMap::new(),
         }
-    }
-
-    /// Construct an implementation-owned diagnostic with a static valid code.
-    pub(crate) fn stable(
-        category: DiagnosticCategory,
-        code: &'static str,
-        message: &'static str,
-    ) -> Self {
-        Self::new(
-            category,
-            DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-            message,
-        )
     }
 
     /// Attach a complete typed path.
@@ -286,13 +179,13 @@ impl Diagnostic {
         self.details.insert(key.into(), value.into());
         self
     }
-    /// Return the stable category.
-    pub const fn category(&self) -> DiagnosticCategory {
-        self.category
+    /// Return the code's table category.
+    pub fn category(&self) -> ErrorCategory {
+        self.code.category()
     }
     /// Return the stable code.
-    pub fn code(&self) -> &DiagnosticCode {
-        &self.code
+    pub const fn code(&self) -> ErrorCode {
+        self.code
     }
     /// Return the human-readable message.
     pub fn message(&self) -> &str {
@@ -309,26 +202,13 @@ impl Diagnostic {
 }
 
 impl Diagnostic {
-    /// The table code of this diagnostic, when the table has it.
-    #[must_use]
-    pub fn error_code(&self) -> Option<crate::error_code::ErrorCode> {
-        crate::error_code::ErrorCode::find(self.code.as_str())
-    }
-
-    /// The public category every SDK reports: the code's table category.
-    #[must_use]
-    pub fn error_category(&self) -> crate::error_code::ErrorCategory {
-        self.error_code()
-            .map_or(self.category.into(), crate::error_code::ErrorCode::category)
-    }
-
     /// The JSON form an SDK error is built from, as
     /// [`crate::sdk_diagnostic::SdkErrorJson`] gives it for an SDK
     /// diagnostic, with this diagnostic's own path and details.
     #[must_use]
     pub fn error_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "category": self.error_category().as_str(),
+            "category": self.category().as_str(),
             "code": self.code.as_str(),
             "message": self.message,
             "path": self.path,
@@ -345,9 +225,62 @@ impl fmt::Display for Diagnostic {
         write!(
             formatter,
             "{} [{}]: {}",
-            self.category, self.code, self.message
+            self.category(),
+            self.code,
+            self.message
         )
     }
 }
 
 impl Error for Diagnostic {}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiagnosticWire {
+    category: String,
+    code: String,
+    message: String,
+    #[serde(default)]
+    path: DiagnosticPath,
+    #[serde(default)]
+    details: BTreeMap<String, DiagnosticDetailValue>,
+}
+
+impl Serialize for Diagnostic {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        DiagnosticWire {
+            category: self.category().as_str().to_owned(),
+            code: self.code.as_str().to_owned(),
+            message: self.message.clone(),
+            path: self.path.clone(),
+            details: self.details.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// A diagnostic decodes only under a table code with its own category.
+impl<'de> Deserialize<'de> for Diagnostic {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = DiagnosticWire::deserialize(deserializer)?;
+        let code = ErrorCode::find(&wire.code)
+            .ok_or_else(|| D::Error::custom("diagnostic code is not a TypeBridge error code"))?;
+        if code.category().as_str() != wire.category {
+            return Err(D::Error::custom(
+                "diagnostic category is not its code's category",
+            ));
+        }
+        Ok(Self {
+            code,
+            message: wire.message,
+            path: wire.path,
+            details: wire.details,
+        })
+    }
+}

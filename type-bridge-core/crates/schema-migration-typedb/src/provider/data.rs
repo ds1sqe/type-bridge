@@ -1,6 +1,7 @@
 //! One managed transaction per data program and atomic completion marker.
 use super::*;
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_data::{DataProgram, DataStep};
 use type_bridge_contract::reserved::*;
 use type_bridge_schema_migration::{
@@ -24,8 +25,7 @@ fn program(step: &DataStep, direction: DataStepDirection) -> Result<&DataProgram
         DataStepDirection::Forward => Ok(step.forward()),
         DataStepDirection::Reverse => step.reverse().ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_irreversible_data",
+                ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE_DATA,
                 "data step has no reverse program",
             )
         }),
@@ -84,8 +84,7 @@ impl Marker {
                 Ok(true)
             }
             _ => Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_data_marker_identity",
+                ErrorCode::MIGRATION_DATA_MARKER_IDENTITY,
                 "completion marker has a foreign or malformed compound identity",
             )),
         }
@@ -105,8 +104,7 @@ fn state<'a>(
         }
     }
     Err(failure(
-        DiagnosticCategory::Integrity,
-        "migration_data_step_identity",
+        ErrorCode::MIGRATION_DATA_STEP_IDENTITY,
         "data step is absent from its verified manifest",
     ))
 }
@@ -174,8 +172,7 @@ impl TypeDbMigrationProvider {
             ])?;
             if matched_count(&mut tx, &claim).await? != 1 {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_stale_fence",
+                    ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
                     "data transaction lost its managed fence",
                 ));
             }
@@ -236,8 +233,7 @@ impl TypeDbMigrationProvider {
             let write = crate::data_plan::write_data_marker(&marker.fields(), forward)?;
             if matched_count(&mut tx, &write).await? != 1 {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_data_marker_write",
+                    ErrorCode::MIGRATION_DATA_MARKER_WRITE,
                     "data marker mutation did not affect exactly one marker",
                 ));
             }
@@ -280,8 +276,7 @@ async fn matched_count(tx: &mut Transaction, plan: &QueryPlan) -> Result<u64, Di
     match answers.as_slice() {
         [PlanAnswer::Matched(count)] => Ok(*count),
         _ => Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_data_marker_answer",
+            ErrorCode::MIGRATION_DATA_MARKER_ANSWER,
             "data marker program must return one matched-count answer",
         )),
     }

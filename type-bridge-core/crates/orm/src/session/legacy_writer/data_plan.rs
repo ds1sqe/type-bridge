@@ -1,6 +1,7 @@
 //! Native reads for the frozen managed fence.
 use crate::session::staged::PlanAnswer;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{
@@ -55,8 +56,7 @@ impl DataQuery {
 }
 fn shape() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("legacy_writer_data_plan_shape").expect("static code"),
+        ErrorCode::LEGACY_WRITER_DATA_PLAN_SHAPE,
         "legacy writer guard contradicts its frozen schema",
     )
 }

@@ -85,15 +85,15 @@ pub fn encode_unbound_staged_failure(
     advertisement: &type_bridge_contract::query_remote::RemoteCapabilitiesFingerprint,
     signer: &RemoteReplySigningKey,
 ) -> Vec<u8> {
-    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+    use type_bridge_contract::diagnostic::Diagnostic;
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_contract::query_remote::StagedFailure;
     let failure = StagedFailure::new(nonce, diagnostic).unwrap_or_else(|_| {
         StagedFailure::new(
             None,
             &Diagnostic::new(
-                DiagnosticCategory::Integrity,
-                DiagnosticCode::new("query_remote_internal_failure")
-                    .expect("fixed diagnostic code"),
+                ErrorCode::QUERY_REMOTE_INTERNAL_FAILURE,
                 "executor could not encode the original staged remote failure",
             ),
         )

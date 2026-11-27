@@ -17,7 +17,8 @@ pub(crate) mod put;
 pub(crate) mod reference;
 pub(crate) mod write;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use type_bridge_contract::query_plan::{
     InputColumn, InputColumnId, InputRow, QueryOperand, QueryOutput,
@@ -133,15 +134,13 @@ impl PlanDraft {
     pub(crate) fn bind(&mut self, stem: &str) -> Result<BindingId, Diagnostic> {
         if self.bindings.len() >= self.slot_limit {
             return Err(Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_binding_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                 "plan binding count exceeds its configured ceiling",
             ));
         }
         let ordinal = u16::try_from(self.bindings.len()).map_err(|_| {
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_binding_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                 "plan binding identity exceeds the supported range",
             )
         })?;
@@ -162,15 +161,13 @@ impl PlanDraft {
     ) -> Result<QueryOperand, Diagnostic> {
         if self.inputs.len() >= self.slot_limit {
             return Err(Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_input_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_INPUT_LIMIT,
                 "plan input count exceeds its configured ceiling",
             ));
         }
         let column = InputColumnId::new(u16::try_from(self.inputs.len()).map_err(|_| {
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_input_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_INPUT_LIMIT,
                 "plan input identity exceeds the supported range",
             )
         })?);
@@ -194,8 +191,7 @@ impl PlanDraft {
                 && text.as_str().chars().any(char::is_control)
             {
                 return Err(Diagnostic::new(
-                    DiagnosticCategory::InvalidContract,
-                    DiagnosticCode::new(LITERAL_CONTROL_CHARACTER).expect("static diagnostic code"),
+                    ErrorCode::QUERY_PLAN_LITERAL_CONTROL_CHARACTER,
                     "a plan literal cannot carry a control character",
                 ));
             }
@@ -203,15 +199,13 @@ impl PlanDraft {
         }
         if self.inputs.len() >= self.slot_limit {
             return Err(Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_input_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_INPUT_LIMIT,
                 "plan input count exceeds its configured ceiling",
             ));
         }
         let ordinal = u16::try_from(self.inputs.len()).map_err(|_| {
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_input_limit").expect("static plan limit code"),
+                ErrorCode::QUERY_PLAN_INPUT_LIMIT,
                 "plan input identity exceeds the supported range",
             )
         })?;
@@ -302,9 +296,6 @@ impl PlanDraft {
     }
 }
 
-/// Code of the refusal of a literal string with a control character.
-pub(crate) const LITERAL_CONTROL_CHARACTER: &str = "query_plan_literal_control_character";
-
 /// A helper plan and whether its authority was verified.
 #[derive(Debug)]
 pub(crate) struct BuiltPlan {
@@ -328,9 +319,7 @@ impl BuiltPlan {
             Ok(&self.plan)
         } else {
             Err(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("write_plan_authority_unverified")
-                    .expect("static diagnostic code"),
+                ErrorCode::WRITE_PLAN_AUTHORITY_UNVERIFIED,
                 "a plan built from projection-rebuilt declarations cannot be staged remotely",
             ))
         }
@@ -342,6 +331,7 @@ mod tests {
     use super::{BuiltPlan, ValueTransport};
     use type_bridge_contract::diagnostic::Diagnostic;
     use type_bridge_contract::error_code::ErrorCategory;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::schema::OwnsFactId;
@@ -2449,7 +2439,10 @@ fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attribute
         );
         for control in ["line\nbreak", "tab\there", "nul\u{0}", "bell\u{7}"] {
             let error = purchase_order(ValueTransport::Literal, control).unwrap_err();
-            assert_eq!(error.code().as_str(), super::LITERAL_CONTROL_CHARACTER);
+            assert_eq!(
+                error.code().as_str(),
+                ErrorCode::QUERY_PLAN_LITERAL_CONTROL_CHARACTER.as_str()
+            );
         }
         // `given` rows carry any text.
         assert!(purchase_order(ValueTransport::Given, "line\nbreak").is_ok());

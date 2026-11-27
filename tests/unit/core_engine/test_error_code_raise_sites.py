@@ -52,7 +52,7 @@ NOT_RAISES = frozenset(
     }
 )
 EXPLICIT = re.compile(
-    r"\b(?:code|DiagnosticCode::new|refusal)"
+    r"\b(?:code|refusal)"
     r'\(\s*"([a-z][a-z0-9_]*)"'
     # A native error whose whole reason is a code, and a generated-model
     # validation error after its path argument.

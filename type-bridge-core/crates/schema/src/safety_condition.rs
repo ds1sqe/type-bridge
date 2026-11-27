@@ -2,10 +2,11 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::SemanticProfileBinding;
@@ -430,8 +431,7 @@ impl SafetyConditionDomainIndex {
             Ok(())
         } else {
             Err(failure(
-                DiagnosticCategory::Integrity,
-                "safety_condition_domain_index_mismatch",
+                ErrorCode::SAFETY_CONDITION_DOMAIN_INDEX_MISMATCH,
                 "safety-condition domain index does not match the exact transition declarations",
             ))
         }
@@ -510,8 +510,7 @@ pub fn derive_safety_conditions_with_domain_index(
     domain.ensure_bound_to(source_declared, target_declared)?;
     let operation_index = u32::try_from(operation_index).map_err(|_| {
         failure(
-            DiagnosticCategory::ResourceLimit,
-            "safety_condition_operation_index_limit",
+            ErrorCode::SAFETY_CONDITION_OPERATION_INDEX_LIMIT,
             "operation index exceeds the canonical safety-condition range",
         )
     })?;
@@ -1103,8 +1102,7 @@ fn range_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueRange, Di
     match annotation.value() {
         SchemaAnnotationValue::Range(range) => Ok(range),
         _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_malformed_range_transition",
+            ErrorCode::SAFETY_CONDITION_MALFORMED_RANGE_TRANSITION,
             "range transition does not contain range payloads on both sides",
         )),
     }
@@ -1127,8 +1125,7 @@ fn range_narrowing(
             .value_type();
         if old_domain != new_domain {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_incomparable_range_domain",
+                ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
                 "range transition bounds use incomparable scalar domains",
             ));
         }
@@ -1151,8 +1148,7 @@ fn values_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueSet, Dia
     match annotation.value() {
         SchemaAnnotationValue::Values(values) => Ok(values),
         _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_malformed_values_transition",
+            ErrorCode::SAFETY_CONDITION_MALFORMED_VALUES_TRANSITION,
             "values transition does not contain values payloads on both sides",
         )),
     }
@@ -1177,8 +1173,7 @@ fn values_narrow(
         .value_type();
     if old_domain != new_domain {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_incomparable_values_domain",
+            ErrorCode::SAFETY_CONDITION_INCOMPARABLE_VALUES_DOMAIN,
             "values transition members use incomparable scalar domains",
         ));
     }
@@ -1193,8 +1188,7 @@ fn compare_same_domain(
 ) -> Result<Ordering, Diagnostic> {
     left.semantic_cmp_same_domain(right).ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_incomparable_range_domain",
+            ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
             "range transition bounds use incomparable scalar domains",
         )
     })
@@ -1289,8 +1283,7 @@ fn derive_cardinality_conditions(
         )?,
         _ => {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_invalid_cardinality_subject",
+                ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
         }
@@ -1309,8 +1302,7 @@ fn effective_cardinality(
         AnnotationSubjectId::Plays(_) => InterfaceKind::Plays,
         _ => {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_invalid_cardinality_subject",
+                ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
         }
@@ -1346,8 +1338,7 @@ fn scalar_subject(subject: &AnnotationSubjectId) -> Result<ScalarSafetySubject, 
         AnnotationSubjectId::Value(value) => Ok(ScalarSafetySubject::Value(value.clone())),
         AnnotationSubjectId::Owns(owns) => Ok(ScalarSafetySubject::Owns(owns.clone())),
         _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_invalid_scalar_subject",
+            ErrorCode::SAFETY_CONDITION_INVALID_SCALAR_SUBJECT,
             "value safety derivation requires a value or ownership subject",
         )),
     }
@@ -1406,13 +1397,13 @@ fn validate_exact_transition(
                 let id = fact.id();
                 if find_fact(source, &id).is_some() {
                     return Err(transition_failure(
-                        "safety_condition_source_define_conflict",
+                        ErrorCode::SAFETY_CONDITION_SOURCE_DEFINE_CONFLICT,
                         "defined fact already exists in the declared source",
                     ));
                 }
                 if find_fact(target, &id) != Some(fact) {
                     return Err(transition_failure(
-                        "safety_condition_target_define_mismatch",
+                        ErrorCode::SAFETY_CONDITION_TARGET_DEFINE_MISMATCH,
                         "defined fact does not exactly match the declared target",
                     ));
                 }
@@ -1428,13 +1419,13 @@ fn validate_exact_transition(
             let id = expected.id();
             if find_fact(source, &id) != Some(expected) {
                 return Err(transition_failure(
-                    "safety_condition_source_redefine_mismatch",
+                    ErrorCode::SAFETY_CONDITION_SOURCE_REDEFINE_MISMATCH,
                     "expected fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id) != Some(replacement) {
                 return Err(transition_failure(
-                    "safety_condition_target_redefine_mismatch",
+                    ErrorCode::SAFETY_CONDITION_TARGET_REDEFINE_MISMATCH,
                     "replacement fact does not exactly match the declared target",
                 ));
             }
@@ -1444,13 +1435,13 @@ fn validate_exact_transition(
             let id = fact.id();
             if find_fact(source, &id) != Some(fact) {
                 return Err(transition_failure(
-                    "safety_condition_source_undefine_mismatch",
+                    ErrorCode::SAFETY_CONDITION_SOURCE_UNDEFINE_MISMATCH,
                     "removed fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id).is_some() {
                 return Err(transition_failure(
-                    "safety_condition_target_undefine_conflict",
+                    ErrorCode::SAFETY_CONDITION_TARGET_UNDEFINE_CONFLICT,
                     "removed fact is still present in the declared target",
                 ));
             }
@@ -1463,16 +1454,12 @@ fn find_fact<'a>(declared: &'a DeclaredSchema, id: &SchemaFactId) -> Option<&'a 
     declared.facts().find(|fact| fact.id() == id.clone())
 }
 
-fn transition_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::Integrity, code, message)
+fn transition_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    failure(code, message)
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static safety-condition diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

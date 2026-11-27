@@ -3,7 +3,8 @@
 use super::authority::PlanAuthority;
 use super::{BuiltPlan, PlanDraft, ValueTransport};
 use crate::session::backend::{GivenRowsSpec, GivenValue};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{Expr, Operation, Pattern, Stage, WriteReturns};
@@ -99,9 +100,7 @@ pub(crate) fn isa(binding: BindingId, type_id: &TypeId) -> QueryPattern {
 
 fn invalid() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        type_bridge_contract::diagnostic::DiagnosticCode::new("query_plan_batch_input")
-            .expect("static code"),
+        ErrorCode::QUERY_PLAN_BATCH_INPUT,
         "batch inputs do not match their typed native columns",
     )
 }

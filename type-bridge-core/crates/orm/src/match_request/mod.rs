@@ -59,3 +59,18 @@ pub use validation::{
     validate_public_function_argument_count, validate_public_order_term_count,
     validate_reducer_count, validate_selection_count,
 };
+
+/// The table codes a source text names as `ErrorCode::NAME`, for the
+/// tests that check every emitted code has a released mapping.
+#[cfg(test)]
+pub(crate) fn emitted_codes(
+    source: &str,
+) -> impl Iterator<Item = type_bridge_contract::error_code::ErrorCode> + '_ {
+    source.split("ErrorCode::").skip(1).filter_map(|rest| {
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+            .collect();
+        type_bridge_contract::error_code::ErrorCode::find(&name.to_ascii_lowercase())
+    })
+}

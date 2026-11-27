@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use type_bridge_contract::id::FunctionId;
 
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::schema::{
     DeclaredSchema, DocumentId, ManagedFactSelection, ManagedSchemaState, ManagedScopeId,
@@ -162,7 +163,7 @@ pub fn apply_delta_with_function_dependencies(
     let actual_source = managed_schema_state(source, context)?;
     if &actual_source != delta.source() {
         return Err(failure(
-            "schema_delta_source_state_mismatch",
+            ErrorCode::SCHEMA_DELTA_SOURCE_STATE_MISMATCH,
             "declared source does not match the delta source state",
         )
         .into());
@@ -174,7 +175,7 @@ pub fn apply_delta_with_function_dependencies(
         .map(|(id, fact)| {
             let source = spans.get(&id).cloned().ok_or_else(|| {
                 failure(
-                    "schema_delta_missing_source_span",
+                    ErrorCode::SCHEMA_DELTA_MISSING_SOURCE_SPAN,
                     format!("replayed fact {id:?} has no ephemeral source span"),
                 )
             })?;
@@ -189,7 +190,7 @@ pub fn apply_delta_with_function_dependencies(
     let actual_target = managed_schema_state(&target, context)?;
     if &actual_target != delta.target() {
         return Err(failure(
-            "schema_delta_target_state_mismatch",
+            ErrorCode::SCHEMA_DELTA_TARGET_STATE_MISMATCH,
             "replayed declaration does not match the delta target state",
         )
         .into());
@@ -230,7 +231,7 @@ fn replay(
         let id = fact.id();
         let span = source.source(&id).cloned().ok_or_else(|| {
             failure(
-                "schema_delta_missing_source_span",
+                ErrorCode::SCHEMA_DELTA_MISSING_SOURCE_SPAN,
                 format!("source fact {id:?} has no source span"),
             )
         })?;
@@ -249,7 +250,7 @@ fn replay(
                     let id = fact.id();
                     if facts.contains_key(&id) {
                         return Err(failure(
-                            "schema_delta_define_collision",
+                            ErrorCode::SCHEMA_DELTA_DEFINE_COLLISION,
                             format!("define collides with existing fact {id:?}"),
                         )
                         .into());
@@ -272,7 +273,7 @@ fn replay(
                 let id = expected.id();
                 if facts.get(&id) != Some(expected) {
                     return Err(failure(
-                        "schema_delta_expected_fact_mismatch",
+                        ErrorCode::SCHEMA_DELTA_EXPECTED_FACT_MISMATCH,
                         format!("redefine expected fact does not match source at {id:?}"),
                     )
                     .into());
@@ -288,7 +289,7 @@ fn replay(
                 let id = expected.id();
                 if facts.get(&id) != Some(expected) {
                     return Err(failure(
-                        "schema_delta_expected_fact_mismatch",
+                        ErrorCode::SCHEMA_DELTA_EXPECTED_FACT_MISMATCH,
                         format!("undefine expected fact does not match source at {id:?}"),
                     )
                     .into());
@@ -303,7 +304,7 @@ fn replay(
                         .find(|dependent| facts.contains_key(*dependent))
                 {
                     return Err(failure(
-                        "schema_delta_survivor_dependency",
+                        ErrorCode::SCHEMA_DELTA_SURVIVOR_DEPENDENCY,
                         format!("cannot undefine {id:?} while dependent {survivor:?} survives"),
                     )
                     .into());
@@ -342,7 +343,7 @@ fn reject_opaque_function(
             if operation.kind() == SchemaOperationKind::Redefine || !dependencies.contains_key(function.id())));
     if contains_function {
         return Err(failure(
-            "unsupported_function_migration",
+            ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION,
             "function body replacement is unsupported; remove the function in one migration and add it in the next",
         )
         .into());
@@ -356,14 +357,22 @@ fn synthetic_span(operation_index: usize, fact_index: usize) -> Result<SourceSpa
         .and_then(|value| value.checked_add(fact_index))
         .ok_or_else(|| {
             failure(
-                "schema_delta_span_overflow",
+                ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
                 "synthetic span ordinal overflow",
             )
         })?;
-    let byte_start = u64::try_from(ordinal)
-        .map_err(|_| failure("schema_delta_span_overflow", "synthetic span byte overflow"))?;
-    let line = u32::try_from(ordinal + 1)
-        .map_err(|_| failure("schema_delta_span_overflow", "synthetic span line overflow"))?;
+    let byte_start = u64::try_from(ordinal).map_err(|_| {
+        failure(
+            ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
+            "synthetic span byte overflow",
+        )
+    })?;
+    let line = u32::try_from(ordinal + 1).map_err(|_| {
+        failure(
+            ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
+            "synthetic span line overflow",
+        )
+    })?;
     SourceSpan::new(
         DocumentId::new("typebridge.schema-delta.synthetic")?,
         byte_start,
@@ -375,12 +384,8 @@ fn synthetic_span(operation_index: usize, fact_index: usize) -> Result<SourceSpa
     )
 }
 
-fn failure(code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new(code).expect("static diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[allow(dead_code)]

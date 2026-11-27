@@ -7,7 +7,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::to_canonical_json;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDigest, FingerprintDomain,
 };
@@ -56,9 +56,8 @@ fn validate_component(
     if value.len() <= MAX_MIGRATION_COMPONENT_BYTES && valid_first && valid_rest {
         Ok(value)
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "invalid_migration_identity_component",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::INVALID_MIGRATION_IDENTITY_COMPONENT,
             "migration identity component must be bounded portable lowercase ASCII",
         )
         .with_detail("component_kind", kind))
@@ -176,9 +175,8 @@ impl MigrationFormat {
         match value {
             MIGRATION_FORMAT_V1 => Ok(Self::V1),
             MIGRATION_FORMAT_V2 => Ok(Self::V2),
-            _ => Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "unsupported_migration_format",
+            _ => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::UNSUPPORTED_MIGRATION_FORMAT,
                 "canonical migration format is not supported",
             )
             .with_detail("actual", value.to_owned())
@@ -411,9 +409,8 @@ impl SchemaDeltaStepContract {
                 inverse_operations,
             )?;
             if candidate != &expected {
-                return Err(Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_delta_step_inverse_mismatch",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::SCHEMA_DELTA_STEP_INVERSE_MISMATCH,
                     "schema step reverse delta is not the exact operation-wise inverse",
                 ));
             }
@@ -536,9 +533,8 @@ impl AssertionStepContract {
         if expected != AssertionExpectation::NoRows
             || plan.expectation() != AssertionExpectation::NoRows
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_step_expectation_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_STEP_EXPECTATION_MISMATCH,
                 "persisted migration assertions support only the no-rows expectation",
             ));
         }
@@ -742,9 +738,8 @@ impl MigrationStep {
             }
         };
         if &rebuilt != self {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "migration_step_contract_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_STEP_CONTRACT_MISMATCH,
                 "migration step claims differ from constructor-derived claims",
             ));
         }

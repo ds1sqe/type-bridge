@@ -9,7 +9,7 @@ use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::{
     CodecVersion, FormatVersion, from_canonical_json, to_canonical_json,
 };
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -138,15 +138,22 @@ impl Error for SchemaAuthorityError {}
 
 impl From<Diagnostic> for SchemaAuthorityError {
     fn from(value: Diagnostic) -> Self {
+        use type_bridge_contract::error_code::ErrorCategory;
         let code = match value.category() {
-            DiagnosticCategory::InvalidContract => SchemaAuthorityErrorCode::Contract,
-            DiagnosticCategory::UnsupportedCapability => {
-                SchemaAuthorityErrorCode::UnsupportedCapability
-            }
-            DiagnosticCategory::ResourceLimit | DiagnosticCategory::Cancelled => {
+            ErrorCategory::InvalidInput
+            | ErrorCategory::InvalidPlan
+            | ErrorCategory::InvalidContract
+            | ErrorCategory::Cardinality => SchemaAuthorityErrorCode::Contract,
+            ErrorCategory::UnsupportedCapability => SchemaAuthorityErrorCode::UnsupportedCapability,
+            ErrorCategory::ResourceLimit | ErrorCategory::Cancelled => {
                 SchemaAuthorityErrorCode::ResourceLimit
             }
-            DiagnosticCategory::Integrity => SchemaAuthorityErrorCode::IntegrityMismatch,
+            ErrorCategory::Integrity
+            | ErrorCategory::StaleSchema
+            | ErrorCategory::ResultDecode
+            | ErrorCategory::Provider
+            | ErrorCategory::Transaction
+            | ErrorCategory::Internal => SchemaAuthorityErrorCode::IntegrityMismatch,
         };
         Self {
             code,

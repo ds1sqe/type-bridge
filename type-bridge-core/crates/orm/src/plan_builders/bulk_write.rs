@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
@@ -100,18 +101,14 @@ pub(super) struct PlayerRoute {
     key: Option<AttributeId>,
 }
 
-fn invalid(code: &str, message: &str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static code"),
-        message,
-    )
+fn invalid(code: ErrorCode, message: &str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 pub(super) fn iid(value: &str) -> Result<CanonicalValue, Diagnostic> {
     if !type_bridge_contract::id::is_canonical_thing_iid(value) {
         return Err(invalid(
-            "query_plan_invalid_iid",
+            ErrorCode::QUERY_PLAN_INVALID_IID,
             "A manager write requires canonical IIDs",
         ));
     }
@@ -293,13 +290,13 @@ fn build_many_shape(
 ) -> Result<Vec<BuiltPlan>, Diagnostic> {
     if rows.len() > iid_rows_limit(authority, rows) {
         return Err(invalid(
-            "query_plan_input_limit",
+            ErrorCode::QUERY_PLAN_INPUT_LIMIT,
             "Indexed IID inputs require bounded statement chunks",
         ));
     }
     if rows.is_empty() {
         return Err(invalid(
-            "manager_empty_write",
+            ErrorCode::MANAGER_EMPTY_WRITE,
             "A write plan requires at least one row",
         ));
     }
@@ -318,7 +315,7 @@ fn build_many_shape(
             && row.players.is_empty()
         {
             return Err(invalid(
-                "query_plan_insert_relation_players",
+                ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
                 "Every relation write row requires at least one player",
             ));
         }
@@ -333,7 +330,7 @@ fn build_many_shape(
                 .any(|key| fields.get(key).is_none_or(|values| values.len() != 1))
         {
             return Err(invalid(
-                "manager_key_missing",
+                ErrorCode::MANAGER_KEY_MISSING,
                 "Every keyed put row requires each scalar key",
             ));
         }
@@ -345,7 +342,7 @@ fn build_many_shape(
             && row.players.is_empty()
         {
             return Err(invalid(
-                "manager_identity_missing",
+                ErrorCode::MANAGER_IDENTITY_MISSING,
                 "Mutation requires an IID, key attributes, or role players",
             ));
         }
@@ -393,7 +390,7 @@ fn build_many_shape(
         QueryOperand::Literal {
             value: CanonicalValue::Long(i64::try_from(ordinal_offset).map_err(|_| {
                 invalid(
-                    "manager_batch_limit",
+                    ErrorCode::MANAGER_BATCH_LIMIT,
                     "Batch ordinal exceeds its scalar domain",
                 )
             })?),
@@ -980,7 +977,7 @@ fn build_many_shape(
                 })
                 .map_err(|_| {
                     invalid(
-                        "manager_batch_limit",
+                        ErrorCode::MANAGER_BATCH_LIMIT,
                         "Batch ordinal exceeds its scalar domain",
                     )
                 })?,
@@ -988,7 +985,10 @@ fn build_many_shape(
         }
         if matches!(kind, WriteKind::Update | WriteKind::Attach) {
             cells.push(Some(iid(row.iid.ok_or_else(|| {
-                invalid("manager_identity_missing", "An update requires an IID")
+                invalid(
+                    ErrorCode::MANAGER_IDENTITY_MISSING,
+                    "An update requires an IID",
+                )
             })?)?));
         }
         if target.is_some() {
@@ -1050,7 +1050,7 @@ fn build_many_shape(
         },
         |_, _| false,
     )
-    .map_err(|error| invalid(error.code().as_str(), error.message().as_str()))?;
+    .map_err(|error| invalid(error.code(), error.message().as_str()))?;
     let mut chunks = chunks.into_iter();
     let first = chunks.next().expect("nonempty write inputs");
     let template = draft.finish_rows(

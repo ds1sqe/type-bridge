@@ -2,7 +2,7 @@
 use serde::Serialize;
 
 use crate::capability::CapabilitySet;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::migration::MigrationStepId;
 use crate::query_plan::QueryPlan;
 
@@ -31,20 +31,17 @@ impl DataProgram {
     fn validate(&self) -> Result<(), Diagnostic> {
         match self {
             Self::Plan { plan } if plan.format() != crate::query_plan::QUERY_PLAN_FORMAT => {
-                Err(Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_data_plan_format",
+                Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::MIGRATION_DATA_PLAN_FORMAT,
                     "data steps require query-plan v3",
                 ))
             }
-            Self::Plan { plan } if !plan.inputs().is_empty() => Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "migration_data_plan_inputs",
+            Self::Plan { plan } if !plan.inputs().is_empty() => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_DATA_PLAN_INPUTS,
                 "migration data plans cannot require invocation inputs",
             )),
-            Self::Typeql { text } if text.trim().is_empty() => Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "migration_data_typeql_empty",
+            Self::Typeql { text } if text.trim().is_empty() => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_DATA_TYPEQL_EMPTY,
                 "migration data TypeQL must not be empty",
             )),
             _ => crate::codec::to_canonical_json(self).map(|_| ()),

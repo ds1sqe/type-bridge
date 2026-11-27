@@ -366,7 +366,7 @@ impl PyMigrationPreview {
     fn authorize(&self, approvals: &PyMigrationApprovalSet) -> PyResult<PyMigrationPlan> {
         if !Arc::ptr_eq(&self.inner, &approvals.preview) {
             return Err(py_catalog_code(
-                "migration_approval_plan_mismatch",
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_PLAN_MISMATCH,
                 String::new(),
             ));
         }
@@ -387,19 +387,23 @@ pub struct PyMigrationApprovalBuilder {
 #[pymethods]
 impl PyMigrationApprovalBuilder {
     fn approve(&mut self, index: usize) -> PyResult<()> {
-        let safety = preview_safety(&self.preview.plan, index)
-            .ok_or_else(|| py_catalog_code("migration_approval_index_invalid", String::new()))?;
+        let safety = preview_safety(&self.preview.plan, index).ok_or_else(|| {
+            py_catalog_code(
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_INDEX_INVALID,
+                String::new(),
+            )
+        })?;
         match MigrationSafetyPolicy::default_policy().decision(safety) {
             SafetyPolicyDecision::RequireApproval => {
                 self.selected.insert(index);
                 Ok(())
             }
             SafetyPolicyDecision::Allow => Err(py_catalog_code(
-                "migration_approval_not_required",
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_NOT_REQUIRED,
                 String::new(),
             )),
             SafetyPolicyDecision::Reject => Err(py_catalog_code(
-                "migration_approval_policy_rejected",
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_POLICY_REJECTED,
                 String::new(),
             )),
         }
@@ -574,8 +578,7 @@ impl PyMigrationPlan {
                 Instant::now()
                     .checked_add(Duration::from_millis(milliseconds))
                     .ok_or_else(|| {
-                        py_catalog_code(
-                            "migration_execution_invalid_timeout",
+                        py_catalog_code(type_bridge_contract::error_code::ErrorCode::MIGRATION_EXECUTION_INVALID_TIMEOUT,
                             "timeout exceeds the monotonic clock range".to_owned(),
                         )
                     })
@@ -722,7 +725,10 @@ fn open_migration_catalog(
     let capabilities = migration_runtime_capability_vocabulary().map_err(py_catalog_diagnostic)?;
     let authority =
         decode_schema_authority(schema_authority.as_bytes(), &capabilities).map_err(|error| {
-            py_catalog_code("generated_schema_authority_invalid", error.to_string())
+            py_catalog_code(
+                type_bridge_contract::error_code::ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                error.to_string(),
+            )
         })?;
     let context = ManagedDeltaContext::new(
         authority.managed_scope().id().clone(),
@@ -759,9 +765,10 @@ fn migration_set(
 fn py_plan_error(error: MigrationApplyPlanError) -> PyErr {
     match error {
         MigrationApplyPlanError::Contract(error) => py_catalog_diagnostic(error),
-        MigrationApplyPlanError::Schema(_) => {
-            py_catalog_code("migration_preview_schema_replay_failed", String::new())
-        }
+        MigrationApplyPlanError::Schema(_) => py_catalog_code(
+            type_bridge_contract::error_code::ErrorCode::MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
+            String::new(),
+        ),
         MigrationApplyPlanError::Lowering(error) => py_catalog_code(error.code(), String::new()),
     }
 }
@@ -852,16 +859,14 @@ fn py_catalog_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) ->
 }
 
 fn py_catalog_error(error: serde_json::Error) -> PyErr {
-    py_catalog_code("migration_catalog_encoding_failed", error.to_string())
+    py_catalog_code(
+        type_bridge_contract::error_code::ErrorCode::MIGRATION_CATALOG_ENCODING_FAILED,
+        error.to_string(),
+    )
 }
 
-fn py_catalog_code(code: &str, _detail: String) -> PyErr {
-    match type_bridge_contract::error_code::ErrorCode::find(code) {
-        Some(known) => crate::errors::table_error(known),
-        None => crate::errors::sdk_error(
-            &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure(),
-        ),
-    }
+fn py_catalog_code(code: type_bridge_contract::error_code::ErrorCode, _detail: String) -> PyErr {
+    crate::errors::table_error(code)
 }
 
 fn python_execution_report(

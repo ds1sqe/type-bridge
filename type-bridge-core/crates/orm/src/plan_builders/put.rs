@@ -14,6 +14,7 @@
 //! insert a duplicate key whenever the stored fields differ from the input.
 
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::migration_assertion::QueryVariable;
 use type_bridge_contract::query_plan::QueryOutput;
@@ -268,9 +269,7 @@ fn ordinal_value(ordinal: usize) -> Result<CanonicalValue, Diagnostic> {
 
 fn ordinal_overflow() -> Diagnostic {
     Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,
-        type_bridge_contract::diagnostic::DiagnosticCode::new("manager_batch_limit")
-            .expect("static code"),
+        ErrorCode::MANAGER_BATCH_LIMIT,
         "Batch ordinal exceeds its scalar domain",
     )
 }

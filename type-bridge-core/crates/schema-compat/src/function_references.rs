@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::{
-    diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode},
+    diagnostic::Diagnostic,
     id::{FunctionId, Label},
     reserved::is_typebridge_internal_label,
     schema::DeclaredSchema,
@@ -81,8 +82,7 @@ pub(crate) fn reject_reserved_function_references(
     for (function, references) in parsed.function_body_references() {
         if references.has_dynamic_type_reference() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_dynamic_function_reference",
+                ErrorCode::MIGRATION_TYPEDB_DYNAMIC_FUNCTION_REFERENCE,
                 "function body supplies a type position dynamically and cannot be proven free of the reserved control namespace",
             )
             .with_detail("function", function.label().as_str().to_owned()));
@@ -98,8 +98,7 @@ pub(crate) fn reject_reserved_function_references(
             };
             if reserved {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "reserved_schema_cross_reference",
+                    ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "function body references the reserved TypeDB control namespace",
                 )
                 .with_detail("function", function.label().as_str().to_owned()));
@@ -113,12 +112,8 @@ fn is_reserved_schema_label(label: &str) -> bool {
     is_typebridge_internal_label(label) || is_legacy_ledger_label(label)
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static function-reference diagnostic code"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 /// Static schema references found in one function body.
@@ -166,8 +161,7 @@ pub(crate) fn collect_function_body_references(
     collector.visit_return_statement(&block.return_stmt);
     if collector.invalid_reference {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "typeql_function_reference_invalid",
+            ErrorCode::TYPEQL_FUNCTION_REFERENCE_INVALID,
             "function body contains a schema reference outside the canonical identifier domain",
         ));
     }
@@ -485,8 +479,7 @@ pub(crate) fn inspect_function_body(
     use typeql::schema::definable::Definable;
     let invalid = || {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "invalid_function_body",
+            ErrorCode::INVALID_FUNCTION_BODY,
             "function signature or body is not valid TypeQL",
         )
     };

@@ -8,6 +8,7 @@
 //! [`Pending`] answer resolves only after a successful commit.
 
 use std::marker::PhantomData;
+use type_bridge_contract::error_code::ErrorCode;
 
 pub use crate::plan::Pending;
 pub(crate) use type_bridge_orm::session::staged::PendingError;
@@ -131,9 +132,7 @@ impl<S: Schema> Transaction<S> {
         plan.inner().map_err(|_| {
             crate::Error::from_pending(PendingError::InvalidPlan(Box::new(
                 type_bridge_contract::diagnostic::Diagnostic::new(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                    type_bridge_contract::diagnostic::DiagnosticCode::new("plan_context_missing")
-                        .expect("static plan diagnostic code"),
+                    ErrorCode::PLAN_CONTEXT_MISSING,
                     "finish the recording before staging its held result",
                 ),
             )))

@@ -767,8 +767,7 @@ impl QueryPlan {
         }
         limits.validate_plan().map_err(|error| {
             let mut diagnostic = failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_invalid_limits",
+                crate::error_code::ErrorCode::QUERY_PLAN_INVALID_LIMITS,
                 "plan limits are outside the supported protocol range",
             )
             .with_detail("limit", error.limit())
@@ -792,7 +791,7 @@ impl QueryPlan {
         if let Some(rows) = &spec.given_rows {
             if spec.inputs.is_empty() {
                 return Err(invalid(
-                    "query_invocation_unexpected_inputs",
+                    ErrorCode::QUERY_INVOCATION_UNEXPECTED_INPUTS,
                     "given rows require declared input columns",
                 ));
             }
@@ -835,8 +834,7 @@ impl QueryPlan {
                         nodes = nodes.saturating_add(extra_zero_hop_nodes(pattern, &binding_types));
                         if nodes > limits.structural.predicate_nodes {
                             return Err(failure(
-                                DiagnosticCategory::ResourceLimit,
-                                "query_plan_reachable_expansion_limit",
+                                crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_EXPANSION_LIMIT,
                                 "schema-derived zero-hop branches exceed the predicate-node ceiling",
                             ));
                         }
@@ -1306,15 +1304,14 @@ fn require_unordered_write(mode: crate::schema::CollectionMode) -> Result<(), Di
         Ok(())
     } else {
         Err(failure(
-            DiagnosticCategory::UnsupportedCapability,
-            "query_plan_ordered_collection_unsupported",
+            crate::error_code::ErrorCode::QUERY_PLAN_ORDERED_COLLECTION_UNSUPPORTED,
             "Supported TypeDB providers do not implement ordered list DML",
         ))
     }
 }
 
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::InvalidContract, code, message)
+fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
+    failure(code, message)
 }
 
 fn operand_is_present(
@@ -1354,7 +1351,7 @@ fn validate_stages(
 > {
     let Some(first) = spec.pipeline.first() else {
         return Err(invalid(
-            "query_plan_empty_pipeline",
+            ErrorCode::QUERY_PLAN_EMPTY_PIPELINE,
             "a plan requires at least one stage",
         ));
     };
@@ -1382,7 +1379,7 @@ fn validate_stages(
         Stage::Match { .. } | Stage::Insert { .. } | Stage::Put { .. }
     ) {
         return Err(invalid(
-            "query_plan_match_not_first",
+            ErrorCode::QUERY_PLAN_MATCH_NOT_FIRST,
             "a plan starts with match, insert or put",
         ));
     }
@@ -1390,8 +1387,7 @@ fn validate_stages(
         *nodes += 1;
         if *nodes > limits.structural.predicate_nodes {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_stage_limit",
+                crate::error_code::ErrorCode::QUERY_PLAN_STAGE_LIMIT,
                 "plan stages exceed the structural ceiling",
             ));
         }
@@ -1410,7 +1406,7 @@ fn validate_stages(
                 || !matches!(spec.operation, Operation::Write { .. })
             {
                 return Err(invalid(
-                    "query_plan_stage_order",
+                    ErrorCode::QUERY_PLAN_STAGE_ORDER,
                     "write stages require select/distinct or an initial sort/limit before attach/delete",
                 ));
             }
@@ -1463,7 +1459,7 @@ fn validate_stages(
                         || !(selected_window || (!writing && reduced))
                     {
                         return Err(invalid(
-                            "query_plan_stage_order",
+                            ErrorCode::QUERY_PLAN_STAGE_ORDER,
                             "match occurs only at the start, after a selected window, or after a read-only reduce",
                         ));
                     }
@@ -1529,7 +1525,7 @@ fn validate_stages(
                     }
                     if !used.is_disjoint(&reduced_dropped) {
                         return Err(invalid(
-                            "query_plan_reduce_dropped_binding",
+                            ErrorCode::QUERY_PLAN_REDUCE_DROPPED_BINDING,
                             "match cannot reuse a binding dropped by reduce",
                         ));
                     }
@@ -1581,7 +1577,7 @@ fn validate_stages(
                             || optional.contains(binding)
                         {
                             return Err(invalid(
-                                "query_plan_let_binding_not_fresh",
+                                ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
                                 "let requires a fresh value binding",
                             ));
                         }
@@ -1639,7 +1635,7 @@ fn validate_stages(
                         check_binding(*binding, spec.bindings.len())?;
                         if !crate::id::is_canonical_thing_iid(iid) {
                             return Err(invalid(
-                                "query_plan_invalid_iid",
+                                ErrorCode::QUERY_PLAN_INVALID_IID,
                                 "IID patterns require a canonical TypeDB thing IID",
                             ));
                         }
@@ -1655,7 +1651,7 @@ fn validate_stages(
                             });
                         if !thing {
                             return Err(invalid(
-                                "query_plan_iid_untyped_thing",
+                                ErrorCode::QUERY_PLAN_IID_UNTYPED_THING,
                                 "IID patterns require a positively typed thing binding",
                             ));
                         }
@@ -1665,7 +1661,7 @@ fn validate_stages(
             Stage::Insert { things } | Stage::Put { things, .. } => {
                 if reading {
                     return Err(invalid(
-                        "query_plan_stage_order",
+                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
                         "write stages precede the read tail",
                     ));
                 }
@@ -1677,13 +1673,13 @@ fn validate_stages(
                         || referenced.contains(&thing.binding)
                     {
                         return Err(invalid(
-                            "query_plan_write_binding_not_fresh",
+                            ErrorCode::QUERY_PLAN_WRITE_BINDING_NOT_FRESH,
                             "insert and put assign fresh declared bindings",
                         ));
                     }
                     if thing.type_id.kind() == TypeKind::Attribute {
                         return Err(invalid(
-                            "query_plan_insert_attribute_type",
+                            ErrorCode::QUERY_PLAN_INSERT_ATTRIBUTE_TYPE,
                             "insert and put require an entity or relation type",
                         ));
                     }
@@ -1707,7 +1703,7 @@ fn validate_stages(
                         let insert_seed = matches!(stage, Stage::Insert { .. }) && deferred_players;
                         if !keyed_seed && !insert_seed {
                             return Err(invalid(
-                                "query_plan_insert_relation_players",
+                                ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
                                 "relation insert and put require players, or a keyed put followed by player attachment",
                             ));
                         }
@@ -1750,7 +1746,7 @@ fn validate_stages(
             Stage::Update { sets } => {
                 if reading {
                     return Err(invalid(
-                        "query_plan_stage_order",
+                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
                         "write stages precede the read tail",
                     ));
                 }
@@ -1770,7 +1766,7 @@ fn validate_stages(
                                 .is_none_or(|max| max > 1)
                             {
                                 return Err(invalid(
-                                    "query_plan_update_cardinality",
+                                    ErrorCode::QUERY_PLAN_UPDATE_CARDINALITY,
                                     "update requires a single-valued ownership; clear and attach collection values instead",
                                 ));
                             }
@@ -1792,7 +1788,7 @@ fn validate_stages(
             Stage::Attach { items } => {
                 if reading {
                     return Err(invalid(
-                        "query_plan_stage_order",
+                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
                         "write stages precede the read tail",
                     ));
                 }
@@ -1822,7 +1818,7 @@ fn validate_stages(
                                     != Some(spec.inputs[usize::from(column.get())].value_type())
                                 {
                                     return Err(invalid(
-                                        "query_plan_write_value_type",
+                                        ErrorCode::QUERY_PLAN_WRITE_VALUE_TYPE,
                                         "write operand differs from the ownership scalar domain",
                                     ));
                                 }
@@ -1835,7 +1831,7 @@ fn validate_stages(
                                     .and_then(|types| index.scalar_domain(types))
                                     .ok_or_else(|| {
                                         invalid(
-                                            "query_plan_attach_operand_type",
+                                            ErrorCode::QUERY_PLAN_ATTACH_OPERAND_TYPE,
                                             "optional attachment requires a typed scalar",
                                         )
                                     })?;
@@ -1870,7 +1866,7 @@ fn validate_stages(
             Stage::Delete { items } => {
                 if reading {
                     return Err(invalid(
-                        "query_plan_stage_order",
+                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
                         "write stages precede the read tail",
                     ));
                 }
@@ -1883,7 +1879,7 @@ fn validate_stages(
                             bound(*binding, &mandatory)?;
                             if !types.contains_key(binding) {
                                 return Err(invalid(
-                                    "query_plan_delete_untyped_thing",
+                                    ErrorCode::QUERY_PLAN_DELETE_UNTYPED_THING,
                                     "thing deletion requires a typed thing binding",
                                 ));
                             }
@@ -1895,7 +1891,7 @@ fn validate_stages(
                             index.ownership(*owner, field, &types, false)?;
                             if index.ownership_is_key(*owner, field, &types) {
                                 return Err(invalid(
-                                    "query_plan_key_delete",
+                                    ErrorCode::QUERY_PLAN_KEY_DELETE,
                                     "key ownerships cannot be deleted",
                                 ));
                             }
@@ -1924,7 +1920,7 @@ fn validate_stages(
                                 let deleting_owner = spec.pipeline[stage_index + 1..].iter().any(|stage| matches!(stage, Stage::Delete { items } if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding } if binding == owner))));
                                 if replacement_values < minimum && !deleting_owner {
                                     return Err(invalid(
-                                        "query_plan_required_field_delete",
+                                        ErrorCode::QUERY_PLAN_REQUIRED_FIELD_DELETE,
                                         "required ownerships must be replaced in the same plan",
                                     ));
                                 }
@@ -1940,7 +1936,7 @@ fn validate_stages(
                             index.ownership(*owner, field, &types, false)?;
                             if index.ownership_is_key(*owner, field, &types) {
                                 return Err(invalid(
-                                    "query_plan_key_delete",
+                                    ErrorCode::QUERY_PLAN_KEY_DELETE,
                                     "key ownerships cannot be deleted",
                                 ));
                             }
@@ -1956,13 +1952,13 @@ fn validate_stages(
                                     })
                             }) {
                                 return Err(invalid(
-                                    "query_plan_delete_ownership_value_type",
+                                    ErrorCode::QUERY_PLAN_DELETE_OWNERSHIP_VALUE_TYPE,
                                     "selective ownership deletion requires a bound attribute of the field type or a subtype",
                                 ));
                             }
                             if !deleted_ownership_values.insert((*owner, field.clone(), *value)) {
                                 return Err(invalid(
-                                    "query_plan_duplicate_ownership_delete",
+                                    ErrorCode::QUERY_PLAN_DUPLICATE_OWNERSHIP_DELETE,
                                     "an ownership value cannot be deleted twice",
                                 ));
                             }
@@ -1993,7 +1989,7 @@ fn validate_stages(
                     && matches!(spec.pipeline.last(), Some(Stage::Delete { .. }));
                 if stage_index + 1 != spec.pipeline.len() && !snapshot {
                     return Err(invalid(
-                        "query_plan_fetch_not_last",
+                        ErrorCode::QUERY_PLAN_FETCH_NOT_LAST,
                         "a thing fetch is terminal or immediately precedes a terminal delete",
                     ));
                 }
@@ -2010,7 +2006,7 @@ fn validate_stages(
                         )
                     }) {
                         return Err(invalid(
-                            "query_plan_fetch_delete_prefix",
+                            ErrorCode::QUERY_PLAN_FETCH_DELETE_PREFIX,
                             "a deletion snapshot requires a read-only prefix",
                         ));
                     }
@@ -2020,7 +2016,7 @@ fn validate_stages(
                     if !matches!(items.as_slice(), [DeleteItem::Thing { binding }] if *binding == document.thing)
                     {
                         return Err(invalid(
-                            "query_plan_fetch_delete_target",
+                            ErrorCode::QUERY_PLAN_FETCH_DELETE_TARGET,
                             "a deletion snapshot captures exactly the thing being deleted",
                         ));
                     }
@@ -2036,7 +2032,7 @@ fn validate_stages(
                 ) || !matches!(&spec.output, QueryOutput::Rows { columns } if columns.is_empty())
                 {
                     return Err(invalid(
-                        "query_plan_fetch_output",
+                        ErrorCode::QUERY_PLAN_FETCH_OUTPUT,
                         "a thing fetch answers rows with an empty declared output",
                     ));
                 }
@@ -2052,7 +2048,7 @@ fn validate_stages(
                     let key = scalar.key.as_str();
                     if key.starts_with('_') || key == "attributes" || !keys.insert(key) {
                         return Err(invalid(
-                            "query_plan_fetch_scalar_key",
+                            ErrorCode::QUERY_PLAN_FETCH_SCALAR_KEY,
                             "scalar fetch keys must be unique and distinct from hydration keys",
                         ));
                     }
@@ -2063,7 +2059,7 @@ fn validate_stages(
                         .any(|earlier| earlier.role == role.role)
                     {
                         return Err(invalid(
-                            "query_plan_fetch_duplicate_role",
+                            ErrorCode::QUERY_PLAN_FETCH_DUPLICATE_ROLE,
                             "a thing fetch lists each role once",
                         ));
                     }
@@ -2136,7 +2132,7 @@ fn validate_stages(
                 });
             if !present_scalar && !thing_iid {
                 return Err(invalid(
-                    "query_plan_fetch_scalar_binding",
+                    ErrorCode::QUERY_PLAN_FETCH_SCALAR_BINDING,
                     "scalar fetch fields require a present scalar or bound entity/relation IID",
                 ));
             }
@@ -2191,7 +2187,7 @@ fn validate_read_tail(
                 .any(|term| scalar_types.get(&term.binding()) == Some(&ValueTypeTag::Duration))
         {
             return Err(invalid(
-                "query_plan_sort_unordered_value",
+                ErrorCode::QUERY_PLAN_SORT_UNORDERED_VALUE,
                 "sort requires an ordered value type; durations have no total order",
             ));
         }
@@ -2208,7 +2204,7 @@ fn validate_read_tail(
             .any(|stage| matches!(stage, ReadStage::Offset { .. } | ReadStage::Limit { .. }))
     {
         return Err(invalid(
-            "query_plan_unordered_truncation",
+            ErrorCode::QUERY_PLAN_UNORDERED_TRUNCATION,
             "offset and limit require explicit sort",
         ));
     }
@@ -2259,7 +2255,7 @@ fn validate_comparisons(
             && attribute_bindings.contains(left)
         {
             return Err(invalid(
-                "query_plan_attribute_self_comparison",
+                ErrorCode::QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON,
                 "TypeDB 3.12-3.14 crash on an attribute variable compared with itself; compare two independent witnesses or drop the tautology",
             ));
         }
@@ -2282,14 +2278,14 @@ fn validate_comparisons(
             ) && matches!(right, QueryOperand::Binding { .. })
             {
                 return Err(invalid(
-                    "query_plan_compare_regex_literal",
+                    ErrorCode::QUERY_PLAN_COMPARE_REGEX_LITERAL,
                     "like requires a literal or bound string input",
                 ));
             }
             for operand in [left, right] {
                 if operand_type(operand, &scalar_types, inputs).ok() != Some(ValueTypeTag::String) {
                     return Err(invalid(
-                        "query_plan_compare_string_type",
+                        ErrorCode::QUERY_PLAN_COMPARE_STRING_TYPE,
                         "string comparisons require string operands",
                     ));
                 }
@@ -2304,7 +2300,7 @@ fn validate_comparisons(
             && !(numeric(left) && numeric(right))
         {
             return Err(invalid(
-                "query_plan_value_type_mismatch",
+                ErrorCode::QUERY_PLAN_VALUE_TYPE_MISMATCH,
                 "comparison operands belong to incompatible scalar domains",
             ));
         }
@@ -2322,7 +2318,7 @@ fn validate_comparisons(
             ) && (duration(left) || duration(right)) =>
             {
                 return Err(invalid(
-                    "query_plan_duration_range",
+                    ErrorCode::QUERY_PLAN_DURATION_RANGE,
                     "durations are not totally ordered; compare a derived numeric value or use equality",
                 ));
             }
@@ -2349,15 +2345,14 @@ fn validate_comparisons(
 fn nonempty(count: usize, limits: QueryLimits, nodes: &mut usize) -> Result<(), Diagnostic> {
     if count == 0 {
         return Err(invalid(
-            "query_plan_write_empty",
+            ErrorCode::QUERY_PLAN_WRITE_EMPTY,
             "a write stage requires at least one term",
         ));
     }
     *nodes = nodes.saturating_add(count);
     if count > limits.structural.boolean_terms || *nodes > limits.structural.predicate_nodes {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_plan_write_term_limit",
+            crate::error_code::ErrorCode::QUERY_PLAN_WRITE_TERM_LIMIT,
             "write terms exceed the structural ceiling",
         ));
     }
@@ -2369,7 +2364,7 @@ fn bound(binding: BindingId, visible: &BTreeSet<BindingId>) -> Result<(), Diagno
         Ok(())
     } else {
         Err(invalid(
-            "query_plan_write_unbound_target",
+            ErrorCode::QUERY_PLAN_WRITE_UNBOUND_TARGET,
             "write references an unbound or deleted binding",
         ))
     }
@@ -2386,14 +2381,14 @@ fn validate_operand(
             bound(*binding, mandatory)?;
             if optional.contains(binding) {
                 return Err(invalid(
-                    "query_plan_write_optional_operand",
+                    ErrorCode::QUERY_PLAN_WRITE_OPTIONAL_OPERAND,
                     "write operands require present values",
                 ));
             }
         }
         QueryOperand::Input { column } if usize::from(column.get()) >= inputs => {
             return Err(invalid(
-                "query_plan_unknown_input",
+                ErrorCode::QUERY_PLAN_UNKNOWN_INPUT,
                 "write references an undeclared input",
             ));
         }
@@ -2548,7 +2543,7 @@ impl<'a> SchemaIndex<'a> {
             .is_none()
         {
             return Err(invalid(
-                "query_plan_unknown_type",
+                ErrorCode::QUERY_PLAN_UNKNOWN_TYPE,
                 "plan references an undeclared schema type",
             ));
         }
@@ -2563,9 +2558,7 @@ impl<'a> SchemaIndex<'a> {
             )
         {
             return Err(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("query_plan_abstract_exact_read")
-                    .expect("static diagnostic code"),
+                crate::error_code::ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_READ,
                 format!(
                     "exact read of abstract type {} has no direct instances; use subtypes",
                     type_id.label().as_str()
@@ -2591,7 +2584,7 @@ impl<'a> SchemaIndex<'a> {
             )
         {
             return Err(invalid(
-                "query_plan_abstract_exact_ownership",
+                ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_OWNERSHIP,
                 "abstract ownership labels require isa, not isa!",
             ));
         }
@@ -2639,7 +2632,7 @@ impl<'a> SchemaIndex<'a> {
             AnnotationKindId::Abstract,
         ) {
             return Err(invalid(
-                "query_plan_abstract_insert",
+                ErrorCode::QUERY_PLAN_ABSTRACT_INSERT,
                 "insert and put require concrete types",
             ));
         }
@@ -2731,7 +2724,7 @@ impl<'a> SchemaIndex<'a> {
                 attributes.retain(|attribute| owners.iter().any(|owner| owns(owner, attribute)));
                 if attributes.is_empty() || owners.is_empty() {
                     return Err(invalid(
-                        "query_plan_ownership_domain_empty",
+                        ErrorCode::QUERY_PLAN_OWNERSHIP_DOMAIN_EMPTY,
                         "ownership mode and schema leave no compatible owner and attribute types",
                     ));
                 }
@@ -2874,14 +2867,14 @@ impl<'a> SchemaIndex<'a> {
             Some(SchemaFact::Owns(fact)) => require_unordered_write(fact.collection_mode())?,
             _ => {
                 return Err(invalid(
-                    "query_plan_undeclared_owns",
+                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
                     "write ownership is not declared",
                 ));
             }
         }
         let candidates = types.get(&owner).ok_or_else(|| {
             invalid(
-                "query_plan_write_untyped_target",
+                ErrorCode::QUERY_PLAN_WRITE_UNTYPED_TARGET,
                 "write target has no schema type",
             )
         })?;
@@ -2889,7 +2882,7 @@ impl<'a> SchemaIndex<'a> {
             let ancestors = self.ancestors(type_id);
             if !ancestors.contains(field.owner()) {
                 return Err(invalid(
-                    "query_plan_wrong_owns_owner",
+                    ErrorCode::QUERY_PLAN_WRONG_OWNS_OWNER,
                     "ownership does not belong to the bound owner type",
                 ));
             }
@@ -2903,7 +2896,7 @@ impl<'a> SchemaIndex<'a> {
                 })
             {
                 return Err(invalid(
-                    "query_plan_key_update",
+                    ErrorCode::QUERY_PLAN_KEY_UPDATE,
                     "key ownerships cannot be updated",
                 ));
             }
@@ -2931,7 +2924,7 @@ impl<'a> SchemaIndex<'a> {
             })
             .ok_or_else(|| {
                 invalid(
-                    "query_plan_fetch_untyped_thing",
+                    ErrorCode::QUERY_PLAN_FETCH_UNTYPED_THING,
                     "a thing fetch requires a present entity or relation binding",
                 )
             })?;
@@ -2945,13 +2938,13 @@ impl<'a> SchemaIndex<'a> {
                 && matches!(self.schema.fact(&SchemaFactId::Relates(relates.clone())), Some(SchemaFact::Relates(fact)) if fact.collection_mode() == crate::schema::CollectionMode::OrderedList)
             {
                 return Err(invalid(
-                    "query_plan_fetch_ordered_role",
+                    ErrorCode::QUERY_PLAN_FETCH_ORDERED_ROLE,
                     "collected role documents require unordered roles",
                 ));
             }
             if self.schema.fact(&SchemaFactId::Relates(relates)).is_none() {
                 return Err(invalid(
-                    "query_plan_undeclared_relates",
+                    ErrorCode::QUERY_PLAN_UNDECLARED_RELATES,
                     "fetched role is not declared",
                 ));
             }
@@ -2960,7 +2953,7 @@ impl<'a> SchemaIndex<'a> {
                 || !candidates.iter().any(belongs)
             {
                 return Err(invalid(
-                    "query_plan_wrong_role_owner",
+                    ErrorCode::QUERY_PLAN_WRONG_ROLE_OWNER,
                     "role does not belong to the relation type",
                 ));
             }
@@ -2981,14 +2974,14 @@ impl<'a> SchemaIndex<'a> {
             Some(SchemaFact::Relates(fact)) => require_unordered_write(fact.collection_mode())?,
             _ => {
                 return Err(invalid(
-                    "query_plan_undeclared_relates",
+                    ErrorCode::QUERY_PLAN_UNDECLARED_RELATES,
                     "write role is not declared",
                 ));
             }
         }
         let relations = types.get(&relation).ok_or_else(|| {
             invalid(
-                "query_plan_write_untyped_target",
+                ErrorCode::QUERY_PLAN_WRITE_UNTYPED_TARGET,
                 "relation has no schema type",
             )
         })?;
@@ -2997,7 +2990,7 @@ impl<'a> SchemaIndex<'a> {
             .any(|id| !self.ancestors(id).contains(&owner))
         {
             return Err(invalid(
-                "query_plan_wrong_role_owner",
+                ErrorCode::QUERY_PLAN_WRONG_ROLE_OWNER,
                 "role does not belong to the relation type",
             ));
         }
@@ -3014,7 +3007,7 @@ impl<'a> SchemaIndex<'a> {
         self.relation_role(relation, role, types)?;
         let players = types.get(&player).ok_or_else(|| {
             invalid(
-                "query_plan_write_untyped_target",
+                ErrorCode::QUERY_PLAN_WRITE_UNTYPED_TARGET,
                 "player has no schema type",
             )
         })?;
@@ -3026,7 +3019,7 @@ impl<'a> SchemaIndex<'a> {
             });
             if !plays {
                 return Err(invalid(
-                    "query_plan_undeclared_plays",
+                    ErrorCode::QUERY_PLAN_UNDECLARED_PLAYS,
                     "player type does not declare the written role",
                 ));
             }
@@ -3319,7 +3312,7 @@ fn decode_stage(
             iid: String,
         }
         let wire: MatchWire = serde_json::from_value(value)
-            .map_err(|_| invalid("invalid_canonical_value", "invalid match stage"))?;
+            .map_err(|_| invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid match stage"))?;
         debug_assert_eq!(wire.kind, "match");
         return Ok(Stage::Match {
             patterns: wire
@@ -3328,7 +3321,7 @@ fn decode_stage(
                 .map(|value| {
                     if value.get("kind").and_then(serde_json::Value::as_str) == Some("let") {
                         let wire: LetWire = serde_json::from_value(value).map_err(|_| {
-                            invalid("invalid_canonical_value", "invalid let pattern")
+                            invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid let pattern")
                         })?;
                         debug_assert_eq!(wire.kind, "let");
                         Ok(Pattern::Let {
@@ -3339,7 +3332,7 @@ fn decode_stage(
                         && value.get("iid").is_some_and(serde_json::Value::is_string)
                     {
                         let wire: IidWire = serde_json::from_value(value).map_err(|_| {
-                            invalid("invalid_canonical_value", "invalid iid pattern")
+                            invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid iid pattern")
                         })?;
                         debug_assert_eq!(wire.kind, "iid");
                         Ok(Pattern::Iid {
@@ -3379,7 +3372,7 @@ fn decode_stage(
             thing: u16,
         }
         let wire: FetchWire = serde_json::from_value(value)
-            .map_err(|_| invalid("invalid_canonical_value", "invalid fetch stage"))?;
+            .map_err(|_| invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid fetch stage"))?;
         debug_assert_eq!(wire.kind, "fetch");
         let mut document = ThingDocument::new(
             BindingId::new(wire.thing)?,
@@ -3409,7 +3402,7 @@ fn decode_stage(
         Some("insert" | "update" | "delete" | "put" | "attach")
     ) {
         serde_json::from_value::<WriteWire>(value)
-            .map_err(|_| invalid("invalid_canonical_value", "invalid write stage"))?
+            .map_err(|_| invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid write stage"))?
             .rebuild(limits)
     } else {
         Ok(rebuild_read_stage(value)?.into())
@@ -3431,7 +3424,7 @@ pub fn decode_query_plan_with_limits(
         .map_err(|error| limits.annotate(error))?;
     if wire.format != QUERY_PLAN_FORMAT {
         return Err(invalid(
-            "query_plan_format_unsupported",
+            ErrorCode::QUERY_PLAN_FORMAT_UNSUPPORTED,
             "staged decoding requires the exact staged discriminator",
         ));
     }
@@ -3485,13 +3478,13 @@ pub fn decode_query_plan_with_limits(
     )?;
     if claims != plan.required_capabilities {
         return Err(invalid(
-            "query_plan_capability_claim_mismatch",
+            ErrorCode::QUERY_PLAN_CAPABILITY_CLAIM_MISMATCH,
             "staged capabilities must be syntax-derived",
         ));
     }
     if plan.canonical_bytes()? != bytes {
         return Err(invalid(
-            "query_plan_wire_mismatch",
+            ErrorCode::QUERY_PLAN_WIRE_MISMATCH,
             "staged reconstruction changes canonical bytes",
         ));
     }
@@ -3503,7 +3496,7 @@ fn validate_operation(spec: &PlanSpec) -> Result<(), Diagnostic> {
         && matches!(spec.output, QueryOutput::Documents { .. })
     {
         return Err(invalid(
-            "query_plan_rows_document_output",
+            ErrorCode::QUERY_PLAN_ROWS_DOCUMENT_OUTPUT,
             "row operations require row output; use a native fetch stage for documents",
         ));
     }
@@ -3517,14 +3510,14 @@ fn validate_operation(spec: &PlanSpec) -> Result<(), Diagnostic> {
         }
     ) {
         return Err(invalid(
-            "query_plan_fetch_delete_operation",
+            ErrorCode::QUERY_PLAN_FETCH_DELETE_OPERATION,
             "a deletion snapshot requires write returning rows",
         ));
     }
     let writes = spec.pipeline.iter().any(Stage::is_write);
     if writes != matches!(spec.operation, Operation::Write { .. }) {
         return Err(invalid(
-            "query_plan_operation_write_mismatch",
+            ErrorCode::QUERY_PLAN_OPERATION_WRITE_MISMATCH,
             "read operations require read stages; write requires a write stage",
         ));
     }
@@ -3536,7 +3529,7 @@ fn validate_operation(spec: &PlanSpec) -> Result<(), Diagnostic> {
     ) && !matches!(&spec.output,QueryOutput::Rows{columns} if columns.is_empty())
     {
         return Err(invalid(
-            "query_plan_matched_projection",
+            ErrorCode::QUERY_PLAN_MATCHED_PROJECTION,
             "matched writes have no projected output",
         ));
     }
@@ -3609,14 +3602,14 @@ impl SchemaIndex<'_> {
     ) -> Result<(), Diagnostic> {
         let expected = self.attribute_domain(field.attribute()).ok_or_else(|| {
             invalid(
-                "query_plan_write_value_type",
+                ErrorCode::QUERY_PLAN_WRITE_VALUE_TYPE,
                 "ownership has no unique scalar domain",
             )
         })?;
         let actual = operand_type(operand, bindings, inputs)?;
         if actual != expected {
             return Err(invalid(
-                "query_plan_write_value_type",
+                ErrorCode::QUERY_PLAN_WRITE_VALUE_TYPE,
                 "write operand differs from the ownership scalar domain",
             ));
         }
@@ -3655,7 +3648,7 @@ impl SchemaIndex<'_> {
                         }
                     } else {
                         return Err(invalid(
-                            "query_plan_unknown_function",
+                            ErrorCode::QUERY_PLAN_UNKNOWN_FUNCTION,
                             "expression references an undeclared function",
                         ));
                     };
@@ -3665,7 +3658,7 @@ impl SchemaIndex<'_> {
                             .is_some_and(|previous| previous != domain)
                     {
                         return Err(invalid(
-                            "query_plan_expression_binding",
+                            ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
                             "function binding has inconsistent scalar domains",
                         ));
                     }
@@ -3750,7 +3743,7 @@ fn validate_nested_iids(
                 };
                 if domain != Some(ValueTypeTag::String) {
                     return Err(invalid(
-                        "query_plan_iid_operand_type",
+                        ErrorCode::QUERY_PLAN_IID_OPERAND_TYPE,
                         "IID comparisons require a present string operand",
                     ));
                 }
@@ -3762,7 +3755,7 @@ fn validate_nested_iids(
                             && !matches!(value, crate::value::CanonicalValue::String(iid) if crate::id::is_canonical_thing_iid(iid.as_str()))
                         {
                             return Err(invalid(
-                                "query_plan_invalid_iid",
+                                ErrorCode::QUERY_PLAN_INVALID_IID,
                                 "IID inputs require canonical TypeDB thing IIDs",
                             ));
                         }
@@ -3777,7 +3770,7 @@ fn validate_nested_iids(
                     })
                 {
                     return Err(invalid(
-                        "query_plan_iid_untyped_thing",
+                        ErrorCode::QUERY_PLAN_IID_UNTYPED_THING,
                         "IID patterns require a positively typed thing in their lexical scope",
                     ));
                 }

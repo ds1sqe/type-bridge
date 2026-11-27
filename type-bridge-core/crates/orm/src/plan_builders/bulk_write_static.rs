@@ -1,5 +1,6 @@
 //! Static IID dependencies for forced allocation and attachment pieces.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 
 #[cfg(all(test, feature = "typedb"))]
 #[path = "bulk_write_proxy_live.rs"]
@@ -714,7 +715,7 @@ fn gate(
     }
     if plan.bindings().len() + inputs.len() > authority.query_limits().structural.bindings {
         return Err(invalid(
-            "query_plan_binding_limit",
+            ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Guard dependencies exceed the configured binding ceiling",
         ));
     }

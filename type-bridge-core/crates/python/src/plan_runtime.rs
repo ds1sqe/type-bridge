@@ -1,6 +1,7 @@
 //! Shared Python plan authority, diagnostics and bounded host values.
 
 use pyo3::types::{PyBool, PyFloat};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use type_bridge_orm::plan_scalar::{
     PlanScalarInput, plan_scalar, plan_scalar_host_type_error, plan_scalar_integer_range_error,
@@ -14,7 +15,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyInt, PyString};
 use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{Fingerprint, MAX_FINGERPRINT_IDENTIFIER_BYTES};
 use type_bridge_contract::limits::{MAX_CANONICAL_BYTES, MAX_CANONICAL_STRING_BYTES};
 use type_bridge_orm::plan_authority::QueryAuthority;
@@ -24,16 +25,8 @@ use type_bridge_schema::{
     decode_schema_authority, schema_authority_capability_vocabulary,
 };
 
-fn binding_diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static Python binding diagnostic code"),
-        message,
-    )
+fn binding_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 /// Opaque prepared-query schema authority handle.
@@ -208,39 +201,33 @@ pub(crate) fn schema_authority_diagnostic(error: &SchemaAuthorityError) -> Diagn
     if let Some(contract) = error.contract() {
         return contract.clone();
     }
-    let (category, code, message) = match error.code() {
+    let (code, message) = match error.code() {
         SchemaAuthorityErrorCode::Contract => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_invalid",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
             "generated schema authority is not a valid canonical contract",
         ),
         SchemaAuthorityErrorCode::Schema => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_schema_invalid",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SCHEMA_INVALID,
             "generated schema authority cannot reconstruct its declared schema",
         ),
         SchemaAuthorityErrorCode::UnsupportedVersion => (
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_unsupported_version",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_UNSUPPORTED_VERSION,
             "generated schema authority uses an unsupported version",
         ),
         SchemaAuthorityErrorCode::UnsupportedCapability => (
-            DiagnosticCategory::UnsupportedCapability,
-            "generated_schema_authority_unsupported_capability",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_UNSUPPORTED_CAPABILITY,
             "generated schema authority requires an unsupported capability",
         ),
         SchemaAuthorityErrorCode::ResourceLimit => (
-            DiagnosticCategory::ResourceLimit,
-            "generated_schema_authority_resource_limit",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_RESOURCE_LIMIT,
             "generated schema authority exceeds a structural limit",
         ),
         SchemaAuthorityErrorCode::IntegrityMismatch => (
-            DiagnosticCategory::Integrity,
-            "generated_schema_authority_integrity_mismatch",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
             "generated schema authority contains stale or mismatched evidence",
         ),
     };
-    binding_diagnostic(category, code, message)
+    binding_diagnostic(code, message)
 }
 
 fn build_plan_authority_from_schema_authority(
@@ -258,16 +245,14 @@ fn build_plan_authority_from_schema_authority(
             .as_fingerprint()
     {
         return Err(binding_diagnostic(
-            DiagnosticCategory::Integrity,
-            "generated_schema_authority_semantic_mismatch",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_MISMATCH,
             "generated schema authority does not belong to the installed runtime projection",
         ));
     }
     if to_canonical_json(verified.resolved_schema().semantic_fingerprint())? != semantic_fingerprint
     {
         return Err(binding_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "generated_schema_authority_semantic_noncanonical",
+            ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_NONCANONICAL,
             "generated semantic fingerprint is not canonical",
         ));
     }
@@ -369,9 +354,9 @@ mod tests {
     };
     use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
     use type_bridge_contract::codec::{FormatVersion, to_canonical_json};
-    use type_bridge_contract::diagnostic::{
-        Diagnostic, DiagnosticCategory, DiagnosticCode, DiagnosticPathSegment,
-    };
+    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticPathSegment};
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{TypeId, TypeKind};
     use type_bridge_contract::limits::{
@@ -469,18 +454,14 @@ mod tests {
 
     #[test]
     fn structured_query_error_preserves_typed_path_and_detail_values() {
-        let diagnostic = Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new("query_fixture").expect("diagnostic code"),
-            "fixture diagnostic",
-        )
-        .at(DiagnosticPathSegment::Field("patterns".to_owned()))
-        .at(DiagnosticPathSegment::Index(2))
-        .at(DiagnosticPathSegment::Identifier("person".to_owned()))
-        .with_detail("boolean", true)
-        .with_detail("long", i64::MIN)
-        .with_detail("text", "context")
-        .with_detail("text_list", vec!["a".to_owned(), "b".to_owned()]);
+        let diagnostic = Diagnostic::new(ErrorCode::QUERY_FIXTURE, "fixture diagnostic")
+            .at(DiagnosticPathSegment::Field("patterns".to_owned()))
+            .at(DiagnosticPathSegment::Index(2))
+            .at(DiagnosticPathSegment::Identifier("person".to_owned()))
+            .with_detail("boolean", true)
+            .with_detail("long", i64::MIN)
+            .with_detail("text", "context")
+            .with_detail("text_list", vec!["a".to_owned(), "b".to_owned()]);
 
         Python::initialize();
         let error = crate::errors::contract_error(&diagnostic);

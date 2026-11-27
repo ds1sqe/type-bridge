@@ -1,7 +1,8 @@
 //! Verify the permanent applied-ledger binding of already adopted histories.
 
 use crate::AppliedMigrationRecord;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_schema_migration::{
     LegacyAppliedSetDigest, LegacyMigrationChecksum, LegacyMigrationId, LegacyMigrationReference,
 };
@@ -38,7 +39,7 @@ fn reference_from_parts(
 ) -> Result<LegacyMigrationReference, Diagnostic> {
     let checksum = checksum.ok_or_else(|| {
         failure(
-            "migration_legacy_import_missing_checksum",
+            ErrorCode::MIGRATION_LEGACY_IMPORT_MISSING_CHECKSUM,
             "legacy migration carries no recorded checksum",
         )
         .with_detail("migration", legacy_key(app_label, name))
@@ -53,12 +54,8 @@ fn legacy_key(app_label: &str, name: &str) -> String {
     format!("{app_label}:{name}")
 }
 
-fn failure(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static legacy import diagnostic code"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

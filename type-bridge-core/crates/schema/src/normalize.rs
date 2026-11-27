@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{
     AttributeId, FunctionId, Label, RoleId, StructId, TypeId, TypeKind,
 };
@@ -35,7 +36,7 @@ pub fn normalize_documents(
 ) -> Result<DeclaredSchema, SchemaDiagnostics> {
     if documents.is_empty() {
         return Err(error(
-            "empty_schema_document_set",
+            ErrorCode::EMPTY_SCHEMA_DOCUMENT_SET,
             "a schema document set must contain at least one document",
             None,
         ));
@@ -81,7 +82,7 @@ impl Normalizer {
         let format = scalar(format.value())?;
         if format.value() != SCHEMA_V2_FORMAT {
             return Err(error(
-                "unsupported_schema_document_format",
+                ErrorCode::UNSUPPORTED_SCHEMA_DOCUMENT_FORMAT,
                 format!("schema document format must be exactly `{SCHEMA_V2_FORMAT}`"),
                 Some(format.span().clone()),
             ));
@@ -136,8 +137,7 @@ impl Normalizer {
 
                 if let Some(previous) = field_sources.insert(name_id.clone(), name.span().clone()) {
                     return Err(crate::yaml::diagnostic_with_related(
-                        DiagnosticCategory::InvalidContract,
-                        "duplicate_struct_field",
+                        ErrorCode::DUPLICATE_STRUCT_FIELD,
                         format!("struct field `{}` is declared more than once", name.value()),
                         name.span().clone(),
                         previous,
@@ -206,8 +206,7 @@ impl Normalizer {
     ) -> Result<(), SchemaDiagnostics> {
         if let Some(previous) = self.capability_sources.get(&id) {
             return Err(crate::yaml::diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_required_capability",
+                ErrorCode::DUPLICATE_REQUIRED_CAPABILITY,
                 format!("required capability `{}` is duplicated", id.as_str()),
                 source,
                 previous.clone(),
@@ -281,7 +280,7 @@ impl Normalizer {
                     }
                     YamlNode::Sequence(sequence) => {
                         return Err(error(
-                            "invalid_schema_sub_shape",
+                            ErrorCode::INVALID_SCHEMA_SUB_SHAPE,
                             "sub must be a scalar or mapping",
                             Some(sequence.span().clone()),
                         ));
@@ -321,8 +320,7 @@ impl Normalizer {
         let label = id.label().as_str().to_owned();
         if let Some((_, previous)) = self.type_labels.get(&label) {
             return Err(crate::yaml::diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_schema_type_label",
+                ErrorCode::DUPLICATE_SCHEMA_TYPE_LABEL,
                 format!("schema type label `{label}` is duplicated"),
                 source,
                 previous.clone(),
@@ -348,7 +346,7 @@ impl Normalizer {
             }
             YamlNode::Sequence(sequence) => {
                 return Err(error(
-                    "invalid_schema_value_shape",
+                    ErrorCode::INVALID_SCHEMA_VALUE_SHAPE,
                     "attribute value must be a scalar or mapping",
                     Some(sequence.span().clone()),
                 ));
@@ -480,14 +478,14 @@ impl Normalizer {
             let Some((player, _)) = self.type_labels.get(player_entry.key().value()).cloned()
             else {
                 return Err(error(
-                    "unknown_schema_player",
+                    ErrorCode::UNKNOWN_SCHEMA_PLAYER,
                     "root plays declaration references an unknown player type",
                     Some(player_entry.key().span().clone()),
                 ));
             };
             if !matches!(player.kind(), TypeKind::Entity | TypeKind::Relation) {
                 return Err(error(
-                    "invalid_schema_player_kind",
+                    ErrorCode::INVALID_SCHEMA_PLAYER_KIND,
                     "only entity and relation types may play roles",
                     Some(player_entry.key().span().clone()),
                 ));
@@ -498,14 +496,14 @@ impl Normalizer {
                     self.type_labels.get(relation_entry.key().value()).cloned()
                 else {
                     return Err(error(
-                        "unknown_schema_relation",
+                        ErrorCode::UNKNOWN_SCHEMA_RELATION,
                         "root plays declaration references an unknown relation type",
                         Some(relation_entry.key().span().clone()),
                     ));
                 };
                 if relation.kind() != TypeKind::Relation {
                     return Err(error(
-                        "invalid_schema_relation_kind",
+                        ErrorCode::INVALID_SCHEMA_RELATION_KIND,
                         "root plays relation key must name a relation type",
                         Some(relation_entry.key().span().clone()),
                     ));
@@ -563,8 +561,7 @@ impl Normalizer {
                         parameter_sources.insert(name_id.clone(), name.span().clone())
                     {
                         return Err(crate::diagnostic::diagnostic_with_related(
-                            DiagnosticCategory::InvalidContract,
-                            "duplicate_function_parameter",
+                            ErrorCode::DUPLICATE_FUNCTION_PARAMETER,
                             format!("function parameter `{}` is duplicated", name.value()),
                             name.span().clone(),
                             previous,
@@ -588,7 +585,7 @@ impl Normalizer {
                 .count();
             if return_kind_count != 1 {
                 return Err(error(
-                    "invalid_function_return_shape",
+                    ErrorCode::INVALID_FUNCTION_RETURN_SHAPE,
                     "function returns require exactly one scalar, tuple, or stream shape",
                     Some(returns.span().clone()),
                 ));
@@ -650,7 +647,7 @@ impl Normalizer {
         };
         if !strict_bool(entry.value())? {
             return Err(error(
-                "false_presence_annotation",
+                ErrorCode::FALSE_PRESENCE_ANNOTATION,
                 "presence annotations must be omitted rather than set to false",
                 Some(entry.value().span().clone()),
             ));
@@ -831,14 +828,14 @@ impl Normalizer {
         loop {
             if !visited.insert(current.clone()) {
                 return Err(error(
-                    "schema_inheritance_cycle",
+                    ErrorCode::SCHEMA_INHERITANCE_CYCLE,
                     "relation inheritance contains a cycle",
                     Some(source.clone()),
                 ));
             }
             let Some(parent) = self.direct_parent(&current) else {
                 return Err(error(
-                    "invalid_role_specialization",
+                    ErrorCode::INVALID_ROLE_SPECIALIZATION,
                     "specialized role is not declared by any ancestor relation",
                     Some(source.clone()),
                 ));
@@ -953,14 +950,14 @@ fn named_bodies(node: &YamlNode) -> Result<Vec<NamedBody>, SchemaDiagnostics> {
                     named_mapping_entry(&mapping.entries()[0])
                 }
                 other => Err(error(
-                    "invalid_named_schema_fact",
+                    ErrorCode::INVALID_NAMED_SCHEMA_FACT,
                     "named facts must be scalars or single-entry mappings",
                     Some(other.span().clone()),
                 )),
             })
             .collect(),
         YamlNode::Scalar(value) => Err(error(
-            "invalid_named_schema_fact_collection",
+            ErrorCode::INVALID_NAMED_SCHEMA_FACT_COLLECTION,
             "named facts must be a sequence or mapping",
             Some(value.span().clone()),
         )),
@@ -972,7 +969,7 @@ fn named_mapping_entry(entry: &crate::YamlMappingEntry) -> Result<NamedBody, Sch
         YamlNode::Mapping(body) => (Some(body.clone()), body.span().clone()),
         other => {
             return Err(error(
-                "invalid_named_schema_fact_body",
+                ErrorCode::INVALID_NAMED_SCHEMA_FACT_BODY,
                 "expanded named fact bodies must be mappings",
                 Some(other.span().clone()),
             ));
@@ -995,7 +992,7 @@ fn subject_value_type(
         AnnotationSubjectId::Owns(id) => id.attribute().clone(),
         _ => {
             return Err(error(
-                "annotation_value_domain_unavailable",
+                ErrorCode::ANNOTATION_VALUE_DOMAIN_UNAVAILABLE,
                 "value annotation subject has no attribute domain",
                 Some(source.clone()),
             ));
@@ -1009,7 +1006,7 @@ fn subject_value_type(
         )?;
         if !visited.insert(type_id.clone()) {
             return Err(error(
-                "schema_value_inheritance_cycle",
+                ErrorCode::SCHEMA_VALUE_INHERITANCE_CYCLE,
                 "attribute value inheritance contains a cycle",
                 Some(source.clone()),
             ));
@@ -1026,7 +1023,7 @@ fn subject_value_type(
                 .then(|| sub.id().supertype().clone())
         }) else {
             return Err(error(
-                "schema_value_domain_missing",
+                ErrorCode::SCHEMA_VALUE_DOMAIN_MISSING,
                 "attribute has no direct or inherited value domain",
                 Some(source.clone()),
             ));
@@ -1050,7 +1047,7 @@ fn parse_cardinality(node: &YamlNode) -> Result<Cardinality, SchemaDiagnostics> 
             contract(Cardinality::new(min, max), body.span())
         }
         YamlNode::Sequence(sequence) => Err(error(
-            "invalid_cardinality_shape",
+            ErrorCode::INVALID_CARDINALITY_SHAPE,
             "cardinality must be an integer or a min/max mapping",
             Some(sequence.span().clone()),
         )),
@@ -1098,14 +1095,14 @@ fn canonical_value(
         ValueTypeTag::Long => {
             let value = spelling.parse::<i64>().map_err(|_| {
                 error(
-                    "invalid_integer_value",
+                    ErrorCode::INVALID_INTEGER_VALUE,
                     "integer annotation value is not an i64",
                     Some(scalar.span().clone()),
                 )
             })?;
             if value.to_string() != spelling {
                 return Err(error(
-                    "non_canonical_integer_value",
+                    ErrorCode::NON_CANONICAL_INTEGER_VALUE,
                     "integer annotation value is not canonically spelled",
                     Some(scalar.span().clone()),
                 ));
@@ -1115,7 +1112,7 @@ fn canonical_value(
         ValueTypeTag::Double => {
             let value = spelling.parse::<f64>().map_err(|_| {
                 error(
-                    "invalid_double_value",
+                    ErrorCode::INVALID_DOUBLE_VALUE,
                     "double annotation value is not an f64",
                     Some(scalar.span().clone()),
                 )
@@ -1129,7 +1126,7 @@ fn canonical_value(
             "true" => Ok(CanonicalValue::Boolean(true)),
             "false" => Ok(CanonicalValue::Boolean(false)),
             _ => Err(error(
-                "invalid_boolean_value",
+                ErrorCode::INVALID_BOOLEAN_VALUE,
                 "boolean annotation value must be exactly `true` or `false`",
                 Some(scalar.span().clone()),
             )),
@@ -1169,7 +1166,7 @@ fn parse_value_type(value: &YamlScalar) -> Result<ValueTypeTag, SchemaDiagnostic
         "decimal" => Ok(ValueTypeTag::Decimal),
         "duration" => Ok(ValueTypeTag::Duration),
         _ => Err(error(
-            "unknown_schema_value_type",
+            ErrorCode::UNKNOWN_SCHEMA_VALUE_TYPE,
             "value type must use a canonical TypeQL value-type token",
             Some(value.span().clone()),
         )),
@@ -1179,14 +1176,14 @@ fn parse_value_type(value: &YamlScalar) -> Result<ValueTypeTag, SchemaDiagnostic
 fn canonical_u64(value: &YamlScalar) -> Result<u64, SchemaDiagnostics> {
     let parsed = value.value().parse::<u64>().map_err(|_| {
         error(
-            "invalid_unsigned_integer",
+            ErrorCode::INVALID_UNSIGNED_INTEGER,
             "value must be an unsigned integer",
             Some(value.span().clone()),
         )
     })?;
     if parsed.to_string() != value.value() {
         return Err(error(
-            "non_canonical_unsigned_integer",
+            ErrorCode::NON_CANONICAL_UNSIGNED_INTEGER,
             "unsigned integer is not canonically spelled",
             Some(value.span().clone()),
         ));
@@ -1206,7 +1203,7 @@ fn require_positive_schema_flag(node: &YamlNode) -> Result<(), SchemaDiagnostics
     let value = scalar(node)?;
     if value.style() != YamlScalarStyle::Plain {
         return Err(error(
-            "invalid_schema_boolean",
+            ErrorCode::INVALID_SCHEMA_BOOLEAN,
             "schema collection flags must use the plain Boolean token `true`",
             Some(value.span().clone()),
         ));
@@ -1214,12 +1211,12 @@ fn require_positive_schema_flag(node: &YamlNode) -> Result<(), SchemaDiagnostics
     match value.value() {
         "true" => Ok(()),
         "false" => Err(error(
-            "false_presence_annotation",
+            ErrorCode::FALSE_PRESENCE_ANNOTATION,
             "collection flags must be omitted rather than set to false",
             Some(value.span().clone()),
         )),
         _ => Err(error(
-            "invalid_schema_boolean",
+            ErrorCode::INVALID_SCHEMA_BOOLEAN,
             "schema collection flags must use the plain Boolean token `true`",
             Some(value.span().clone()),
         )),
@@ -1232,7 +1229,7 @@ fn strict_bool(node: &YamlNode) -> Result<bool, SchemaDiagnostics> {
         "true" => Ok(true),
         "false" => Ok(false),
         _ => Err(error(
-            "invalid_schema_boolean",
+            ErrorCode::INVALID_SCHEMA_BOOLEAN,
             "schema boolean must be exactly `true` or `false`",
             Some(value.span().clone()),
         )),
@@ -1243,7 +1240,7 @@ fn check_keys(mapping: &YamlMapping, allowed: &[&str]) -> Result<(), SchemaDiagn
     for entry in mapping.entries() {
         if !allowed.contains(&entry.key().value()) {
             return Err(error(
-                "unknown_schema_document_key",
+                ErrorCode::UNKNOWN_SCHEMA_DOCUMENT_KEY,
                 format!("unknown schema key `{}`", entry.key().value()),
                 Some(entry.key().span().clone()),
             ));
@@ -1265,7 +1262,7 @@ fn required_entry<'a>(
 ) -> Result<&'a crate::YamlMappingEntry, SchemaDiagnostics> {
     entry(mapping, key).ok_or_else(|| {
         error(
-            "missing_schema_document_key",
+            ErrorCode::MISSING_SCHEMA_DOCUMENT_KEY,
             format!("required schema key `{key}` is missing"),
             Some(mapping.span().clone()),
         )
@@ -1275,7 +1272,7 @@ fn required_entry<'a>(
 fn scalar(node: &YamlNode) -> Result<&YamlScalar, SchemaDiagnostics> {
     node.as_scalar().ok_or_else(|| {
         error(
-            "schema_scalar_required",
+            ErrorCode::SCHEMA_SCALAR_REQUIRED,
             "schema value must be a scalar",
             Some(node.span().clone()),
         )
@@ -1285,7 +1282,7 @@ fn scalar(node: &YamlNode) -> Result<&YamlScalar, SchemaDiagnostics> {
 fn mapping(node: &YamlNode) -> Result<&YamlMapping, SchemaDiagnostics> {
     node.as_mapping().ok_or_else(|| {
         error(
-            "schema_mapping_required",
+            ErrorCode::SCHEMA_MAPPING_REQUIRED,
             "schema value must be a mapping",
             Some(node.span().clone()),
         )
@@ -1295,7 +1292,7 @@ fn mapping(node: &YamlNode) -> Result<&YamlMapping, SchemaDiagnostics> {
 fn sequence(node: &YamlNode) -> Result<&crate::YamlSequence, SchemaDiagnostics> {
     node.as_sequence().ok_or_else(|| {
         error(
-            "schema_sequence_required",
+            ErrorCode::SCHEMA_SEQUENCE_REQUIRED,
             "schema value must be a sequence",
             Some(node.span().clone()),
         )
@@ -1309,9 +1306,9 @@ fn contract<T>(result: Result<T, Diagnostic>, span: &SourceSpan) -> Result<T, Sc
 }
 
 fn error(
-    code: &'static str,
+    code: ErrorCode,
     message: impl Into<String>,
     primary: Option<SourceSpan>,
 ) -> SchemaDiagnostics {
-    crate::yaml::diagnostic(DiagnosticCategory::InvalidContract, code, message, primary)
+    crate::yaml::diagnostic(code, message, primary)
 }

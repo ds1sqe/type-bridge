@@ -778,7 +778,7 @@ fn recording_query_policy_reaches_plan_validation_without_entering_wire_bytes() 
             .build(&schema(), semantics())
             .unwrap_err()
             .category(),
-        type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit
+        type_bridge_contract::error_code::ErrorCategory::ResourceLimit
     );
 }
 

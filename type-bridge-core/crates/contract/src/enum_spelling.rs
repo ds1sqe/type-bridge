@@ -9,14 +9,11 @@
 
 use std::fmt;
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 use crate::sdk_diagnostic::{
     SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkExecutionDiagnostic,
     SdkQueryDiagnosticIdentity,
 };
-
-/// Stable diagnostic code for a spelling that no core enum parser accepts.
-pub const UNKNOWN_ENUM_VALUE_CODE: &str = "unknown_enum_value";
 
 const UNKNOWN_ENUM_VALUE_MESSAGE: &str = "The value is not an accepted spelling of its enum";
 
@@ -122,13 +119,11 @@ impl From<UnknownEnumValue> for SdkExecutionDiagnostic {
 }
 
 impl From<UnknownEnumValue> for Diagnostic {
-    /// The contract-diagnostic form used by the query-plan builder, whose
-    /// authored-input failures are all `invalid_contract`: same code,
-    /// message, and detail keys as the SDK form, as text details.
+    /// The contract-diagnostic form used by the query-plan builder: same
+    /// code, message, and detail keys as the SDK form, as text details.
     fn from(error: UnknownEnumValue) -> Self {
         let diagnostic = Self::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(UNKNOWN_ENUM_VALUE_CODE).expect("code is canonical"),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE,
             UNKNOWN_ENUM_VALUE_MESSAGE,
         )
         .with_detail("kind", error.kind)
@@ -283,7 +278,10 @@ mod tests {
     fn unknown_spelling_is_one_structured_diagnostic() {
         let diagnostic = SdkExecutionDiagnostic::from("three".parse::<Sample>().unwrap_err());
         assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
-        assert_eq!(diagnostic.code().as_str(), UNKNOWN_ENUM_VALUE_CODE);
+        assert_eq!(
+            diagnostic.code().as_str(),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE.as_str()
+        );
         let details = diagnostic
             .details()
             .iter()
@@ -331,8 +329,14 @@ mod tests {
         use crate::diagnostic::DiagnosticDetailValue;
 
         let diagnostic = Diagnostic::from("three".parse::<Sample>().unwrap_err());
-        assert_eq!(diagnostic.category(), DiagnosticCategory::InvalidContract);
-        assert_eq!(diagnostic.code().as_str(), UNKNOWN_ENUM_VALUE_CODE);
+        assert_eq!(
+            diagnostic.category(),
+            crate::error_code::ErrorCategory::InvalidInput
+        );
+        assert_eq!(
+            diagnostic.code().as_str(),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE.as_str()
+        );
         assert_eq!(diagnostic.message(), UNKNOWN_ENUM_VALUE_MESSAGE);
         let details = diagnostic
             .details()

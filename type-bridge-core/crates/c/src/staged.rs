@@ -214,10 +214,7 @@ pub(crate) fn contract_error(
     diagnostic: &Diagnostic,
     message: &'static str,
 ) -> SdkExecutionDiagnostic {
-    invalid(
-        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-        message,
-    )
+    invalid(diagnostic.code(), message)
 }
 
 pub(crate) fn pending_diagnostic(error: &PendingError) -> SdkExecutionDiagnostic {

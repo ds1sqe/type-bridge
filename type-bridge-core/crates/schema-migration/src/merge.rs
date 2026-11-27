@@ -11,11 +11,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::codec::{FormatVersion, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, FunctionId, Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
     AnnotationFactId, AnnotationKindId, AnnotationSubjectId, DeclaredSchema, DocumentId,
@@ -147,7 +148,7 @@ pub enum SchemaMergeOutcome {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
         /// The validator code that refuses the change in the workspace.
-        cause: DiagnosticCode,
+        cause: ErrorCode,
     },
     /// The workspace holds the base value, and the search neither found a
     /// workspace that keeps the change nor proved that none exists. Blocks
@@ -156,7 +157,7 @@ pub enum SchemaMergeOutcome {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
         /// The validator code that refuses the change with its connected set.
-        cause: DiagnosticCode,
+        cause: ErrorCode,
     },
     /// A dropped, undecided or unresolved entry the developer accepted on
     /// purpose (the `accepted` keys of [`merge_declared_schemas`]), holding
@@ -561,8 +562,7 @@ fn unknown_key(text: &str, candidates: &[String]) -> Diagnostic {
     nearest.sort_by_key(|candidate| (edit_distance(text, candidate), (*candidate).clone()));
     nearest.truncate(3);
     let mut diagnostic = Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("migration_merge_unknown_accepted_drop").expect("static merge code"),
+        ErrorCode::MIGRATION_MERGE_UNKNOWN_ACCEPTED_DROP,
         "an accepted drop names no dropped, undecided or unresolved entry",
     )
     .with_detail("key", text.to_owned());
@@ -693,9 +693,7 @@ impl MigrationMergeError {
                     .counts()
                     .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
                 Diagnostic::new(
-                    DiagnosticCategory::InvalidContract,
-                    DiagnosticCode::new("migration_merge_dropped_change")
-                        .expect("static merge code"),
+                    ErrorCode::MIGRATION_MERGE_DROPPED_CHANGE,
                     "the workspace schema loses changes of the merged heads it was not proven \
                      unable to keep",
                 )
@@ -932,8 +930,7 @@ fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
     for item in facts.chain(capabilities) {
         if items.insert(item.key(), item).is_some() {
             return Err(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_merge_ambiguous_key").expect("static merge code"),
+                ErrorCode::MIGRATION_MERGE_AMBIGUOUS_KEY,
                 "a merged schema declares one label twice or one type with two supertypes",
             ));
         }
@@ -1060,13 +1057,13 @@ struct Probe<'a> {
     drops: &'a Drops,
     format: FormatVersion,
     context: &'a ManagedDeltaContext,
-    results: BTreeMap<BTreeSet<SchemaMergeKey>, Result<(), DiagnosticCode>>,
+    results: BTreeMap<BTreeSet<SchemaMergeKey>, Result<(), ErrorCode>>,
 }
 
 impl Probe<'_> {
-    fn check(&mut self, keys: &BTreeSet<SchemaMergeKey>) -> Result<(), DiagnosticCode> {
+    fn check(&mut self, keys: &BTreeSet<SchemaMergeKey>) -> Result<(), ErrorCode> {
         if let Some(result) = self.results.get(keys) {
-            return result.clone();
+            return *result;
         }
         let mut candidate = self.workspace.clone();
         for key in keys {
@@ -1076,8 +1073,8 @@ impl Probe<'_> {
             };
         }
         let result = validate(&candidate, self.format, self.context)
-            .map_err(|error| delta_diagnostic(error).code().clone());
-        self.results.insert(keys.clone(), result.clone());
+            .map_err(|error| delta_diagnostic(error).code());
+        self.results.insert(keys.clone(), result);
         result
     }
 }

@@ -1,7 +1,8 @@
 //! Authenticated refusals before a staged request can be admitted.
 
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
+use crate::error_code::ErrorCode;
 use crate::limits::{
     MAX_DIAGNOSTIC_BYTES, MAX_REMOTE_ENVELOPE_BYTES, REMOTE_ENVELOPE_CODEC_LIMITS,
 };
@@ -25,24 +26,12 @@ pub(super) fn validate_nonce(nonce: &str) -> Result<(), Diagnostic> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
-        return Err(failure_diagnostic(
-            "query_remote_nonce",
+        return Err(Diagnostic::new(
+            ErrorCode::QUERY_REMOTE_NONCE,
             "staged nonce is outside its canonical grammar",
         ));
     }
     Ok(())
-}
-
-fn diagnostic_failure(category: DiagnosticCategory, code: &str, message: &str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("fixed diagnostic code"),
-        message,
-    )
-}
-
-fn failure_diagnostic(code: &str, message: &str) -> Diagnostic {
-    diagnostic_failure(DiagnosticCategory::InvalidContract, code, message)
 }
 
 fn encode_minimal_signed_failure(
@@ -78,8 +67,8 @@ fn append_optional_safe_ascii(encoded: &mut Vec<u8>, value: Option<&str>) {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StagedFailure {
-    category: DiagnosticCategory,
-    code: DiagnosticCode,
+    category: String,
+    code: String,
     details: BTreeMap<String, RemoteDiagnosticDetail>,
     format: String,
     message: String,
@@ -137,8 +126,8 @@ impl StagedFailure {
 
     fn encode_payload(&self) -> Result<Vec<u8>, Diagnostic> {
         if self.format != QUERY_REMOTE_FAILURE_FORMAT || self.request.is_some() {
-            return Err(failure_diagnostic(
-                "query_remote_failure_binding",
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_REMOTE_FAILURE_BINDING,
                 "invalid pre-request failure format or binding",
             ));
         }
@@ -153,22 +142,21 @@ impl StagedFailure {
     pub fn decode_payload(bytes: &[u8]) -> Result<Self, Diagnostic> {
         let maximum = MAX_DIAGNOSTIC_BYTES.saturating_add(FAILURE_FRAMING_ALLOWANCE_BYTES);
         if bytes.len() > maximum {
-            return Err(diagnostic_failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_remote_diagnostic_too_large",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::QUERY_REMOTE_DIAGNOSTIC_TOO_LARGE,
                 "staged remote diagnostic exceeds the canonical byte ceiling",
             ));
         }
         let failure = from_canonical_json_with_limits::<Self>(bytes, REMOTE_ENVELOPE_CODEC_LIMITS)?;
         if failure.format != QUERY_REMOTE_FAILURE_FORMAT {
-            return Err(failure_diagnostic(
-                "query_remote_format",
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_REMOTE_FORMAT,
                 "unsupported staged failure format",
             ));
         }
         if failure.request.is_some() {
-            return Err(failure_diagnostic(
-                "query_remote_failure_unexpected_binding",
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_REMOTE_FAILURE_UNEXPECTED_BINDING,
                 "a pre-request failure must not carry a request fingerprint",
             ));
         }
@@ -177,9 +165,8 @@ impl StagedFailure {
         }
         failure.remote_diagnostic()?.validate_size()?;
         if failure.encode_payload()? != bytes {
-            return Err(diagnostic_failure(
-                DiagnosticCategory::Integrity,
-                "query_remote_failure_wire_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::QUERY_REMOTE_FAILURE_WIRE_MISMATCH,
                 "staged failure bytes normalize after trusted reconstruction",
             ));
         }
@@ -199,7 +186,7 @@ impl StagedFailure {
 
     fn remote_diagnostic(&self) -> Result<RemoteDiagnostic, Diagnostic> {
         let diagnostic = RemoteDiagnostic {
-            category: self.category,
+            category: self.category.clone(),
             code: self.code.clone(),
             details: self.details.clone(),
             message: self.message.clone(),

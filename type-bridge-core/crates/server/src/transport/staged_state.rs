@@ -6,12 +6,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use type_bridge_contract::error_code::ErrorCode;
 
 use axum::http::HeaderMap;
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding};
 use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::schema_delta::ManagedSchemaState;
@@ -300,8 +301,7 @@ impl StagedQueryState {
             || authority.semantic_profile().id() != self.delta_context.semantic_profile()
         {
             return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_authority_mismatch",
+                ErrorCode::QUERY_REMOTE_AUTHORITY_MISMATCH,
                 "the published schema authority is not the executor's authority",
             ));
         }
@@ -346,8 +346,7 @@ impl StagedQueryState {
     pub fn with_admission_window(mut self, window: Duration) -> Result<Self, Diagnostic> {
         let milliseconds = u64::try_from(window.as_millis()).map_err(|_| {
             diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "query_remote_admission_window",
+                ErrorCode::QUERY_REMOTE_ADMISSION_WINDOW,
                 "request admission window exceeds the supported range",
             )
         })?;
@@ -385,8 +384,7 @@ impl StagedQueryState {
             || advertisement.reply_key() != signer.public_key()
         {
             return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_signer_mismatch",
+                ErrorCode::QUERY_REMOTE_SIGNER_MISMATCH,
                 "shared executor advertisement does not bind the supplied reply signer",
             ));
         }
@@ -419,8 +417,7 @@ impl StagedQueryState {
     ) -> Result<Self, Diagnostic> {
         let limits = limits.validate_plan().map_err(|_| {
             diagnostic(
-                DiagnosticCategory::ResourceLimit,
-                "query_remote_query_limits",
+                ErrorCode::QUERY_REMOTE_QUERY_LIMITS,
                 "staged query limits exceed their supported range",
             )
         })?;
@@ -498,8 +495,7 @@ impl StagedQueryState {
     pub(super) fn verify_database_profile(&self) -> Result<(), Diagnostic> {
         let server_version = self.database.server_version().ok_or_else(|| {
             diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_server_identity_unavailable",
+                ErrorCode::QUERY_REMOTE_SERVER_IDENTITY_UNAVAILABLE,
                 "the executor cannot prove the exact TypeDB semantic profile",
             )
         })?;
@@ -507,8 +503,7 @@ impl StagedQueryState {
             type_bridge_core_lib::version::semantic_profile_id(&server_version).ok_or_else(
                 || {
                     diagnostic(
-                        DiagnosticCategory::Integrity,
-                        "query_remote_server_profile_unsupported",
+                        ErrorCode::QUERY_REMOTE_SERVER_PROFILE_UNSUPPORTED,
                         "the executor TypeDB version has no supported semantic profile",
                     )
                 },
@@ -516,8 +511,7 @@ impl StagedQueryState {
         )?;
         if &observed_profile != self.delta_context.semantic_profile() {
             return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_semantic_profile_mismatch",
+                ErrorCode::QUERY_REMOTE_SEMANTIC_PROFILE_MISMATCH,
                 "the executor TypeDB semantic profile differs from its declared authority",
             ));
         }
@@ -562,8 +556,7 @@ impl StagedQueryState {
             .ok_or_else(deadline_exceeded)?
             .map_err(|_| {
                 diagnostic(
-                    DiagnosticCategory::Integrity,
-                    "query_remote_provider_unavailable",
+                    ErrorCode::QUERY_REMOTE_PROVIDER_UNAVAILABLE,
                     "the executor could not open a startup read transaction",
                 )
             })?;
@@ -584,8 +577,7 @@ impl StagedQueryState {
         verified?;
         if closed.is_err() {
             return Err(diagnostic(
-                DiagnosticCategory::Integrity,
-                "query_remote_transaction_close_failed",
+                ErrorCode::QUERY_REMOTE_TRANSACTION_CLOSE_FAILED,
                 "the executor could not close its startup authority transaction",
             ));
         }
@@ -655,62 +647,48 @@ pub(super) fn envelope_response(bytes: impl Into<axum::body::Bytes>) -> Response
     ([(CONTENT_TYPE, "application/json")], bytes).into_response()
 }
 
-pub(super) fn diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static staged transport code"),
-        message,
-    )
+pub(super) fn diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 pub(super) fn unavailable() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::Integrity,
-        "query_remote_provider_unavailable",
+        ErrorCode::QUERY_REMOTE_PROVIDER_UNAVAILABLE,
         "the executor could not open a read transaction",
     )
 }
 
 pub(super) fn policy_rejected() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::Integrity,
-        "query_remote_policy_rejected",
+        ErrorCode::QUERY_REMOTE_POLICY_REJECTED,
         "the executor policy rejected the request",
     )
 }
 
 pub(super) fn replayed() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::Integrity,
-        "query_remote_replay",
+        ErrorCode::QUERY_REMOTE_REPLAY,
         "the request nonce was already consumed",
     )
 }
 
 pub(super) fn replay_capacity() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_replay_capacity",
+        ErrorCode::QUERY_REMOTE_REPLAY_CAPACITY,
         "the replay registry cannot admit another request",
     )
 }
 
 pub(super) fn replay_unavailable() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::Integrity,
-        "query_remote_replay_unavailable",
+        ErrorCode::QUERY_REMOTE_REPLAY_UNAVAILABLE,
         "the replay registry could not prove nonce uniqueness",
     )
 }
 
 pub(super) fn deadline_exceeded() -> Diagnostic {
     diagnostic(
-        DiagnosticCategory::ResourceLimit,
-        "transaction_deadline_exceeded",
+        ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         "provider transaction deadline expired",
     )
 }

@@ -26,6 +26,7 @@
 //! by [`PlanBuilder::build`], which also runs full plan validation.
 
 use super::*;
+use crate::error_code::ErrorCode;
 use crate::id::FunctionId;
 use crate::limits::MAX_OUTPUT_NAME_BYTES;
 use crate::value::CanonicalString;
@@ -132,7 +133,7 @@ struct Scope {
     fields: BTreeMap<(BindingId, AttributeId), BindingId>,
 }
 
-fn builder_error(code: &'static str, message: &'static str) -> Diagnostic {
+fn builder_error(code: ErrorCode, message: &'static str) -> Diagnostic {
     invalid(code, message)
 }
 
@@ -202,8 +203,7 @@ impl PlanBuilder {
     fn declare(&mut self, name: String, origin: Origin) -> BindingId {
         if self.bindings.len() >= self.limits.structural.bindings {
             self.fail(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_binding_limit",
+                crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                 "the plan declares more bindings than its configured ceiling",
             ));
             return Self::placeholder();
@@ -221,8 +221,7 @@ impl PlanBuilder {
             }
             (Err(()), _) => {
                 self.fail(failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "query_plan_binding_limit",
+                    crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                     "the plan declares more bindings than the canonical ceiling",
                 ));
                 Self::placeholder()
@@ -233,7 +232,7 @@ impl PlanBuilder {
             }
             _ => {
                 self.fail(builder_error(
-                    "query_plan_builder_duplicate_name",
+                    ErrorCode::QUERY_PLAN_BUILDER_DUPLICATE_NAME,
                     "a binding or input with this name already exists",
                 ));
                 Self::placeholder()
@@ -384,7 +383,7 @@ impl PlanBuilder {
     pub fn links(&mut self, relation: BindingId, role: RoleId, player: BindingId) -> &mut Self {
         let Some(relation_id) = self.types.get(&relation).cloned() else {
             self.fail(builder_error(
-                "query_plan_builder_untyped_relation",
+                ErrorCode::QUERY_PLAN_BUILDER_UNTYPED_RELATION,
                 "links requires a matched relation binding",
             ));
             return self;
@@ -442,7 +441,7 @@ impl PlanBuilder {
             self.crosses.insert((left.min(right), left.max(right)));
         } else {
             self.fail(builder_error(
-                "plan_builder_unknown_site",
+                ErrorCode::PLAN_BUILDER_UNKNOWN_SITE,
                 "a cross join must name existing bindings",
             ));
         }
@@ -518,7 +517,7 @@ impl PlanBuilder {
                 scope.fields.clear();
             }
             _ => self.fail(builder_error(
-                "query_plan_builder_scope",
+                ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
                 "or_branch requires an open or",
             )),
         }
@@ -535,7 +534,7 @@ impl PlanBuilder {
         }) = self.scopes.pop()
         else {
             self.fail(builder_error(
-                "query_plan_builder_scope",
+                ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
                 "end requires an open nested pattern",
             ));
             return self;
@@ -575,7 +574,7 @@ impl PlanBuilder {
         let column = InputColumnId::new(u16::try_from(self.inputs.len()).unwrap_or(u16::MAX));
         match QueryVariable::new(name) {
             Ok(_) if self.names.contains(name) => self.fail(builder_error(
-                "query_plan_builder_duplicate_name",
+                ErrorCode::QUERY_PLAN_BUILDER_DUPLICATE_NAME,
                 "a binding or input with this name already exists",
             )),
             Ok(variable) => {
@@ -590,7 +589,7 @@ impl PlanBuilder {
 
     fn mixed_inputs(&mut self) {
         self.fail(builder_error(
-            "plan_builder_mixed_inputs",
+            ErrorCode::PLAN_BUILDER_MIXED_INPUTS,
             "explicit, implicit scalar and bulk input forms cannot be combined",
         ));
     }
@@ -598,7 +597,7 @@ impl PlanBuilder {
     fn site_name(&mut self, site: &Site) -> Option<String> {
         let Some(binding) = self.bindings.get(usize::from(site.binding.get())) else {
             self.fail(builder_error(
-                "plan_builder_unknown_site",
+                ErrorCode::PLAN_BUILDER_UNKNOWN_SITE,
                 "an implicit input site must name an existing binding",
             ));
             return None;
@@ -650,7 +649,7 @@ impl PlanBuilder {
         }
         if rows.iter().any(|row| row.len() != columns.len()) {
             self.fail(builder_error(
-                "plan_builder_row_arity",
+                ErrorCode::PLAN_BUILDER_ROW_ARITY,
                 "every bulk input row must have one value per column",
             ));
             return vec![];
@@ -722,7 +721,7 @@ impl PlanBuilder {
     pub fn let_(&mut self, name: &str, expr: Expr) -> BindingId {
         if self.names.contains(name) {
             self.fail(builder_error(
-                "query_plan_builder_duplicate_name",
+                ErrorCode::QUERY_PLAN_BUILDER_DUPLICATE_NAME,
                 "a binding or input with this name already exists",
             ));
             return Self::placeholder();
@@ -952,7 +951,7 @@ impl PlanBuilder {
 
     fn missing_thing(&mut self) {
         self.fail(builder_error(
-            "query_plan_builder_not_created",
+            ErrorCode::QUERY_PLAN_BUILDER_NOT_CREATED,
             "fields and players attach only to an inserted or put thing",
         ));
     }
@@ -1050,7 +1049,7 @@ impl PlanBuilder {
     fn check_fetch_conflict(&mut self) {
         if self.fetch.is_some() {
             self.fail(builder_error(
-                "query_plan_builder_terminal_conflict",
+                ErrorCode::QUERY_PLAN_BUILDER_TERMINAL_CONFLICT,
                 "fetch cannot be combined with returning, count or exists",
             ));
         }
@@ -1061,12 +1060,12 @@ impl PlanBuilder {
     pub fn fetch(&mut self, thing: BindingId, roles: Vec<DocumentRole>) -> &mut Self {
         if self.fetch.is_some() {
             self.fail(builder_error(
-                "query_plan_builder_fetch_once",
+                ErrorCode::QUERY_PLAN_BUILDER_FETCH_ONCE,
                 "a plan can fetch only once",
             ));
         } else if self.returning_called || self.read.is_some() {
             self.fail(builder_error(
-                "query_plan_builder_terminal_conflict",
+                ErrorCode::QUERY_PLAN_BUILDER_TERMINAL_CONFLICT,
                 "fetch cannot be combined with returning, count or exists",
             ));
         } else {
@@ -1154,13 +1153,13 @@ impl PlanBuilder {
         }
         if !self.scopes.is_empty() {
             return Err(builder_error(
-                "query_plan_builder_scope",
+                ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
                 "every nested pattern must be closed with end",
             ));
         }
         if self.bulk_model.is_some() {
             return Err(builder_error(
-                "plan_builder_bulk_split_required",
+                ErrorCode::PLAN_BUILDER_BULK_SPLIT_REQUIRED,
                 "finalize model bulk writes with build_plans",
             ));
         }
@@ -1174,7 +1173,7 @@ impl PlanBuilder {
             BuildSelection::Matched => {
                 if !self.writes() && self.fetch.is_some() {
                     return Err(builder_error(
-                        "query_plan_builder_terminal_conflict",
+                        ErrorCode::QUERY_PLAN_BUILDER_TERMINAL_CONFLICT,
                         "fetch cannot be combined with returning, count or exists",
                     ));
                 }
@@ -1192,7 +1191,7 @@ impl PlanBuilder {
             BuildSelection::Count | BuildSelection::Exists | BuildSelection::Rows(_) => {
                 if self.fetch.is_some() {
                     return Err(builder_error(
-                        "query_plan_builder_terminal_conflict",
+                        ErrorCode::QUERY_PLAN_BUILDER_TERMINAL_CONFLICT,
                         "fetch cannot be combined with returning, count or exists",
                     ));
                 }
@@ -1208,13 +1207,13 @@ impl PlanBuilder {
             BuildSelection::Model(document) => {
                 if self.fetch.is_some() {
                     return Err(builder_error(
-                        "query_plan_builder_fetch_once",
+                        ErrorCode::QUERY_PLAN_BUILDER_FETCH_ONCE,
                         "a plan can fetch only once",
                     ));
                 }
                 if self.returning_called || self.read.is_some() {
                     return Err(builder_error(
-                        "query_plan_builder_terminal_conflict",
+                        ErrorCode::QUERY_PLAN_BUILDER_TERMINAL_CONFLICT,
                         "fetch cannot be combined with returning, count or exists",
                     ));
                 }
@@ -1236,7 +1235,7 @@ impl PlanBuilder {
             },
             (false, Some(_)) => {
                 return Err(builder_error(
-                    "query_plan_builder_write_operation",
+                    ErrorCode::QUERY_PLAN_BUILDER_WRITE_OPERATION,
                     "a write plan answers matched rows or projected rows",
                 ));
             }
@@ -1383,7 +1382,7 @@ impl PlanBuilder {
             || !matches!(&self.stages[0], Stage::Insert { things } | Stage::Put { things, .. } if things.len() == 1 && things[0].binding == *thing && things[0].type_id.kind() == TypeKind::Entity && things[0].fields.is_empty() && things[0].players.is_empty())
         {
             return Err(builder_error(
-                "plan_builder_mixed_inputs",
+                ErrorCode::PLAN_BUILDER_MIXED_INPUTS,
                 "bulk rows require one standalone entity insert or put",
             ));
         }
@@ -1402,7 +1401,7 @@ impl PlanBuilder {
             )
         {
             return Err(builder_error(
-                "plan_builder_bulk_projection",
+                ErrorCode::PLAN_BUILDER_BULK_PROJECTION,
                 "model bulk writes answer matched counts or fetched documents",
             ));
         }
@@ -1415,7 +1414,7 @@ impl PlanBuilder {
         )?;
         if SchemaIndex::new(schema).has_list_ownership(type_id, &profile) {
             return Err(builder_error(
-                "plan_builder_bulk_scalar_ownerships",
+                ErrorCode::PLAN_BUILDER_BULK_SCALAR_OWNERSHIPS,
                 "generated bulk writes require scalar ownerships",
             ));
         }
@@ -1425,7 +1424,7 @@ impl PlanBuilder {
             if group.fields.is_empty() {
                 if limits.max_rows == 0 || empty.canonical_bytes()?.len() > limits.max_bytes {
                     return Err(builder_error(
-                        "query_invocation_input_byte_limit",
+                        ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
                         "bulk input cannot fit the plan row/byte limits",
                     ));
                 }
@@ -1464,7 +1463,7 @@ impl PlanBuilder {
                         })
                         .map_err(|_| {
                             builder_error(
-                                "query_invocation_inputs_unencodable",
+                                ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
                                 "bulk row cannot be encoded",
                             )
                         })
@@ -1487,7 +1486,7 @@ impl PlanBuilder {
             );
             let ranges = crate::split::split(plan_bytes, &units, limits).map_err(|_| {
                 builder_error(
-                    "query_invocation_input_byte_limit",
+                    ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
                     "bulk input cannot fit the plan row/byte limits",
                 )
             })?;

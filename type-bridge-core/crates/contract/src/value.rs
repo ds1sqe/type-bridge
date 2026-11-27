@@ -8,7 +8,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::decimal::parse_decimal;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::limits::CodecLimits;
 use crate::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration};
 
@@ -54,9 +54,8 @@ impl CanonicalString {
     fn check_length(actual: usize, limits: CodecLimits) -> Result<(), Diagnostic> {
         let maximum = limits.max_string_bytes.min(limits.max_bytes);
         if actual > maximum {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "canonical_string_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::CANONICAL_STRING_LIMIT_EXCEEDED,
                 "canonical string exceeds the UTF-8 byte ceiling",
             )
             .with_detail("actual_bytes", i64::try_from(actual).unwrap_or(i64::MAX))
@@ -156,9 +155,8 @@ impl<'de> Deserialize<'de> for DecimalValue {
 }
 
 fn invalid_scalar(value_type: &'static str) -> Diagnostic {
-    Diagnostic::stable(
-        DiagnosticCategory::InvalidContract,
-        "invalid_canonical_scalar",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::INVALID_CANONICAL_SCALAR,
         "scalar value is outside its canonical domain",
     )
     .with_detail("value_type", value_type)
@@ -249,18 +247,16 @@ impl CanonicalValue {
                 String { value: String },
             }
             let StringWire::String { value } = serde_json::from_value(value).map_err(|_| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_canonical_value",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                     "invalid string scalar",
                 )
             })?;
             CanonicalString::new_with_limits(value, limits).map(Self::String)
         } else {
             serde_json::from_value(value).map_err(|_| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_canonical_value",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
                     "invalid canonical scalar",
                 )
             })
@@ -426,9 +422,8 @@ impl Cardinality {
     /// Construct a cardinality, rejecting inverted and exact-zero ranges.
     pub fn new(min: u64, max: Option<u64>) -> Result<Self, Diagnostic> {
         if max.is_some_and(|max| max < min || max == 0) {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_cardinality",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_CARDINALITY,
                 "cardinality maximum is below its minimum or exactly zero",
             ))
         } else {
@@ -567,7 +562,10 @@ mod tests {
         let boundary = CanonicalString::new("x".repeat(MAX_CANONICAL_STRING_BYTES)).unwrap();
         assert_eq!(boundary.as_str().len(), MAX_CANONICAL_STRING_BYTES);
         let error = CanonicalString::new("x".repeat(MAX_CANONICAL_STRING_BYTES + 1)).unwrap_err();
-        assert_eq!(error.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            error.category(),
+            crate::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(error.code().as_str(), "canonical_string_limit_exceeded");
         assert_eq!(
             serde_json::to_string(&CanonicalValue::String(

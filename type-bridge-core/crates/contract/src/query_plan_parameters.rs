@@ -356,8 +356,7 @@ impl QueryPlan {
             || self.root_iid_parameter(stage, pattern).is_some()
         {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_plan_literal_parameter",
+                crate::error_code::ErrorCode::QUERY_PLAN_LITERAL_PARAMETER,
                 "IID parameter must identify a distinct IID pattern",
             ));
         }

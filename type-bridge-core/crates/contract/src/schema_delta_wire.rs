@@ -1,10 +1,11 @@
 //! Private canonical wire DTOs for trusted schema deltas.
 
+use crate::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::CapabilitySet;
 use crate::codec::{FormatVersion, from_canonical_json, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintAlgorithm, FingerprintDigest,
     FingerprintDomain, SemanticProfileId,
@@ -32,8 +33,7 @@ pub(crate) fn decode_schema_delta(bytes: &[u8]) -> Result<SchemaDelta, Diagnosti
     let trusted = wire.rebuild()?;
     if to_canonical_json(&trusted)? != bytes {
         return Err(wire_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "non_canonical_schema_delta",
+            crate::error_code::ErrorCode::NON_CANONICAL_SCHEMA_DELTA,
             "schema delta bytes normalize after trusted reconstruction",
         ));
     }
@@ -63,8 +63,7 @@ impl SchemaDeltaWire {
         let trusted = SchemaDelta::new(format, source, target, operations)?;
         if self.required_capabilities != *trusted.required_capabilities() {
             return Err(wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "schema_delta_capability_mismatch",
+                crate::error_code::ErrorCode::SCHEMA_DELTA_CAPABILITY_MISMATCH,
                 "schema delta required capabilities are not the derived transition set",
             ));
         }
@@ -127,8 +126,7 @@ impl ManagedScopeBindingWire {
             || fingerprint != *expected.profile().fingerprint().as_fingerprint()
         {
             return Err(wire_diagnostic(
-                DiagnosticCategory::Integrity,
-                "invalid_managed_scope_binding",
+                crate::error_code::ErrorCode::INVALID_MANAGED_SCOPE_BINDING,
                 "managed scope profile binding does not match the frozen registry",
             ));
         }
@@ -151,15 +149,13 @@ impl FingerprintWire {
     pub(crate) fn rebuild(self) -> Result<Fingerprint, Diagnostic> {
         serde_json::from_value(serde_json::to_value(self).map_err(|_| {
             wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "invalid_schema_delta_fingerprint",
+                crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_FINGERPRINT,
                 "schema delta fingerprint cannot be represented as JSON",
             )
         })?)
         .map_err(|_| {
             wire_diagnostic(
-                DiagnosticCategory::Integrity,
-                "invalid_schema_delta_fingerprint",
+                crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_FINGERPRINT,
                 "schema delta fingerprint metadata is malformed",
             )
         })
@@ -564,8 +560,7 @@ impl CardinalityWire {
     fn rebuild(self) -> Result<Cardinality, Diagnostic> {
         let min = self.min.parse::<u64>().map_err(|_| {
             wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "invalid_schema_delta_cardinality",
+                crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_CARDINALITY,
                 "schema delta cardinality minimum is not canonical u64 text",
             )
         })?;
@@ -574,8 +569,7 @@ impl CardinalityWire {
         } else {
             Some(self.max.parse::<u64>().map_err(|_| {
                 wire_diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_schema_delta_cardinality",
+                    crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_CARDINALITY,
                     "schema delta cardinality maximum is not canonical u64 text",
                 )
             })?)
@@ -618,15 +612,13 @@ impl CanonicalValueWire {
     fn rebuild(self) -> Result<CanonicalValue, Diagnostic> {
         serde_json::from_value(serde_json::to_value(self).map_err(|_| {
             wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "invalid_schema_delta_value",
+                crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_VALUE,
                 "schema delta canonical value cannot be represented as JSON",
             )
         })?)
         .map_err(|_| {
             wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "invalid_schema_delta_value",
+                crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_VALUE,
                 "schema delta canonical value is malformed",
             )
         })
@@ -781,10 +773,6 @@ impl SchemaFactIdWire {
     }
 }
 
-fn wire_diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::stable(category, code, message)
+fn wire_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

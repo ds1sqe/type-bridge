@@ -3,7 +3,7 @@
 /// Maximum aggregate answer items in one staged reply.
 pub const MAX_STAGED_ITEMS: u64 = 65_536;
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
+use crate::diagnostic::{Diagnostic, DiagnosticDetailValue};
 
 /// Maximum plans in one staged transaction; callers may tighten this ceiling.
 pub const MAX_STAGED_PLANS: u32 = 64;
@@ -722,7 +722,7 @@ impl QueryLimits {
     /// better than the code table, such as a codec failure of an envelope.
     #[must_use]
     pub fn annotate_limit(self, diagnostic: Diagnostic, limit: &'static str) -> Diagnostic {
-        if diagnostic.category() != DiagnosticCategory::ResourceLimit
+        if diagnostic.category() != crate::error_code::ErrorCategory::ResourceLimit
             || diagnostic.details().contains_key("limit")
         {
             return diagnostic;
@@ -745,6 +745,7 @@ impl Default for QueryLimits {
 
 #[cfg(test)]
 mod query_limits_tests {
+
     use super::*;
     use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
 
@@ -831,21 +832,13 @@ mod query_limits_tests {
 
     #[test]
     fn annotation_names_the_limit_its_value_and_its_source() {
-        use crate::diagnostic::{DiagnosticCode, DiagnosticDetailValue};
-        let raise = |code: &str, category| {
-            Diagnostic::new(
-                category,
-                DiagnosticCode::new(code).expect("code"),
-                "refused",
-            )
-        };
+        use crate::diagnostic::DiagnosticDetailValue;
+        use crate::error_code::ErrorCode;
+        let raise = |code: ErrorCode| Diagnostic::new(code, "refused");
         let mut limits = QueryLimits::CANONICAL;
         limits.structural.boolean_terms = 8;
 
-        let configured = limits.annotate(raise(
-            "query_plan_pattern_limit",
-            DiagnosticCategory::ResourceLimit,
-        ));
+        let configured = limits.annotate(raise(ErrorCode::QUERY_PLAN_PATTERN_LIMIT));
         assert_eq!(
             configured.details().get("limit"),
             Some(&DiagnosticDetailValue::Text("boolean_terms".into()))
@@ -859,10 +852,7 @@ mod query_limits_tests {
             Some(&DiagnosticDetailValue::Text("configured".into()))
         );
 
-        let default = limits.annotate(raise(
-            "canonical_json_too_deep",
-            DiagnosticCategory::ResourceLimit,
-        ));
+        let default = limits.annotate(raise(ErrorCode::CANONICAL_JSON_TOO_DEEP));
         assert_eq!(
             default.details().get("source"),
             Some(&DiagnosticDetailValue::Text("default".into()))
@@ -873,12 +863,9 @@ mod query_limits_tests {
         );
 
         // Not a resource limit, and not an attributed code: both unchanged.
-        let invalid = limits.annotate(raise(
-            "canonical_json_too_deep",
-            DiagnosticCategory::InvalidContract,
-        ));
+        let invalid = limits.annotate(raise(ErrorCode::MALFORMED_CANONICAL_JSON));
         assert!(invalid.details().is_empty());
-        let unknown = limits.annotate(raise("some_other_limit", DiagnosticCategory::ResourceLimit));
+        let unknown = limits.annotate(raise(ErrorCode::BATCH_ITEM_LIMIT));
         assert!(unknown.details().is_empty());
     }
 
@@ -909,11 +896,11 @@ mod query_limits_tests {
 
     #[test]
     fn a_refusal_is_annotated_from_the_ceiling_its_stage_enforced() {
-        use crate::diagnostic::{DiagnosticCode, DiagnosticDetailValue};
+        use crate::diagnostic::DiagnosticDetailValue;
+
         let refusal = || {
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_plan_sort_term_limit").expect("code"),
+                crate::error_code::ErrorCode::QUERY_PLAN_SORT_TERM_LIMIT,
                 "refused",
             )
         };

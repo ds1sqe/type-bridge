@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -685,7 +685,7 @@ pub fn resolve_schema_with_capabilities(
             return Err(source_error(
                 declared,
                 &fact.id(),
-                "unsupported_regex_escaped_quote",
+                ErrorCode::UNSUPPORTED_REGEX_ESCAPED_QUOTE,
                 "supported TypeDB lines export a regex with an odd backslash before a double quote as an invalid literal, preventing post-commit observation; write the quote without the redundant backslash (a double quote needs no escape in a regex)",
             ));
         }
@@ -695,7 +695,7 @@ pub fn resolve_schema_with_capabilities(
                 type_bridge_contract::value::CanonicalValue::String(text) if text.as_str().contains('\\')))
         {
             return Err(source_error(declared, &fact.id(),
-                "unsupported_values_backslash",
+                ErrorCode::UNSUPPORTED_VALUES_BACKSLASH,
                 "TypeDB cannot losslessly export a string @values entry containing a backslash"));
         }
     }
@@ -764,7 +764,7 @@ pub fn resolve_schema_with_capabilities(
                     declared,
                     &SchemaFactId::Owns(owns.id().clone()),
                     inherited.origin.declared(),
-                    "inherited_owns_collection_mode_conflict",
+                    ErrorCode::INHERITED_OWNS_COLLECTION_MODE_CONFLICT,
                     "a direct ownership redeclaration must preserve the inherited collection mode",
                     "inherited ownership collection mode is declared here",
                 ));
@@ -814,7 +814,7 @@ pub fn resolve_schema_with_capabilities(
                         source_error(
                             declared,
                             &SchemaFactId::Relates(relates.id().clone()),
-                            "invalid_role_specialization",
+                            ErrorCode::INVALID_ROLE_SPECIALIZATION,
                             "specialized role is not effective on the child relation",
                         )
                     })?;
@@ -827,7 +827,7 @@ pub fn resolve_schema_with_capabilities(
                         declared,
                         &SchemaFactId::Relates(relates.id().clone()),
                         replaced.origin.declared(),
-                        "specialized_role_collection_mode_conflict",
+                        ErrorCode::SPECIALIZED_ROLE_COLLECTION_MODE_CONFLICT,
                         "a specialized role must preserve the effective parent-role collection mode",
                         "effective parent-role collection mode is declared here",
                     ));
@@ -839,7 +839,7 @@ pub fn resolve_schema_with_capabilities(
                 };
                 effective_cardinality = Cardinality::new(effective_cardinality.min().max(inherited.min()), maximum)
                     .map_err(|_| source_error(declared, &SchemaFactId::Relates(relates.id().clone()),
-                        "incompatible_specialization_cardinality",
+                        ErrorCode::INCOMPATIBLE_SPECIALIZATION_CARDINALITY,
                         "specializing and parent role cardinality constraints have no common interval"))?;
                 let replaced = resolved
                     .relates
@@ -1006,8 +1006,7 @@ fn validate_parents(
             let related = declared.source(&first).cloned();
             if let (Some(primary), Some(related)) = (primary, related) {
                 return Err(crate::yaml::diagnostic_with_related(
-                    DiagnosticCategory::InvalidContract,
-                    "multiple_type_parents",
+                    ErrorCode::MULTIPLE_TYPE_PARENTS,
                     "a schema type has more than one same-kind parent",
                     primary,
                     related,
@@ -1017,7 +1016,7 @@ fn validate_parents(
             return Err(source_error(
                 declared,
                 &second,
-                "multiple_type_parents",
+                ErrorCode::MULTIPLE_TYPE_PARENTS,
                 "a schema type has more than one same-kind parent",
             ));
         }
@@ -1026,7 +1025,7 @@ fn validate_parents(
             return Err(source_error(
                 declared,
                 &SchemaFactId::Sub(facts[0].clone()),
-                "invalid_type_parent_kind",
+                ErrorCode::INVALID_TYPE_PARENT_KIND,
                 "schema subtype and supertype must have the same kind",
             ));
         }
@@ -1049,7 +1048,7 @@ fn validate_inheritance_cycles(
                 return Err(source_error(
                     declared,
                     &SchemaFactId::Sub(fact),
-                    "schema_inheritance_cycle",
+                    ErrorCode::SCHEMA_INHERITANCE_CYCLE,
                     "schema type inheritance contains a cycle",
                 ));
             }
@@ -1152,7 +1151,7 @@ fn validate_owns_value_constraints(
                             inherited_subject.clone(),
                             kind,
                         )),
-                        "owns_constraint_not_narrowing",
+                        ErrorCode::OWNS_CONSTRAINT_NOT_NARROWING,
                         message,
                         "attribute constraint is declared here",
                     ));
@@ -1450,28 +1449,22 @@ fn strongly_connected_components(
 fn source_error(
     declared: &DeclaredSchema,
     fact: &SchemaFactId,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
 ) -> SchemaDiagnostics {
-    crate::yaml::diagnostic(
-        DiagnosticCategory::InvalidContract,
-        code,
-        message,
-        declared.source(fact).cloned(),
-    )
+    crate::yaml::diagnostic(code, message, declared.source(fact).cloned())
 }
 
 fn collection_mode_conflict(
     declared: &DeclaredSchema,
     direct: &SchemaFactId,
     inherited: &SchemaFactId,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     related_message: &'static str,
 ) -> SchemaDiagnostics {
     match (declared.source(direct), declared.source(inherited)) {
         (Some(primary), Some(related)) => crate::yaml::diagnostic_with_related(
-            DiagnosticCategory::InvalidContract,
             code,
             message,
             primary.clone(),

@@ -1,6 +1,7 @@
 use crate::c::render::CProjection;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
@@ -125,13 +126,13 @@ pub(super) fn field_domain(
         .get(&super::attribute_type_id(field.id())?)
         .ok_or_else(|| {
             super::invalid(
-                "c_emitter_query_field_attribute_missing",
+                ErrorCode::C_EMITTER_QUERY_FIELD_ATTRIBUTE_MISSING,
                 "projected query field attribute is absent",
             )
         })?;
     attribute.declaration().value_type().ok_or_else(|| {
         super::invalid(
-            "c_emitter_query_field_domain_missing",
+            ErrorCode::C_EMITTER_QUERY_FIELD_DOMAIN_MISSING,
             "projected query field has no scalar domain",
         )
     })
@@ -1252,7 +1253,7 @@ pub(super) fn render_inline(
         || unique_rendered_function_names != function_names(projection, prefix, ordered)?
     {
         return Err(super::invalid(
-            "c_emitter_query_function_inventory_drift",
+            ErrorCode::C_EMITTER_QUERY_FUNCTION_INVENTORY_DRIFT,
             "generated C query function inventory differs from the emitted static-inline facade",
         ));
     }

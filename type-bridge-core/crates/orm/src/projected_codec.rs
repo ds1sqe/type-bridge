@@ -1,7 +1,8 @@
 //! Canonical projected-record adapters over exact installed ORM authority.
 
 use thiserror::Error;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
 use type_bridge_contract::projected_record::{
     ProjectedCollectionMode, ProjectedField, ProjectedFieldId, ProjectedMemberValues,
@@ -53,7 +54,7 @@ impl ProjectedStructValue {
     ) -> Result<Self, ProjectedCodecError> {
         if type_id.kind() != TypeKind::Struct {
             return Err(contract(
-                "projected_codec_struct_kind",
+                ErrorCode::PROJECTED_CODEC_STRUCT_KIND,
                 "projected struct value requires a struct type",
             )
             .into());
@@ -65,13 +66,13 @@ impl ProjectedStructValue {
             .find(|projection| projection.id().label() == type_id.label())
             .ok_or_else(|| {
                 contract(
-                    "projected_codec_struct_missing",
+                    ErrorCode::PROJECTED_CODEC_STRUCT_MISSING,
                     "struct type is absent from installed projection",
                 )
             })?;
         if projection.fields().len() != members.len() {
             return Err(contract(
-                "projected_codec_struct_member_count",
+                ErrorCode::PROJECTED_CODEC_STRUCT_MEMBER_COUNT,
                 "struct member count differs from installed projection",
             )
             .into());
@@ -80,14 +81,14 @@ impl ProjectedStructValue {
             match value {
                 None if !field.optional() => {
                     return Err(contract(
-                        "projected_codec_required_struct_member_missing",
+                        ErrorCode::PROJECTED_CODEC_REQUIRED_STRUCT_MEMBER_MISSING,
                         "required struct member is absent",
                     )
                     .into());
                 }
                 Some(value) if value.value_type() != field.value_type() => {
                     return Err(contract(
-                        "projected_codec_struct_member_domain",
+                        ErrorCode::PROJECTED_CODEC_STRUCT_MEMBER_DOMAIN,
                         "struct member has the wrong canonical scalar domain",
                     )
                     .into());
@@ -178,7 +179,7 @@ pub fn record_from_struct(
         .find(|projection| projection.id().label() == value.type_id().label())
         .ok_or_else(|| {
             contract(
-                "projected_codec_struct_missing",
+                ErrorCode::PROJECTED_CODEC_STRUCT_MISSING,
                 "struct type is absent from installed projection",
             )
         })?;
@@ -210,7 +211,12 @@ pub fn record_from_create(
         .projection()
         .models()
         .get(value.type_id())
-        .ok_or_else(|| contract("projected_codec_model_missing", "projected model is absent"))?;
+        .ok_or_else(|| {
+            contract(
+                ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
+                "projected model is absent",
+            )
+        })?;
     let fields = model
         .create()
         .fields()
@@ -252,7 +258,7 @@ pub fn record_from_create(
         }
         TypeKind::Attribute | TypeKind::Struct => {
             return Err(contract(
-                "projected_codec_create_kind",
+                ErrorCode::PROJECTED_CODEC_CREATE_KIND,
                 "projected create has a non-thing type",
             )
             .into());
@@ -271,7 +277,12 @@ pub fn record_from_snapshot(
         .projection()
         .models()
         .get(value.type_id())
-        .ok_or_else(|| contract("projected_codec_model_missing", "projected model is absent"))?;
+        .ok_or_else(|| {
+            contract(
+                ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
+                "projected model is absent",
+            )
+        })?;
     let fields = model
         .complete_read()
         .fields()
@@ -316,7 +327,7 @@ pub fn record_from_snapshot(
         }
         TypeKind::Attribute | TypeKind::Struct => {
             return Err(contract(
-                "projected_codec_snapshot_kind",
+                ErrorCode::PROJECTED_CODEC_SNAPSHOT_KIND,
                 "projected snapshot has a non-thing type",
             )
             .into());
@@ -394,7 +405,7 @@ pub fn materialize_record(
                 .find(|projection| projection.id().label() == r#type.label())
                 .ok_or_else(|| {
                     contract(
-                        "projected_codec_struct_missing",
+                        ErrorCode::PROJECTED_CODEC_STRUCT_MISSING,
                         "struct type is absent from installed projection",
                     )
                 })?;
@@ -406,7 +417,7 @@ pub fn materialize_record(
                     .any(|(expected, actual)| expected.name() != actual.name())
             {
                 return Err(contract(
-                    "projected_codec_struct_member_order",
+                    ErrorCode::PROJECTED_CODEC_STRUCT_MEMBER_ORDER,
                     "struct members differ from installed declaration order",
                 )
                 .into());
@@ -435,7 +446,7 @@ fn build_record(
         .cloned()
         .ok_or_else(|| {
             contract(
-                "projected_codec_semantic_profile_missing",
+                ErrorCode::PROJECTED_CODEC_SEMANTIC_PROFILE_MISSING,
                 "installed semantic authority has no profile",
             )
         })?;
@@ -444,7 +455,7 @@ fn build_record(
         .cloned()
         .ok_or_else(|| {
             contract(
-                "projected_codec_declared_authority_missing",
+                ErrorCode::PROJECTED_CODEC_DECLARED_AUTHORITY_MISSING,
                 "canonical record operations require installed declared-schema authority",
             )
         })?;
@@ -462,26 +473,26 @@ fn validate_authority(
         .semantic_profile()
         .ok_or_else(|| {
             contract(
-                "projected_codec_semantic_profile_missing",
+                ErrorCode::PROJECTED_CODEC_SEMANTIC_PROFILE_MISSING,
                 "installed semantic authority has no profile",
             )
         })?;
     let expected_declared = installed.declared_schema_identity().ok_or_else(|| {
         contract(
-            "projected_codec_declared_authority_missing",
+            ErrorCode::PROJECTED_CODEC_DECLARED_AUTHORITY_MISSING,
             "canonical record operations require installed declared-schema authority",
         )
     })?;
     if record.semantic_profile() != expected_profile {
         return Err(contract(
-            "projected_codec_semantic_profile_mismatch",
+            ErrorCode::PROJECTED_CODEC_SEMANTIC_PROFILE_MISMATCH,
             "record semantic profile differs from installed authority",
         )
         .into());
     }
     if record.declared_schema_identity() != expected_declared {
         return Err(contract(
-            "projected_codec_declared_schema_mismatch",
+            ErrorCode::PROJECTED_CODEC_DECLARED_SCHEMA_MISMATCH,
             "record declared-schema identity differs from installed authority",
         )
         .into());
@@ -561,7 +572,7 @@ fn projected_player_role(
                                 .get(player_type)
                                 .ok_or_else(|| {
                                     contract(
-                                        "projected_codec_model_missing",
+                                        ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
                                         "role-player model is absent",
                                     )
                                 })?;
@@ -626,7 +637,12 @@ fn materialize_create(
         .projection()
         .models()
         .get(type_id)
-        .ok_or_else(|| contract("projected_codec_model_missing", "projected model is absent"))?;
+        .ok_or_else(|| {
+            contract(
+                ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
+                "projected model is absent",
+            )
+        })?;
     let fields = materialize_fields(
         installed,
         type_id,
@@ -639,7 +655,7 @@ fn materialize_create(
     )?;
     if roles.len() != model.create().roles().len() {
         return Err(contract(
-            "projected_codec_role_set_mismatch",
+            ErrorCode::PROJECTED_CODEC_ROLE_SET_MISMATCH,
             "record roles do not exactly cover the create projection",
         )
         .into());
@@ -648,7 +664,7 @@ fn materialize_create(
     for role in roles {
         let expected = model.create().roles().get(role.identity()).ok_or_else(|| {
             contract(
-                "projected_codec_role_missing",
+                ErrorCode::PROJECTED_CODEC_ROLE_MISSING,
                 "record role is not creatable",
             )
         })?;
@@ -658,7 +674,7 @@ fn materialize_create(
             for value in values {
                 let ProjectedRecordRolePlayer::Reference { reference } = value else {
                     return Err(contract(
-                        "projected_codec_create_player_form",
+                        ErrorCode::PROJECTED_CODEC_CREATE_PLAYER_FORM,
                         "create roles require reference players",
                     )
                     .into());
@@ -687,7 +703,12 @@ fn materialize_snapshot(
         .projection()
         .models()
         .get(type_id)
-        .ok_or_else(|| contract("projected_codec_model_missing", "projected model is absent"))?;
+        .ok_or_else(|| {
+            contract(
+                ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
+                "projected model is absent",
+            )
+        })?;
     let fields = materialize_fields(
         installed,
         type_id,
@@ -700,7 +721,7 @@ fn materialize_snapshot(
     )?;
     if roles.len() != model.complete_read().roles().len() {
         return Err(contract(
-            "projected_codec_role_set_mismatch",
+            ErrorCode::PROJECTED_CODEC_ROLE_SET_MISMATCH,
             "record roles do not exactly cover the complete-read projection",
         )
         .into());
@@ -713,7 +734,7 @@ fn materialize_snapshot(
             .get(role.identity())
             .ok_or_else(|| {
                 contract(
-                    "projected_codec_role_missing",
+                    ErrorCode::PROJECTED_CODEC_ROLE_MISSING,
                     "record role is not readable",
                 )
             })?;
@@ -744,7 +765,7 @@ fn materialize_fields<'a>(
     let expected = expected.collect::<std::collections::BTreeMap<_, _>>();
     if fields.len() != expected.len() {
         return Err(contract(
-            "projected_codec_field_set_mismatch",
+            ErrorCode::PROJECTED_CODEC_FIELD_SET_MISMATCH,
             "record fields do not exactly cover the installed projection",
         )
         .into());
@@ -754,7 +775,7 @@ fn materialize_fields<'a>(
         let fact = OwnsFactId::new(owner.clone(), field.identity().attribute().clone())?;
         let multiplicity = expected.get(&fact).ok_or_else(|| {
             contract(
-                "projected_codec_field_missing",
+                ErrorCode::PROJECTED_CODEC_FIELD_MISSING,
                 "record field is not projected",
             )
         })?;
@@ -822,7 +843,7 @@ fn materialize_player(
                 .get(reference.type_id())
                 .ok_or_else(|| {
                     contract(
-                        "projected_codec_model_missing",
+                        ErrorCode::PROJECTED_CODEC_MODEL_MISSING,
                         "role-player model is absent",
                     )
                 })?;
@@ -858,19 +879,15 @@ fn require_collection(
         Ok(())
     } else {
         Err(contract(
-            "projected_codec_collection_mode_mismatch",
+            ErrorCode::PROJECTED_CODEC_COLLECTION_MODE_MISMATCH,
             "record collection order differs from installed projection",
         )
         .into())
     }
 }
 
-fn contract(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static projected-codec diagnostic code is valid"),
-        message,
-    )
+fn contract(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::FormatVersion;
 use type_bridge_contract::id::{TypeId, TypeKind};
@@ -1220,30 +1221,40 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
         let inject_failure = program_kind == 2 || program_kind == 4;
         let escaped = Arc::clone(&escaped);
         let attempted = Arc::clone(&attempted);
-        users.register_with_reverse(MigrationStepId::new("seed-person").unwrap(),
-            move |tx| {
-                let escaped = Arc::clone(&escaped);
-                let attempted = Arc::clone(&attempted);
-                async move {
-                    assert!(tx.commit().await.is_err());
-                    assert!(tx.rollback().await.is_err());
-                    assert!(tx.close().await.is_err());
-                    *escaped.lock().unwrap() = Some(tx.clone());
-                    tx.execute_query("insert $p isa data-person;").await.unwrap();
-                    if attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 && inject_failure {
-                        assert_ne!(program_kind, 4, "injected callback panic");
-                        return Err(type_bridge_contract::diagnostic::Diagnostic::new(
-                            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                            type_bridge_contract::diagnostic::DiagnosticCode::new("injected_callback_error").unwrap(),
-                            "failure after data write"));
+        users
+            .register_with_reverse(
+                MigrationStepId::new("seed-person").unwrap(),
+                move |tx| {
+                    let escaped = Arc::clone(&escaped);
+                    let attempted = Arc::clone(&attempted);
+                    async move {
+                        assert!(tx.commit().await.is_err());
+                        assert!(tx.rollback().await.is_err());
+                        assert!(tx.close().await.is_err());
+                        *escaped.lock().unwrap() = Some(tx.clone());
+                        tx.execute_query("insert $p isa data-person;")
+                            .await
+                            .unwrap();
+                        if attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+                            && inject_failure
+                        {
+                            assert_ne!(program_kind, 4, "injected callback panic");
+                            return Err(type_bridge_contract::diagnostic::Diagnostic::new(
+                                ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
+                                "failure after data write",
+                            ));
+                        }
+                        Ok(())
                     }
+                },
+                |tx| async move {
+                    tx.execute_query("match $p isa data-person; delete $p;")
+                        .await
+                        .unwrap();
                     Ok(())
-                }
-            },
-            |tx| async move {
-                tx.execute_query("match $p isa data-person; delete $p;").await.unwrap();
-                Ok(())
-            }).unwrap();
+                },
+            )
+            .unwrap();
     }
     let runner = runner.with_user_steps(users);
     let holder = LeaseHolderId::new("data-runner").unwrap();
@@ -1411,7 +1422,7 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
             error.to_string().contains(if program_kind == 4 {
                 "migration_user_step_panicked"
             } else {
-                "injected_callback_error"
+                "migration_execution_unexpected_observation"
             }),
             "{error}"
         );
@@ -1715,11 +1726,7 @@ async fn mixed_data_history_recovers_after_a_retired_rollback_prefix() {
                         .unwrap();
                     if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         return Err(type_bridge_contract::diagnostic::Diagnostic::new(
-                            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                            type_bridge_contract::diagnostic::DiagnosticCode::new(
-                                "injected_reverse_error",
-                            )
-                            .unwrap(),
+                            ErrorCode::MIGRATION_EXECUTION_ROLLBACK_STEP_POSITION,
                             "failure after reverse write",
                         ));
                     }
@@ -1752,7 +1759,9 @@ async fn mixed_data_history_recovers_after_a_retired_rollback_prefix() {
         .await
         .unwrap_err();
     assert!(
-        error.to_string().contains("injected_reverse_error"),
+        error
+            .to_string()
+            .contains("migration_execution_rollback_step_position"),
         "{error}"
     );
     for (label, expected) in [("data-a", 1), ("data-b", 0), ("data-c", 0)] {

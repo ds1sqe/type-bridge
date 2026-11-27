@@ -14,7 +14,8 @@
 //! control schemas (they span the full `u64` domain), so the successor fence
 //! is computed here and travels as an input, not as a TypeQL `let`.
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{
@@ -331,9 +332,7 @@ fn literal(value: &str) -> Result<QueryOperand, Diagnostic> {
 
 fn plan_shape() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("migration_typedb_journal_typeql_shape")
-            .expect("static diagnostic code is valid"),
+        ErrorCode::MIGRATION_TYPEDB_JOURNAL_TYPEQL_SHAPE,
         "journal query cannot be lowered to TypeQL",
     )
 }

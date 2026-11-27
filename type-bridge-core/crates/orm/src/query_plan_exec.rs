@@ -14,7 +14,7 @@ use type_bridge_core_lib::__internal as tql;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId};
 use type_bridge_contract::query_plan::{
@@ -221,8 +221,7 @@ pub(crate) fn check_provider(
         )
     {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "query_plan_negated_given_iid_unsupported",
+            ErrorCode::QUERY_PLAN_NEGATED_GIVEN_IID_UNSUPPORTED,
             "This provider cannot safely execute nonliteral IID predicates under negation",
         )
         .with_detail("capability", CAP_NEGATED_GIVEN_IID));
@@ -664,8 +663,7 @@ pub(crate) fn plan_diagnostic_error(diagnostic: Diagnostic) -> crate::error::Orm
 /// A staged row value that does not serialize as JSON.
 fn staged_value_unserializable() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_remote_answer_invalid",
+        ErrorCode::QUERY_REMOTE_ANSWER_INVALID,
         "a staged reply row value cannot be represented",
     )
 }
@@ -684,8 +682,7 @@ pub fn merge_plan_answers(
 ) -> Result<Arc<PlanAnswer>, Diagnostic> {
     let bad = || {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_remote_document_value",
+            ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
             "bulk answers do not match their input rows",
         )
     };
@@ -766,8 +763,7 @@ pub fn merge_plan_answers(
 
 fn staged_answer_shape() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "query_remote_answer_kind",
+        ErrorCode::QUERY_REMOTE_ANSWER_KIND,
         "answer kind does not match its validated plan",
     )
 }
@@ -800,8 +796,7 @@ pub(crate) fn remote_value(
     use crate::migration_assertion::{provider_concept_kind, provider_value_type};
     let bad = || {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_remote_answer_concept",
+            ErrorCode::QUERY_REMOTE_ANSWER_CONCEPT,
             "provider row evidence is not a typed concept",
         )
     };
@@ -976,8 +971,7 @@ fn lower_inner(
     } else {
         let rows = plan.given_rows().ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "query_plan_given_rows_missing",
+                ErrorCode::QUERY_PLAN_GIVEN_ROWS_MISSING,
                 "a plan with input columns executes only with bound given rows",
             )
         })?;
@@ -994,8 +988,7 @@ fn lower_inner(
     if !snapshot_iids.is_empty() {
         let encoding_failure = || {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "query_invocation_inputs_unencodable",
+                ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
                 "snapshot input rows cannot be encoded",
             )
         };
@@ -1017,8 +1010,7 @@ fn lower_inner(
             )
         {
             return Err(plan.limits().annotate(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_invocation_input_byte_limit",
+                ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
                 "snapshot input rows exceed the structural transport ceiling",
             )));
         }
@@ -1052,8 +1044,7 @@ fn lower_inner(
                 if matches!(&value, CanonicalValue::String(text) if text.as_str().chars().any(char::is_control))
                 {
                     return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        crate::plan_builders::LITERAL_CONTROL_CHARACTER,
+                        ErrorCode::QUERY_PLAN_LITERAL_CONTROL_CHARACTER,
                         "a plan literal cannot carry a control character",
                     ));
                 }
@@ -1306,8 +1297,7 @@ fn lower_inner(
             )),
             _ => {
                 return Err(failure(
-                    DiagnosticCategory::UnsupportedCapability,
-                    "query_plan_stage_unsupported",
+                    ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                     "this executor cannot lower the plan stage",
                 ));
             }
@@ -1430,16 +1420,14 @@ pub(crate) fn staged_query_inner(
     };
     if given.is_some() && !supports_given_rows {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "query_plan_given_transport_unsupported",
+            ErrorCode::QUERY_PLAN_GIVEN_TRANSPORT_UNSUPPORTED,
             "this plan requires the native given transport capability",
         ));
     }
     let typeql = ast(tql::render(&query))?;
     if typeql.len() > plan.limits().codec.max_bytes {
         return Err(plan.limits().annotate(failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_plan_lowered_typeql_byte_limit",
+            ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
             "lowered TypeQL exceeds the canonical protocol byte ceiling",
         )));
     }
@@ -1482,8 +1470,7 @@ pub(crate) fn staged_query_inner(
         });
         if snapshot_text.len() > plan.limits().codec.max_bytes {
             return Err(plan.limits().annotate(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_lowered_typeql_byte_limit",
+                ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
                 "lowered snapshot TypeQL exceeds the canonical protocol byte ceiling",
             )));
         }
@@ -1776,13 +1763,7 @@ const COUNT_VARIABLE: &str = "PlanCount";
 /// This runs before the provider commit, so a malformed answer aborts the
 /// transaction instead of surfacing after the writes are durable.
 pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanAnswer, Diagnostic> {
-    let shape = |message| {
-        failure(
-            DiagnosticCategory::Integrity,
-            "query_plan_answer_shape",
-            message,
-        )
-    };
+    let shape = |message| failure(ErrorCode::QUERY_PLAN_ANSWER_SHAPE, message);
     let items = match result {
         QueryResult::Rows(items) | QueryResult::Documents(items) => items,
         QueryResult::Ok => return Err(shape("a plan pipeline answered without a row stream")),
@@ -1940,8 +1921,7 @@ pub(crate) fn string_comparison(
     };
     let bad = || {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "query_plan_compare_regex_literal",
+            ErrorCode::QUERY_PLAN_COMPARE_REGEX_LITERAL,
             "like requires a literal or bound string input",
         )
     };
@@ -1955,8 +1935,7 @@ pub(crate) fn string_comparison(
         let bytes = ast(tql::render_pattern(&pattern))?.len();
         let Some(next) = remaining.get().checked_sub(bytes) else {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_lowered_typeql_byte_limit",
+                ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
                 "literal comparison terms exceed the lowered TypeQL byte ceiling",
             ));
         };
@@ -2637,8 +2616,7 @@ impl Scope<'_> {
             ),
             _ => {
                 return Err(failure(
-                    DiagnosticCategory::UnsupportedCapability,
-                    "query_plan_stage_unsupported",
+                    ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                     "this executor cannot lower the attach item",
                 ));
             }
@@ -2851,8 +2829,7 @@ impl Scope<'_> {
                 }
                 _ => {
                     return Err(failure(
-                        DiagnosticCategory::UnsupportedCapability,
-                        "query_plan_stage_unsupported",
+                        ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                         "this executor cannot lower the deletion",
                     ));
                 }

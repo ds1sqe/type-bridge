@@ -1,5 +1,6 @@
 //! Native programs for the closed canonical attribute-backfill operation.
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_assertion::{
     AssertionBinding, BindingId, QueryVariable, ValueComparator,
 };
@@ -23,8 +24,7 @@ fn id(value: u16) -> BindingId {
 }
 fn invalid(message: &'static str) -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("migration_typedb_backfill_native_authority").expect("static code"),
+        ErrorCode::MIGRATION_TYPEDB_BACKFILL_NATIVE_AUTHORITY,
         message,
     )
 }

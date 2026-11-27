@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::schema::{
     DocumentFingerprint, DocumentId, SchemaDiagnostic, SchemaDiagnostics,
     SchemaDocumentSetFingerprint, SourceSpan,
@@ -494,7 +495,7 @@ impl SchemaDocumentSet {
         for (id, source) in sources {
             if documents.len() >= limits.max_documents() {
                 return Err(resource_diagnostic(
-                    "schema_document_count_limit",
+                    ErrorCode::SCHEMA_DOCUMENT_COUNT_LIMIT,
                     format!(
                         "schema document count exceeds the limit of {}",
                         limits.max_documents()
@@ -506,14 +507,14 @@ impl SchemaDocumentSet {
             let source = source.into();
             aggregate_bytes = aggregate_bytes.checked_add(source.len()).ok_or_else(|| {
                 resource_diagnostic(
-                    "schema_aggregate_size_limit",
+                    ErrorCode::SCHEMA_AGGREGATE_SIZE_LIMIT,
                     "schema aggregate source size overflowed",
                     None,
                 )
             })?;
             if aggregate_bytes > limits.max_aggregate_bytes() {
                 return Err(resource_diagnostic(
-                    "schema_aggregate_size_limit",
+                    ErrorCode::SCHEMA_AGGREGATE_SIZE_LIMIT,
                     format!(
                         "schema aggregate source size exceeds the limit of {} bytes",
                         limits.max_aggregate_bytes()
@@ -524,8 +525,7 @@ impl SchemaDocumentSet {
 
             if let Some(existing) = documents.get(&id) {
                 return Err(crate::yaml::diagnostic_with_related(
-                    DiagnosticCategory::InvalidContract,
-                    "duplicate_schema_document",
+                    ErrorCode::DUPLICATE_SCHEMA_DOCUMENT,
                     format!("schema document identifier `{}` is duplicated", id.as_str()),
                     existing.root().span().clone(),
                     existing.root().span().clone(),
@@ -599,14 +599,10 @@ impl SchemaDocumentSet {
 }
 
 pub(crate) fn resource_diagnostic(
-    code: &'static str,
+    code: ErrorCode,
     message: impl Into<String>,
     primary: Option<SourceSpan>,
 ) -> SchemaDiagnostics {
-    let diagnostic = Diagnostic::new(
-        DiagnosticCategory::ResourceLimit,
-        DiagnosticCode::new(code).expect("static schema diagnostic code is valid"),
-        message,
-    );
+    let diagnostic = Diagnostic::new(code, message);
     SchemaDiagnostics::one(SchemaDiagnostic::new(diagnostic, primary))
 }

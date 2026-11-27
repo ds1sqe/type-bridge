@@ -1,6 +1,7 @@
 //! Native plan construction for the released typed-read algebra.
 
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::descriptor_plan::{
     MatchRequestAdapterAuthority, constructible_closure, descriptor_role_id, descriptor_type,
@@ -56,7 +57,7 @@ impl<'a> Draft<'a> {
             };
             if id.get() != binding.id.get() {
                 return Err(integrity(
-                    "query_plan_adapter_binding",
+                    ErrorCode::QUERY_PLAN_ADAPTER_BINDING,
                     "match bindings are not dense",
                 ));
             }
@@ -79,7 +80,7 @@ impl<'a> Draft<'a> {
         let value = super::result_validation::canonicalize_provider_attribute_value(value.clone())
             .map_err(|_| {
                 integrity(
-                    "query_plan_adapter_literal",
+                    ErrorCode::QUERY_PLAN_ADAPTER_LITERAL,
                     "validated literal cannot be canonicalized",
                 )
             })?;
@@ -92,13 +93,13 @@ impl<'a> Draft<'a> {
                 .map(CanonicalValue::Duration)
                 .ok_or_else(|| {
                     integrity(
-                        "query_plan_adapter_literal",
+                        ErrorCode::QUERY_PLAN_ADAPTER_LITERAL,
                         "validated duration exceeds the native scalar domain",
                     )
                 })?,
             _ => crate::runtime_projection::canonical_attribute_value(&value).map_err(|_| {
                 integrity(
-                    "query_plan_adapter_literal",
+                    ErrorCode::QUERY_PLAN_ADAPTER_LITERAL,
                     "validated literal is outside its canonical scalar domain",
                 )
             })?,
@@ -143,7 +144,7 @@ impl<'a> Draft<'a> {
     fn call(&mut self, call: &MatchFunctionCall) -> Result<BindingId, Diagnostic> {
         if self.registry.projected_function(&call.function).is_none() {
             return Err(integrity(
-                "query_plan_adapter_function",
+                ErrorCode::QUERY_PLAN_ADAPTER_FUNCTION,
                 "schema function is absent from the registry authority",
             ));
         }
@@ -434,7 +435,7 @@ pub(crate) fn staged_fetch_entries(
             {
                 let QueryOutput::Rows { columns } = plans[mapping].output() else {
                     return Err(integrity(
-                        "query_stage_hydration_source",
+                        ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                         "hydration mapping requires selected columns",
                     ));
                 };
@@ -444,13 +445,13 @@ pub(crate) fn staged_fetch_entries(
                     .and_then(|position| u16::try_from(position).ok())
                     .ok_or_else(|| {
                         integrity(
-                            "query_stage_hydration_column",
+                            ErrorCode::QUERY_STAGE_HYDRATION_COLUMN,
                             "mapping omits the document root",
                         )
                     })?;
                 let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
                     return Err(integrity(
-                        "query_stage_hydration_template",
+                        ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
                         "partition requires a terminal fetch",
                     ));
                 };
@@ -493,7 +494,7 @@ pub(crate) fn staged_fetch_entries(
                     StagedHydration {
                         source_plan: u32::try_from(mapping).map_err(|_| {
                             integrity(
-                                "query_stage_hydration_source",
+                                ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                                 "mapping index exceeds the staged range",
                             )
                         })?,
@@ -872,7 +873,7 @@ pub(crate) fn adapt_match_request_under_authority(
                 )
                 .map_err(|_| {
                     integrity(
-                        "query_plan_adapter_reduction",
+                        ErrorCode::QUERY_PLAN_ADAPTER_REDUCTION,
                         "witness reduction evidence request cannot be validated",
                     )
                 })?;
@@ -960,7 +961,7 @@ pub(crate) fn adapt_match_request_under_authority(
                     .find(|item| item.binding() == *binding)
                     .ok_or_else(|| {
                         integrity(
-                            "query_plan_adapter_reduction",
+                            ErrorCode::QUERY_PLAN_ADAPTER_REDUCTION,
                             "group binding has no hydration authority",
                         )
                     })?;
@@ -1167,7 +1168,7 @@ fn witness(
     use type_bridge_contract::query_plan::Pattern;
     let Some(Stage::Match { patterns }) = plan.pipeline().first() else {
         return Err(integrity(
-            "query_plan_adapter_witness",
+            ErrorCode::QUERY_PLAN_ADAPTER_WITNESS,
             "a selection plan starts with its match",
         ));
     };
@@ -1190,7 +1191,7 @@ fn witness(
         })
         .ok_or_else(|| {
             integrity(
-                "query_plan_adapter_witness",
+                ErrorCode::QUERY_PLAN_ADAPTER_WITNESS,
                 "a hidden predicate field has no optional witness",
             )
         })

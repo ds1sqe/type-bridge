@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_orm::TransactionContext;
 
@@ -107,8 +108,7 @@ impl<S: Schema> UserSteps<S> {
         let id = MigrationStepId::new(id).map_err(super::migration_diagnostic)?;
         if self.0.contains_key(&id) {
             return Err(super::migration_diagnostic(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_user_step_duplicate").expect("static diagnostic"),
+                ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 "A callback is already registered for this step",
             )));
         }
@@ -135,8 +135,7 @@ impl<S: Schema> UserSteps<S> {
                 });
                 async move {
                     future.await.map_err(|error| Diagnostic::new(
-                    DiagnosticCategory::InvalidContract,
-                    DiagnosticCode::new("migration_user_step_failed").expect("static diagnostic"),
+                    ErrorCode::MIGRATION_USER_STEP_FAILED,
                     format!("user migration callback failed; its transaction will be rolled back: {error}")).with_detail("cause", error.to_string()))
                 }
             }

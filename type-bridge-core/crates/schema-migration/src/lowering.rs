@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
@@ -23,22 +24,10 @@ use type_bridge_schema::ManagedDeltaContext;
 use crate::profile::{MigrationProfile, classify_operation_transition};
 use crate::{SchemaLoweringProfileFingerprint, SchemaLoweringProfileId};
 
-const CODE_PROFILE_MISMATCH: &str = "schema_lowering_profile_mismatch";
-const CODE_SEMANTIC_PROFILE_UNSUPPORTED: &str = "schema_lowering_semantic_profile_unsupported";
-const CODE_CAPABILITY_MISMATCH: &str = "schema_lowering_capability_mismatch";
-const CODE_CONTEXT_MISMATCH: &str = "schema_lowering_fact_context_mismatch";
-const CODE_REQUIRES_ASSERTION: &str = "schema_lowering_requires_assertion";
-const CODE_REQUIRES_BACKFILL: &str = "schema_lowering_requires_backfill";
-const CODE_DESTRUCTIVE: &str = "schema_lowering_destructive";
-const CODE_OPAQUE: &str = "schema_lowering_opaque";
-const CODE_UNSUPPORTED: &str = "schema_lowering_unsupported";
-const CODE_INVALID_TRANSITION: &str = "schema_lowering_invalid_transition";
-const CODE_RENDER_CONTEXT: &str = "schema_lowering_render_context_missing";
-
 /// Stable, provider-neutral failure returned before any provider I/O exists.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SchemaLoweringDiagnostic {
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     operation_index: Option<usize>,
     safety: Option<SafetyClass>,
@@ -46,7 +35,7 @@ pub struct SchemaLoweringDiagnostic {
 }
 
 impl SchemaLoweringDiagnostic {
-    fn new(code: &'static str, message: &'static str) -> Self {
+    fn new(code: ErrorCode, message: &'static str) -> Self {
         Self {
             code,
             message,
@@ -72,7 +61,7 @@ impl SchemaLoweringDiagnostic {
     }
 
     /// Return the stable machine-readable diagnostic code.
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         self.code
     }
 
@@ -119,7 +108,7 @@ impl SchemaFactCatalog {
             let id = fact.id();
             if catalog.insert(id, fact).is_some() {
                 return Err(SchemaLoweringDiagnostic::new(
-                    CODE_CONTEXT_MISMATCH,
+                    ErrorCode::SCHEMA_LOWERING_FACT_CONTEXT_MISMATCH,
                     "schema fact catalog contains a duplicate identity",
                 ));
             }
@@ -175,7 +164,7 @@ impl SchemaLoweringBinding {
         let registry = MigrationProfile::for_lowering_profile_id(&profile_id);
         if registry.is_none_or(|registry| profile_fingerprint != registry.fingerprint()) {
             return Err(SchemaLoweringDiagnostic::new(
-                CODE_PROFILE_MISMATCH,
+                ErrorCode::SCHEMA_LOWERING_PROFILE_MISMATCH,
                 "schema lowering profile identity or fingerprint does not match the compiled registry",
             ));
         }
@@ -194,7 +183,7 @@ impl SchemaLoweringBinding {
         let registry =
             MigrationProfile::for_semantic_profile(semantic_profile).ok_or_else(|| {
                 SchemaLoweringDiagnostic::new(
-                    CODE_SEMANTIC_PROFILE_UNSUPPORTED,
+                    ErrorCode::SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED,
                     "no schema-transition registry exists for the semantic profile",
                 )
             })?;
@@ -398,7 +387,7 @@ pub(crate) fn lower_schema_delta_with_verified_assertions(
         || !target_facts.matches_selection(delta.target().selection())
     {
         return Err(SchemaLoweringDiagnostic::new(
-            CODE_CONTEXT_MISMATCH,
+            ErrorCode::SCHEMA_LOWERING_FACT_CONTEXT_MISMATCH,
             "source or target fact catalog does not match the delta managed selection",
         ));
     }
@@ -410,7 +399,7 @@ pub(crate) fn lower_schema_delta_with_verified_assertions(
             .is_some_and(|index| *index >= delta.operations().len())
     {
         return Err(SchemaLoweringDiagnostic::new(
-            CODE_CONTEXT_MISMATCH,
+            ErrorCode::SCHEMA_LOWERING_FACT_CONTEXT_MISMATCH,
             "verified discharged operation indices are not canonical for this delta",
         ));
     }
@@ -471,8 +460,11 @@ fn lower_operation(
     destructive_approved: bool,
 ) -> Result<StatementUnit, SchemaLoweringDiagnostic> {
     let mut classification = classify_operation_transition(operation).map_err(|error| {
-        SchemaLoweringDiagnostic::new(CODE_INVALID_TRANSITION, error.message())
-            .at_operation(operation_index)
+        SchemaLoweringDiagnostic::new(
+            ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION,
+            error.message(),
+        )
+        .at_operation(operation_index)
     })?;
     if let Some(SchemaFact::Annotation(annotation)) = operation.undefined_fact()
         && matches!(annotation.id().subject(), AnnotationSubjectId::Function(id)
@@ -488,7 +480,7 @@ fn lower_operation(
         .collect::<Vec<_>>();
     if !missing.is_empty() {
         return Err(SchemaLoweringDiagnostic::new(
-            CODE_CAPABILITY_MISMATCH,
+            ErrorCode::SCHEMA_LOWERING_CAPABILITY_MISMATCH,
             "provider capabilities do not satisfy the schema lowering unit",
         )
         .at_operation(operation_index)
@@ -525,7 +517,7 @@ fn gate_safety(
         )
     {
         return Err(SchemaLoweringDiagnostic::new(
-            CODE_INVALID_TRANSITION,
+            ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION,
             "verifier resolution targets an operation outside the resolvable safety classes",
         )
         .at_operation(operation_index)
@@ -537,25 +529,25 @@ fn gate_safety(
         }
         SafetyClass::Conditional if verifier_resolved => return Ok(()),
         SafetyClass::Conditional => (
-            CODE_REQUIRES_ASSERTION,
+            ErrorCode::SCHEMA_LOWERING_REQUIRES_ASSERTION,
             "schema transition requires an explicit data assertion",
         ),
         SafetyClass::BackfillRequired if verifier_resolved => return Ok(()),
         SafetyClass::BackfillRequired => (
-            CODE_REQUIRES_BACKFILL,
+            ErrorCode::SCHEMA_LOWERING_REQUIRES_BACKFILL,
             "schema transition requires an explicit backfill plan",
         ),
         SafetyClass::Destructive if destructive_approved => return Ok(()),
         SafetyClass::Destructive => (
-            CODE_DESTRUCTIVE,
+            ErrorCode::SCHEMA_LOWERING_DESTRUCTIVE,
             "destructive schema transition requires an identity-bound approval",
         ),
         SafetyClass::Opaque => (
-            CODE_OPAQUE,
+            ErrorCode::SCHEMA_LOWERING_OPAQUE,
             "opaque schema transition requires explicit operator intent",
         ),
         SafetyClass::Unsupported => (
-            CODE_UNSUPPORTED,
+            ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
             "schema transition is unsupported by the TypeDB schema-lowering profile",
         ),
     };
@@ -566,7 +558,7 @@ fn gate_safety(
 
 #[derive(Debug)]
 struct RenderFailure {
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
 }
 
@@ -584,7 +576,7 @@ fn render_operation(
 impl From<tql::TqlError> for RenderFailure {
     fn from(_: tql::TqlError) -> Self {
         Self {
-            code: CODE_UNSUPPORTED,
+            code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
             message: "schema statement cannot be rendered through the official TypeQL AST",
         }
     }
@@ -704,7 +696,7 @@ fn render_operation_inner(
                         tql::schema_redefine(vec![relates_definition(new, target_facts)?]),
                     )?]),
                     (None, None) => Err(RenderFailure {
-                        code: CODE_INVALID_TRANSITION,
+                        code: ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION,
                         message: "relates redefinition does not change specialization",
                     }),
                 };
@@ -766,7 +758,7 @@ fn definition_node(
         SchemaFact::Function(fact) => tql::schema_function_fact(fact, vec![])?,
         SchemaFact::Struct(_) => {
             return Err(RenderFailure {
-                code: CODE_UNSUPPORTED,
+                code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
                 message: "TypeDB does not admit the pinned struct transition grammar",
             });
         }
@@ -816,7 +808,7 @@ fn undefinition_node(
         SchemaFact::Function(fact) => tql::schema_undefine_function(fact.id().label().as_str())?,
         SchemaFact::Struct(_) => {
             return Err(RenderFailure {
-                code: CODE_UNSUPPORTED,
+                code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
                 message: "TypeDB does not admit the pinned struct transition grammar",
             });
         }
@@ -829,7 +821,7 @@ fn relates_definition(
 ) -> Result<tql::SchemaDefinition, RenderFailure> {
     if let Some(parent) = fact.specializes() {
         let invalid = |_| RenderFailure {
-            code: CODE_INVALID_TRANSITION,
+            code: ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION,
             message: "invalid specialized role identity",
         };
         let parent_id = RelatesFactId::new(
@@ -842,7 +834,7 @@ fn relates_definition(
             && parent.collection_mode() != fact.collection_mode()
         {
             return Err(RenderFailure {
-                code: CODE_INVALID_TRANSITION,
+                code: ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION,
                 message: "a specialized role must preserve parent collection mode",
             });
         }
@@ -873,7 +865,7 @@ fn annotation_subject(
             let Some(SchemaFact::Value(value)) = catalog.get(&SchemaFactId::Value(id.clone()))
             else {
                 return Err(RenderFailure {
-                    code: CODE_RENDER_CONTEXT,
+                    code: ErrorCode::SCHEMA_LOWERING_RENDER_CONTEXT_MISSING,
                     message: "value annotation rendering requires its exact value fact payload",
                 });
             };
@@ -913,7 +905,7 @@ fn annotation_subject(
         ),
         AnnotationSubjectId::Function(_) => {
             return Err(RenderFailure {
-                code: CODE_UNSUPPORTED,
+                code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
                 message: "persistent function annotations are unsupported; fold metadata into function definition",
             });
         }
@@ -968,7 +960,7 @@ fn annotation_undefinition(
 fn reject_distinct_lowering(kind: &AnnotationKindId) -> Result<(), RenderFailure> {
     if kind == &AnnotationKindId::Distinct {
         return Err(RenderFailure {
-            code: CODE_UNSUPPORTED,
+            code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
             message: "schema transition is unsupported by the TypeDB schema-lowering profile",
         });
     }
@@ -1004,7 +996,7 @@ fn annotation_node(annotation: &AnnotationFact) -> Result<tql::SchemaAnnotation,
         ) => tql::schema_meta(key.as_str(), value.as_str())?,
         _ => {
             return Err(RenderFailure {
-                code: CODE_UNSUPPORTED,
+                code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
                 message: "annotation payload is unsupported by the official TypeQL AST",
             });
         }
@@ -1588,7 +1580,7 @@ mod tests {
                 lower_operation(0, &operation, &empty, &empty, binding, false, false).unwrap_err();
             output.push_str(name);
             output.push('|');
-            output.push_str(error.code());
+            output.push_str(error.code().as_str());
             output.push('\n');
         }
         let no_capabilities = SchemaLoweringBinding::for_semantic_profile(
@@ -1607,7 +1599,7 @@ mod tests {
         )
         .unwrap_err();
         output.push_str("capability|");
-        output.push_str(capability_error.code());
+        output.push_str(capability_error.code().as_str());
         output.push('\n');
         let profile_error = SchemaLoweringBinding::new(
             SchemaLoweringProfileId::typedb_3_13_6(),
@@ -1619,7 +1611,7 @@ mod tests {
         )
         .unwrap_err();
         output.push_str("profile|");
-        output.push_str(profile_error.code());
+        output.push_str(profile_error.code().as_str());
         output.push('\n');
         assert_eq!(
             output,
@@ -1652,7 +1644,7 @@ mod tests {
                 false,
             )
             .unwrap_err();
-            assert_eq!(error.code(), CODE_UNSUPPORTED);
+            assert_eq!(error.code(), ErrorCode::SCHEMA_LOWERING_UNSUPPORTED);
             assert_eq!(
                 error.message(),
                 "schema transition is unsupported by the TypeDB schema-lowering profile",
@@ -1668,7 +1660,7 @@ mod tests {
                 &SchemaFactCatalog::empty(),
             )
             .unwrap_err();
-            assert_eq!(render_error.code(), CODE_UNSUPPORTED);
+            assert_eq!(render_error.code(), ErrorCode::SCHEMA_LOWERING_UNSUPPORTED);
             assert_eq!(render_error.operation_index(), Some(index));
         }
     }
@@ -1723,7 +1715,7 @@ mod tests {
                     assert_eq!(error.operation_index(), Some(7));
                     assert_eq!(error.safety(), Some(safety));
                     output.push('|');
-                    output.push_str(error.code());
+                    output.push_str(error.code().as_str());
                     output.push('|');
                     output.push_str(error.message());
                     output.push('\n');
@@ -1769,7 +1761,10 @@ mod tests {
             false,
         )
         .expect_err("an unverified backfill operation must stay closed");
-        assert_eq!(unverified.code(), CODE_REQUIRES_BACKFILL);
+        assert_eq!(
+            unverified.code(),
+            ErrorCode::SCHEMA_LOWERING_REQUIRES_BACKFILL
+        );
 
         let verified = lower_operation(
             0,
@@ -1925,7 +1920,7 @@ mod tests {
                 &catalog,
             )
             .unwrap_err();
-            assert_eq!(error.code, CODE_INVALID_TRANSITION);
+            assert_eq!(error.code, ErrorCode::SCHEMA_LOWERING_INVALID_TRANSITION);
         }
     }
 

@@ -1,9 +1,9 @@
 //! Owned, source-free runtime catalog over a verified history bundle.
 
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::fingerprint::Fingerprint;
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_schema::ManagedDeltaContext;
@@ -145,9 +145,7 @@ impl MigrationCatalog {
     pub fn execution_context(&self) -> Result<&ManagedDeltaContext, Diagnostic> {
         self.context.as_ref().ok_or_else(|| {
             Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_catalog_runtime_context_required")
-                    .expect("static catalog diagnostic code"),
+                ErrorCode::MIGRATION_CATALOG_RUNTIME_CONTEXT_REQUIRED,
                 "migration planning requires a catalog opened under generated authority",
             )
         })

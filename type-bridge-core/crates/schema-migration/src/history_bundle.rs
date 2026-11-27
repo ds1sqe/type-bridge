@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use type_bridge_contract::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::limits::{
     CodecLimits, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_DEPTH, MAX_CANONICAL_STRING_BYTES,
@@ -82,8 +83,7 @@ impl VerifiedMigrationHistoryBundle {
             .map(|id| {
                 let manifest = graph.manifest(id).ok_or_else(|| {
                     failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_history_bundle_missing_manifest",
+                        ErrorCode::MIGRATION_HISTORY_BUNDLE_MISSING_MANIFEST,
                         "verified graph order names a missing manifest",
                     )
                 })?;
@@ -168,8 +168,7 @@ pub fn encode_verified_migration_history_bundle(
     let derived = fingerprint_content(&content)?;
     if derived != bundle.fingerprint {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_history_bundle_stale_fingerprint",
+            ErrorCode::MIGRATION_HISTORY_BUNDLE_STALE_FINGERPRINT,
             "history bundle fingerprint differs from its exact content",
         ));
     }
@@ -191,15 +190,13 @@ pub fn decode_verified_migration_history_bundle(
     let wire: BundleWire = from_canonical_json_with_limits(bytes, BUNDLE_LIMITS)?;
     if wire.format != MIGRATION_HISTORY_BUNDLE_V1 {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "unsupported_migration_history_bundle_format",
+            ErrorCode::UNSUPPORTED_MIGRATION_HISTORY_BUNDLE_FORMAT,
             "migration history bundle format is not supported",
         ));
     }
     if fingerprint_content(&wire.content)? != wire.fingerprint {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_history_bundle_fingerprint_mismatch",
+            ErrorCode::MIGRATION_HISTORY_BUNDLE_FINGERPRINT_MISMATCH,
             "migration history bundle content does not match its fingerprint",
         ));
     }
@@ -215,8 +212,7 @@ pub fn decode_verified_migration_history_bundle(
         let expected_digest = MigrationManifestDigest::from_hex(&candidate.manifest_digest)?;
         if observed_digest != expected_digest {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_history_bundle_manifest_digest_mismatch",
+                ErrorCode::MIGRATION_HISTORY_BUNDLE_MANIFEST_DIGEST_MISMATCH,
                 "bundled manifest bytes do not match their detached digest",
             ));
         }
@@ -226,8 +222,7 @@ pub fn decode_verified_migration_history_bundle(
             != encode_declared_schema(&target_schema)?
         {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_history_bundle_target_schema_mismatch",
+                ErrorCode::MIGRATION_HISTORY_BUNDLE_TARGET_SCHEMA_MISMATCH,
                 "bundled target schema differs from replay-derived manifest output",
             ));
         }
@@ -245,15 +240,13 @@ pub fn decode_verified_migration_history_bundle(
         .collect::<Result<Vec<_>, _>>()?;
     if bundle.heads != expected_heads || bundle.fingerprint != wire.fingerprint {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_history_bundle_graph_mismatch",
+            ErrorCode::MIGRATION_HISTORY_BUNDLE_GRAPH_MISMATCH,
             "bundled ordering, heads, or identity differ from the reconstructed graph",
         ));
     }
     if encode_verified_migration_history_bundle(&bundle)? != bytes {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_history_bundle_noncanonical",
+            ErrorCode::MIGRATION_HISTORY_BUNDLE_NONCANONICAL,
             "migration history bundle bytes are not the unique canonical encoding",
         ));
     }
@@ -299,16 +292,11 @@ fn fingerprint_content(content: &BundleContentWire) -> Result<Fingerprint, Diagn
 
 fn codec_failure(_: serde_json::Error) -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_history_bundle_internal_codec_failure",
+        ErrorCode::MIGRATION_HISTORY_BUNDLE_INTERNAL_CODEC_FAILURE,
         "verified canonical migration material could not be reconstructed",
     )
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static bundle diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

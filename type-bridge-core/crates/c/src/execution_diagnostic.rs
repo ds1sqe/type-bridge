@@ -770,7 +770,12 @@ pub(crate) fn status_for(diagnostic: &SdkExecutionDiagnostic) -> TypeBridgeStatu
     if let Some(status) = commit_status(diagnostic.commit_failure_kind()) {
         return status;
     }
-    match diagnostic.category() {
+    status_for_category(diagnostic.category())
+}
+
+/// The C status every refusal of `category` returns.
+pub(crate) fn status_for_category(category: ErrorCategory) -> TypeBridgeStatus {
+    match category {
         ErrorCategory::InvalidInput
         | ErrorCategory::InvalidPlan
         | ErrorCategory::Cardinality

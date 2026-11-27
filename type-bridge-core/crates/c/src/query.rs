@@ -6956,9 +6956,9 @@ mod tests {
     use sha2::{Digest as _, Sha256};
 
     use type_bridge_contract::capability::{CapabilityId, CapabilitySet as ContractCapabilitySet};
-    use type_bridge_contract::diagnostic::{
-        Diagnostic, DiagnosticCategory, DiagnosticCode, DiagnosticPath, DiagnosticPathSegment,
-    };
+    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticPath, DiagnosticPathSegment};
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_contract::id::{AttributeId, FunctionId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::projection::{
         ProjectedTokenKind, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
@@ -9373,8 +9373,7 @@ mod tests {
         let mut claim = unsafe { claim_remote(pending) };
         let envelope = remote_envelope(&request, &remote);
         let failure = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("remote_application_failure").expect("test code"),
+            ErrorCode::REMOTE_APPLICATION_FAILURE,
             "provider-secret remote query literal and endpoint",
         )
         .with_path(DiagnosticPath::from_segments([

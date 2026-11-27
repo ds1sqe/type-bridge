@@ -1,5 +1,6 @@
 //! Closed canonical wire for atomic data-step events.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::reserved::DATA_STEP_EVENT_RECORD_KIND;
 use type_bridge_schema_migration::{
     DataStepDirection, DataStepEventRecord, MigrationLease, VerifiedSchemaMigrationManifest,
@@ -72,8 +73,7 @@ pub(crate) fn decode_data_event<'a>(
 }
 fn mismatch() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new("migration_data_event_mismatch").expect("static code"),
+        ErrorCode::MIGRATION_DATA_EVENT_MISMATCH,
         "stored data event differs from the verified plan",
     )
 }

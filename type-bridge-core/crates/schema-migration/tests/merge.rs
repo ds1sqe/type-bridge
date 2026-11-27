@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{DiagnosticCode, DiagnosticDetailValue};
+use type_bridge_contract::diagnostic::DiagnosticDetailValue;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
@@ -96,11 +97,8 @@ fn outcomes(report: &SchemaMergeReport) -> Vec<(String, SchemaMergeOutcome)> {
         .collect()
 }
 
-fn structural(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
-    SchemaMergeOutcome::Structural {
-        side,
-        cause: DiagnosticCode::new(code).unwrap(),
-    }
+fn structural(side: SchemaMergeSide, code: ErrorCode) -> SchemaMergeOutcome {
+    SchemaMergeOutcome::Structural { side, cause: code }
 }
 
 fn accepted(outcome: SchemaMergeOutcome) -> SchemaMergeOutcome {
@@ -141,11 +139,8 @@ fn accepting(
     ))
 }
 
-fn undecided(side: SchemaMergeSide, code: &str) -> SchemaMergeOutcome {
-    SchemaMergeOutcome::Undecided {
-        side,
-        cause: DiagnosticCode::new(code).unwrap(),
-    }
+fn undecided(side: SchemaMergeSide, code: ErrorCode) -> SchemaMergeOutcome {
+    SchemaMergeOutcome::Undecided { side, cause: code }
 }
 
 fn entry(key: &str, outcome: SchemaMergeOutcome) -> (String, SchemaMergeOutcome) {
@@ -281,7 +276,7 @@ fn conflicts_are_reported_by_kind_and_resolved_by_the_workspace() {
             entry("type thing", Conflict(AddAdd)),
             entry(
                 "value thing",
-                structural(Theirs, "unknown_schema_fact_reference")
+                structural(Theirs, ErrorCode::UNKNOWN_SCHEMA_FACT_REFERENCE)
             ),
         ]
     );
@@ -481,7 +476,7 @@ fn removed_type_used_by_the_other_heads_ownership_is_structural() {
         [
             entry(
                 "type company",
-                structural(Ours, "unknown_schema_fact_reference")
+                structural(Ours, ErrorCode::UNKNOWN_SCHEMA_FACT_REFERENCE)
             ),
             entry("owns company name", Kept(Theirs)),
         ]
@@ -499,7 +494,7 @@ fn removed_value_type_needed_by_the_other_heads_ownership_blocks_until_accepted(
         [
             entry(
                 "value name",
-                accepted(undecided(Ours, "schema_delta_missing_dependency"))
+                accepted(undecided(Ours, ErrorCode::SCHEMA_DELTA_MISSING_DEPENDENCY))
             ),
             entry("owns person name", Kept(Theirs)),
             entry("type name @abstract", Kept(Ours)),
@@ -518,7 +513,7 @@ fn opposite_subtype_edges_are_structural() {
             entry("sub a", Kept(Ours)),
             entry(
                 "sub b",
-                accepted(undecided(Theirs, "schema_inheritance_cycle"))
+                accepted(undecided(Theirs, ErrorCode::SCHEMA_INHERITANCE_CYCLE))
             ),
         ]
     );
@@ -535,7 +530,7 @@ fn a_removed_parent_relation_under_a_specialization_blocks_until_accepted() {
         [
             entry(
                 "sub child",
-                accepted(undecided(Ours, "invalid_role_specialization"))
+                accepted(undecided(Ours, ErrorCode::INVALID_ROLE_SPECIALIZATION))
             ),
             entry("relates child origin", Kept(Theirs)),
         ]
@@ -560,7 +555,10 @@ fn disjoint_specialization_cardinalities_are_structural() {
         [
             entry(
                 "relates base source @card",
-                accepted(undecided(Ours, "incompatible_specialization_cardinality"))
+                accepted(undecided(
+                    Ours,
+                    ErrorCode::INCOMPATIBLE_SPECIALIZATION_CARDINALITY
+                ))
             ),
             entry("relates child origin @card", Kept(Theirs)),
         ]
@@ -578,7 +576,10 @@ fn an_ordered_parent_ownership_under_an_unordered_redeclaration_blocks_until_acc
         [
             entry(
                 "owns base tag",
-                accepted(undecided(Ours, "inherited_owns_collection_mode_conflict"))
+                accepted(undecided(
+                    Ours,
+                    ErrorCode::INHERITED_OWNS_COLLECTION_MODE_CONFLICT
+                ))
             ),
             entry("owns child tag", Kept(Theirs)),
         ]
@@ -596,7 +597,10 @@ fn an_ordered_parent_role_under_an_unordered_specialization_blocks_until_accepte
         [
             entry(
                 "relates base source",
-                accepted(undecided(Ours, "specialized_role_collection_mode_conflict"))
+                accepted(undecided(
+                    Ours,
+                    ErrorCode::SPECIALIZED_ROLE_COLLECTION_MODE_CONFLICT
+                ))
             ),
             entry("relates child origin", Kept(Theirs)),
         ]
@@ -614,7 +618,10 @@ fn distinct_on_an_ownership_the_other_head_made_unordered_blocks_until_accepted(
             entry("owns person tag", Kept(Theirs)),
             entry(
                 "owns person tag @distinct",
-                accepted(undecided(Ours, "distinct_requires_ordered_collection"))
+                accepted(undecided(
+                    Ours,
+                    ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION
+                ))
             ),
         ]
     );
@@ -630,7 +637,7 @@ fn key_beside_the_other_heads_cardinality_blocks_until_accepted() {
         [
             entry(
                 "owns person name @key",
-                accepted(undecided(Ours, "key_annotation_conflict"))
+                accepted(undecided(Ours, ErrorCode::KEY_ANNOTATION_CONFLICT))
             ),
             entry("owns person name @card", Kept(Theirs)),
         ]
@@ -647,7 +654,7 @@ fn a_value_type_change_under_the_other_heads_regex_blocks_until_accepted() {
         [
             entry(
                 "value code",
-                accepted(undecided(Ours, "invalid_annotation_value_domain"))
+                accepted(undecided(Ours, ErrorCode::INVALID_ANNOTATION_VALUE_DOMAIN))
             ),
             entry("value code @regex", Kept(Theirs)),
         ]
@@ -741,7 +748,7 @@ fn changes_valid_only_together_are_dropped_beside_a_structural_one() {
             entry("type company", Kept(Theirs)),
             entry(
                 "owns company age",
-                structural(Ours, "unknown_schema_fact_reference")
+                structural(Ours, ErrorCode::UNKNOWN_SCHEMA_FACT_REFERENCE)
             ),
             entry("value age @range", Dropped(Ours)),
             entry("owns person age @range", Dropped(Ours)),
@@ -782,7 +789,7 @@ fn changes_needing_three_unlinked_partners_are_dropped_beside_impossible_ones() 
     assert_eq!(outcomes("relates "), vec![Dropped(Ours); 4]);
     assert_eq!(
         outcomes("owns company "),
-        vec![structural(Ours, "unknown_schema_fact_reference"); 3]
+        vec![structural(Ours, ErrorCode::UNKNOWN_SCHEMA_FACT_REFERENCE); 3]
     );
 }
 
@@ -809,7 +816,7 @@ fn changes_are_dropped_when_leaving_out_one_colliding_change_validates() {
     );
     assert!(report.contains(&entry(
         "owns person code @key",
-        undecided(Ours, "key_annotation_conflict")
+        undecided(Ours, ErrorCode::KEY_ANNOTATION_CONFLICT)
     )));
 }
 
@@ -833,7 +840,7 @@ fn ranges_are_dropped_when_leaving_out_the_held_ownership_change_validates() {
         [
             entry(
                 "owns person age",
-                undecided(Ours, "distinct_requires_ordered_collection")
+                undecided(Ours, ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION)
             ),
             entry("value age @range", Dropped(Ours)),
             entry("owns person age @distinct", Kept(Theirs)),
@@ -874,7 +881,10 @@ fn named_drops_are_accepted_and_every_other_one_still_blocks() {
     let still = refused(accepting(&undecided_keys));
     assert!(still.contains(&entry(
         "owns person age",
-        accepted(undecided(Ours, "distinct_requires_ordered_collection"))
+        accepted(undecided(
+            Ours,
+            ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION
+        ))
     )));
     assert_eq!(
         still
@@ -934,7 +944,7 @@ fn a_change_is_dropped_when_only_its_connected_value_change_collides() {
     assert!(
         report.contains(&entry(
             "owns person tag",
-            undecided(Ours, "distinct_requires_ordered_collection")
+            undecided(Ours, ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION)
         )),
         "{report:?}"
     );
@@ -950,7 +960,7 @@ fn an_attribute_range_wider_than_the_other_heads_ownership_range_blocks_until_ac
         [
             entry(
                 "value age @range",
-                accepted(undecided(Ours, "owns_constraint_not_narrowing"))
+                accepted(undecided(Ours, ErrorCode::OWNS_CONSTRAINT_NOT_NARROWING))
             ),
             entry("owns person age @range", Kept(Theirs)),
         ]
@@ -968,7 +978,10 @@ fn a_removed_type_read_by_the_other_heads_function_blocks_until_accepted() {
         [
             entry(
                 "type company",
-                accepted(undecided(Ours, "schema_delta_missing_function_reference"))
+                accepted(undecided(
+                    Ours,
+                    ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE
+                ))
             ),
             entry("function company_count", Kept(Theirs)),
         ]

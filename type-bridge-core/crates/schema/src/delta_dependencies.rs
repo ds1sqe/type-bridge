@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, FunctionId, Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
     AnnotationSubjectId, DeclaredSchema, RelatesFactId, SchemaFact, SchemaFactId, SchemaOperation,
@@ -38,7 +39,7 @@ impl FactDependencyGraph {
             let id = fact.id();
             if inventory.insert(id.clone(), fact.clone()).is_some() {
                 return Err(failure(
-                    "schema_delta_duplicate_fact",
+                    ErrorCode::SCHEMA_DELTA_DUPLICATE_FACT,
                     format!("duplicate fact identity in dependency inventory: {id:?}"),
                 ));
             }
@@ -122,7 +123,7 @@ impl FactDependencyGraph {
             for prerequisite in prerequisites {
                 if !self.dependencies.contains_key(prerequisite) {
                     return Err(failure(
-                        "schema_delta_missing_dependency",
+                        ErrorCode::SCHEMA_DELTA_MISSING_DEPENDENCY,
                         format!("fact {dependent:?} requires absent fact {prerequisite:?}"),
                     ));
                 }
@@ -174,7 +175,7 @@ pub(crate) fn plan_schema_operations_with_function_dependencies(
             && (redefined.contains(id) || !function_dependencies.contains_key(function.id()))
         {
             return Err(failure(
-                "unsupported_function_migration",
+                ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION,
                 "function body replacement is unsupported; remove the function in one migration and add it in the next",
             ));
         }
@@ -312,7 +313,7 @@ fn dependencies_for(
                 )
                 .ok_or_else(|| {
                     failure(
-                        "schema_delta_missing_specialization_path",
+                        ErrorCode::SCHEMA_DELTA_MISSING_SPECIALIZATION_PATH,
                         format!(
                             "role specialization has no subtype path from {:?} to {parent_relation:?}",
                             fact.id().relation()
@@ -333,13 +334,13 @@ fn dependencies_for(
             for label in fact.schema_references() {
                 let candidates = labels.get(label).ok_or_else(|| {
                     failure(
-                        "schema_delta_missing_function_reference",
+                        ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE,
                         format!("function references absent schema label {label:?}"),
                     )
                 })?;
                 if candidates.len() != 1 {
                     return Err(failure(
-                        "schema_delta_ambiguous_function_reference",
+                        ErrorCode::SCHEMA_DELTA_AMBIGUOUS_FUNCTION_REFERENCE,
                         format!("function schema label {label:?} is ambiguous"),
                     ));
                 }
@@ -530,10 +531,6 @@ fn strongly_connected_components(
     state.components
 }
 
-fn failure(code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new(code).expect("static diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

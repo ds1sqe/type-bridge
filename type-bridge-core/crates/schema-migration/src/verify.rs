@@ -14,8 +14,6 @@ use type_bridge_contract::schema::{DeclaredSchema, ManagedSchemaState};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticCode};
-
 use crate::apply_plan::MigrationApplyPlanError;
 use crate::history::MigrationHistoryGraph;
 use crate::manifest::delta_diagnostic;
@@ -220,8 +218,7 @@ fn plan_error_diagnostic(error: MigrationApplyPlanError) -> Diagnostic {
         MigrationApplyPlanError::Contract(diagnostic) => diagnostic,
         MigrationApplyPlanError::Schema(delta) => delta_diagnostic(delta),
         MigrationApplyPlanError::Lowering(lowering) => Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(lowering.code()).expect("lowering diagnostic codes are canonical"),
+            lowering.code(),
             "frontier verification failed in provider lowering",
         ),
     }

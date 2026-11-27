@@ -5,17 +5,14 @@ use crate::plan_lowering::{ast, failure, local_variable};
 use crate::query_plan_exec::{failure_context, lower, lower_redacted, plan_diagnostic_error};
 use crate::session::backend::{AnswerLimits, QueryResult, TransactionOps};
 use crate::session::staged::{StagedQuery, bounded};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::{QueryPlan, Stage};
 use type_bridge_contract::query_remote::StagedPlan;
 use type_bridge_core_lib::__internal as tql;
 
 fn evidence_error(message: &'static str) -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "query_stage_hydration_answer",
-        message,
-    )
+    failure(ErrorCode::QUERY_STAGE_HYDRATION_ANSWER, message)
 }
 
 const INPUT_NAME: &str = "hydration_iids";
@@ -50,8 +47,7 @@ pub(crate) fn membership_predicate(
     while anchors.len() > 1 {
         if width < 2 || depth >= limits.predicate_depth {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_pattern_depth_limit",
+                ErrorCode::QUERY_PLAN_PATTERN_DEPTH_LIMIT,
                 "the configured predicate depth or branch width cannot express this IID membership",
             ));
         }
@@ -72,8 +68,7 @@ pub(crate) fn membership_predicate(
     }
     if nodes > limits.predicate_nodes {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_plan_pattern_node_limit",
+            ErrorCode::QUERY_PLAN_PATTERN_NODE_LIMIT,
             "the IID membership exceeds the configured predicate node ceiling",
         ));
     }
@@ -87,8 +82,7 @@ pub(crate) fn render(
 ) -> Result<StagedQuery, Diagnostic> {
     let Some(Stage::Fetch(document)) = plan.pipeline().last() else {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "query_stage_hydration_template",
+            ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
             "expected a terminal document fetch",
         ));
     };
@@ -99,8 +93,7 @@ pub(crate) fn render(
         .collect::<Result<_, _>>()?;
     let predicate = membership_predicate(anchors, plan.limits().structural)?.ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "query_stage_hydration_empty",
+            ErrorCode::QUERY_STAGE_HYDRATION_EMPTY,
             "an empty selection has no hydration statement",
         )
     })?;
@@ -181,8 +174,7 @@ pub(crate) fn structural_split(code: &str) -> bool {
 fn check_statement_nodes(plan: &QueryPlan, nodes: usize) -> Result<(), Diagnostic> {
     if nodes > plan.limits().structural.predicate_nodes {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_plan_pattern_node_limit",
+            ErrorCode::QUERY_PLAN_PATTERN_NODE_LIMIT,
             "the rendered statement exceeds its predicate node ceiling",
         ));
     }

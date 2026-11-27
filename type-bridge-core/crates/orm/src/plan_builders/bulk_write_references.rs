@@ -254,7 +254,7 @@ fn reference_tuple<'a>(
     }
     if draft.bindings.len() + draft.inputs.len() > authority.query_limits().structural.bindings {
         return Err(invalid(
-            "query_plan_binding_limit",
+            ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Reference proof variables exceed the configured binding ceiling",
         ));
     }
@@ -891,7 +891,7 @@ pub(in crate::plan_builders::bulk_write) fn resolve_references(
     }
     let mut lookups = VecDeque::new();
     for (route, rows) in routes {
-        let chunks = crate::plan_builders::input::chunks(rows, 0, crate::plan_builders::input::canonical_upper_bound, |row| usize::try_from(crate::projected_batch_executor::given_rows_bytes(row)?).map_err(|_| type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()), |_, _| false).map_err(|error| invalid(error.code().as_str(), error.message().as_str()))?;
+        let chunks = crate::plan_builders::input::chunks(rows, 0, crate::plan_builders::input::canonical_upper_bound, |row| usize::try_from(crate::projected_batch_executor::given_rows_bytes(row)?).map_err(|_| type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()), |_, _| false).map_err(|error| invalid(error.code(), error.message().as_str()))?;
         for rows in chunks {
             let ordinals = rows
                 .iter()

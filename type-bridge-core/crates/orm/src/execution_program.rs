@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
@@ -456,8 +457,7 @@ impl ExplainedStep {
         Ok(Self::ResultTemplate {
             plan: serde_json::from_slice(&plan.inspection_shape_bytes()?).map_err(|_| {
                 crate::plan_lowering::failure(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                    "execution_program_template_encoding",
+                    ErrorCode::EXECUTION_PROGRAM_TEMPLATE_ENCODING,
                     "trusted plan template could not be encoded",
                 )
             })?,
@@ -553,8 +553,7 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                         let plan = serde_json::from_slice(&entry.plan().inspection_shape_bytes()?)
                             .map_err(|_| {
                                 crate::plan_lowering::failure(
-                                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                                    "execution_program_template_encoding",
+                                    ErrorCode::EXECUTION_PROGRAM_TEMPLATE_ENCODING,
                                     "trusted plan template could not be encoded",
                                 )
                             })?;
@@ -637,8 +636,7 @@ fn explain_returning_deletes(
             let mut query = inspector.query(plan)?;
             if query.snapshot.is_none() {
                 return Err(crate::plan_lowering::failure(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                    "execution_program_delete_snapshot",
+                    ErrorCode::EXECUTION_PROGRAM_DELETE_SNAPSHOT,
                     "returning deletion requires a snapshot plan",
                 ));
             }

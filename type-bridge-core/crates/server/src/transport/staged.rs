@@ -373,8 +373,7 @@ async fn serve_authority(
         }
         None => {
             let diagnostic = super::staged_state::diagnostic(
-                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                "query_remote_authority_unpublished",
+                ErrorCode::QUERY_REMOTE_AUTHORITY_UNPUBLISHED,
                 "the executor does not publish its schema authority",
             );
             refuse(state, deadline, &ctx, None, diagnostic).await
@@ -426,8 +425,7 @@ async fn handle_staged(State(shared): State<Arc<StagedExecutor>>, request: Reque
                 )
             } else {
                 super::staged_state::diagnostic(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,
-                    "query_remote_envelope_oversized",
+                    ErrorCode::QUERY_REMOTE_ENVELOPE_OVERSIZED,
                     "remote request envelope exceeds the transport byte ceiling",
                 )
             };

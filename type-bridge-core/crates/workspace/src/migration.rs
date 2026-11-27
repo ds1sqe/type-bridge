@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
@@ -319,8 +320,7 @@ impl TypeBridgeWorkspace {
         self.require_migration_directory(directory)?;
         validate_portable_direct_child(intent_name.as_os_str()).map_err(|_| {
             backfill_intent_read_error(
-                type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                "workspace_backfill_intent_path_not_confined",
+                ErrorCode::WORKSPACE_BACKFILL_INTENT_PATH_NOT_CONFINED,
                 "backfill intent must be a portable direct-child filename",
             )
         })?;
@@ -336,8 +336,7 @@ impl TypeBridgeWorkspace {
         let bytes = read_backfill_intent_bounded(directory.directory(), intent_name)?;
         let document = DocumentId::new(intent_name.to_str().ok_or_else(|| {
             backfill_intent_read_error(
-                type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                "workspace_backfill_intent_non_utf8_name",
+                ErrorCode::WORKSPACE_BACKFILL_INTENT_NON_UTF8_NAME,
                 "backfill intent filename must be UTF-8",
             )
         })?)?;
@@ -380,8 +379,7 @@ impl TypeBridgeWorkspace {
             let bytes = crate::data_intent::read_file(directory.directory(), name)?;
             let document = DocumentId::new(name.to_str().ok_or_else(|| {
                 backfill_intent_read_error(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                    "workspace_data_intent_non_utf8",
+                    ErrorCode::WORKSPACE_DATA_INTENT_NON_UTF8,
                     "data intent filename must be UTF-8",
                 )
             })?)?;
@@ -558,7 +556,7 @@ impl TypeBridgeWorkspace {
             .entries(type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN)
             .map_err(|error| {
                 history_file_error(
-                    "workspace_migration_unbundle_directory_unreadable",
+                    ErrorCode::WORKSPACE_MIGRATION_UNBUNDLE_DIRECTORY_UNREADABLE,
                     format!("migration directory cannot be listed: {error}"),
                 )
             })?
@@ -566,7 +564,7 @@ impl TypeBridgeWorkspace {
             .any(|entry| entry.file_name() != ".typebridge-authoring.lock");
         if occupied {
             return Err(history_file_error(
-                "workspace_migration_unbundle_directory_not_empty",
+                ErrorCode::WORKSPACE_MIGRATION_UNBUNDLE_DIRECTORY_NOT_EMPTY,
                 "migration unbundle writes only into an empty migration directory".to_owned(),
             ));
         }
@@ -578,7 +576,7 @@ impl TypeBridgeWorkspace {
             .any(|(_, manifest)| manifest.is_legacy_bridge())
         {
             return Err(history_file_error(
-                "workspace_migration_unbundle_adopted_history",
+                ErrorCode::WORKSPACE_MIGRATION_UNBUNDLE_ADOPTED_HISTORY,
                 "the bundled history starts at a legacy-frontier bridge; its adopted genesis \
                  cannot be recovered from a bundle"
                     .to_owned(),
@@ -739,11 +737,7 @@ impl TypeBridgeWorkspace {
         let entry = |id: &MigrationId| {
             let manifest = graph.manifest(id).ok_or_else(|| {
                 TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                    type_bridge_contract::diagnostic::DiagnosticCode::new(
-                        "workspace_migration_plan_missing_manifest",
-                    )
-                    .expect("static workspace diagnostic code"),
+                    ErrorCode::WORKSPACE_MIGRATION_PLAN_MISSING_MANIFEST,
                     "planned identity has no verified manifest",
                 ))
             })?;
@@ -898,11 +892,7 @@ fn delete_branch_files(
                     .collect::<Vec<_>>();
                 return Err(TypeBridgeWorkspaceError::Contract(
                     Diagnostic::new(
-                        type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                        type_bridge_contract::diagnostic::DiagnosticCode::new(
-                            "workspace_migration_rebase_remove_failed",
-                        )
-                        .expect("static workspace diagnostic code"),
+                        ErrorCode::WORKSPACE_MIGRATION_REBASE_REMOVE_FAILED,
                         format!("rebased branch file {name} could not be removed: {error}"),
                     )
                     .with_detail("leftover", leftover)
@@ -919,13 +909,8 @@ fn delete_branch_files(
     Ok(())
 }
 
-fn history_file_error(code: &'static str, message: String) -> TypeBridgeWorkspaceError {
-    TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(code)
-            .expect("static workspace diagnostic code"),
-        message,
-    ))
+fn history_file_error(code: ErrorCode, message: String) -> TypeBridgeWorkspaceError {
+    TypeBridgeWorkspaceError::Contract(Diagnostic::new(code, message))
 }
 
 fn read_adopted_genesis_bounded(
@@ -937,16 +922,14 @@ fn read_adopted_genesis_bounded(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {
             return Err(adopted_genesis_read_error(
-                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                "workspace_adopted_genesis_unreadable",
+                ErrorCode::WORKSPACE_ADOPTED_GENESIS_UNREADABLE,
                 "adopted-genesis artifact exists but cannot be read as a regular file",
             ));
         }
     };
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(adopted_genesis_read_error(
-            type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-            "workspace_adopted_genesis_not_regular",
+            ErrorCode::WORKSPACE_ADOPTED_GENESIS_NOT_REGULAR,
             "adopted-genesis artifact must be a regular file",
         ));
     }
@@ -955,22 +938,19 @@ fn read_adopted_genesis_bounded(
         .read_to_end(&mut bytes)
         .map_err(|_| {
             adopted_genesis_read_error(
-                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                "workspace_adopted_genesis_unreadable",
+                ErrorCode::WORKSPACE_ADOPTED_GENESIS_UNREADABLE,
                 "adopted-genesis artifact exists but cannot be read",
             )
         })?;
     if bytes.len() > limit {
         return Err(adopted_genesis_read_error(
-            type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,
-            "workspace_adopted_genesis_oversized",
+            ErrorCode::WORKSPACE_ADOPTED_GENESIS_OVERSIZED,
             "adopted-genesis artifact exceeds the schema byte ceiling",
         ));
     }
     String::from_utf8(bytes).map(Some).map_err(|_| {
         adopted_genesis_read_error(
-            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-            "workspace_adopted_genesis_not_utf8",
+            ErrorCode::WORKSPACE_ADOPTED_GENESIS_NOT_UTF8,
             "adopted-genesis artifact is not valid UTF-8",
         )
     })
@@ -984,8 +964,7 @@ fn read_backfill_intent_bounded(
         .open_regular_readonly(name.as_os_str())
         .map_err(|_| {
             backfill_intent_read_error(
-                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                "workspace_backfill_intent_unreadable",
+                ErrorCode::WORKSPACE_BACKFILL_INTENT_UNREADABLE,
                 "backfill intent cannot be read as a regular direct-child file",
             )
         })?;
@@ -998,56 +977,32 @@ fn read_backfill_intent_bounded(
     .read_to_end(&mut bytes)
     .map_err(|_| {
         backfill_intent_read_error(
-            type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-            "workspace_backfill_intent_unreadable",
+            ErrorCode::WORKSPACE_BACKFILL_INTENT_UNREADABLE,
             "backfill intent cannot be read",
         )
     })?;
     if bytes.len() > MAX_BACKFILL_INTENT_BYTES {
         return Err(backfill_intent_read_error(
-            type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit,
-            "workspace_backfill_intent_byte_limit",
+            ErrorCode::WORKSPACE_BACKFILL_INTENT_BYTE_LIMIT,
             "backfill intent exceeds the common source-byte ceiling",
         ));
     }
     Ok(bytes)
 }
 
-fn backfill_intent_read_error(
-    category: type_bridge_contract::diagnostic::DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> TypeBridgeWorkspaceError {
-    TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        category,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(code)
-            .expect("static backfill-intent diagnostic code"),
-        message,
-    ))
+fn backfill_intent_read_error(code: ErrorCode, message: &'static str) -> TypeBridgeWorkspaceError {
+    TypeBridgeWorkspaceError::Contract(Diagnostic::new(code, message))
 }
 
 fn generated_migration_stale() -> TypeBridgeWorkspaceError {
     TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(
-            "workspace_generated_migration_stale",
-        )
-        .expect("static workspace diagnostic code"),
+        ErrorCode::WORKSPACE_GENERATED_MIGRATION_STALE,
         "generated migration no longer matches this workspace directory authority",
     ))
 }
 
-fn adopted_genesis_read_error(
-    category: type_bridge_contract::diagnostic::DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> TypeBridgeWorkspaceError {
-    TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        category,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(code)
-            .expect("static workspace diagnostic code"),
-        message,
-    ))
+fn adopted_genesis_read_error(code: ErrorCode, message: &'static str) -> TypeBridgeWorkspaceError {
+    TypeBridgeWorkspaceError::Contract(Diagnostic::new(code, message))
 }
 
 fn preview_diagnostic(error: MigrationPreviewError) -> TypeBridgeWorkspaceError {
@@ -1055,14 +1010,9 @@ fn preview_diagnostic(error: MigrationPreviewError) -> TypeBridgeWorkspaceError 
         MigrationPreviewError::Diagnostic(diagnostic) => {
             TypeBridgeWorkspaceError::Contract(diagnostic)
         }
-        MigrationPreviewError::Lowering(lowering) => {
-            TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-                type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                type_bridge_contract::diagnostic::DiagnosticCode::new(lowering.code())
-                    .expect("lowering diagnostic codes are canonical"),
-                "migration preview lowering failed",
-            ))
-        }
+        MigrationPreviewError::Lowering(lowering) => TypeBridgeWorkspaceError::Contract(
+            Diagnostic::new(lowering.code(), "migration preview lowering failed"),
+        ),
     }
 }
 
@@ -1089,11 +1039,7 @@ fn preview_mismatch(
         "run type-bridge migration regenerate-previews (--check lists differences without writing)"
     };
     TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(
-            "workspace_migration_preview_mismatch",
-        )
-        .expect("static code"),
+        ErrorCode::WORKSPACE_MIGRATION_PREVIEW_MISMATCH,
         format!(
             "derived migration preview {name} is missing, unreadable, or differs from verified history (renderer changed or file edited); {recovery}"
         ),
@@ -1102,11 +1048,7 @@ fn preview_mismatch(
 
 fn preview_publish_error(message: String) -> TypeBridgeWorkspaceError {
     TypeBridgeWorkspaceError::Contract(Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(
-            "workspace_migration_preview_publish_failed",
-        )
-        .expect("static code"),
+        ErrorCode::WORKSPACE_MIGRATION_PREVIEW_PUBLISH_FAILED,
         message,
     ))
 }

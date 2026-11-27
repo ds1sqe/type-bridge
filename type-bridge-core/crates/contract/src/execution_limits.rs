@@ -4,7 +4,7 @@
 // `RESPONSE_BYTE_LIMIT`, `PROCESSED_ITEM_LIMIT`, `STATEMENT_COUNT_LIMIT` and
 // `STATEMENT_SIZE_LIMIT`.
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::error_code::ErrorCode;
 use crate::sdk_diagnostic::{
     SdkDiagnosticDetailValue, SdkDiagnosticName, SdkExecutionDiagnostic, SdkQueryDiagnosticIdentity,
@@ -26,14 +26,10 @@ pub fn message(code: &str) -> Option<&'static str> {
 /// # Panics
 /// Panics if the code is not an execution-budget dimension.
 pub fn diagnostic(code: ErrorCode, scope: &'static str, actual: u64, maximum: u64) -> Diagnostic {
-    Diagnostic::stable(
-        DiagnosticCategory::ResourceLimit,
-        code.as_str(),
-        message(code.as_str()).expect("execution limit code"),
-    )
-    .with_detail("scope", scope)
-    .with_detail("actual", i64::try_from(actual).unwrap_or(i64::MAX))
-    .with_detail("maximum", i64::try_from(maximum).unwrap_or(i64::MAX))
+    Diagnostic::new(code, message(code.as_str()).expect("execution limit code"))
+        .with_detail("scope", scope)
+        .with_detail("actual", i64::try_from(actual).unwrap_or(i64::MAX))
+        .with_detail("maximum", i64::try_from(maximum).unwrap_or(i64::MAX))
 }
 
 /// Typed counter shared by native and wire diagnostic adapters.

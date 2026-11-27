@@ -25,7 +25,7 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{LIMIT_SOURCE_ADVERTISED, MAX_REMOTE_ENVELOPE_BYTES};
 use type_bridge_contract::query_model_limits::RemoteModelLimits;
@@ -113,8 +113,7 @@ impl PendingRemoteModelQuery {
     ) -> Result<ClaimedRemoteModelReply, RemoteModelQueryError> {
         let mut guard = self.state.prepared.lock().map_err(|_| {
             failure(
-                DiagnosticCategory::Integrity,
-                "query_remote_model_claim_state",
+                ErrorCode::QUERY_REMOTE_MODEL_CLAIM_STATE,
                 "model request state is unavailable",
             )
         })?;
@@ -124,22 +123,19 @@ impl PendingRemoteModelQuery {
             .map_err(|state| {
                 if state == 2 {
                     failure(
-                        DiagnosticCategory::InvalidContract,
-                        "query_resource_closed",
+                        ErrorCode::QUERY_RESOURCE_CLOSED,
                         "pending model query is closed",
                     )
                 } else {
                     failure(
-                        DiagnosticCategory::Integrity,
-                        "query_remote_reply_replayed",
+                        ErrorCode::QUERY_REMOTE_REPLY_REPLAYED,
                         "pending model query already consumed a reply",
                     )
                 }
             })?;
         let prepared = guard.take().ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "query_remote_model_claim_state",
+                ErrorCode::QUERY_REMOTE_MODEL_CLAIM_STATE,
                 "model request proof was already consumed",
             )
         })?;
@@ -194,8 +190,7 @@ impl ClaimedRemoteModelReply {
     > {
         if self.is_closed() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_resource_closed",
+                ErrorCode::QUERY_RESOURCE_CLOSED,
                 "claimed model reply is closed",
             )
             .into());
@@ -316,7 +311,7 @@ fn annotate_refusal(
     wanted: QueryExecutionResourceLimits,
     held: QueryExecutionResourceLimits,
 ) -> Diagnostic {
-    if error.category() != DiagnosticCategory::ResourceLimit
+    if error.category() != type_bridge_contract::error_code::ErrorCategory::ResourceLimit
         || error.details().contains_key("limit")
     {
         return error;
@@ -404,8 +399,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     check_prepare_budget(deadline, cancellation)?;
     let registry = Arc::new(registry.owned_registry_snapshot().map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_remote_registry_snapshot_failed",
+            ErrorCode::QUERY_REMOTE_REGISTRY_SNAPSHOT_FAILED,
             "descriptor registry cannot be fenced for model execution",
         )
     })?);
@@ -445,8 +439,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     )
     .map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "query_remote_answer_limits",
+            ErrorCode::QUERY_REMOTE_ANSWER_LIMITS,
             "advertised answer limits are invalid",
         )
     })?;
@@ -477,8 +470,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     OsRng.fill_bytes(&mut nonce);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_remote_clock",
+            ErrorCode::QUERY_REMOTE_CLOCK,
             "remote request clock is unavailable",
         )
     })?;
@@ -590,8 +582,7 @@ fn check_reply_budget(
     if cancellation.is_cancelled() {
         return if claiming {
             Err(failure(
-                DiagnosticCategory::Cancelled,
-                "provider_cancelled",
+                ErrorCode::PROVIDER_CANCELLED,
                 "remote reply claim was cancelled",
             )
             .into())
@@ -601,8 +592,7 @@ fn check_reply_budget(
     }
     if deadline.is_expired() {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "transaction_deadline_exceeded",
+            ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "remote reply deadline expired",
         )
         .into());
@@ -973,13 +963,19 @@ functions:
             QueryLimits::CANONICAL,
             |query, term, _| query.where_predicate(term).expect("attached predicate"),
         ));
-        assert_ne!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_ne!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
     }
 
     #[test]
     fn remote_model_preparation_reports_the_limit_that_refused_adaptation() {
         let diagnostic = contract_diagnostic(nested_person_count(QueryLimits::CANONICAL));
-        assert_eq!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(diagnostic.code().as_str(), "canonical_json_too_deep");
         use type_bridge_contract::diagnostic::DiagnosticDetailValue;
         let detail = |key: &str| diagnostic.details().get(key).cloned();
@@ -1005,7 +1001,10 @@ functions:
         let raised = raised.validate().expect("raised limits");
         // Adaptation and encoding pass; only the advertisement is undecodable.
         let diagnostic = contract_diagnostic(nested_person_count(raised));
-        assert_ne!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_ne!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
     }
 
     #[test]
@@ -1097,7 +1096,10 @@ functions:
         .expect("the advertisement is stricter than the session");
         let diagnostic = contract_diagnostic(error);
         use type_bridge_contract::diagnostic::DiagnosticDetailValue;
-        assert_eq!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(diagnostic.code().as_str(), "canonical_json_too_deep");
         let detail = |key: &str| diagnostic.details().get(key).cloned();
         assert_eq!(
@@ -1315,7 +1317,10 @@ functions:
         let RemoteModelQueryError::Diagnostic(claim_error) = claim_error else {
             panic!("claim cancellation must retain remote Diagnostic authority")
         };
-        assert_eq!(claim_error.category(), DiagnosticCategory::Cancelled);
+        assert_eq!(
+            claim_error.category(),
+            type_bridge_contract::error_code::ErrorCategory::Cancelled
+        );
         assert_eq!(claim_error.code().as_str(), "provider_cancelled");
         let replay = match cancelled_pending.claim_reply() {
             Err(error) => error,
@@ -1324,7 +1329,10 @@ functions:
         let RemoteModelQueryError::Diagnostic(replay) = replay else {
             panic!("claim replay must retain remote Diagnostic authority")
         };
-        assert_eq!(replay.category(), DiagnosticCategory::Integrity);
+        assert_eq!(
+            replay.category(),
+            type_bridge_contract::error_code::ErrorCategory::Integrity
+        );
         assert_eq!(replay.code().as_str(), "query_remote_reply_replayed");
 
         let expired_pending = prepare_remote_model_query(
@@ -1352,7 +1360,10 @@ functions:
         let RemoteModelQueryError::Diagnostic(expired) = expired else {
             panic!("claim deadline must retain remote Diagnostic authority")
         };
-        assert_eq!(expired.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            expired.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(expired.code().as_str(), "transaction_deadline_exceeded");
         let replay = match expired_pending.claim_reply() {
             Err(error) => error,
@@ -1361,7 +1372,10 @@ functions:
         let RemoteModelQueryError::Diagnostic(replay) = replay else {
             panic!("expired claim replay must retain remote Diagnostic authority")
         };
-        assert_eq!(replay.category(), DiagnosticCategory::Integrity);
+        assert_eq!(
+            replay.category(),
+            type_bridge_contract::error_code::ErrorCategory::Integrity
+        );
         assert_eq!(replay.code().as_str(), "query_remote_reply_replayed");
 
         let closed_pending = prepare_remote_model_query(
@@ -1393,7 +1407,10 @@ functions:
             let RemoteModelQueryError::Diagnostic(closed) = closed else {
                 panic!("closed request must retain remote Diagnostic authority")
             };
-            assert_eq!(closed.category(), DiagnosticCategory::InvalidContract);
+            assert_eq!(
+                closed.category(),
+                type_bridge_contract::error_code::ErrorCategory::InvalidInput
+            );
             assert_eq!(closed.code().as_str(), "query_resource_closed");
         }
 
@@ -1426,7 +1443,7 @@ functions:
         };
         assert_eq!(
             closed_claim_error.category(),
-            DiagnosticCategory::InvalidContract
+            type_bridge_contract::error_code::ErrorCategory::InvalidInput
         );
         assert_eq!(closed_claim_error.code().as_str(), "query_resource_closed");
 
@@ -1494,7 +1511,10 @@ functions:
         let RemoteModelQueryError::Diagnostic(replay) = replay else {
             panic!("claim replay must retain remote Diagnostic authority")
         };
-        assert_eq!(replay.category(), DiagnosticCategory::Integrity);
+        assert_eq!(
+            replay.category(),
+            type_bridge_contract::error_code::ErrorCategory::Integrity
+        );
         assert_eq!(replay.code().as_str(), "query_remote_reply_replayed");
     }
 }
@@ -1502,6 +1522,7 @@ functions:
 #[cfg(test)]
 mod answer_limit_refusal_tests {
     use type_bridge_contract::diagnostic::DiagnosticDetailValue;
+    use type_bridge_contract::error_code::ErrorCode;
 
     use super::*;
 
@@ -1512,8 +1533,8 @@ mod answer_limit_refusal_tests {
         }
     }
 
-    fn refusal(code: &'static str) -> Diagnostic {
-        failure(DiagnosticCategory::ResourceLimit, code, "refused")
+    fn refusal(code: ErrorCode) -> Diagnostic {
+        failure(code, "refused")
     }
 
     fn details(diagnostic: &Diagnostic) -> (Option<String>, Option<i64>, Option<String>) {
@@ -1532,7 +1553,7 @@ mod answer_limit_refusal_tests {
     fn an_executor_refusal_names_its_limit_and_where_the_ceiling_came_from() {
         // The executor's ceiling was the stricter one.
         let advertised = answer_limit_refusal(
-            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()),
+            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT),
             budget(1_000_000),
             budget(65_536),
         );
@@ -1545,15 +1566,18 @@ mod answer_limit_refusal_tests {
             )
         );
         // The caller's own configured budget was.
-        let configured =
-            answer_limit_refusal(refusal("query_model_item_limit"), budget(10), budget(10));
+        let configured = answer_limit_refusal(
+            refusal(ErrorCode::QUERY_MODEL_ITEM_LIMIT),
+            budget(10),
+            budget(10),
+        );
         assert_eq!(
             details(&configured),
             (Some("items".into()), Some(10), Some("configured".into()))
         );
         // Neither side configured anything.
         let default = answer_limit_refusal(
-            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()),
+            refusal(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT),
             budget(65_536),
             budget(65_536),
         );
@@ -1562,7 +1586,11 @@ mod answer_limit_refusal_tests {
             (Some("items".into()), Some(65_536), Some("default".into()))
         );
         // A refusal that reports no answer dimension is left alone.
-        let other = answer_limit_refusal(refusal("row_window_exceeded"), budget(1), budget(1));
+        let other = answer_limit_refusal(
+            refusal(ErrorCode::ROW_WINDOW_EXCEEDED),
+            budget(1),
+            budget(1),
+        );
         assert!(other.details().is_empty());
     }
     #[test]

@@ -50,11 +50,7 @@ pub(crate) fn invalid(code: ErrorCode, message: &'static str) -> OrmError {
 }
 
 pub(crate) fn diagnostic(error: Diagnostic) -> OrmError {
-    MatchError::new(
-        ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-        "Manager plan construction failed",
-    )
-    .into()
+    MatchError::new(error.code(), "Manager plan construction failed").into()
 }
 
 pub(crate) fn canonical(value: &crate::AttributeValue) -> Result<CanonicalValue> {

@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 
 use type_bridge_contract::limits::{QueryLimits, QueryLimitsError};
 use type_bridge_contract::query_remote::RemoteCapabilities;
@@ -496,9 +496,7 @@ impl ProxyQueryConnection {
             || staged.reply_key_id() != pinned.reply_key_id()
         {
             return Err(lower_remote_query_diagnostic(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("query_remote_advertisement_mismatch")
-                    .expect("the static mismatch code is canonical"),
+                ErrorCode::QUERY_REMOTE_ADVERTISEMENT_MISMATCH,
                 "the staged advertisement's executor or reply key differs from the connection's",
             )));
         }
@@ -888,8 +886,7 @@ impl ProxyQueryConnection {
         let resources = resources.constrained_by(self.answer_limits);
         let advertisement = self.staged_advertisement().ok_or_else(|| {
             lower_remote_query_diagnostic(Diagnostic::new(
-                DiagnosticCategory::UnsupportedCapability,
-                DiagnosticCode::new("unsupported_required_capability").expect("static code"),
+                ErrorCode::UNSUPPORTED_REQUIRED_CAPABILITY,
                 "model queries require the pinned staged advertisement",
             ))
         })?;

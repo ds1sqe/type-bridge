@@ -668,7 +668,7 @@ pub(crate) fn validated_match_result_from_verified_plan(
         crate::error::PlanExecutionError::Validation(error) => {
             if error.code().as_str().starts_with("query_plan_hydration_") {
                 MatchError::new(
-                    ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
+                    error.code(),
                     "fetch evidence cannot materialize a complete model",
                 )
                 .at(MatchErrorPathSegment::Result)

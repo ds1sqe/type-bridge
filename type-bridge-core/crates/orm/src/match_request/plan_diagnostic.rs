@@ -1,7 +1,7 @@
 //! Stable released diagnostics for native typed model execution.
 use super::result_validation::exactly_one_cardinality_error;
 use super::{DescriptorId, FieldId, MatchError, MatchErrorPath, MatchErrorPathSegment};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::error_code::ErrorCode;
 
@@ -388,10 +388,14 @@ pub(super) fn released_execution_diagnostic(diagnostic: &Diagnostic) -> (ErrorCo
             ErrorCode::UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC,
             "model execution emitted a diagnostic without a released compatibility mapping",
         ),
-        _ if diagnostic.category() == DiagnosticCategory::ResourceLimit => (
-            ErrorCode::PROCESSED_ITEM_LIMIT,
-            "provider answer exceeded the processed-item ceiling",
-        ),
+        _ if diagnostic.category()
+            == type_bridge_contract::error_code::ErrorCategory::ResourceLimit =>
+        {
+            (
+                ErrorCode::PROCESSED_ITEM_LIMIT,
+                "provider answer exceeded the processed-item ceiling",
+            )
+        }
         _ => (
             ErrorCode::MALFORMED_SOLUTION_ROW,
             "provider evidence does not match the validated request",
@@ -402,6 +406,7 @@ pub(super) fn released_execution_diagnostic(diagnostic: &Diagnostic) -> (ErrorCo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCode;
     #[test]
     fn diagnostic_manifest_covers_every_native_model_result_code() {
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
@@ -419,11 +424,11 @@ mod tests {
             include_str!("plan_fetch_stack.rs"),
             include_str!("plan_hydration.rs")
         );
-        for code in source.split('"').filter(|value| {
-            value.starts_with("query_plan_result_")
-                || value.starts_with("query_plan_hydration_")
-                || value == &"reduction_overflow"
-                || value == &"reduction_input_bound"
+        for code in crate::match_request::emitted_codes(source).filter(|code| {
+            code.as_str().starts_with("query_plan_result_")
+                || code.as_str().starts_with("query_plan_hydration_")
+                || *code == ErrorCode::REDUCTION_OVERFLOW
+                || *code == ErrorCode::REDUCTION_INPUT_BOUND
         }) {
             let entry = rows
                 .iter()
@@ -432,11 +437,10 @@ mod tests {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|value| value.as_str() == Some(code))
+                        .any(|value| value.as_str() == Some(code.as_str()))
                 })
                 .unwrap_or_else(|| panic!("missing diagnostic migration for {code}"));
-            let diagnostic =
-                crate::plan_lowering::failure(DiagnosticCategory::Integrity, code, "mapping probe");
+            let diagnostic = crate::plan_lowering::failure(code, "mapping probe");
             let (released, _) = released_execution_diagnostic(&diagnostic);
             assert_eq!(entry["new_code"], released.as_str());
             assert_eq!(entry["category"], released.category().as_str());

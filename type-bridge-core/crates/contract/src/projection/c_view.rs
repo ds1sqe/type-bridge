@@ -1,5 +1,6 @@
 //! One layout authority for generated C model views on Linux x86_64.
 use super::*;
+use crate::error_code::ErrorCode;
 
 /// Stable identity of a generated C view struct.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -212,7 +213,7 @@ impl CViewLayouts {
 }
 fn layout_error() -> Diagnostic {
     invalid_projection(
-        "c_plan_view_layout_invalid",
+        ErrorCode::C_PLAN_VIEW_LAYOUT_INVALID,
         "The projected model cannot be represented by the pinned C view ABI",
     )
 }

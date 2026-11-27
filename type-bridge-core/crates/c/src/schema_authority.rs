@@ -7,7 +7,7 @@
 
 use std::mem::size_of;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
@@ -27,23 +27,26 @@ pub struct TypeBridgeSchemaAuthority {
 
 /// Lower a verification refusal, keeping its stable code.
 pub(crate) fn authority_diagnostic(diagnostic: &Diagnostic) -> SdkExecutionDiagnostic {
-    let code =
-        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::SCHEMA_AUTHORITY_INVALID);
+    let code = diagnostic.code();
     let message = |text: &'static str| SdkDiagnosticMessage::new(text).expect("static message");
     match diagnostic.category() {
-        DiagnosticCategory::Integrity => SdkExecutionDiagnostic::new(
+        type_bridge_contract::error_code::ErrorCategory::Integrity => SdkExecutionDiagnostic::new(
             code,
             message("The schema authority bytes do not match the expected fingerprint"),
         )
         .stored_value(),
-        DiagnosticCategory::ResourceLimit => SdkExecutionDiagnostic::new(
-            code,
-            message("The schema authority exceeds the canonical byte ceiling"),
-        ),
-        DiagnosticCategory::UnsupportedCapability => SdkExecutionDiagnostic::new(
-            code,
-            message("The schema authority requires an unsupported capability"),
-        ),
+        type_bridge_contract::error_code::ErrorCategory::ResourceLimit => {
+            SdkExecutionDiagnostic::new(
+                code,
+                message("The schema authority exceeds the canonical byte ceiling"),
+            )
+        }
+        type_bridge_contract::error_code::ErrorCategory::UnsupportedCapability => {
+            SdkExecutionDiagnostic::new(
+                code,
+                message("The schema authority requires an unsupported capability"),
+            )
+        }
         _ => SdkExecutionDiagnostic::new(
             code,
             message("The schema authority or its fingerprint is invalid"),

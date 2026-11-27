@@ -6,7 +6,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 
 use super::capability::{Capability, CapabilitySet};
 use super::error::{MatchError, MatchErrorPathSegment};
@@ -840,7 +840,7 @@ fn adapter_diagnostic(diagnostic: Diagnostic) -> OrmError {
 
 /// Map a match-request adapter diagnostic onto the released match error.
 pub(crate) fn adapter_match_error(diagnostic: Diagnostic) -> MatchError {
-    let code = ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE);
+    let code = diagnostic.code();
     let mut error =
         MatchError::new(code, diagnostic.message()).at(MatchErrorPathSegment::Operation);
     // Keep what a refusal says about its limit: which one, its value, and
@@ -865,16 +865,8 @@ fn plan_execution_error(error: OrmError) -> OrmError {
         if matched.code().as_str().starts_with("query_plan_")
             || matched.code().as_str().starts_with("query_remote_")
         {
-            let Ok(code) =
-                type_bridge_contract::diagnostic::DiagnosticCode::new(matched.code().as_str())
-            else {
-                return canonical_provider_error(
-                    ErrorCode::MALFORMED_SOLUTION_ROW,
-                    "provider evidence failed canonical typed match decoding",
-                );
-            };
-            let diagnostic =
-                Diagnostic::new(DiagnosticCategory::Integrity, code, matched.message());
+            let code = matched.code();
+            let diagnostic = Diagnostic::new(code, matched.message());
             return released_plan_execution_error(&diagnostic).into();
         }
         return error;
@@ -982,6 +974,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::{Arc, Mutex};
     use type_bridge_contract::error_code::ErrorCategory;
+    use type_bridge_contract::error_code::ErrorCode;
 
     use std::collections::BTreeSet;
 
@@ -1426,9 +1419,7 @@ mod tests {
     fn an_adaptation_refusal_keeps_its_limit_details_on_the_direct_path() {
         let refusal =
             type_bridge_contract::limits::QueryLimits::CANONICAL.annotate(Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                type_bridge_contract::diagnostic::DiagnosticCode::new("canonical_json_too_deep")
-                    .expect("static code"),
+                ErrorCode::CANONICAL_JSON_TOO_DEEP,
                 "canonical JSON exceeds the nesting-depth ceiling",
             ));
         let OrmError::Match(error) = adapter_diagnostic(refusal) else {
@@ -1632,9 +1623,8 @@ mod tests {
             include_str!("plan_result.rs"),
             include_str!("plan_hydration.rs")
         );
-        let emitted = source
-            .split('"')
-            .filter(|value| value.starts_with("query_model_"))
+        let emitted = crate::match_request::emitted_codes(source)
+            .filter(|code| code.as_str().starts_with("query_model_"))
             .collect::<BTreeSet<_>>();
         assert!(
             !emitted.is_empty(),
@@ -1643,11 +1633,10 @@ mod tests {
         for code in emitted {
             // Exactly-one carries a dynamic cardinality detail and is mapped by
             // the dedicated compatibility arm before the static mapper.
-            if code == "query_model_exactly_one" {
+            if code == ErrorCode::QUERY_MODEL_EXACTLY_ONE {
                 continue;
             }
-            let diagnostic =
-                crate::plan_lowering::failure(DiagnosticCategory::Integrity, code, "mapping probe");
+            let diagnostic = crate::plan_lowering::failure(code, "mapping probe");
             let (mapped, _) = released_execution_diagnostic(&diagnostic);
             assert_ne!(
                 mapped,
@@ -1657,8 +1646,7 @@ mod tests {
         }
 
         let future = crate::plan_lowering::failure(
-            DiagnosticCategory::Integrity,
-            "query_model_future_unmapped_code",
+            ErrorCode::QUERY_MODEL_FUTURE_UNMAPPED_CODE,
             "mapping probe",
         );
         assert_eq!(
@@ -1667,8 +1655,7 @@ mod tests {
         );
 
         let role_players = crate::plan_lowering::failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_model_role_player_limit",
+            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
             "mapping probe",
         );
         assert_eq!(
@@ -1685,79 +1672,65 @@ mod tests {
         fn assert_surface(
             diagnostic: Diagnostic,
             category: ErrorCategory,
-            code: &str,
+            code: ErrorCode,
             message: &str,
             path: Vec<MatchErrorPathSegment>,
         ) {
             let error = compatibility_execution_error(PlanExecutionError::Validation(diagnostic));
             let error = match_error(&error);
             assert_eq!(error.category(), category);
-            assert_eq!(error.code().as_str(), code);
+            assert_eq!(error.code(), code);
             assert_eq!(error.message(), message);
             assert_eq!(error.path().segments(), path);
         }
 
-        let integrity = |code| {
-            crate::plan_lowering::failure(DiagnosticCategory::Integrity, code, "untrusted detail")
-        };
-        let invalid = |code| {
-            crate::plan_lowering::failure(
-                DiagnosticCategory::InvalidContract,
-                code,
-                "untrusted detail",
-            )
-        };
-        let resource = |code| {
-            crate::plan_lowering::failure(
-                DiagnosticCategory::ResourceLimit,
-                code,
-                "untrusted detail",
-            )
-        };
+        let integrity = |code| crate::plan_lowering::failure(code, "untrusted detail");
+        let invalid = |code| crate::plan_lowering::failure(code, "untrusted detail");
+        let resource = |code| crate::plan_lowering::failure(code, "untrusted detail");
 
         for code in [
-            "query_model_contract_missing",
-            "query_model_provider_plan_missing",
-            "query_model_provider_plan_mismatch",
-            "query_model_tuple_plan",
+            ErrorCode::QUERY_MODEL_CONTRACT_MISSING,
+            ErrorCode::QUERY_MODEL_PROVIDER_PLAN_MISSING,
+            ErrorCode::QUERY_MODEL_PROVIDER_PLAN_MISMATCH,
+            ErrorCode::QUERY_MODEL_TUPLE_PLAN,
         ] {
             assert_surface(
                 invalid(code),
                 ErrorCategory::ResultDecode,
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "adapted V2 result variant does not match the validated released operation",
                 vec![MatchErrorPathSegment::Result],
             );
         }
         assert_surface(
-            invalid("query_model_page_total_plan"),
+            invalid(ErrorCode::QUERY_MODEL_PAGE_TOTAL_PLAN),
             ErrorCategory::ResultDecode,
-            "page_operation_mismatch",
+            ErrorCode::PAGE_OPERATION_MISMATCH,
             "typed page plan does not belong to a PageBy operation",
             vec![MatchErrorPathSegment::Result],
         );
         assert_surface(
-            invalid("query_model_rows_collection"),
+            invalid(ErrorCode::QUERY_MODEL_ROWS_COLLECTION),
             ErrorCategory::InvalidPlan,
-            "unsupported_collection_slot",
+            ErrorCode::UNSUPPORTED_COLLECTION_SLOT,
             "selected-row execution does not support collected output slots",
             vec![MatchErrorPathSegment::Operation],
         );
         assert_surface(
-            resource("query_model_count_overflow"),
+            resource(ErrorCode::QUERY_MODEL_COUNT_OVERFLOW),
             ErrorCategory::ResourceLimit,
-            "processed_item_counter_overflow",
+            ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
             "provider resource limits prevented complete typed match evidence",
             vec![MatchErrorPathSegment::ProviderEvidence],
         );
         for code in [
-            "query_model_hydration_authority",
-            "query_model_hydration_state",
+            ErrorCode::QUERY_MODEL_HYDRATION_AUTHORITY,
+            ErrorCode::QUERY_MODEL_HYDRATION_STATE,
         ] {
             assert_surface(
                 invalid(code),
                 ErrorCategory::ResultDecode,
-                "malformed_hydration_document",
+                ErrorCode::MALFORMED_HYDRATION_DOCUMENT,
                 "provider evidence failed canonical typed match decoding",
                 vec![MatchErrorPathSegment::ProviderEvidence],
             );
@@ -1765,30 +1738,30 @@ mod tests {
 
         for (code, message) in [
             (
-                "query_model_predicate_equal_type",
+                ErrorCode::QUERY_MODEL_PREDICATE_EQUAL_TYPE,
                 "provider predicate values do not have the same validated type",
             ),
             (
-                "query_model_predicate_order_type",
+                ErrorCode::QUERY_MODEL_PREDICATE_ORDER_TYPE,
                 "provider predicate values are not order-compatible",
             ),
             (
-                "query_model_predicate_string_type",
+                ErrorCode::QUERY_MODEL_PREDICATE_STRING_TYPE,
                 "provider predicate values do not support the validated string operator",
             ),
         ] {
             assert_surface(
                 integrity(code),
                 ErrorCategory::ResultDecode,
-                "predicate_value_type_mismatch",
+                ErrorCode::PREDICATE_VALUE_TYPE_MISMATCH,
                 message,
                 vec![MatchErrorPathSegment::Result],
             );
         }
         assert_surface(
-            invalid("query_model_regex"),
+            invalid(ErrorCode::QUERY_MODEL_REGEX),
             ErrorCategory::InvalidPlan,
-            "invalid_regex_pattern",
+            ErrorCode::INVALID_REGEX_PATTERN,
             "validated request contains an invalid regular expression",
             vec![MatchErrorPathSegment::Predicate],
         );
@@ -1799,18 +1772,18 @@ mod tests {
         ];
         for (code, released_code, message) in [
             (
-                "query_model_order_non_scalar",
-                "non_scalar_order_evidence",
+                ErrorCode::QUERY_MODEL_ORDER_NON_SCALAR,
+                ErrorCode::NON_SCALAR_ORDER_EVIDENCE,
                 "provider returned multiple values for a validated scalar order field",
             ),
             (
-                "query_model_order_missing",
-                "missing_order_value",
+                ErrorCode::QUERY_MODEL_ORDER_MISSING,
+                ErrorCode::MISSING_ORDER_VALUE,
                 "provider omitted a value required by stable ordering",
             ),
             (
-                "query_model_order_value_type",
-                "order_value_type_mismatch",
+                ErrorCode::QUERY_MODEL_ORDER_VALUE_TYPE,
+                ErrorCode::ORDER_VALUE_TYPE_MISMATCH,
                 "provider order values are not mutually comparable",
             ),
         ] {

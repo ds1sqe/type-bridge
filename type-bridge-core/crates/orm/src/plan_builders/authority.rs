@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::projection::RuntimeProjection;
 use type_bridge_contract::schema::{
     AnnotationFact, AnnotationKindId, AnnotationSubjectId, DeclaredSchema, DocumentId, OwnsFact,
@@ -269,8 +270,7 @@ impl PlanAuthority {
 
 fn unavailable() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new("write_plan_authority_unavailable").expect("static diagnostic code"),
+        ErrorCode::WRITE_PLAN_AUTHORITY_UNAVAILABLE,
         "the installed projection cannot form write-plan schema authority",
     )
 }

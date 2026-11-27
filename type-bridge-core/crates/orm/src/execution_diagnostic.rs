@@ -164,10 +164,7 @@ pub fn lower_match_error(error: &MatchError) -> SdkExecutionDiagnostic {
         SdkExecutionDiagnostic::generated_token_package_mismatch()
     } else {
         // A query refusal reads its code's table text.
-        SdkExecutionDiagnostic::from_code(
-            ErrorCode::find(error.code().as_str())
-                .unwrap_or(ErrorCode::INVALID_QUERY_DIAGNOSTIC_CODE),
-        )
+        SdkExecutionDiagnostic::from_code(error.code())
     };
     for segment in error.path().segments() {
         let Some(segment) = lower_match_path(segment) else {
@@ -225,10 +222,7 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
         return lower_match_error(&released_plan_execution_error(&error));
     }
 
-    let Some(mut diagnostic) = SdkExecutionDiagnostic::from_remote_code(error.code().as_str())
-    else {
-        return SdkExecutionDiagnostic::internal_failure();
-    };
+    let mut diagnostic = SdkExecutionDiagnostic::from_code(error.code());
     for segment in error.path().segments() {
         let segment = match segment {
             DiagnosticPathSegment::Field(value) => {
@@ -325,6 +319,7 @@ fn is_admissible_remote_identity_detail(key: &str) -> bool {
             | "limit"
             | "source"
             | "operation"
+            | "remote_code"
             | "result_kind"
             | "scope"
             | "subject"
@@ -482,11 +477,7 @@ pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
     if diagnostic.code().as_str() == "put_ambiguous_match" {
         return OrmError::ExecutionDiagnostic(Box::new(put_ambiguous_match()));
     }
-    crate::match_request::MatchError::new(
-        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-        diagnostic.message(),
-    )
-    .into()
+    crate::match_request::MatchError::new(diagnostic.code(), diagnostic.message()).into()
 }
 
 /// A refusal under `code`, whose table category it takes.
@@ -504,7 +495,6 @@ fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
 
 #[cfg(test)]
 mod tests {
-    use type_bridge_contract::diagnostic::DiagnosticCategory;
     use type_bridge_contract::error_code::ErrorCategory;
     use type_bridge_contract::sdk_diagnostic::{
         SdkDiagnosticDetailValue, SdkQueryDiagnosticPathKind,
@@ -661,9 +651,7 @@ mod tests {
     fn authenticated_remote_exactly_one_uses_the_released_cardinality_surface() {
         for (actual, code) in [(0_i64, "no_result"), (2_i64, "not_unique")] {
             let error = Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                type_bridge_contract::diagnostic::DiagnosticCode::new("query_model_exactly_one")
-                    .unwrap(),
+                ErrorCode::QUERY_MODEL_EXACTLY_ONE,
                 "internal model execution detail",
             )
             .with_detail("actual", actual);
@@ -695,9 +683,7 @@ mod tests {
     #[test]
     fn authenticated_remote_model_limit_uses_the_released_resource_surface() {
         let error = Diagnostic::new(
-            DiagnosticCategory::ResourceLimit,
-            type_bridge_contract::diagnostic::DiagnosticCode::new("query_model_role_player_limit")
-                .unwrap(),
+            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
             "internal model execution detail",
         );
 
@@ -716,15 +702,11 @@ mod tests {
     fn malformed_remote_exactly_one_proof_fails_closed() {
         for error in [
             Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                type_bridge_contract::diagnostic::DiagnosticCode::new("query_model_exactly_one")
-                    .unwrap(),
+                ErrorCode::QUERY_MODEL_EXACTLY_ONE,
                 "missing cardinality detail",
             ),
             Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                type_bridge_contract::diagnostic::DiagnosticCode::new("query_model_exactly_one")
-                    .unwrap(),
+                ErrorCode::QUERY_MODEL_EXACTLY_ONE,
                 "impossible exactly-one success",
             )
             .with_detail("actual", 1_i64),
@@ -738,24 +720,19 @@ mod tests {
     #[test]
     fn authenticated_remote_diagnostic_preserves_structure_and_redacts_free_text() {
         const SECRET: &str = "https://user:password@remote.invalid/private";
-        let error = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            type_bridge_contract::diagnostic::DiagnosticCode::new("query_remote_evidence_mismatch")
-                .unwrap(),
-            SECRET,
-        )
-        .with_path(
-            type_bridge_contract::diagnostic::DiagnosticPath::from_segments([
-                DiagnosticPathSegment::Field("outcome".to_owned()),
-                DiagnosticPathSegment::Index(2),
-                DiagnosticPathSegment::Identifier("person".to_owned()),
-            ]),
-        )
-        .with_detail("attempt", 7_i64)
-        .with_detail("expected", vec!["person".to_owned(), "employee".to_owned()])
-        .with_detail("retryable", false)
-        .with_detail("subject", "person")
-        .with_detail("cause", SECRET);
+        let error = Diagnostic::new(ErrorCode::QUERY_REMOTE_EVIDENCE_MISMATCH, SECRET)
+            .with_path(
+                type_bridge_contract::diagnostic::DiagnosticPath::from_segments([
+                    DiagnosticPathSegment::Field("outcome".to_owned()),
+                    DiagnosticPathSegment::Index(2),
+                    DiagnosticPathSegment::Identifier("person".to_owned()),
+                ]),
+            )
+            .with_detail("attempt", 7_i64)
+            .with_detail("expected", vec!["person".to_owned(), "employee".to_owned()])
+            .with_detail("retryable", false)
+            .with_detail("subject", "person")
+            .with_detail("cause", SECRET);
 
         let diagnostic = lower_remote_query_diagnostic(error);
         assert_eq!(diagnostic.category(), ErrorCategory::Integrity);

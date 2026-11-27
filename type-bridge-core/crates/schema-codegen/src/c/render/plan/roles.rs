@@ -1,5 +1,6 @@
 //! Nominal role inputs for unordered player edits.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 
 fn roles(model: &ModelProjection) -> impl Iterator<Item = (usize, &RoleTokenProjection)> {
     model
@@ -142,7 +143,7 @@ pub(super) fn render_create_members(
         let member = escaped_member(prefix, role.target_name())?;
         if !members.insert(member.clone()) {
             return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C struct members collide",
             ));
         }
@@ -151,7 +152,7 @@ pub(super) fn render_create_members(
         } else {
             if !members.insert(format!("{member}_count")) {
                 return Err(invalid(
-                    "c_emitter_generated_symbol_collision",
+                    ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C struct members collide",
                 ));
             }

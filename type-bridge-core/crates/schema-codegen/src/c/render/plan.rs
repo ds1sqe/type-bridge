@@ -1,6 +1,7 @@
 //! Nominal C authoring wrappers; the native recorder owns all plan rules.
 use super::*;
 use crate::c::render::CProjection;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::RuntimeProjection;
 mod roles;
 mod terminals;
@@ -67,7 +68,7 @@ fn render_owned_members(
         let member = member(prefix, field)?;
         if !members.insert(member.clone()) {
             return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C struct members collide",
             ));
         }
@@ -76,7 +77,7 @@ fn render_owned_members(
             let presence = bounded_generated_identifier(&format!("has_{member}"))?;
             if !members.insert(presence.clone()) {
                 return Err(invalid(
-                    "c_emitter_generated_symbol_collision",
+                    ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C struct members collide",
                 ));
             }

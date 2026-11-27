@@ -1131,6 +1131,7 @@ error.code() == ErrorCode::QUERY_PLAN_DURATION_RANGE;
 | `code() -> Option<&str>`, `path() -> Option<&[String]>`, `details() -> Option<&BTreeMap<..>>`, `failure() -> Option<Failure>` | `code() -> ErrorCode`, `path() -> &[ErrorPathSegment]`, `details() -> &BTreeMap<..>`, `failure() -> Option<&Failure>` |
 | `staged::CommitError`, `staged::PendingError` from `Transaction::{stage, commit, rollback, close}` and `Pending::get` | `Error`; the lifecycle codes `transaction_not_committed`, `transaction_closed`, `transaction_rolled_back`, `transaction_read_only` |
 | `RawQueryError` from `RawTransaction` and `execute_query`, `raw::CommitFailureCertainty` | `Error`: TypeDB's text in `message()`, `status` and `provider_code` in `details()`, the outcome in `commit_failure()` |
+| `type_bridge_contract` `DiagnosticCategory`, `DiagnosticCode`, `SdkDiagnosticCategory`, `SdkDiagnosticCode`, `SdkQueryDiagnosticCategory`; `type_bridge_orm` `MatchErrorCategory`, `MatchErrorCode` | `ErrorCode` and `ErrorCategory`: `Diagnostic::new(code, message)`, `SdkExecutionDiagnostic::new(code, message)` and `from_code(code)`; `category()` is the code's table category |
 | `ProxyExchange::exchange_raw` returning `RawQueryError` | return `Error`; build it with `Error::remote(code, message, source)`. Code `commit_outcome_unknown` (for a reply lost after the request may have reached the server) sets `commit_failure()` to `OutcomeUnknown` and `retry_safe()` to false; `commit_definitely_aborted` sets `Rejected` |
 
 Rust now reports the core codes instead of its 2.x renames, for example

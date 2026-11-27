@@ -2,6 +2,7 @@
 use super::*;
 use crate::query_plan_exec::PlanAnswer;
 use std::collections::VecDeque;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_remote::RemoteValue;
 use type_bridge_contract::query_remote::StagedAnswer;
 
@@ -552,7 +553,7 @@ impl WriteStep {
 }
 fn identity_error() -> Diagnostic {
     invalid(
-        "provider_identity_mismatch",
+        ErrorCode::PROVIDER_IDENTITY_MISMATCH,
         "A forced write piece returned a different or missing model identity",
     )
 }
@@ -809,7 +810,7 @@ fn one(
     let mut plans = build_many(authority, kind, shape, &events, complete, ordinal)?;
     if plans.len() != 1 {
         return Err(invalid(
-            "query_plan_input_limit",
+            ErrorCode::QUERY_PLAN_INPUT_LIMIT,
             "Write events require canonical input chunks",
         ));
     }
@@ -1169,7 +1170,7 @@ fn split_with_guards(
             )?;
             if count == 0 && remaining.len() != 0 {
                 return Err(invalid(
-                    "projected_batch_input_unit_byte_limit",
+                    ErrorCode::PROJECTED_BATCH_INPUT_UNIT_BYTE_LIMIT,
                     "One scalar exceeds the canonical write-piece ceiling",
                 ));
             }

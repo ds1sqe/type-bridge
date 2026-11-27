@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 #[allow(dead_code)]
 mod common;
 use common::{CoordinatorProvider, CoordinatorStore, block_on, test_diagnostic};
@@ -119,7 +120,7 @@ impl MigrationExecutionProvider for AtomicProvider {
         if self.registered {
             Ok(())
         } else {
-            Err(test_diagnostic("migration_user_step_unregistered"))
+            Err(test_diagnostic(ErrorCode::MIGRATION_USER_STEP_UNREGISTERED))
         }
     }
     fn observe_data_step<'a>(
@@ -150,7 +151,7 @@ impl MigrationExecutionProvider for AtomicProvider {
             match failure {
                 Some(certainty) => Err(GroupCommitFailure::new(
                     certainty,
-                    test_diagnostic("injected_data_commit_failure"),
+                    test_diagnostic(ErrorCode::INJECTED_DATA_COMMIT_FAILURE),
                 )),
                 None => Ok(()),
             }

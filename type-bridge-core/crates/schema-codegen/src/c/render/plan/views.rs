@@ -1,6 +1,7 @@
 //! Compiler-checked C declarations from the shared native view-layout authority.
 use super::*;
 use crate::c::render::CProjection;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::RuntimeProjection;
 use type_bridge_contract::projection::c_view::{
     CViewKey, CViewLayout, CViewLayouts, CViewMemberKind,
@@ -189,7 +190,7 @@ fn render_one(
             let member = member_name(projection, prefix, layout, &item.kind)?;
             if !names.insert(member.clone()) {
                 return Err(invalid(
-                    "c_emitter_generated_symbol_collision",
+                    ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C view members collide",
                 ));
             }

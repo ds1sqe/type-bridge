@@ -6,7 +6,8 @@ pub(crate) use data::{decode_data_event, encode_data_event};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use type_bridge_contract::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::Fingerprint;
 use type_bridge_contract::limits::CodecLimits;
 use type_bridge_schema_migration::{
@@ -603,8 +604,7 @@ pub(crate) fn persisted_fence(
     let value: Value = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
     let object = value.as_object().ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_header_invalid",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_HEADER_INVALID,
             "persisted migration record has no canonical object header",
         )
     })?;
@@ -613,22 +613,19 @@ pub(crate) fn persisted_fence(
         .and_then(Value::as_str)
         .ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_record_header_invalid",
+                ErrorCode::MIGRATION_TYPEDB_RECORD_HEADER_INVALID,
                 "persisted migration record has no canonical format discriminator",
             )
         })?;
     if format != EXECUTION_RECORD_V1 {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_version_unsupported",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_VERSION_UNSUPPORTED,
             "persisted migration record format is unsupported",
         ));
     }
     if object.get("kind").and_then(Value::as_str) != Some(expected_kind) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_kind_unknown",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_KIND_UNKNOWN,
             "persisted migration record kind does not match its journal row",
         ));
     }
@@ -638,8 +635,7 @@ pub(crate) fn persisted_fence(
         .and_then(Value::as_u64)
         .ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_record_fence_invalid",
+                ErrorCode::MIGRATION_TYPEDB_RECORD_FENCE_INVALID,
                 "persisted migration record has no canonical fence",
             )
         })?;
@@ -832,8 +828,7 @@ fn parse_event_kind(value: &str) -> Result<GroupJournalEventKind, Diagnostic> {
         "definitely_aborted" => Ok(GroupJournalEventKind::DefinitelyAborted),
         "formal_only_advanced" => Ok(GroupJournalEventKind::FormalOnlyAdvanced),
         _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_event_kind_unknown",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_EVENT_KIND_UNKNOWN,
             "persisted migration record event kind is unsupported",
         )),
     }
@@ -857,8 +852,7 @@ fn ensure_header(
 ) -> Result<(), Diagnostic> {
     if format != EXECUTION_RECORD_V1 {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_version_unsupported",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_VERSION_UNSUPPORTED,
             "persisted migration record format is unsupported",
         ));
     }
@@ -878,16 +872,11 @@ fn ensure_expected_bytes(actual: &[u8], expected: &[u8]) -> Result<(), Diagnosti
 
 fn identity_mismatch() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_identity_mismatch",
+        ErrorCode::MIGRATION_TYPEDB_IDENTITY_MISMATCH,
         "persisted migration record does not match independently verified execution evidence",
     )
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

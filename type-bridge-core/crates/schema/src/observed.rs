@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::schema::{
     AnnotationKindId, DeclaredIdentityFingerprint, DeclaredSchema, DocumentId,
@@ -185,7 +186,7 @@ pub fn canonicalize_observed_schema(
     for (id, entries) in captures {
         if entries.len() != 1 {
             diagnostics.push(observed_diagnostic(
-                "duplicate_observed_fact",
+                ErrorCode::DUPLICATE_OBSERVED_FACT,
                 "provider introspection returned one fact identity more than once",
             ));
             continue;
@@ -202,13 +203,13 @@ pub fn canonicalize_observed_schema(
             ObservedFactProvenance::ServerDefault => {
                 if !is_server_default_cardinality(captured.fact(), semantic_profile) {
                     diagnostics.push(observed_diagnostic(
-                        "invalid_observed_server_default",
+                        ErrorCode::INVALID_OBSERVED_SERVER_DEFAULT,
                         "a server default must exactly match the selected profile's omitted interface cardinality",
                     ));
                 }
             }
             ObservedFactProvenance::Ambiguous => diagnostics.push(observed_diagnostic(
-                "ambiguous_observed_provenance",
+                ErrorCode::AMBIGUOUS_OBSERVED_PROVENANCE,
                 "direct, inherited, and synthesized provenance could not be recovered unambiguously",
             )),
         }
@@ -217,7 +218,7 @@ pub fn canonicalize_observed_schema(
     for declared_fact in inherited_origins {
         if !direct.contains_key(&declared_fact) {
             diagnostics.push(observed_diagnostic(
-                "invalid_observed_inheritance_origin",
+                ErrorCode::INVALID_OBSERVED_INHERITANCE_ORIGIN,
                 "an inherited fact must identify an existing direct declaration",
             ));
         }
@@ -274,15 +275,8 @@ fn synthetic_observed_source() -> Result<SourceSpan, SchemaDiagnostics> {
     SourceSpan::new(document, 0, 1, 1, 1, 1, 2).map_err(schema_diagnostics)
 }
 
-fn observed_diagnostic(code: &'static str, message: &'static str) -> SchemaDiagnostic {
-    SchemaDiagnostic::new(
-        Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(code).expect("static observed-schema diagnostic code is valid"),
-            message,
-        ),
-        None,
-    )
+fn observed_diagnostic(code: ErrorCode, message: &'static str) -> SchemaDiagnostic {
+    SchemaDiagnostic::new(Diagnostic::new(code, message), None)
 }
 
 fn schema_diagnostics(diagnostic: Diagnostic) -> SchemaDiagnostics {

@@ -109,19 +109,6 @@ impl FromStr for ErrorCategory {
     }
 }
 
-impl From<crate::diagnostic::DiagnosticCategory> for ErrorCategory {
-    fn from(value: crate::diagnostic::DiagnosticCategory) -> Self {
-        use crate::diagnostic::DiagnosticCategory;
-        match value {
-            DiagnosticCategory::InvalidContract => Self::InvalidContract,
-            DiagnosticCategory::UnsupportedCapability => Self::UnsupportedCapability,
-            DiagnosticCategory::ResourceLimit => Self::ResourceLimit,
-            DiagnosticCategory::Cancelled => Self::Cancelled,
-            DiagnosticCategory::Integrity => Self::Integrity,
-        }
-    }
-}
-
 /// A stable code from the TypeBridge error code table.
 ///
 /// The associated constants are the table, one per code
@@ -179,6 +166,21 @@ impl fmt::Debug for ErrorCode {
 impl fmt::Display for ErrorCode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.0)
+    }
+}
+
+/// A code serializes as its spelling.
+impl serde::Serialize for ErrorCode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+/// A code decodes only from a spelling the table has.
+impl<'de> serde::Deserialize<'de> for ErrorCode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spelling = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        Self::find(&spelling).ok_or_else(|| serde::de::Error::custom("not a TypeBridge error code"))
     }
 }
 
@@ -286,9 +288,7 @@ mod tests {
             );
         }
         for (code, _, message) in TABLE {
-            let valid = !code.0.is_empty()
-                && code.0.len() <= crate::diagnostic::MAX_DIAGNOSTIC_CODE_BYTES
-                && crate::diagnostic::DiagnosticCode::new(code.0).is_ok();
+            let valid = crate::diagnostic::is_canonical_code(code.0);
             assert!(valid, "code {code}");
             assert!(
                 !message.is_empty()

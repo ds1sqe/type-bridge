@@ -712,7 +712,7 @@ fn zero_group_applied_checkpoint_failure_is_retry_safe_at_manifest_position() {
             assert_eq!(position, MigrationExecutionPosition::ManifestCheckpoint);
             assert_eq!(
                 diagnostic.code().as_str(),
-                "coordinator_record_applied_failed"
+                "migration_typedb_applied_record_conflict"
             );
         }
         other => panic!("expected manifest-checkpoint retry, got {other:?}"),
@@ -777,10 +777,7 @@ fn committed_group_checkpoint_failure_retains_transaction_group_position() {
         } => {
             assert_eq!(migration_id, migration.id().clone());
             assert_eq!(position, MigrationExecutionPosition::TransactionGroup(0));
-            assert_eq!(
-                diagnostic.code().as_str(),
-                "coordinator_record_group_event_failed"
-            );
+            assert_eq!(diagnostic.code().as_str(), "migration_data_event_mismatch");
         }
         other => panic!("expected transaction-group retry, got {other:?}"),
     }

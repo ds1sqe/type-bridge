@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 use type_bridge_contract::schema::ManagedSchemaState;
 use type_bridge_query::ValidatedMigrationAssertionPlan;
@@ -54,7 +55,7 @@ impl CoordinatorStore {
         lease: &MigrationLease,
     ) -> Result<&'a mut CoordinatorStoreState, Diagnostic> {
         if state.active.as_ref() != Some(lease) {
-            return Err(test_diagnostic("coordinator_stale_lease"));
+            return Err(test_diagnostic(ErrorCode::MIGRATION_EXECUTION_STALE_FENCE));
         }
         Ok(state)
     }
@@ -74,7 +75,7 @@ impl MigrationLeaseStore for CoordinatorStore {
         Box::pin(async move {
             let mut state = self.state.lock().expect("coordinator store");
             if state.active.is_some() {
-                return Err(test_diagnostic("coordinator_lease_contended"));
+                return Err(test_diagnostic(ErrorCode::RESOURCE_IN_USE));
             }
             state.fence += 1;
             let lease = MigrationLease::new(
@@ -108,7 +109,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
             let mut state = self.state.lock().expect("coordinator store");
             Self::checked(&mut state, lease)?;
             if state.open.is_some() || state.open_rollback.is_some() {
-                return Err(test_diagnostic("coordinator_plan_already_open"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.open = Some(entry.clone());
@@ -126,7 +129,7 @@ impl MigrationExecutionJournal for CoordinatorStore {
             Self::checked(&mut state, lease)?;
             if state.fail_group_event_once == Some(record.kind()) {
                 state.fail_group_event_once = None;
-                return Err(test_diagnostic("coordinator_record_group_event_failed"));
+                return Err(test_diagnostic(ErrorCode::MIGRATION_DATA_EVENT_MISMATCH));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.event_audit.push(entry.record().kind());
@@ -159,7 +162,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
             Self::checked(&mut state, lease)?;
             if state.fail_data_event_once == Some(record.kind()) {
                 state.fail_data_event_once = None;
-                return Err(test_diagnostic("coordinator_data_checkpoint_failed"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_COMPLETION_MISMATCH,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.data_event_audit.push(entry.record().kind());
@@ -178,7 +183,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
             Self::checked(&mut state, lease)?;
             if state.fail_record_applied_once {
                 state.fail_record_applied_once = false;
-                return Err(test_diagnostic("coordinator_record_applied_failed"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_TYPEDB_APPLIED_RECORD_CONFLICT,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.applied.push(entry.clone());
@@ -251,7 +258,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
             let mut state = self.state.lock().expect("coordinator store");
             Self::checked(&mut state, lease)?;
             if state.open.is_some() || state.open_rollback.is_some() {
-                return Err(test_diagnostic("coordinator_plan_already_open"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.open_rollback = Some(entry.clone());
@@ -268,7 +277,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
             let mut state = self.state.lock().expect("coordinator store");
             Self::checked(&mut state, lease)?;
             if state.open_rollback.is_none() {
-                return Err(test_diagnostic("coordinator_no_open_rollback_plan"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.rollback_event_audit.push(entry.record().kind());
@@ -288,7 +299,7 @@ impl MigrationExecutionJournal for CoordinatorStore {
             let plan = state
                 .open_rollback
                 .as_ref()
-                .ok_or_else(|| test_diagnostic("coordinator_no_open_rollback_plan"))?;
+                .ok_or_else(|| test_diagnostic(ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING))?;
             let member = plan
                 .record()
                 .rollback_ids()
@@ -298,7 +309,9 @@ impl MigrationExecutionJournal for CoordinatorStore {
                     id == record.migration_id() && *digest == record.manifest_digest()
                 });
             if !member {
-                return Err(test_diagnostic("coordinator_foreign_retirement"));
+                return Err(test_diagnostic(
+                    ErrorCode::MIGRATION_TYPEDB_FOREIGN_RETIREMENT,
+                ));
             }
             let entry = JournalEntry::from_store(Self::sequence(&mut state)?, record);
             state.rolled_back.push(entry.clone());
@@ -543,12 +556,8 @@ impl PreparedMigrationGroup for CoordinatorTransaction<'_> {
     }
 }
 
-pub fn test_diagnostic(code: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new(code).expect("test code"),
-        "coordinator test failure",
-    )
+pub fn test_diagnostic(code: ErrorCode) -> Diagnostic {
+    Diagnostic::new(code, "coordinator test failure")
 }
 
 pub fn block_on<F: Future>(future: F) -> F::Output {

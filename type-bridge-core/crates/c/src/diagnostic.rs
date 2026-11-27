@@ -1,19 +1,12 @@
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_schema::{SchemaAuthorityError, SchemaAuthorityErrorCode};
 
 use crate::abi::TypeBridgeDiagnostics;
 
-pub(crate) fn stable(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static C ABI diagnostic code is valid"),
-        message,
-    )
+pub(crate) fn stable(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 pub(crate) fn authority_diagnostics(error: SchemaAuthorityError) -> Vec<Diagnostic> {
@@ -26,33 +19,22 @@ pub(crate) fn authority_diagnostics(error: SchemaAuthorityError) -> Vec<Diagnost
             .map(|item| item.diagnostic().clone())
             .collect();
     }
-    let (category, code) = match error.code() {
-        SchemaAuthorityErrorCode::Contract | SchemaAuthorityErrorCode::Schema => (
-            DiagnosticCategory::InvalidContract,
-            "c_schema_authority_invalid",
-        ),
-        SchemaAuthorityErrorCode::UnsupportedVersion => (
-            DiagnosticCategory::UnsupportedCapability,
-            "c_schema_authority_version_unsupported",
-        ),
-        SchemaAuthorityErrorCode::UnsupportedCapability => (
-            DiagnosticCategory::UnsupportedCapability,
-            "c_schema_authority_capability_unsupported",
-        ),
-        SchemaAuthorityErrorCode::ResourceLimit => (
-            DiagnosticCategory::ResourceLimit,
-            "c_schema_authority_resource_limit",
-        ),
-        SchemaAuthorityErrorCode::IntegrityMismatch => (
-            DiagnosticCategory::Integrity,
-            "c_schema_authority_integrity_mismatch",
-        ),
+    let code = match error.code() {
+        SchemaAuthorityErrorCode::Contract | SchemaAuthorityErrorCode::Schema => {
+            ErrorCode::C_SCHEMA_AUTHORITY_INVALID
+        }
+        SchemaAuthorityErrorCode::UnsupportedVersion => {
+            ErrorCode::C_SCHEMA_AUTHORITY_VERSION_UNSUPPORTED
+        }
+        SchemaAuthorityErrorCode::UnsupportedCapability => {
+            ErrorCode::C_SCHEMA_AUTHORITY_CAPABILITY_UNSUPPORTED
+        }
+        SchemaAuthorityErrorCode::ResourceLimit => ErrorCode::C_SCHEMA_AUTHORITY_RESOURCE_LIMIT,
+        SchemaAuthorityErrorCode::IntegrityMismatch => {
+            ErrorCode::C_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH
+        }
     };
-    vec![stable(
-        category,
-        code,
-        "generated schema authority was rejected",
-    )]
+    vec![stable(code, "generated schema authority was rejected")]
 }
 
 /// Encode contract diagnostics as the canonical JSON array C reads, each
@@ -62,7 +44,7 @@ pub(crate) fn diagnostics_handle(diagnostics: Vec<Diagnostic>) -> TypeBridgeDiag
         .iter()
         .map(|diagnostic| {
             let mut item = serde_json::to_value(diagnostic)?;
-            item["category"] = diagnostic.error_category().as_str().into();
+            item["category"] = diagnostic.category().as_str().into();
             Ok(item)
         })
         .collect::<Result<Vec<_>, serde_json::Error>>()

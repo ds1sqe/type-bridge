@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod render;
 
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -110,7 +111,7 @@ impl CEmitter {
             || projection.code_resources() != resources
         {
             return Err(invalid(
-                "c_emitter_evidence_mismatch",
+                ErrorCode::C_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }
@@ -124,13 +125,13 @@ impl CEmitter {
         )
         .map_err(|_| {
             invalid(
-                "c_emitter_projection_rejected",
+                ErrorCode::C_EMITTER_PROJECTION_REJECTED,
                 "verified schema authority could not be projected through the shipped C policy",
             )
         })?;
         if &canonical_projection != projection {
             return Err(invalid(
-                "c_emitter_projection_mismatch",
+                ErrorCode::C_EMITTER_PROJECTION_MISMATCH,
                 "C projection is not the exact shipped projection of the verified schema authority",
             ));
         }

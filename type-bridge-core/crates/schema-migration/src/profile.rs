@@ -9,11 +9,12 @@
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, FingerprintDomain, SemanticProfileId,
 };
@@ -1173,9 +1174,7 @@ pub fn lowering_profile_binding(
     MigrationProfile::for_semantic_profile(semantic_profile)
         .ok_or_else(|| {
             Diagnostic::new(
-                DiagnosticCategory::UnsupportedCapability,
-                DiagnosticCode::new("schema_lowering_semantic_profile_unsupported")
-                    .expect("static profile diagnostic code is canonical"),
+                ErrorCode::SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED,
                 "no schema-transition registry exists for the semantic profile",
             )
         })?

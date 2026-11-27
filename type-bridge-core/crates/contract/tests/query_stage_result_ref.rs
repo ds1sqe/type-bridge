@@ -385,7 +385,7 @@ fn runtime_iid_refs_refuse_incompatible_answers_before_binding() {
     assert_eq!(failure.code().as_str(), "query_stage_result_ref_missing");
     assert_eq!(
         failure.category(),
-        type_bridge_contract::diagnostic::DiagnosticCategory::Integrity
+        type_bridge_contract::error_code::ErrorCategory::Integrity
     );
     let optional = crate::target(1, true, vec![reference(0, 0)]);
     assert_eq!(

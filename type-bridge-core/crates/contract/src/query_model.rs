@@ -2,7 +2,7 @@
 
 use super::failure;
 use crate::decimal::parse_decimal;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::id::{AttributeId, RoleId, TypeId};
 use crate::limits::MAX_CANONICAL_STRING_BYTES;
 use crate::migration_assertion::BindingId;
@@ -276,16 +276,14 @@ impl ModelValue {
             .is_none()
         {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_compatibility_value_limit",
+                crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_LIMIT,
                 "compatibility value bytes overflow the bounded artifact domain",
             ));
         }
         let value = chunks.concat();
         if chunks != &released_value_chunks(&value) {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_plan_compatibility_value_chunks",
+                crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_CHUNKS,
                 "compatibility value chunks are not in canonical UTF-8 boundaries",
             ));
         }
@@ -310,8 +308,7 @@ impl ModelValue {
             Ok(())
         } else {
             Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "query_plan_compatibility_value_lexical",
+                crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_LEXICAL,
                 "compatibility value is invalid or has an ordinary canonical representation",
             ))
         }

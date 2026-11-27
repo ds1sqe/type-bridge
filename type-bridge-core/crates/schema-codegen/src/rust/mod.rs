@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod plan;
 mod render;
 
@@ -119,7 +120,7 @@ impl RustEmitter {
             || projection.code_resources() != resources
         {
             return Err(invalid(
-                "rust_emitter_evidence_mismatch",
+                ErrorCode::RUST_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }

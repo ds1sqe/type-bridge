@@ -8,8 +8,9 @@ mod safety_condition;
 pub use safety_condition::{lower_condition_to_plan, safety_condition_to_assertion_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration_assertion::{
@@ -211,9 +212,7 @@ impl ValidatedMigrationAssertionPlan {
         use type_bridge_contract::query_plan::{Operation, PlanSpec, QueryPlan, Stage};
         if authority.declared_identity_fingerprint() != self.source_state.declared_identity() {
             return Err(Diagnostic::new(
-                DiagnosticCategory::Integrity,
-                DiagnosticCode::new("migration_assertion_declared_identity_mismatch")
-                    .expect("static diagnostic code"),
+                ErrorCode::MIGRATION_ASSERTION_DECLARED_IDENTITY_MISMATCH,
                 "native assertion authority differs from the validated declaration",
             ));
         }
@@ -288,9 +287,7 @@ pub fn validate_migration_assertion_plan(
 ) -> Result<ValidatedMigrationAssertionPlan, Diagnostic> {
     if plan.managed_semantics() != context.managed_state().managed_semantic_schema() {
         return Err(Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("migration_assertion_managed_semantic_mismatch")
-                .expect("static query diagnostic code is canonical"),
+            ErrorCode::MIGRATION_ASSERTION_MANAGED_SEMANTIC_MISMATCH,
             "assertion managed semantic fingerprint does not match validation state",
         ));
     }
@@ -298,9 +295,7 @@ pub fn validate_migration_assertion_plan(
         != context.managed_state().declared_identity()
     {
         return Err(Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("migration_assertion_declared_identity_mismatch")
-                .expect("static query diagnostic code is canonical"),
+            ErrorCode::MIGRATION_ASSERTION_DECLARED_IDENTITY_MISMATCH,
             "resolved schema declaration identity does not match validation state",
         ));
     }
@@ -328,31 +323,31 @@ pub fn validate_migration_assertion_plan(
         let is_witness = plan.witnesses().binary_search(&id).is_ok();
         if is_output && !positive.contains(&id) {
             return Err(query_failure(
-                "migration_assertion_binding_not_positive",
+                ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_POSITIVE,
                 "an output binding must be positively established at the root",
             ));
         }
         if is_witness && !positive.contains(&id) && !scoped_positive.contains(&id) {
             return Err(query_failure(
-                "migration_assertion_invalid_witness",
+                ErrorCode::MIGRATION_ASSERTION_INVALID_WITNESS,
                 "witness must be positively established in its lexical scope",
             ));
         }
         if !used.contains(&id) {
             return Err(query_failure(
-                "migration_assertion_binding_not_used",
+                ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_USED,
                 "every declared binding must be referenced by an assertion pattern",
             ));
         }
         if positive.contains(&id) && domains[&id].is_empty() {
             return Err(query_failure(
-                "migration_assertion_empty_domain",
+                ErrorCode::MIGRATION_ASSERTION_EMPTY_DOMAIN,
                 "schema validation reduced a binding to an empty runtime domain",
             ));
         }
         if !is_output && !is_witness {
             return Err(query_failure(
-                "migration_assertion_unclassified_binding",
+                ErrorCode::MIGRATION_ASSERTION_UNCLASSIFIED_BINDING,
                 "every binding must be an output or a hidden witness",
             ));
         }
@@ -362,7 +357,7 @@ pub fn validate_migration_assertion_plan(
             || (!positive.contains(witness) && !scoped_positive.contains(witness))
         {
             return Err(query_failure(
-                "migration_assertion_invalid_witness",
+                ErrorCode::MIGRATION_ASSERTION_INVALID_WITNESS,
                 "witness must be positively bound and used",
             ));
         }
@@ -418,7 +413,7 @@ fn validate_limits(
             .any(|binding| binding.variable().as_str().len() > limits.output_name_bytes)
     {
         return Err(query_failure(
-            "migration_assertion_validation_limit",
+            ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
             "assertion exceeds caller structural limits",
         ));
     }
@@ -434,7 +429,7 @@ fn inspect_limits(
 ) -> Result<(), Diagnostic> {
     if patterns.len() > limits.boolean_terms {
         return Err(query_failure(
-            "migration_assertion_validation_limit",
+            ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
             "assertion boolean term count exceeds caller limits",
         ));
     }
@@ -442,7 +437,7 @@ fn inspect_limits(
         *nodes += 1;
         if !limits.allows_predicate_nodes(*nodes) || !limits.allows_predicate_depth(depth) {
             return Err(query_failure(
-                "migration_assertion_validation_limit",
+                ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
                 "assertion pattern size exceeds caller limits",
             ));
         }
@@ -453,12 +448,8 @@ fn inspect_limits(
     Ok(())
 }
 
-fn query_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static query diagnostic code is canonical"),
-        message,
-    )
+fn query_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 /// The released stable diagnostic vocabulary of assertion validation.
@@ -467,101 +458,101 @@ fn query_failure(code: &'static str, message: &'static str) -> Diagnostic {
 /// codes and messages predate that engine and must never drift.
 const ASSERTION_ENGINE_CODES: engine::EngineCodes = engine::EngineCodes {
     unknown_type: engine::EngineCode {
-        code: "migration_assertion_unknown_type",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_TYPE,
         message: "isa pattern references a type outside the resolved schema",
     },
     unknown_attribute: engine::EngineCode {
-        code: "migration_assertion_unknown_attribute",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_ATTRIBUTE,
         message: "has pattern references an attribute outside the resolved schema",
     },
     unknown_relation: engine::EngineCode {
-        code: "migration_assertion_unknown_relation",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_RELATION,
         message: "links pattern relation is absent or not relation-kind",
     },
     unknown_role: engine::EngineCode {
-        code: "migration_assertion_unknown_role",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_ROLE,
         message: "links pattern references a role outside the resolved schema",
     },
     role_relation_mismatch: engine::EngineCode {
-        code: "migration_assertion_role_relation_mismatch",
+        code: ErrorCode::MIGRATION_ASSERTION_ROLE_RELATION_MISMATCH,
         message: "links role is not effective on the declared relation",
     },
     root_reference_not_positive: engine::EngineCode {
-        code: "migration_assertion_binding_not_positive",
+        code: ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_POSITIVE,
         message: "a root-scope reference is not positively established at the root",
     },
     negation_unbound: engine::EngineCode {
-        code: "migration_assertion_negation_unbound_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_NEGATION_UNBOUND_BINDING,
         message: "negation-local reference is not positively established in its body",
     },
     empty_negated_domain: engine::EngineCode {
-        code: "migration_assertion_empty_negated_domain",
+        code: ErrorCode::MIGRATION_ASSERTION_EMPTY_NEGATED_DOMAIN,
         message: "negated pattern has an impossible schema domain",
     },
     value_domain_mismatch: engine::EngineCode {
-        code: "migration_assertion_value_domain_mismatch",
+        code: ErrorCode::MIGRATION_ASSERTION_VALUE_DOMAIN_MISMATCH,
         message: "value comparison operands have different scalar domains",
     },
     value_comparator_unsupported: engine::EngineCode {
-        code: "migration_assertion_value_comparator_unsupported",
+        code: ErrorCode::MIGRATION_ASSERTION_VALUE_COMPARATOR_UNSUPPORTED,
         message: "ordered comparisons require a provider-orderable scalar domain",
     },
     binding_not_scalar: engine::EngineCode {
-        code: "migration_assertion_binding_not_scalar",
+        code: ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_SCALAR,
         message: "value operand binding has no uniform attribute scalar domain",
     },
     nonuniform_value_domain: engine::EngineCode {
-        code: "migration_assertion_nonuniform_value_domain",
+        code: ErrorCode::MIGRATION_ASSERTION_NONUNIFORM_VALUE_DOMAIN,
         message: "binding domain mixes incompatible scalar domains",
     },
     disconnected_topology: engine::EngineCode {
-        code: "migration_assertion_disconnected_topology",
+        code: ErrorCode::MIGRATION_ASSERTION_DISCONNECTED_TOPOLOGY,
         message: "positive assertion bindings form a disconnected cross join",
     },
     // Assertion plans cannot express input operands or function calls;
     // these entries never fire.
     unknown_input: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot reference invocation inputs",
     },
     unknown_function: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     function_return_unsupported: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     function_arity_mismatch: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     function_argument_type: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     function_dependency_cycle: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     value_binding_misuse: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot call schema functions",
     },
     try_unbound: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot express optional blocks",
     },
     try_uncorrelated: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot express optional blocks",
     },
     empty_try_domain: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot express optional blocks",
     },
     try_binding_shared: engine::EngineCode {
-        code: "migration_assertion_unknown_binding",
+        code: ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
         message: "assertion patterns cannot express optional blocks",
     },
 };

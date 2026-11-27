@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::mem::{size_of, size_of_val};
 use std::ptr;
 use std::sync::{Arc, OnceLock};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde_json::Value;
 use type_bridge_contract::query_plan::{FetchDocumentShape, QueryPlan, Stage};
@@ -90,11 +91,7 @@ impl PendingSource {
             Self::Authored(pending) => pending.answer(),
             Self::Query(_) => Err(type_bridge_orm::session::staged::PendingError::InvalidPlan(
                 Box::new(type_bridge_contract::diagnostic::Diagnostic::new(
-                    type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-                    type_bridge_contract::diagnostic::DiagnosticCode::new(
-                        "c_query_pending_answer_kind",
-                    )
-                    .expect("static diagnostic code"),
+                    ErrorCode::C_QUERY_PENDING_ANSWER_KIND,
                     "A typed query pending requires the query result accessor",
                 )),
             )),

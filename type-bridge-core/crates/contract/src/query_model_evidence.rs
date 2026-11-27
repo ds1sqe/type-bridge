@@ -1,6 +1,6 @@
 //! Canonical model hydration evidence, shared by direct and remote plans.
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 use crate::id::{AttributeId, RoleId, TypeId, TypeKind, is_canonical_thing_iid};
 use crate::migration_assertion::BindingId;
 use crate::query_plan::ModelValue;
@@ -332,8 +332,7 @@ impl HydratedRow {
 
 pub(crate) fn remote_evidence_mismatch(message: &'static str) -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new("query_remote_evidence_mismatch").expect("fixed evidence diagnostic"),
+        crate::error_code::ErrorCode::QUERY_REMOTE_EVIDENCE_MISMATCH,
         message,
     )
 }

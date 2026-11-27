@@ -1,5 +1,6 @@
 //! Binding-target configuration and reproducible projection fingerprints.
 
+use crate::error_code::ErrorCode;
 pub mod c_view;
 
 use std::cmp::Ordering;
@@ -9,7 +10,7 @@ use std::fmt;
 use serde::{Serialize, Serializer};
 
 use crate::codec::{FormatVersion, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::{AttributeId, FunctionId, Label, RoleId, StructId, TypeId, TypeKind};
 use crate::limits::MAX_CANONICAL_COLLECTION_LEN;
@@ -1519,9 +1520,8 @@ impl CSymbolPrefix {
             || !portable_path_component
             || uses_runtime_namespace
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_c_symbol_prefix",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_C_SYMBOL_PREFIX,
                 "C symbol prefix must be a bounded lowercase portable path outside the reserved TypeBridge runtime namespace",
             ));
         }
@@ -1685,12 +1685,11 @@ impl ProjectionConfig {
                 ..
             } => type_name_overrides,
         };
-        ensure_collection_limit(overrides.len() + 1, "too_many_type_name_overrides")?;
+        ensure_collection_limit(overrides.len() + 1, ErrorCode::TOO_MANY_TYPE_NAME_OVERRIDES)?;
         match overrides.binary_search_by(|item| item.type_id.cmp(&type_id)) {
             Ok(_) => {
-                return Err(Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "duplicate_type_name_override",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::DUPLICATE_TYPE_NAME_OVERRIDE,
                     "a canonical type identity has more than one type-name override",
                 ));
             }
@@ -1713,7 +1712,7 @@ impl ProjectionConfig {
         }
         if validated.type_name_overrides() != self.type_name_overrides() {
             return Err(invalid_projection(
-                "unordered_type_name_overrides",
+                ErrorCode::UNORDERED_TYPE_NAME_OVERRIDES,
                 "type-name overrides must be sorted by canonical type identity",
             ));
         }
@@ -1824,9 +1823,8 @@ fn validate_component_id(value: String) -> Result<String, Diagnostic> {
     {
         Ok(value)
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "malformed_projection_component_id",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MALFORMED_PROJECTION_COMPONENT_ID,
             "projection component ID must be a bounded lowercase namespaced identifier",
         ))
     }
@@ -1893,9 +1891,8 @@ impl ProjectionHandlerVersion {
     /// Validate and construct a handler behavior version.
     pub fn new(value: u16) -> Result<Self, Diagnostic> {
         if value == 0 {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_projection_handler_version",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_PROJECTION_HANDLER_VERSION,
                 "projection handler version must be nonzero",
             ))
         } else {
@@ -2083,9 +2080,8 @@ fn ordered_handlers(
         ordering => ordering,
     });
     if ordered.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "duplicate_projection_handler_id",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::DUPLICATE_PROJECTION_HANDLER_ID,
             "a projection handler identity may appear only once",
         ));
     }
@@ -2093,9 +2089,8 @@ fn ordered_handlers(
         .iter()
         .any(|handler| handler.id().as_str() == target.required_generator_handler_id())
     {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "missing_target_projection_handler",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MISSING_TARGET_PROJECTION_HANDLER,
             "projection fingerprint inputs omit the target's generator handler",
         ));
     }
@@ -2108,9 +2103,8 @@ fn ordered_resources(
     let mut ordered = resources.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.id().cmp(right.id()));
     if ordered.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "duplicate_projection_resource_id",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::DUPLICATE_PROJECTION_RESOURCE_ID,
             "a referenced code-resource identity may appear only once",
         ));
     }
@@ -2126,9 +2120,8 @@ pub fn canonical_binding_projection_bytes(
     resources: &[CodeResourceDigest],
 ) -> Result<Vec<u8>, Diagnostic> {
     if config.target() != target {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "projection_config_target_mismatch",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::PROJECTION_CONFIG_TARGET_MISMATCH,
             "projection configuration belongs to a different binding target",
         ));
     }
@@ -2169,9 +2162,8 @@ impl BindingProjectionFingerprint {
             .semantic_profile()
             .cloned()
             .ok_or_else(|| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "projection_semantic_profile_missing",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::PROJECTION_SEMANTIC_PROFILE_MISSING,
                     "semantic schema fingerprint does not carry its semantic profile",
                 )
             })?;
@@ -2205,9 +2197,8 @@ impl BindingProjectionFingerprint {
         }
 
         if config.target() != target {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "projection_config_target_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::PROJECTION_CONFIG_TARGET_MISMATCH,
                 "projection configuration belongs to a different binding target",
             ));
         }
@@ -2234,9 +2225,8 @@ impl BindingProjectionFingerprint {
             .semantic_profile()
             .cloned()
             .ok_or_else(|| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "projection_semantic_profile_missing",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::PROJECTION_SEMANTIC_PROFILE_MISSING,
                     "semantic schema fingerprint does not carry its semantic profile",
                 )
             })?;
@@ -2276,14 +2266,13 @@ where
         .serialize(serializer)
 }
 
-fn invalid_projection(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
+fn invalid_projection(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
-fn ensure_collection_limit(length: usize, code: &'static str) -> Result<(), Diagnostic> {
+fn ensure_collection_limit(length: usize, code: ErrorCode) -> Result<(), Diagnostic> {
     if length > MAX_CANONICAL_COLLECTION_LEN {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
+        Err(Diagnostic::new(
             code,
             "projection collection exceeds the canonical collection limit",
         ))
@@ -2300,16 +2289,14 @@ fn validate_c_create_limits(models: &BTreeMap<TypeId, ModelProjection>) -> Resul
         let field_count = model.create().fields().len();
         let role_count = model.create().roles().len();
         if field_count > TYPE_BRIDGE_C_CREATE_FIELD_MAX {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_field_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_FIELD_LIMIT_EXCEEDED,
                 "C create fields exceed the 1020-member translation ceiling",
             ));
         }
         if role_count > TYPE_BRIDGE_C_CREATE_ROLE_MAX {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_role_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_ROLE_LIMIT_EXCEEDED,
                 "C create roles exceed the 1020-member translation ceiling",
             ));
         }
@@ -2317,9 +2304,8 @@ fn validate_c_create_limits(models: &BTreeMap<TypeId, ModelProjection>) -> Resul
             .checked_add(role_count)
             .is_none_or(|count| count > TYPE_BRIDGE_C_CREATE_MEMBER_MAX)
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_member_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_MEMBER_LIMIT_EXCEEDED,
                 "combined C create fields and roles exceed the 1020-member translation ceiling",
             ));
         }
@@ -2344,7 +2330,7 @@ impl TargetIdentifier {
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_python_keyword(&value) {
             return Err(invalid_projection(
-                "invalid_python_projection_identifier",
+                ErrorCode::INVALID_PYTHON_PROJECTION_IDENTIFIER,
                 "projected Python name is not a bounded non-keyword identifier",
             ));
         }
@@ -2362,7 +2348,7 @@ impl TargetIdentifier {
             && bytes.all(|byte| byte == b'_' || byte == b'$' || byte.is_ascii_alphanumeric());
         if !valid || is_typescript_keyword(&value) {
             return Err(invalid_projection(
-                "invalid_typescript_projection_identifier",
+                ErrorCode::INVALID_TYPESCRIPT_PROJECTION_IDENTIFIER,
                 "projected TypeScript name is not a bounded non-keyword identifier",
             ));
         }
@@ -2381,7 +2367,7 @@ impl TargetIdentifier {
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_rust_keyword(&value) {
             return Err(invalid_projection(
-                "invalid_rust_projection_identifier",
+                ErrorCode::INVALID_RUST_PROJECTION_IDENTIFIER,
                 "projected Rust name is not a bounded non-keyword ASCII identifier",
             ));
         }
@@ -2393,7 +2379,7 @@ impl TargetIdentifier {
         let value = value.into();
         if !is_valid_c_identifier(&value, MAX_TARGET_IDENTIFIER_BYTES) {
             return Err(invalid_projection(
-                "invalid_c_projection_identifier",
+                ErrorCode::INVALID_C_PROJECTION_IDENTIFIER,
                 "projected C name is not a bounded, non-keyword, non-reserved ASCII identifier",
             ));
         }
@@ -2866,7 +2852,7 @@ impl FieldTokenProjection {
     ) -> Result<Self, Diagnostic> {
         if id.attribute() != declaring_id.attribute() {
             return Err(invalid_projection(
-                "invalid_projection_reference",
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "effective owns fact attribute does not match declaring owns fact attribute",
             ));
         }
@@ -2878,7 +2864,7 @@ impl FieldTokenProjection {
                 )
         }) {
             return Err(invalid_projection(
-                "invalid_projected_owns_annotation",
+                ErrorCode::INVALID_PROJECTED_OWNS_ANNOTATION,
                 "owns annotations require matching exact effective owns subjects",
             ));
         }
@@ -2888,11 +2874,11 @@ impl FieldTokenProjection {
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
             return Err(invalid_projection(
-                "distinct_requires_ordered_collection",
+                ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered ownership collection",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             declaring_id,
@@ -2975,7 +2961,7 @@ impl RoleTokenProjection {
                 .any(|id| !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation))
         {
             return Err(invalid_projection(
-                "invalid_projected_role_token",
+                ErrorCode::INVALID_PROJECTED_ROLE_TOKEN,
                 "role tokens require a relation owner and entity/relation players",
             ));
         }
@@ -2990,7 +2976,7 @@ impl RoleTokenProjection {
             .any(|(key, value)| key != value.id() || value.id().subject() != &effective_subject)
         {
             return Err(invalid_projection(
-                "invalid_projected_relates_annotation",
+                ErrorCode::INVALID_PROJECTED_RELATES_ANNOTATION,
                 "relates annotations require matching exact effective relates subjects",
             ));
         }
@@ -3000,12 +2986,15 @@ impl RoleTokenProjection {
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
             return Err(invalid_projection(
-                "distinct_requires_ordered_collection",
+                ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered related-role collection",
             ));
         }
-        ensure_collection_limit(accepted_players.len(), "too_many_projected_role_players")?;
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(
+            accepted_players.len(),
+            ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS,
+        )?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             owner,
             role,
@@ -3114,7 +3103,7 @@ impl DirectSubProjection {
     ) -> Result<Self, Diagnostic> {
         if origin != SchemaFactId::Sub(id.clone()) {
             return Err(invalid_projection(
-                "invalid_projected_sub_origin",
+                ErrorCode::INVALID_PROJECTED_SUB_ORIGIN,
                 "projected subtype origin must identify its exact direct edge",
             ));
         }
@@ -3123,11 +3112,11 @@ impl DirectSubProjection {
                 || !matches!(key.subject(), AnnotationSubjectId::Sub(subject) if subject == &id)
         }) {
             return Err(invalid_projection(
-                "invalid_projected_sub_annotation",
+                ErrorCode::INVALID_PROJECTED_SUB_ANNOTATION,
                 "subtype annotations require matching exact edge subjects",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             origin,
@@ -3193,7 +3182,7 @@ impl DeclarationProjection {
             direct_roles.len(),
             direct_plays.len(),
         ] {
-            ensure_collection_limit(length, "projection_declaration_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_DECLARATION_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             parent,
@@ -3218,7 +3207,7 @@ impl DeclarationProjection {
             .is_some_and(|sub| self.parent.as_ref() != Some(sub.id().supertype()))
         {
             return Err(invalid_projection(
-                "invalid_projected_sub_parent",
+                ErrorCode::INVALID_PROJECTED_SUB_PARENT,
                 "projected direct subtype edge must match the nominal parent",
             ));
         }
@@ -3234,11 +3223,11 @@ impl DeclarationProjection {
             key != value.id() || !matches!(key.subject(), AnnotationSubjectId::Value(_))
         }) {
             return Err(invalid_projection(
-                "invalid_projected_value_annotation",
+                ErrorCode::INVALID_PROJECTED_VALUE_ANNOTATION,
                 "attribute value annotations require matching effective value subjects",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         self.value_annotations = annotations;
         Ok(self)
     }
@@ -3348,7 +3337,7 @@ impl CreateRoleProjection {
         players: BTreeSet<ProjectedModelUse>,
         multiplicity: ProjectedMultiplicity,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(players.len(), "too_many_projected_role_players")?;
+        ensure_collection_limit(players.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS)?;
         Ok(Self {
             role,
             players,
@@ -3390,8 +3379,8 @@ impl CreateProjection {
         fields: Vec<CreateFieldProjection>,
         roles: BTreeMap<RoleId, CreateRoleProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_create_fields")?;
-        ensure_collection_limit(roles.len(), "too_many_projected_create_roles")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_CREATE_FIELDS)?;
+        ensure_collection_limit(roles.len(), ErrorCode::TOO_MANY_PROJECTED_CREATE_ROLES)?;
         Ok(Self {
             target_name: None,
             enabled,
@@ -3481,7 +3470,7 @@ impl ReadRoleProjection {
         players: BTreeSet<ProjectedModelUse>,
         multiplicity: ProjectedMultiplicity,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(players.len(), "too_many_projected_role_players")?;
+        ensure_collection_limit(players.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS)?;
         Ok(Self {
             role,
             players,
@@ -3524,7 +3513,7 @@ impl CompleteReadProjection {
         nominal_upcasts: Vec<TypeId>,
     ) -> Result<Self, Diagnostic> {
         for length in [fields.len(), roles.len(), nominal_upcasts.len()] {
-            ensure_collection_limit(length, "projection_read_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_READ_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             fields,
@@ -3544,11 +3533,14 @@ impl CompleteReadProjection {
                 || ancestors.iter().collect::<BTreeSet<_>>().len() != ancestors.len()
         }) {
             return Err(invalid_projection(
-                "invalid_projected_role_upcast",
+                ErrorCode::INVALID_PROJECTED_ROLE_UPCAST,
                 "role upcasts require an active role and unique non-empty ancestor roles",
             ));
         }
-        ensure_collection_limit(role_upcasts.len(), "projection_read_limit_exceeded")?;
+        ensure_collection_limit(
+            role_upcasts.len(),
+            ErrorCode::PROJECTION_READ_LIMIT_EXCEEDED,
+        )?;
         self.role_upcasts = role_upcasts;
         Ok(self)
     }
@@ -3598,11 +3590,14 @@ impl ReferenceReadProjection {
         target_name: Option<TargetIdentifier>,
         key_fields: Vec<OwnsFactId>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(key_fields.len(), "too_many_projected_reference_keys")?;
+        ensure_collection_limit(
+            key_fields.len(),
+            ErrorCode::TOO_MANY_PROJECTED_REFERENCE_KEYS,
+        )?;
         let mut unique = BTreeSet::new();
         if key_fields.iter().any(|id| !unique.insert(id)) {
             return Err(invalid_projection(
-                "duplicate_projected_reference_key",
+                ErrorCode::DUPLICATE_PROJECTED_REFERENCE_KEY,
                 "reference key identities must be unique",
             ));
         }
@@ -3653,8 +3648,8 @@ impl QueryTokenProjection {
         fields: BTreeMap<OwnsFactId, FieldTokenProjection>,
         roles: BTreeMap<RoleId, RoleTokenProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_field_tokens")?;
-        ensure_collection_limit(roles.len(), "too_many_projected_role_tokens")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_FIELD_TOKENS)?;
+        ensure_collection_limit(roles.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_TOKENS)?;
         Ok(Self {
             type_id,
             target_name: None,
@@ -3749,7 +3744,7 @@ impl ModelProjection {
             || !reference_keys_valid
         {
             return Err(invalid_projection(
-                "invalid_projected_reference_key",
+                ErrorCode::INVALID_PROJECTED_REFERENCE_KEY,
                 "reference keys require exact required-scalar complete/query key facets",
             ));
         }
@@ -3777,7 +3772,7 @@ impl ModelProjection {
         });
         if !field_multiplicities_match || !role_multiplicities_match {
             return Err(invalid_projection(
-                "projected_multiplicity_mismatch",
+                ErrorCode::PROJECTED_MULTIPLICITY_MISMATCH,
                 "create, complete-read, and query-token facets require exact multiplicity equality",
             ));
         }
@@ -3815,7 +3810,7 @@ impl ModelProjection {
                 .any(|(id, role)| id != role.role() || !query_tokens.roles().contains_key(id))
         {
             return Err(invalid_projection(
-                "invalid_model_projection_reference",
+                ErrorCode::INVALID_MODEL_PROJECTION_REFERENCE,
                 "model facets contain a mismatched owner or token reference",
             ));
         }
@@ -3928,7 +3923,7 @@ impl StructProjection {
         target_name: TargetIdentifier,
         fields: Vec<StructFieldProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_struct_fields")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_STRUCT_FIELDS)?;
         Ok(Self {
             id,
             target_name,
@@ -4047,7 +4042,10 @@ impl FunctionProjection {
         parameters: Vec<FunctionParameterProjection>,
         returns: FunctionReturnProjection,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(parameters.len(), "too_many_projected_function_parameters")?;
+        ensure_collection_limit(
+            parameters.len(),
+            ErrorCode::TOO_MANY_PROJECTED_FUNCTION_PARAMETERS,
+        )?;
         Ok(Self {
             id,
             target_name,
@@ -4065,11 +4063,11 @@ impl FunctionProjection {
             key != value.id() || key.subject() != &AnnotationSubjectId::Function(self.id.clone())
         }) {
             return Err(invalid_projection(
-                "invalid_projected_function_annotation",
+                ErrorCode::INVALID_PROJECTED_FUNCTION_ANNOTATION,
                 "function annotations require the projected function subject",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         self.annotations = annotations;
         Ok(self)
     }
@@ -4121,7 +4119,7 @@ impl PlayingProjection {
     ) -> Result<Self, Diagnostic> {
         if !multiplicity.collection_mode().is_unordered() {
             return Err(invalid_projection(
-                "ordered_playing_projection",
+                ErrorCode::ORDERED_PLAYING_PROJECTION,
                 "playing multiplicity must remain unordered",
             ));
         }
@@ -4131,11 +4129,11 @@ impl PlayingProjection {
             })
         {
             return Err(invalid_projection(
-                "invalid_playing_projection_reference",
+                ErrorCode::INVALID_PLAYING_PROJECTION_REFERENCE,
                 "playing metadata has a mismatched role or annotation subject",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             role,
@@ -4200,7 +4198,7 @@ impl EmissionPlan {
             structs.len(),
             functions.len(),
         ] {
-            ensure_collection_limit(length, "projection_emission_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_EMISSION_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             model_shells,
@@ -4286,7 +4284,7 @@ impl RuntimeProjection {
             || playing_facts.iter().any(|(key, value)| key != value.id())
         {
             return Err(invalid_projection(
-                "invalid_runtime_projection_map",
+                ErrorCode::INVALID_RUNTIME_PROJECTION_MAP,
                 "runtime projection map keys or target configuration are inconsistent",
             ));
         }
@@ -4296,7 +4294,7 @@ impl RuntimeProjection {
             functions.len(),
             playing_facts.len(),
         ] {
-            ensure_collection_limit(length, "runtime_projection_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::RUNTIME_PROJECTION_LIMIT_EXCEEDED)?;
         }
         if target == BindingTarget::C {
             validate_c_create_limits(&models)?;
@@ -4318,11 +4316,11 @@ impl RuntimeProjection {
             if !native_names_complete {
                 let (code, message) = match target {
                     BindingTarget::Rust => (
-                        "missing_rust_projection_identifier",
+                        crate::error_code::ErrorCode::MISSING_RUST_PROJECTION_IDENTIFIER,
                         "Rust projection omits a required create, reference, query-token, player-union, or plays identifier",
                     ),
                     BindingTarget::C => (
-                        "missing_c_projection_identifier",
+                        crate::error_code::ErrorCode::MISSING_C_PROJECTION_IDENTIFIER,
                         "C projection omits a required create, reference, query-token, player-union, or plays identifier",
                     ),
                     BindingTarget::Python | BindingTarget::TypeScript => unreachable!(),
@@ -4355,7 +4353,7 @@ impl RuntimeProjection {
             || emission.functions() != functions.keys().cloned().collect::<Vec<_>>()
         {
             return Err(invalid_projection(
-                "invalid_projection_emission_plan",
+                ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
                 "emission plan does not cover each projected value exactly once",
             ));
         }
@@ -4376,7 +4374,7 @@ impl RuntimeProjection {
         });
         if !all_model_refs_valid {
             return Err(invalid_projection(
-                "invalid_projection_reference",
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection references a model that is not present",
             ));
         }
@@ -4401,7 +4399,7 @@ impl RuntimeProjection {
         });
         if !declaring_owners_valid {
             return Err(invalid_projection(
-                "invalid_projection_reference",
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "field token declaring owner is not the effective owner or a valid ancestor",
             ));
         }
@@ -4548,7 +4546,7 @@ impl RuntimeProjection {
         });
         if !closed_models || !closed_playing || !closed_functions {
             return Err(invalid_projection(
-                "invalid_projection_reference",
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection graph contains an unavailable type, field, role, specialization, reference, or function dependency",
             ));
         }
@@ -4773,9 +4771,8 @@ impl CodeResourceDigest {
             || content_fingerprint.canonicalization().as_str() != RAW_BYTES_CANONICALIZATION
             || content_fingerprint.semantic_profile().is_some()
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "invalid_code_resource_fingerprint",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_CODE_RESOURCE_FINGERPRINT,
                 "code resource fingerprint wire metadata is inconsistent",
             ));
         }

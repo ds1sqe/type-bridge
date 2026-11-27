@@ -1,9 +1,10 @@
 //! Closed generated-descriptor compatibility input for direct schema facts.
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 use type_bridge_contract::codec::{FormatVersion, from_canonical_json, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
     AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, CanonicalValueRange,
@@ -340,7 +341,7 @@ pub fn generated_descriptors_to_declared(
                 to_canonical_json(&descriptors).map_err(|diagnostic| one(diagnostic, None))?;
             if rebuilt != canonical_json {
                 return Err(error(
-                    "non_canonical_generated_descriptor",
+                    ErrorCode::NON_CANONICAL_GENERATED_DESCRIPTOR,
                     "generated descriptor input is not the canonical encoding of its format",
                     None,
                 ));
@@ -348,7 +349,7 @@ pub fn generated_descriptors_to_declared(
             descriptors.into_declared(document, canonical_json.len())
         }
         _ => Err(error(
-            "unsupported_generated_descriptor_format",
+            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
             "generated descriptor input uses an unsupported format",
             None,
         )),
@@ -369,7 +370,7 @@ pub fn typeql_to_generated_descriptors(
     }) {
         return empty_generated_declared_descriptors_json().map_err(|_| {
             error(
-                "generated_descriptor_encoding_failed",
+                ErrorCode::GENERATED_DESCRIPTOR_ENCODING_FAILED,
                 "canonical empty generated-descriptor encoding failed",
                 None,
             )
@@ -1117,7 +1118,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                     return Err(unsupported_fact(
                         declared,
                         fact,
-                        "unsupported_generated_descriptor_fact",
+                        ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FACT,
                         "generated descriptor snapshots do not encode functions or structs",
                     ));
                 }
@@ -1174,7 +1175,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Sub(fact.clone()),
-                            "unsupported_generated_descriptor_multiple_inheritance",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_MULTIPLE_INHERITANCE,
                             "generated descriptor snapshots require one direct parent per type",
                         ));
                     }
@@ -1188,7 +1189,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Owns(fact.clone()),
-                            "unsupported_generated_descriptor_collection_mode",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_COLLECTION_MODE,
                             "generated descriptor v1 cannot encode ordered ownerships",
                         ));
                     }
@@ -1211,7 +1212,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Relates(fact.clone()),
-                            "unsupported_generated_descriptor_collection_mode",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_COLLECTION_MODE,
                             "generated descriptor v1 cannot encode ordered related roles",
                         ));
                     }
@@ -1269,21 +1270,21 @@ impl GeneratedDeclaredDescriptorSetV1 {
     ) -> Result<DeclaredSchema, SchemaDiagnostics> {
         if self.format != GENERATED_DECLARED_DESCRIPTOR_V1 {
             return Err(error(
-                "unsupported_generated_descriptor_format",
+                ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
                 "generated descriptor input uses an unsupported format",
                 None,
             ));
         }
         if !matches!(self.snapshot_kind, SnapshotKind::Declared) {
             return Err(error(
-                "generated_descriptor_snapshot_not_declared",
+                ErrorCode::GENERATED_DESCRIPTOR_SNAPSHOT_NOT_DECLARED,
                 "effective or partial descriptor snapshots cannot recover direct facts",
                 None,
             ));
         }
         if !self.closed_world {
             return Err(error(
-                "generated_descriptor_snapshot_incomplete",
+                ErrorCode::GENERATED_DESCRIPTOR_SNAPSHOT_INCOMPLETE,
                 "generated descriptor input must cover its complete declared model set",
                 None,
             ));
@@ -1291,9 +1292,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
         if let Some(construct) = self.unsupported_constructs.first() {
             return Err(SchemaDiagnostics::one(SchemaDiagnostic::new(
                 Diagnostic::new(
-                    DiagnosticCategory::UnsupportedCapability,
-                    DiagnosticCode::new("unsupported_generated_descriptor_construct")
-                        .expect("static generated-descriptor diagnostic code is valid"),
+                    ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_CONSTRUCT,
                     "generated descriptor input contains a construct outside the overlap grammar",
                 )
                 .with_detail("construct", construct.clone()),
@@ -1428,7 +1427,7 @@ impl GeneratedDeclaredDescriptorSetV2 {
     ) -> Result<DeclaredSchema, SchemaDiagnostics> {
         if self.format != GENERATED_DECLARED_DESCRIPTOR_V2 {
             return Err(error(
-                "unsupported_generated_descriptor_format",
+                ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
                 "generated descriptor input uses an unsupported format",
                 None,
             ));
@@ -1462,7 +1461,7 @@ impl GeneratedDeclaredDescriptorSetV2 {
             .any(|(mode, distinct)| !mode.is_unordered() || *distinct)
         {
             return Err(error(
-                "non_canonical_generated_descriptor",
+                ErrorCode::NON_CANONICAL_GENERATED_DESCRIPTOR,
                 "generated descriptor v2 is reserved for ordered collection semantics",
                 None,
             ));
@@ -1928,7 +1927,7 @@ fn insert_plays(
     let source = source(document, source_len, &descriptor.source)?;
     let player = type_ids.get(&descriptor.player).cloned().ok_or_else(|| {
         error(
-            "unknown_generated_descriptor_player",
+            ErrorCode::UNKNOWN_GENERATED_DESCRIPTOR_PLAYER,
             "generated playing descriptor names an undeclared player",
             Some(source.clone()),
         )
@@ -2078,7 +2077,7 @@ fn required_type(
         .cloned()
         .ok_or_else(|| {
             error(
-                "unknown_generated_descriptor_type",
+                ErrorCode::UNKNOWN_GENERATED_DESCRIPTOR_TYPE,
                 "generated descriptor references an undeclared or wrong-kind type",
                 Some(source.clone()),
             )
@@ -2092,7 +2091,7 @@ fn source(
 ) -> Result<SourceSpan, SchemaDiagnostics> {
     if !matches!(descriptor.provenance, ProvenanceKind::Direct) {
         return Err(error(
-            "generated_descriptor_provenance_not_direct",
+            ErrorCode::GENERATED_DESCRIPTOR_PROVENANCE_NOT_DIRECT,
             "generated descriptor entries must retain direct declaration provenance",
             None,
         ));
@@ -2101,7 +2100,7 @@ fn source(
         && descriptor.byte_end > u64::try_from(source_len).unwrap_or(u64::MAX)
     {
         return Err(error(
-            "generated_descriptor_source_out_of_bounds",
+            ErrorCode::GENERATED_DESCRIPTOR_SOURCE_OUT_OF_BOUNDS,
             "generated descriptor provenance points outside its canonical document",
             None,
         ));
@@ -2130,7 +2129,7 @@ fn direct_source(
 ) -> Result<DescriptorSource, SchemaDiagnostics> {
     let source = declared.source(&fact.id()).ok_or_else(|| {
         error(
-            "generated_descriptor_missing_direct_source",
+            ErrorCode::GENERATED_DESCRIPTOR_MISSING_DIRECT_SOURCE,
             "every emitted generated descriptor fact must retain direct provenance",
             None,
         )
@@ -2320,7 +2319,7 @@ fn apply_annotation(
         Err(unsupported_fact(
             declared,
             &SchemaFact::Annotation(annotation.clone()),
-            "unsupported_generated_descriptor_annotation",
+            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_ANNOTATION,
             "generated descriptor snapshots cannot encode this direct annotation subject or value",
         ))
     }
@@ -2351,16 +2350,11 @@ fn apply_doc_meta(
 fn unsupported_fact(
     declared: &DeclaredSchema,
     fact: &SchemaFact,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
 ) -> SchemaDiagnostics {
     one(
-        Diagnostic::new(
-            DiagnosticCategory::UnsupportedCapability,
-            DiagnosticCode::new(code)
-                .expect("static generated-descriptor diagnostic code is valid"),
-            message,
-        ),
+        Diagnostic::new(code, message),
         declared.source(&fact.id()).cloned(),
     )
 }
@@ -2369,20 +2363,8 @@ fn contract(diagnostic: Diagnostic, source: &SourceSpan) -> SchemaDiagnostics {
     one(diagnostic, Some(source.clone()))
 }
 
-fn error(
-    code: &'static str,
-    message: &'static str,
-    primary: Option<SourceSpan>,
-) -> SchemaDiagnostics {
-    one(
-        Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(code)
-                .expect("static generated-descriptor diagnostic code is valid"),
-            message,
-        ),
-        primary,
-    )
+fn error(code: ErrorCode, message: &'static str, primary: Option<SourceSpan>) -> SchemaDiagnostics {
+    one(Diagnostic::new(code, message), primary)
 }
 
 fn one(diagnostic: Diagnostic, primary: Option<SourceSpan>) -> SchemaDiagnostics {

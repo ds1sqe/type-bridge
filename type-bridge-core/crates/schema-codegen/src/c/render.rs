@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -45,7 +46,7 @@ pub(super) fn render(
         .c_symbol_prefix()
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_symbol_prefix",
+                ErrorCode::C_EMITTER_MISSING_SYMBOL_PREFIX,
                 "C projection has no symbol prefix",
             )
         })?
@@ -53,16 +54,20 @@ pub(super) fn render(
     let header_path = format!("include/{prefix}/models.h");
     let pkg_config_path = format!("{prefix}.pc.in");
     let cmake_package_config_path = format!("{prefix}Config.cmake.in");
-    let cmake = render_template(cmake_template, prefix, "c_emitter_invalid_cmake_template")?;
+    let cmake = render_template(
+        cmake_template,
+        prefix,
+        ErrorCode::C_EMITTER_INVALID_CMAKE_TEMPLATE,
+    )?;
     let cmake_package_config = render_template(
         cmake_package_config_template,
         prefix,
-        "c_emitter_invalid_cmake_package_config_template",
+        ErrorCode::C_EMITTER_INVALID_CMAKE_PACKAGE_CONFIG_TEMPLATE,
     )?;
     let pkg_config = render_template(
         pkg_config_template,
         prefix,
-        "c_emitter_invalid_pkg_config_template",
+        ErrorCode::C_EMITTER_INVALID_PKG_CONFIG_TEMPLATE,
     )?;
     let projection_json = to_canonical_json(projection)?;
     let semantic_json = to_canonical_json(projection.semantic_fingerprint())?;
@@ -97,7 +102,7 @@ pub(super) fn render(
     Ok((package, notices))
 }
 
-fn render_template(bytes: &[u8], prefix: &str, code: &'static str) -> Result<String, Diagnostic> {
+fn render_template(bytes: &[u8], prefix: &str, code: ErrorCode) -> Result<String, Diagnostic> {
     let template = std::str::from_utf8(bytes)
         .map_err(|_| invalid(code, "fixed C package template must be UTF-8"))?;
     if !template.contains(TEMPLATE_PREFIX) {
@@ -210,7 +215,7 @@ fn projected_nominal_names(
     let mut insert = |name: &str| {
         if !names.insert(name.to_owned()) {
             return Err(invalid(
-                "c_emitter_duplicate_nominal_identifier",
+                ErrorCode::C_EMITTER_DUPLICATE_NOMINAL_IDENTIFIER,
                 "C projection repeats one nominal identifier",
             ));
         }
@@ -547,7 +552,7 @@ pub(super) fn allocated_token_symbols(
 ) -> Result<BTreeSet<String>, Diagnostic> {
     let prefix = schema.config().c_symbol_prefix().ok_or_else(|| {
         invalid(
-            "missing_c_symbol_prefix",
+            ErrorCode::MISSING_C_SYMBOL_PREFIX,
             "C token allocation requires a C projection",
         )
     })?;
@@ -613,7 +618,7 @@ impl<'a> CProjection<'a> {
                     }
                     _ => {
                         return Err(invalid(
-                            "c_emitter_unsupported_token_kind",
+                            ErrorCode::C_EMITTER_UNSUPPORTED_TOKEN_KIND,
                             "unknown projected token identity",
                         ));
                     }
@@ -644,7 +649,7 @@ impl<'a> CProjection<'a> {
                             }
                             _ => {
                                 return Err(invalid(
-                                    "c_emitter_unsupported_token_kind",
+                                    ErrorCode::C_EMITTER_UNSUPPORTED_TOKEN_KIND,
                                     "unknown projected token identity",
                                 ));
                             }
@@ -792,7 +797,7 @@ fn model_token_symbol(
         .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.clone()))
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_model_token",
+                ErrorCode::C_EMITTER_MISSING_MODEL_TOKEN,
                 "projected C model has no deterministic model-token ordinal",
             )
         })?;
@@ -832,7 +837,7 @@ fn model_token_ordinal(
         .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.clone()))
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_model_token",
+                ErrorCode::C_EMITTER_MISSING_MODEL_TOKEN,
                 "projected C model has no deterministic model-token ordinal",
             )
         })
@@ -850,7 +855,7 @@ fn role_token_symbol(
         })
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_role_token",
+                ErrorCode::C_EMITTER_MISSING_ROLE_TOKEN,
                 "projected C relation role has no deterministic role-token ordinal",
             )
         })?;
@@ -865,7 +870,7 @@ fn function_token_symbol(
         .projected_token_ordinal(&ProjectedTokenIdentity::Function(function.clone()))
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_function_token",
+                ErrorCode::C_EMITTER_MISSING_FUNCTION_TOKEN,
                 "projected C function has no deterministic function-token ordinal",
             )
         })?;
@@ -880,7 +885,7 @@ fn attribute_token_symbol(
         .projected_token_ordinal(&ProjectedTokenIdentity::Attribute(attribute.clone()))
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_attribute_token",
+                ErrorCode::C_EMITTER_MISSING_ATTRIBUTE_TOKEN,
                 "projected C attribute has no deterministic attribute-token ordinal",
             )
         })?;
@@ -895,7 +900,7 @@ fn struct_token_symbol(
         .projected_token_ordinal(&ProjectedTokenIdentity::Struct(structure.clone()))
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_struct_token",
+                ErrorCode::C_EMITTER_MISSING_STRUCT_TOKEN,
                 "projected C struct has no deterministic struct-token ordinal",
             )
         })?;
@@ -911,7 +916,7 @@ fn role_union_symbols<'a>(
         .player_union_target_name()
         .ok_or_else(|| {
             invalid(
-                "c_emitter_role_union_missing",
+                ErrorCode::C_EMITTER_ROLE_UNION_MISSING,
                 "projected C relation role has no nominal player-union name",
             )
         })?
@@ -920,7 +925,7 @@ fn role_union_symbols<'a>(
     for player in role.accepted_players() {
         let model = projection.models().get(player).ok_or_else(|| {
             invalid(
-                "c_emitter_role_player_missing",
+                ErrorCode::C_EMITTER_ROLE_PLAYER_MISSING,
                 "projected C relation role references an absent player model",
             )
         })?;
@@ -928,7 +933,7 @@ fn role_union_symbols<'a>(
             || model.reference_read().target_name().is_none()
         {
             return Err(invalid(
-                "c_emitter_role_player_reference_missing",
+                ErrorCode::C_EMITTER_ROLE_PLAYER_REFERENCE_MISSING,
                 "projected C role players must expose nominal reference models",
             ));
         }
@@ -1233,7 +1238,7 @@ fn validate_generated_symbols(
     for name in plan::runtime_symbols() {
         if symbols.contains(&name) {
             return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 format!(
                     "generated C name {name} collides with a runtime plan identifier; \
                      choose another package prefix (bindings.c.prefix) or model name"
@@ -1245,7 +1250,7 @@ fn validate_generated_symbols(
     let mut insert = |symbol: String| {
         if !symbols.insert(symbol.clone()) {
             return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 format!(
                     "generated C API symbol {symbol} collides in the global identifier namespace"
                 ),
@@ -1385,7 +1390,7 @@ fn validate_embedded_resource_symbols(
     let mut insert = |symbol: String| {
         if !symbols.insert(symbol) {
             return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C API and embedded-resource symbols collide",
             ));
         }
@@ -1426,7 +1431,7 @@ fn validate_c_translation_inventory(
         .expect("C identifier inventory is bounded by the canonical projection limit");
     if external_identifier_count > C_TRANSLATION_UNIT_IDENTIFIER_MAX {
         return Err(invalid(
-            "c_emitter_translation_unit_identifier_limit_exceeded",
+            ErrorCode::C_EMITTER_TRANSLATION_UNIT_IDENTIFIER_LIMIT_EXCEEDED,
             "generated C file-scope identifiers exceed the 4095-identifier translation ceiling",
         ));
     }
@@ -1436,7 +1441,7 @@ fn validate_c_translation_inventory(
         .expect("C macro inventory is bounded by the canonical projection limit");
     if macro_count > C_SIMULTANEOUS_MACRO_MAX {
         return Err(invalid(
-            "c_emitter_simultaneous_macro_limit_exceeded",
+            ErrorCode::C_EMITTER_SIMULTANEOUS_MACRO_LIMIT_EXCEEDED,
             "generated C macros exceed the 4095-identifier translation ceiling",
         ));
     }
@@ -1545,7 +1550,7 @@ fn render_attribute_declarations(
     {
         let value_type = model.declaration().value_type().ok_or_else(|| {
             invalid(
-                "c_emitter_attribute_domain_missing",
+                ErrorCode::C_EMITTER_ATTRIBUTE_DOMAIN_MISSING,
                 "projected C attribute model has no scalar domain",
             )
         })?;
@@ -1585,7 +1590,7 @@ fn render_attribute_definitions(
     {
         let value_type = model.declaration().value_type().ok_or_else(|| {
             invalid(
-                "c_emitter_attribute_domain_missing",
+                ErrorCode::C_EMITTER_ATTRIBUTE_DOMAIN_MISSING,
                 "projected C attribute model has no scalar domain",
             )
         })?;
@@ -1695,19 +1700,19 @@ fn projected_attribute_model<'a>(
 ) -> Result<&'a ModelProjection, Diagnostic> {
     let ProjectedTypeRef::Model(value) = value else {
         return Err(invalid(
-            "c_emitter_entity_field_not_nominal",
+            ErrorCode::C_EMITTER_ENTITY_FIELD_NOT_NOMINAL,
             "projected C entity fields must use nominal attribute models",
         ));
     };
     if value.id().kind() != TypeKind::Attribute {
         return Err(invalid(
-            "c_emitter_entity_field_not_attribute",
+            ErrorCode::C_EMITTER_ENTITY_FIELD_NOT_ATTRIBUTE,
             "projected C entity fields must reference attribute models",
         ));
     }
     projection.models().get(value.id()).ok_or_else(|| {
         invalid(
-            "c_emitter_entity_attribute_missing",
+            ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
             "projected C entity field references an absent attribute model",
         )
     })
@@ -1724,7 +1729,7 @@ fn projected_member_suffix<'a>(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
             invalid(
-                "c_emitter_invalid_member_identifier",
+                ErrorCode::C_EMITTER_INVALID_MEMBER_IDENTIFIER,
                 "projected C member name is outside the configured symbol prefix",
             )
         })
@@ -1742,7 +1747,7 @@ fn field_token_symbol(
         })
         .ok_or_else(|| {
             invalid(
-                "c_emitter_missing_field_token",
+                ErrorCode::C_EMITTER_MISSING_FIELD_TOKEN,
                 "projected C field has no deterministic field-token ordinal",
             )
         })?;
@@ -1837,7 +1842,7 @@ fn entity_reference_symbols(
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
             invalid(
-                "c_emitter_reference_key_missing",
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -1854,7 +1859,7 @@ fn entity_reference_symbols(
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
             invalid(
-                "c_emitter_reference_key_missing",
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -1886,7 +1891,7 @@ fn entity_complete_symbols(
             .get(field.token())
             .ok_or_else(|| {
                 invalid(
-                    "c_emitter_complete_field_missing",
+                    ErrorCode::C_EMITTER_COMPLETE_FIELD_MISSING,
                     "projected C complete field is absent from query fields",
                 )
             })?;
@@ -1908,7 +1913,7 @@ fn entity_complete_symbols(
             .get(role.role())
             .ok_or_else(|| {
                 invalid(
-                    "c_emitter_complete_role_missing",
+                    ErrorCode::C_EMITTER_COMPLETE_ROLE_MISSING,
                     "projected C complete role is absent from query role tokens",
                 )
             })?;
@@ -2977,7 +2982,7 @@ fn render_entity_create_declaration(
 ) -> Result<(), Diagnostic> {
     if !model.create().roles().is_empty() {
         return Err(invalid(
-            "c_emitter_entity_create_has_roles",
+            ErrorCode::C_EMITTER_ENTITY_CREATE_HAS_ROLES,
             "projected C entity construction cannot contain relation roles",
         ));
     }
@@ -2991,7 +2996,7 @@ fn relation_role_parameter(
 ) -> Result<String, Diagnostic> {
     let projected = model.query_tokens().roles().get(role).ok_or_else(|| {
         invalid(
-            "c_emitter_relation_role_missing",
+            ErrorCode::C_EMITTER_RELATION_ROLE_MISSING,
             "projected C relation role is absent from query role tokens",
         )
     })?;
@@ -3012,7 +3017,7 @@ fn relation_role_union<'a>(
         .and_then(RoleTokenProjection::player_union_target_name)
         .ok_or_else(|| {
             invalid(
-                "c_emitter_relation_role_union_missing",
+                ErrorCode::C_EMITTER_RELATION_ROLE_UNION_MISSING,
                 "projected C relation role is missing its nominal player union",
             )
         })
@@ -3238,7 +3243,7 @@ fn entity_field_parameter(
 ) -> Result<String, Diagnostic> {
     let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
         invalid(
-            "c_emitter_entity_field_missing",
+            ErrorCode::C_EMITTER_ENTITY_FIELD_MISSING,
             "projected C entity field is absent from query fields",
         )
     })?;
@@ -3278,7 +3283,7 @@ fn render_entity_reference_declarations(
         symbol_index += 1;
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
             invalid(
-                "c_emitter_reference_key_missing",
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -3286,7 +3291,7 @@ fn render_entity_reference_declarations(
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
             invalid(
-                "c_emitter_entity_attribute_missing",
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -3311,14 +3316,14 @@ fn render_entity_reference_declarations(
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
             invalid(
-                "c_emitter_reference_key_missing",
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
             invalid(
-                "c_emitter_entity_attribute_missing",
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -3352,7 +3357,7 @@ fn render_entity_complete_declarations(
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
         invalid(
-            "c_emitter_entity_reference_missing",
+            ErrorCode::C_EMITTER_ENTITY_REFERENCE_MISSING,
             "projected C entity must expose a nominal reference",
         )
     })?;
@@ -3422,7 +3427,7 @@ fn render_relation_complete_declarations(
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
         invalid(
-            "c_emitter_relation_reference_missing",
+            ErrorCode::C_EMITTER_RELATION_REFERENCE_MISSING,
             "projected C relation must expose a nominal reference",
         )
     })?;
@@ -3559,7 +3564,7 @@ fn render_entity_create_definition(
 ) -> Result<(), Diagnostic> {
     if !model.create().roles().is_empty() {
         return Err(invalid(
-            "c_emitter_entity_create_has_roles",
+            ErrorCode::C_EMITTER_ENTITY_CREATE_HAS_ROLES,
             "projected C entity construction cannot contain relation roles",
         ));
     }
@@ -4004,7 +4009,7 @@ fn render_entity_reference_definitions(
         symbol_index += 1;
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
             invalid(
-                "c_emitter_reference_key_missing",
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -4012,7 +4017,7 @@ fn render_entity_reference_definitions(
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
             invalid(
-                "c_emitter_entity_attribute_missing",
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -4107,7 +4112,7 @@ fn render_entity_reference_definitions(
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
             invalid(
-                "c_emitter_entity_attribute_missing",
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -4182,7 +4187,7 @@ fn render_entity_complete_definitions(
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
         invalid(
-            "c_emitter_entity_reference_missing",
+            ErrorCode::C_EMITTER_ENTITY_REFERENCE_MISSING,
             "projected C entity must expose a nominal reference",
         )
     })?;

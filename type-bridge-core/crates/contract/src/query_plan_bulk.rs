@@ -1,5 +1,6 @@
 //! Shape grouping for generated bulk writes; shared by every SDK.
 use super::*;
+use crate::error_code::ErrorCode;
 use crate::query_remote::RemoteFieldValue;
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -34,8 +35,7 @@ impl Ord for ScalarKey<'_> {
 
 fn result_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "query_remote_document_value",
+        crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
         "bulk documents do not match their input rows",
     )
 }
@@ -133,7 +133,7 @@ impl BuiltPlans {
     pub fn validate_model_projection(&self) -> Result<(), Diagnostic> {
         if !self.documents {
             return Err(invalid(
-                "plan_builder_model_projection",
+                ErrorCode::PLAN_BUILDER_MODEL_PROJECTION,
                 "a model result requires fetched documents",
             ));
         }
@@ -186,13 +186,13 @@ impl QueryPlan {
     pub fn validate_model_projection(&self) -> Result<(), Diagnostic> {
         let shape = self.fetch_document_shape().ok_or_else(|| {
             invalid(
-                "plan_builder_model_projection",
+                ErrorCode::PLAN_BUILDER_MODEL_PROJECTION,
                 "a model result requires fetched documents",
             )
         })?;
         if self.writes() && !shape.supports_write_model_projection() {
             return Err(invalid(
-                "plan_returning_models_after_write",
+                ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
                 "model results after writes require one complete supported fetch",
             ));
         }
@@ -428,8 +428,7 @@ fn identified_players(
 
 fn put_ambiguous_match() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "put_ambiguous_match",
+        crate::error_code::ErrorCode::PUT_AMBIGUOUS_MATCH,
         "the put pattern matched more than one existing instance",
     )
 }
@@ -647,7 +646,7 @@ pub fn group_bulk_rows(
 
 fn duplicate_bulk_field() -> Diagnostic {
     invalid(
-        "plan_builder_duplicate_bulk_field",
+        ErrorCode::PLAN_BUILDER_DUPLICATE_BULK_FIELD,
         "a bulk row assigns one field twice",
     )
 }
@@ -671,7 +670,7 @@ pub fn group_bulk_columns(
     for (position, mut row) in rows.into_iter().enumerate() {
         if row.len() != columns.len() {
             return Err(invalid(
-                "plan_builder_row_arity",
+                ErrorCode::PLAN_BUILDER_ROW_ARITY,
                 "every bulk input row must have one cell per column",
             ));
         }

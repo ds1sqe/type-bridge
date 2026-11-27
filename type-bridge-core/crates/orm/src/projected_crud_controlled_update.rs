@@ -1620,8 +1620,12 @@ mod tests {
                     });
                 let reply = match success {
                     Ok(bytes) => bytes,
-                    Err(error) if error.category() == type_bridge_contract::diagnostic::DiagnosticCategory::ResourceLimit => {
-                        let diagnostic = crate::execution_diagnostic::lower_remote_query_diagnostic(error);
+                    Err(error)
+                        if error.category()
+                            == type_bridge_contract::error_code::ErrorCategory::ResourceLimit =>
+                    {
+                        let diagnostic =
+                            crate::execution_diagnostic::lower_remote_query_diagnostic(error);
                         StagedReply::new(&request, StagedOutcome::Failed { diagnostic }, Vec::new())
                             .unwrap()
                             .encode_signed(&request, &self.advertisement, &self.signer)

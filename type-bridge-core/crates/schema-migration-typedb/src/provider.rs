@@ -7,6 +7,7 @@
 //! same-transaction fencing contract rather than an advisory check.
 
 pub(crate) mod data;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_data::DataStep;
 use type_bridge_schema_migration::{
     DataStepDirection, MigrationExecutionControl, VerifiedSchemaMigrationManifest,
@@ -17,7 +18,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
@@ -142,8 +143,7 @@ fn require_lease_binding(
         Ok(())
     } else {
         Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_execution_binding_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_EXECUTION_BINDING_MISMATCH,
             "migration lease belongs to a different TypeDB execution binding",
         ))
     }
@@ -252,8 +252,7 @@ impl TypeDbMigrationProvider {
             })
             .ok_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_backfill_declared_authority_missing",
+                    ErrorCode::MIGRATION_TYPEDB_BACKFILL_DECLARED_AUTHORITY_MISSING,
                     "native backfill requires matching planning schema authority",
                 )
             })
@@ -425,8 +424,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                     let affected = query_answer_count(&mut transaction, &lowered.mutation).await?;
                     if affected > u64::from(plan.partition().batch_rows()) {
                         return Err(failure(
-                            DiagnosticCategory::Integrity,
-                            "migration_typedb_backfill_batch_overflow",
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_BATCH_OVERFLOW,
                             "TypeDB returned more backfill answers than the canonical batch bound",
                         ));
                     }
@@ -469,8 +467,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                     backfill_failure(
                         transaction_groups.saturating_add(1),
                         failure(
-                            DiagnosticCategory::ResourceLimit,
-                            "migration_typedb_backfill_count_overflow",
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_COUNT_OVERFLOW,
                             "backfill changed-row count exceeded the supported range",
                         ),
                     )
@@ -479,8 +476,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                     backfill_failure(
                         transaction_groups.saturating_add(1),
                         failure(
-                            DiagnosticCategory::ResourceLimit,
-                            "migration_typedb_backfill_group_count_overflow",
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_GROUP_COUNT_OVERFLOW,
                             "backfill transaction-group count exceeded the supported range",
                         ),
                     )
@@ -497,8 +493,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 return Err(backfill_failure(
                     transaction_groups,
                     failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_backfill_postcondition_failed",
+                        ErrorCode::MIGRATION_TYPEDB_BACKFILL_POSTCONDITION_FAILED,
                         "backfill mutation ended without satisfying its exact postcondition",
                     ),
                 ));
@@ -565,8 +560,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
             };
             if observed != *source {
                 let primary = failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_prepare_source_mismatch",
+                    ErrorCode::MIGRATION_TYPEDB_PREPARE_SOURCE_MISMATCH,
                     "live managed state is not the exact transaction-group source",
                 );
                 return finish_provider_schema_guard(
@@ -609,8 +603,7 @@ impl PreparedMigrationGroup for TypeDbPreparedGroup<'_> {
                 })
                 .ok_or_else(|| {
                     failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_declared_authority_missing",
+                        ErrorCode::MIGRATION_TYPEDB_DECLARED_AUTHORITY_MISSING,
                         "assertion execution requires the exact planning schema authority",
                     )
                 })?;
@@ -717,8 +710,7 @@ async fn require_no_backfill_conflict(
     };
     if query_has_answers(transaction, query).await? {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_backfill_destination_conflict",
+            ErrorCode::MIGRATION_TYPEDB_BACKFILL_DESTINATION_CONFLICT,
             "backfill destination contains a value different from its source",
         ));
     }
@@ -761,16 +753,14 @@ async fn query_answer_count(
         Some(PlanAnswer::Rows(rows)) if answers.is_empty() => rows.len(),
         _ => {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_backfill_answer_shape",
+                ErrorCode::MIGRATION_TYPEDB_BACKFILL_ANSWER_SHAPE,
                 "native backfill must return exactly one row answer",
             ));
         }
     };
     u64::try_from(count).map_err(|_| {
         failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_typedb_backfill_answer_count_overflow",
+            ErrorCode::MIGRATION_TYPEDB_BACKFILL_ANSWER_COUNT_OVERFLOW,
             "backfill provider answer count exceeded the supported range",
         )
     })
@@ -831,8 +821,7 @@ fn migration_release(
     GeneratedPackageRelease::for_profile(semantic_profile.as_str()).ok_or_else(|| {
         let supported = supported_migration_profiles().join(", ");
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_semantic_profile_unsupported",
+            ErrorCode::MIGRATION_TYPEDB_SEMANTIC_PROFILE_UNSUPPORTED,
             format!(
                 "semantic profile {} cannot run connected TypeDB migrations; expected one of \
                  {supported}",
@@ -930,8 +919,7 @@ pub(crate) fn require_managed_state_execution_context(
 ) -> Result<(), Diagnostic> {
     if state.scope().id() != context.scope_id() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_state_scope_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_STATE_SCOPE_MISMATCH,
             "managed migration state differs from the provider execution scope",
         )
         .with_detail("state_role", state_role)
@@ -944,8 +932,7 @@ pub(crate) fn require_managed_state_execution_context(
         .semantic_profile();
     if state_profile != Some(context.semantic_profile()) {
         let mut error = failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_state_semantic_profile_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_STATE_SEMANTIC_PROFILE_MISMATCH,
             "managed migration state differs from the provider semantic profile",
         )
         .with_detail("state_role", state_role)
@@ -987,16 +974,14 @@ fn require_supported_server_version(
 ) -> Result<(), Diagnostic> {
     let version = version.ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_server_version_unknown",
+            ErrorCode::MIGRATION_TYPEDB_SERVER_VERSION_UNKNOWN,
             "migration execution requires a negotiated TypeDB server version",
         )
     })?;
     if !expected.admits(&version) {
         let admitted = expected.to_string();
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_server_version_unsupported",
+            ErrorCode::MIGRATION_TYPEDB_SERVER_VERSION_UNSUPPORTED,
             format!(
                 "migration execution on semantic profile {} requires TypeDB {admitted}",
                 semantic_profile.as_str()
@@ -1018,8 +1003,7 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
         return diagnostic.clone();
     }
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_assertion_failed",
+        ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED,
         "migration assertion execution failed against live provider data",
     )
     .with_detail("assertion", error.to_string())
@@ -1027,8 +1011,7 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
 
 pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_provider_error",
+        ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution provider operation failed",
     )
     .with_detail("provider", error.to_string())
@@ -1057,8 +1040,7 @@ fn provider_schema_cleanup_failure(
     operation: &'static str,
 ) -> Diagnostic {
     let mut diagnostic = failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_schema_guard_cleanup_uncertain",
+        ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
         "provider schema transaction termination was not acknowledged",
     )
     .with_detail("operation", operation)
@@ -1071,16 +1053,8 @@ fn provider_schema_cleanup_failure(
     diagnostic
 }
 
-pub(crate) fn failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: impl Into<String>,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
+pub(crate) fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 pub(crate) async fn rollback_and_close(transaction: &mut Transaction) -> Result<(), OrmError> {
@@ -1483,8 +1457,7 @@ mod tests {
         let before_commit = backfill_failure(
             0,
             failure(
-                DiagnosticCategory::InvalidContract,
-                "test_backfill_failure",
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                 "test backfill failure",
             ),
         );
@@ -1496,8 +1469,7 @@ mod tests {
         let after_commit = backfill_failure(
             1,
             failure(
-                DiagnosticCategory::InvalidContract,
-                "test_backfill_failure",
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                 "test backfill failure",
             ),
         );

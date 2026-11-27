@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use type_bridge_contract::codec::from_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::CommitFailure;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::failure::{Failure, LockKind, Phase, Reason};
@@ -46,22 +46,14 @@ fn sdk_json(diagnostic: &SdkExecutionDiagnostic) -> Value {
 
 #[test]
 fn canonical_limit_refusal_matches_the_golden() {
-    let refusal = Diagnostic::new(
-        DiagnosticCategory::ResourceLimit,
-        DiagnosticCode::new("canonical_json_too_deep").unwrap(),
-        "nested too deeply",
-    );
+    let refusal = Diagnostic::new(ErrorCode::CANONICAL_JSON_TOO_DEEP, "nested too deeply");
     let diagnostic = SdkExecutionDiagnostic::from_canonical_limit(&refusal, true).unwrap();
     assert_eq!(sdk_json(&diagnostic), golden("canonical_limit.depth"));
     assert_eq!(
         error_json(&diagnostic),
         golden_error("canonical_limit.depth")
     );
-    let other = Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("malformed_canonical_json").unwrap(),
-        "not JSON",
-    );
+    let other = Diagnostic::new(ErrorCode::MALFORMED_CANONICAL_JSON, "not JSON");
     assert!(SdkExecutionDiagnostic::from_canonical_limit(&other, true).is_none());
 }
 
@@ -122,8 +114,7 @@ fn count_root_refusal_carries_its_own_text() {
 #[test]
 fn a_plan_validation_code_reports_invalid_plan() {
     let diagnostic = Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("query_plan_duration_range").unwrap(),
+        ErrorCode::QUERY_PLAN_DURATION_RANGE,
         "durations are not totally ordered; compare a derived numeric value or use equality",
     );
     assert_eq!(

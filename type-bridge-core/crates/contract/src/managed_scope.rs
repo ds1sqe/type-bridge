@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::codec::to_canonical_json;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -34,9 +34,8 @@ impl ManagedScopeId {
     pub fn new(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if value.is_empty() || value.len() > MAX_CANONICAL_STRING_BYTES {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "malformed_managed_scope_id",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MALFORMED_MANAGED_SCOPE_ID,
                 "managed scope ID is empty or exceeds the canonical string limit",
             )
             .with_detail(
@@ -92,9 +91,8 @@ impl ManagedScopeProfileId {
     pub fn new(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if value != EXCLUSIVE_MANAGED_SCOPE_PROFILE_ID {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::UnsupportedCapability,
-                "unsupported_managed_scope_profile",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::UNSUPPORTED_MANAGED_SCOPE_PROFILE,
                 "managed scope profile is not present in the frozen registry",
             ));
         }

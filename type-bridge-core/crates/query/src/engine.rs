@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{QueryOperand, QueryPattern};
@@ -18,7 +19,7 @@ use type_bridge_schema::ResolvedSchema;
 /// One stable diagnostic identity owned by an engine entry point.
 #[derive(Clone, Copy)]
 pub(crate) struct EngineCode {
-    pub(crate) code: &'static str,
+    pub(crate) code: ErrorCode,
     pub(crate) message: &'static str,
 }
 
@@ -549,7 +550,7 @@ fn refine_pattern(
                 .ok_or_else(|| fail(codes.unknown_attribute))?;
             if *mode == TypeMatchMode::IsaExact && resolved.is_abstract() {
                 return Err(fail(EngineCode {
-                    code: "query_plan_abstract_exact_ownership",
+                    code: ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_OWNERSHIP,
                     message: "abstract ownership labels require isa, not isa!",
                 }));
             }
@@ -1272,9 +1273,5 @@ fn ensure_connected(
 }
 
 fn fail(code: EngineCode) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code.code).expect("static engine diagnostic code"),
-        code.message,
-    )
+    Diagnostic::new(code.code, code.message)
 }

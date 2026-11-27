@@ -1,6 +1,7 @@
 //! Atomic data execution; the managed marker resolves commit uncertainty.
 use super::*;
 use crate::{DataStepDirection, DataStepEventRecord, VerifiedSchemaMigrationManifest};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_data::DataStep;
 
 pub(super) fn events<'a>(
@@ -44,16 +45,14 @@ pub(super) async fn execute<S: MigrationExecutionJournal, P: MigrationExecutionP
             Ok(())
         } else {
             Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_data_marker_drift",
+                ErrorCode::MIGRATION_DATA_MARKER_DRIFT,
                 "completed data journal disagrees with the managed completion marker",
             ))
         };
     }
     if last == Some(GroupJournalEventKind::DefinitelyAborted) && complete {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_data_marker_drift",
+            ErrorCode::MIGRATION_DATA_MARKER_DRIFT,
             "aborted data journal disagrees with the managed completion marker",
         ));
     }
@@ -103,8 +102,7 @@ pub(super) fn validate<'a>(
             .find(|manifest| manifest.id() == record.migration_id())
             .ok_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_data_event_foreign_manifest",
+                    ErrorCode::MIGRATION_DATA_EVENT_FOREIGN_MANIFEST,
                     "data event names a manifest outside the open plan",
                 )
             })?;
@@ -115,8 +113,7 @@ pub(super) fn validate<'a>(
             .find(|step| step.id() == record.step_id())
             .ok_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_data_event_foreign_step",
+                    ErrorCode::MIGRATION_DATA_EVENT_FOREIGN_STEP,
                     "data event names a step outside the verified manifest",
                 )
             })?;
@@ -129,8 +126,7 @@ pub(super) fn validate<'a>(
             != record
         {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_data_event_mismatch",
+                ErrorCode::MIGRATION_DATA_EVENT_MISMATCH,
                 "data event differs from verified manifest evidence",
             ));
         }

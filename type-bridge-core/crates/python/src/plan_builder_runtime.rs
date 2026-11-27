@@ -11,7 +11,8 @@
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use std::sync::Arc;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{
@@ -72,7 +73,7 @@ fn invocation_rows(
                 .ok_or_else(|| crate::errors::contract_error(&handle_error()))?;
             if !seen.insert(column) {
                 return Err(crate::errors::contract_error(&invalid(
-                    "plan_input_duplicate",
+                    ErrorCode::PLAN_INPUT_DUPLICATE,
                     "an input row gives one column twice",
                 )));
             }
@@ -101,21 +102,17 @@ impl PyStagedPlan {
     }
 }
 
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static plan builder diagnostic code"),
-        message,
-    )
+fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
-fn identity_error(code: &'static str) -> Diagnostic {
+fn identity_error(code: ErrorCode) -> Diagnostic {
     invalid(code, "generated token identity is not canonical")
 }
 
 fn handle_error() -> Diagnostic {
     invalid(
-        "plan_builder_handle_unknown",
+        ErrorCode::PLAN_BUILDER_HANDLE_UNKNOWN,
         "a plan handle does not belong to this builder",
     )
 }
@@ -209,7 +206,8 @@ impl PyPlanBuilderCore {
 
     fn type_id(&mut self, type_json: &str) -> Option<TypeId> {
         self.check(
-            serde_json::from_str(type_json).map_err(|_| identity_error("invalid_model_identity")),
+            serde_json::from_str(type_json)
+                .map_err(|_| identity_error(ErrorCode::INVALID_MODEL_IDENTITY)),
         )
     }
 
@@ -220,12 +218,13 @@ impl PyPlanBuilderCore {
             let attribute = AttributeId::new(value.get("attribute")?.as_str()?).ok()?;
             OwnsFactId::new(owner, attribute).ok()
         })();
-        self.check(owns.ok_or_else(|| identity_error("invalid_field_identity")))
+        self.check(owns.ok_or_else(|| identity_error(ErrorCode::INVALID_FIELD_IDENTITY)))
     }
 
     fn role_id(&mut self, role_json: &str) -> Option<RoleId> {
         self.check(
-            serde_json::from_str(role_json).map_err(|_| identity_error("invalid_role_identity")),
+            serde_json::from_str(role_json)
+                .map_err(|_| identity_error(ErrorCode::INVALID_ROLE_IDENTITY)),
         )
     }
 
@@ -417,7 +416,7 @@ impl PyPlanBuilderCore {
             for (index, cell) in row.into_iter().enumerate() {
                 let Some((_, value_type)) = typed.get(index) else {
                     self.check::<()>(Err(invalid(
-                        "plan_builder_row_arity",
+                        ErrorCode::PLAN_BUILDER_ROW_ARITY,
                         "bulk input row has too many values",
                     )));
                     return vec![];
@@ -501,8 +500,12 @@ impl PyPlanBuilderCore {
     fn expr_arith(&mut self, op: &str, lhs: u32, rhs: u32) -> u32 {
         let lhs = self.expr(lhs);
         let rhs = self.expr(rhs);
-        let op = spelling::<ArithOp>(op)
-            .ok_or_else(|| invalid("plan_builder_expr_invalid", "unknown arithmetic operator"));
+        let op = spelling::<ArithOp>(op).ok_or_else(|| {
+            invalid(
+                ErrorCode::PLAN_BUILDER_EXPR_INVALID,
+                "unknown arithmetic operator",
+            )
+        });
         let op = self.check(op).unwrap_or(ArithOp::Add);
         self.push_expr(Expr::Arith {
             op,
@@ -514,8 +517,12 @@ impl PyPlanBuilderCore {
     /// A builtin call: `abs`, `ceil`, `floor`, `round`, `min`, `max`, `length`.
     fn expr_call(&mut self, func: &str, args: Vec<u32>) -> u32 {
         let args = args.into_iter().map(|arg| self.expr(arg)).collect();
-        let func = spelling::<Builtin>(func)
-            .ok_or_else(|| invalid("plan_builder_expr_invalid", "unknown builtin function"));
+        let func = spelling::<Builtin>(func).ok_or_else(|| {
+            invalid(
+                ErrorCode::PLAN_BUILDER_EXPR_INVALID,
+                "unknown builtin function",
+            )
+        });
         let func = self.check(func).unwrap_or(Builtin::Abs);
         self.push_expr(Expr::Call { func, args })
     }
@@ -633,7 +640,7 @@ impl PyPlanBuilderCore {
             }
             if !seen.insert(column) {
                 self.check::<()>(Err(invalid(
-                    "plan_input_duplicate",
+                    ErrorCode::PLAN_INPUT_DUPLICATE,
                     "an input row gives one column twice",
                 )));
                 return;
@@ -741,7 +748,7 @@ impl PyPlanBuilderCore {
         let rows = invocation_rows(self.core.input_columns(), rows)?;
         let refs: Vec<StagedResultRef> = serde_json::from_str(references).map_err(|_| {
             crate::errors::contract_error(&invalid(
-                "query_stage_result_ref_input",
+                ErrorCode::QUERY_STAGE_RESULT_REF_INPUT,
                 "result references are malformed",
             ))
         })?;
@@ -801,7 +808,9 @@ impl PyPlanBuilderCore {
                     serde_json::from_str(&role)
                         .map(|role| DocumentRole::new(role, required))
                         .map_err(|_| {
-                            crate::errors::contract_error(&identity_error("invalid_role_identity"))
+                            crate::errors::contract_error(&identity_error(
+                                ErrorCode::INVALID_ROLE_IDENTITY,
+                            ))
                         })
                 })
                 .collect::<PyResult<Vec<_>>>()?;
@@ -821,7 +830,7 @@ impl PyPlanBuilderCore {
             ),
             _ => {
                 return Err(crate::errors::contract_error(&invalid(
-                    "plan_result_selection_unknown",
+                    ErrorCode::PLAN_RESULT_SELECTION_UNKNOWN,
                     "the result selection is unknown",
                 )));
             }
@@ -838,7 +847,9 @@ impl PyPlanBuilderCore {
             };
             let model = if kind == "models" {
                 let declared = declared.ok_or_else(|| {
-                    crate::errors::contract_error(&identity_error("invalid_model_identity"))
+                    crate::errors::contract_error(&identity_error(
+                        ErrorCode::INVALID_MODEL_IDENTITY,
+                    ))
                 })?;
                 projection.prepare_authored_plan(
                     *plans,
@@ -910,7 +921,7 @@ impl PyPlan {
     pub(crate) fn built(&self) -> PyResult<&Arc<PyPlanProgram>> {
         self.plans.as_ref().ok_or_else(|| {
             crate::errors::contract_error(&invalid(
-                "plan_not_built",
+                ErrorCode::PLAN_NOT_BUILT,
                 "the plan context must finish before the plan is used",
             ))
         })
@@ -920,7 +931,7 @@ impl PyPlan {
         match self.built()?.plans() {
             [plan] => Ok(plan),
             _ => Err(crate::errors::contract_error(&invalid(
-                "plan_batch_split",
+                ErrorCode::PLAN_BATCH_SPLIT,
                 "a split or empty bulk has no single wire plan",
             ))),
         }
@@ -950,7 +961,7 @@ impl PyPlan {
     ) -> PyResult<()> {
         if self.plans.is_some() {
             return Err(crate::errors::contract_error(&invalid(
-                "plan_already_built",
+                ErrorCode::PLAN_ALREADY_BUILT,
                 "a built plan is immutable",
             )));
         }
@@ -978,7 +989,7 @@ impl PyPlan {
     ) -> PyResult<Self> {
         if self.built()?.is_bulk() {
             return Err(crate::errors::contract_error(&invalid(
-                "plan_builder_mixed_inputs",
+                ErrorCode::PLAN_BUILDER_MIXED_INPUTS,
                 "bulk plans are rebuilt from their Values rows",
             )));
         }
@@ -991,7 +1002,7 @@ impl PyPlan {
                 .managed_semantic_schema()
         {
             return Err(crate::errors::contract_error(&invalid(
-                "plan_schema_mismatch",
+                ErrorCode::PLAN_SCHEMA_MISMATCH,
                 "binding requires the plan's schema authority",
             )));
         }
@@ -1023,7 +1034,7 @@ impl PyPlan {
         } else {
             if self.decoder.is_some() {
                 return Err(crate::errors::contract_error(&invalid(
-                    "plan_result_decoder_required",
+                    ErrorCode::PLAN_RESULT_DECODER_REQUIRED,
                     "a typed template needs its result decoder",
                 )));
             }

@@ -3,6 +3,7 @@
 mod import;
 
 use crate::wire::{decode_data_event, encode_data_event};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::reserved::DATA_STEP_EVENT_RECORD_KIND;
 use type_bridge_schema_migration::{DataStepDirection, DataStepEventRecord};
 
@@ -14,7 +15,7 @@ use type_bridge_core_lib::__internal as tql;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::failure::Failure;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::migration::MigrationId;
@@ -193,8 +194,7 @@ impl ManagedDatabasePairAdministrator {
             }
             if export.contains(crate::TYPEBRIDGE_INTERNAL_PREFIX) {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_managed_pair_incomplete",
+                    ErrorCode::MIGRATION_TYPEDB_MANAGED_PAIR_INCOMPLETE,
                     "managed database carries TypeBridge control state but its journal is absent; to finish an interrupted pair deletion, use bare Database.delete_database()",
                 ));
             }
@@ -333,8 +333,7 @@ impl ManagedDatabasePairAdministrator {
             .map_err(map_orm_error)?;
         if journal_schema_state(&export)? != JournalSchemaState::Exact {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_journal_control_schema_absent",
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_CONTROL_SCHEMA_ABSENT,
                 "existing journal database has no exact owned migration control schema",
             ));
         }
@@ -377,8 +376,7 @@ impl ManagedDatabasePairDeletionPlan {
         let current = self.administrator.inspect().await?;
         if current != self.inspected {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_pair_changed_after_delete_preview",
+                ErrorCode::MIGRATION_TYPEDB_PAIR_CHANGED_AFTER_DELETE_PREVIEW,
                 "database pair changed after destructive admission; inspect and approve again",
             ));
         }
@@ -393,8 +391,7 @@ impl ManagedDatabasePairDeletionPlan {
         let current = self.administrator.inspect_controlled(control).await?;
         if current != self.inspected {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_pair_changed_after_delete_preview",
+                ErrorCode::MIGRATION_TYPEDB_PAIR_CHANGED_AFTER_DELETE_PREVIEW,
                 "database pair changed after destructive admission; inspect and approve again",
             ));
         }
@@ -466,23 +463,20 @@ pub(crate) fn require_migration_database_pair_identity(
 ) -> Result<(), Diagnostic> {
     if !managed_database.shares_connection_authority_with(journal_database) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_database_authority_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_DATABASE_AUTHORITY_MISMATCH,
             "managed and journal databases must share one provider connection authority",
         ));
     }
     if managed_database.database_name() == journal_database.database_name() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_database_pair_alias",
+            ErrorCode::MIGRATION_TYPEDB_DATABASE_PAIR_ALIAS,
             "managed and journal databases must be distinct",
         ));
     }
     let expected = derived_journal_database_name(managed_database.database_name());
     if journal_database.database_name() != expected {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_journal_database_name_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_DATABASE_NAME_MISMATCH,
             "journal database name is not the one-to-one derivative of the managed database",
         )
         .with_detail(
@@ -513,8 +507,7 @@ impl<'a> VerifiedMigrationCatalog<'a> {
             verified_manifest_digest(manifest)?;
             if indexed.insert(manifest.id().clone(), manifest).is_some() {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_typedb_duplicate_catalog_id",
+                    ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CATALOG_ID,
                     "verified migration catalog contains a duplicate migration identity",
                 ));
             }
@@ -553,8 +546,7 @@ impl<'a> VerifiedMigrationCatalog<'a> {
         let bridge = bridges.next();
         if bridges.next().is_some() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_catalog_multiple_profile_bridges",
+                ErrorCode::MIGRATION_TYPEDB_CATALOG_MULTIPLE_PROFILE_BRIDGES,
                 "verified migration catalog crosses more than one profile-upgrade bridge",
             ));
         }
@@ -626,8 +618,7 @@ fn require_bridge_ancestor_execution_context(
         .expect("caller passes the catalog's profile bridge");
     if manifest.lowering_profile() != profile_bridge.from_lowering_profile() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_lowering_profile_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_LOWERING_PROFILE_MISMATCH,
             "a profile bridge ancestor differs from the lowering profile the bridge moves from",
         )
         .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -648,8 +639,7 @@ fn require_manifest_execution_context(
 ) -> Result<(), Diagnostic> {
     if manifest.managed_scope().id() != context.scope_id() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_scope_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_SCOPE_MISMATCH,
             "verified migration manifest differs from the store execution scope",
         )
         .with_detail("migration_id", migration_id_text(manifest.id()))
@@ -661,8 +651,7 @@ fn require_manifest_execution_context(
     }
     if manifest.semantic_profile().id() != context.semantic_profile() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_semantic_profile_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_SEMANTIC_PROFILE_MISMATCH,
             "verified migration manifest differs from the store semantic profile",
         )
         .with_detail("migration_id", migration_id_text(manifest.id()))
@@ -732,8 +721,7 @@ fn require_lowering_execution_context(
         || lowering.profile_fingerprint() != manifest.lowering_profile().fingerprint()
     {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_lowering_profile_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_LOWERING_PROFILE_MISMATCH,
             "verified migration lowering differs from its manifest profile binding",
         )
         .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -802,16 +790,14 @@ fn require_apply_plan_execution_context(
         for group in migration.transaction_groups() {
             let Some(step) = migration.steps().get(group.schema_delta_step_index()) else {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_transaction_group_out_of_bounds",
+                    ErrorCode::MIGRATION_TYPEDB_TRANSACTION_GROUP_OUT_OF_BOUNDS,
                     "verified transaction group does not name a plan step",
                 )
                 .with_detail("migration_id", migration_id_text(manifest.id())));
             };
             let Some(lowering) = step.lowering() else {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_transaction_group_missing_delta",
+                    ErrorCode::MIGRATION_TYPEDB_TRANSACTION_GROUP_MISSING_DELTA,
                     "verified transaction group does not end in schema-delta evidence",
                 )
                 .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -838,8 +824,7 @@ fn require_rollback_plan_execution_context(
         let manifest = rollback.manifest();
         if manifest.is_profile_bridge() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_profile_bridge",
+                ErrorCode::MIGRATION_ROLLBACK_PROFILE_BRIDGE,
                 "a profile-upgrade bridge cannot be rolled back; the older TypeDB line is gone",
             )
             .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -943,30 +928,26 @@ impl<'a> TypeDbMigrationStore<'a> {
                 .any(|manifest| manifest.is_legacy_bridge())
         {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_legacy_import_required",
+                ErrorCode::MIGRATION_LEGACY_IMPORT_REQUIRED,
                 "a bridge-rooted catalog requires the runner's validated cutover binding",
             ));
         }
         for migration in plan.migrations() {
             if migration.manifest().is_legacy_bridge() && !allow_legacy_bridge {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_legacy_import_required",
+                    ErrorCode::MIGRATION_LEGACY_IMPORT_REQUIRED,
                     "a legacy bridge can be bound only by the guarded legacy import runner",
                 ));
             }
             let Some(catalog_manifest) = self.catalog.get(migration.manifest().id()) else {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_missing",
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISSING,
                     "apply plan references a manifest absent from the verified catalog",
                 ));
             };
             if verified_manifest_digest(catalog_manifest)? != migration.digest() {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_mismatch",
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISMATCH,
                     "apply plan and verified catalog disagree on manifest identity",
                 ));
             }
@@ -1005,23 +986,20 @@ impl<'a> TypeDbMigrationStore<'a> {
                 .any(|manifest| manifest.is_legacy_bridge())
         {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_legacy_binding_required",
+                ErrorCode::MIGRATION_LEGACY_BINDING_REQUIRED,
                 "a bridge-rooted rollback requires the runner's validated cutover binding",
             ));
         }
         for rollback in plan.rollbacks() {
             let Some(catalog_manifest) = self.catalog.get(rollback.manifest().id()) else {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_missing",
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISSING,
                     "rollback plan references a manifest absent from the verified catalog",
                 ));
             };
             if verified_manifest_digest(catalog_manifest)? != *rollback.digest() {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_mismatch",
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISMATCH,
                     "rollback plan and verified catalog disagree on manifest identity",
                 ));
             }
@@ -1064,8 +1042,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             Ok(())
         } else {
             Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_journal_owner_scope_mismatch",
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_OWNER_SCOPE_MISMATCH,
                 "migration operation scope differs from the journal database owner identity",
             ))
         }
@@ -1074,8 +1051,7 @@ impl<'a> TypeDbMigrationStore<'a> {
     fn require_owned_lease(&self, lease: &MigrationLease) -> Result<(), Diagnostic> {
         if !lease.is_bound_to(&self.execution_binding) {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_execution_binding_mismatch",
+                ErrorCode::MIGRATION_TYPEDB_EXECUTION_BINDING_MISMATCH,
                 "migration lease belongs to a different TypeDB execution binding",
             ));
         }
@@ -1182,8 +1158,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                     .map_err(map_orm_error)?;
                 if journal_schema_state(&installed)? != JournalSchemaState::Exact {
                     return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_control_schema_mismatch",
+                        ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
                         "installed TypeDB migration journal schema differs from the frozen contract",
                     )
                     .with_detail("control_contract", "journal-control"));
@@ -1245,8 +1220,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         let installed = database.schema_text().await.map_err(map_orm_error)?;
         if !control_schema_matches(&installed, schema, contract)? {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_control_schema_mismatch",
+                ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
                 "installed TypeDB migration control schema differs from the frozen contract",
             )
             .with_detail("control_contract", contract));
@@ -1258,8 +1232,7 @@ impl<'a> TypeDbMigrationStore<'a> {
     fn require_plan(&self) -> Result<&VerifiedMigrationApplyPlan, Diagnostic> {
         self.plan.ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_plan_context_missing",
+                ErrorCode::MIGRATION_TYPEDB_PLAN_CONTEXT_MISSING,
                 "open-plan journal access requires an exact verified apply plan",
             )
         })
@@ -1268,8 +1241,7 @@ impl<'a> TypeDbMigrationStore<'a> {
     fn require_rollback_plan(&self) -> Result<&VerifiedMigrationRollbackPlan, Diagnostic> {
         self.rollback_plan.ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_plan_context_missing",
+                ErrorCode::MIGRATION_TYPEDB_PLAN_CONTEXT_MISSING,
                 "open-plan journal access requires an exact verified rollback plan",
             )
         })
@@ -1364,8 +1336,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             }
             Some(_) => {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_managed_fence_not_monotonic",
+                    ErrorCode::MIGRATION_TYPEDB_MANAGED_FENCE_NOT_MONOTONIC,
                     "managed fence mirror is not older than the acquired authoritative fence",
                 ));
             }
@@ -1440,8 +1411,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         if open_plan_exists(&mut transaction, lease.scope()).await? {
             let _ = rollback_and_close(&mut transaction).await;
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_open_plan_exists",
+                ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                 "migration scope already has an open execution plan",
             ));
         }
@@ -1607,8 +1577,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         ensure_record_lease(lease, record.scope(), record.fence())?;
         let expected_manifest = self.catalog.get(record.migration_id()).ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_applied_manifest_unknown",
+                ErrorCode::MIGRATION_TYPEDB_APPLIED_MANIFEST_UNKNOWN,
                 "applied record references a manifest absent from verified history",
             )
         })?;
@@ -1641,8 +1610,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                 ))
             } else {
                 Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_applied_record_conflict",
+                    ErrorCode::MIGRATION_TYPEDB_APPLIED_RECORD_CONFLICT,
                     "applied migration identity already exists with different evidence",
                 ))
             };
@@ -1727,8 +1695,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             .map_err(map_orm_error)?;
         if journal_schema_state(&export)? == JournalSchemaState::Empty {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_journal_control_schema_absent",
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_CONTROL_SCHEMA_ABSENT,
                 "journal database carries no migration control schema; no \
                  history was recorded through the migration path and a \
                  read-only load will not install one",
@@ -1788,8 +1755,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             })
             .collect::<Vec<_>>();
         Ok((!plans.is_empty()).then(|| failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_open_plan",
+            ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN,
             "journal contains an open execution plan; restore its manifests and retry, or use migration abandon-plan",
         ).with_detail("plans", plans.join("; "))))
     }
@@ -1874,8 +1840,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             [plan] => plan,
             _ => {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_multiple_open_plans",
+                    ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                     "scope has multiple open execution plans",
                 ));
             }
@@ -1945,8 +1910,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                 Ok(false)
             } else {
                 Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_abandon_plan_unsafe",
+                    ErrorCode::MIGRATION_TYPEDB_ABANDON_PLAN_UNSAFE,
                     "open plan has unresolved commit, backfill, data, or uncheckpointed schema evidence; restore its manifests and resume",
                 ))
             };
@@ -2034,8 +1998,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                 [row] => row,
                 _ => {
                     return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_multiple_open_plans",
+                        ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                         "scope has multiple open execution plans",
                     ));
                 }
@@ -2214,8 +2177,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         }
         if plan_rows.len() != 1 {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_multiple_open_plans",
+                ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                 "migration scope contains more than one open plan record",
             ));
         }
@@ -2287,8 +2249,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         if open_plan_exists(&mut transaction, lease.scope()).await? {
             let _ = rollback_and_close(&mut transaction).await;
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_open_plan_exists",
+                ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                 "migration scope already has an open execution plan",
             ));
         }
@@ -2358,8 +2319,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         ensure_record_lease(lease, record.scope(), record.fence())?;
         let expected_manifest = self.catalog.get(record.migration_id()).ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_applied_manifest_unknown",
+                ErrorCode::MIGRATION_TYPEDB_APPLIED_MANIFEST_UNKNOWN,
                 "retirement record references a manifest absent from verified history",
             )
         })?;
@@ -2397,8 +2357,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                 Ok(existing.clone())
             } else {
                 Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_retirement_conflict",
+                    ErrorCode::MIGRATION_TYPEDB_RETIREMENT_CONFLICT,
                     "retirement target is not active in the applied ledger",
                 ))
             };
@@ -2421,8 +2380,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         }) {
             let _ = rollback_and_close(&mut transaction).await;
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_foreign_retirement",
+                ErrorCode::MIGRATION_TYPEDB_FOREIGN_RETIREMENT,
                 "retirement identity and digest are absent from the open rollback plan",
             ));
         }
@@ -2520,8 +2478,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         }
         if plan_rows.len() != 1 {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_multiple_open_plans",
+                ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                 "migration scope contains more than one open rollback plan record",
             ));
         }
@@ -2856,16 +2813,14 @@ fn parse_managed_control_documents(
     }
     if documents.len() != 1 {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_managed_fence",
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_MANAGED_FENCE,
             "managed database has more than one fence mirror row",
         ));
     }
     let document = &documents[0];
     if required_scalar(document, "scope")? != expected_scope.as_str() {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_foreign_managed_scope",
+            ErrorCode::MIGRATION_TYPEDB_FOREIGN_MANAGED_SCOPE,
             "managed database is already bound to a different migration scope",
         ));
     }
@@ -2923,8 +2878,7 @@ fn parse_control_documents(documents: Vec<Value>) -> Result<Option<ControlSnapsh
     }
     if documents.len() != 1 {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_control_row",
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CONTROL_ROW,
             "migration scope has more than one control row",
         ));
     }
@@ -2943,8 +2897,7 @@ async fn append_record(
 ) -> Result<JournalSequence, Diagnostic> {
     let next = current.next_sequence.checked_add(1).ok_or_else(|| {
         failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_typedb_sequence_overflow",
+            ErrorCode::MIGRATION_TYPEDB_SEQUENCE_OVERFLOW,
             "migration journal sequence exhausted the u64 domain",
         )
     })?;
@@ -2956,8 +2909,7 @@ async fn append_record(
     );
     let payload = std::str::from_utf8(payload).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_not_utf8",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_NOT_UTF8,
             "canonical migration record bytes are not UTF-8",
         )
     })?;
@@ -3028,8 +2980,7 @@ async fn load_rows(
     for pair in rows.windows(2) {
         if pair[0].sequence == pair[1].sequence || pair[0].key == pair[1].key {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_duplicate_journal_identity",
+                ErrorCode::MIGRATION_TYPEDB_DUPLICATE_JOURNAL_IDENTITY,
                 "migration journal contains duplicate sequence or record identities",
             ));
         }
@@ -3054,8 +3005,7 @@ fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
             | type_bridge_contract::reserved::IMPORT_COMPLETE_RECORD_KIND
     ) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_kind_unknown",
+            ErrorCode::MIGRATION_TYPEDB_RECORD_KIND_UNKNOWN,
             "migration journal row has an unknown record kind",
         ));
     }
@@ -3063,8 +3013,7 @@ fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
     let digest = required_scalar(&document, "digest")?;
     if payload_digest(&payload) != digest {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_payload_digest_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_PAYLOAD_DIGEST_MISMATCH,
             "migration journal payload digest does not match its bytes",
         ));
     }
@@ -3085,8 +3034,7 @@ async fn query_documents<T: MigrationQuery + ?Sized>(
         .map_err(map_orm_error)?;
     if answers.len() != 1 {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_query_returned_no_documents",
+            ErrorCode::MIGRATION_TYPEDB_QUERY_RETURNED_NO_DOCUMENTS,
             "TypeDB control query returned no document result",
         ));
     }
@@ -3162,8 +3110,7 @@ async fn commit_lease_plan(
         PlanAnswer::Matched(1) => Ok(LeaseWrite::Applied),
         PlanAnswer::Matched(0) => Ok(LeaseWrite::Lost),
         _ => Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_control_row",
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CONTROL_ROW,
             "migration scope has more than one control row",
         )),
     }
@@ -3288,8 +3235,7 @@ fn expected_plan_record(
 ) -> Result<PlanRecord, Diagnostic> {
     let source = plan.source_state().ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_empty_plan_unsupported",
+            ErrorCode::MIGRATION_TYPEDB_EMPTY_PLAN_UNSUPPORTED,
             "persistent execution store requires a non-empty apply plan",
         )
     })?;
@@ -3544,8 +3490,7 @@ fn journal_schema_state(export: &str) -> Result<JournalSchemaState, Diagnostic> 
     )
     .map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_export_invalid",
+            ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
             "journal schema cannot be decoded losslessly",
         )
     })?;
@@ -3557,8 +3502,7 @@ fn journal_schema_state(export: &str) -> Result<JournalSchemaState, Diagnostic> 
         || partitioned.legacy_control().facts().next().is_some()
     {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_journal_database_not_exclusive",
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_DATABASE_NOT_EXCLUSIVE,
             "journal database contains non-journal schema and will not be claimed or modified",
         ));
     }
@@ -3566,15 +3510,13 @@ fn journal_schema_state(export: &str) -> Result<JournalSchemaState, Diagnostic> 
     let expected =
         typeql_to_declared(expected_document, JOURNAL_CONTROL_SCHEMA_TYPEQL).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_frozen_schema_invalid",
+                ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
                 "frozen TypeDB control schema cannot be normalized",
             )
         })?;
     if original.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved TypeDB migration control schema differs from the frozen contract",
         )
         .with_detail("control_contract", "journal-control"));
@@ -3621,8 +3563,7 @@ async fn require_journal_owner(
         Ok(())
     } else {
         Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_journal_owner_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_OWNER_MISMATCH,
             "journal database owner identity is missing, duplicated, or bound to another managed database or scope",
         ))
     }
@@ -3644,8 +3585,7 @@ fn control_schema_matches(
     let expected_document = DocumentId::new(format!("typebridge-{contract}-schema.typeql"))?;
     let expected = typeql_to_declared(expected_document, expected_schema).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_frozen_schema_invalid",
+            ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
             "frozen TypeDB control schema cannot be normalized",
         )
     })?;
@@ -3653,8 +3593,7 @@ fn control_schema_matches(
         != expected.declared_identity_fingerprint()
     {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved TypeDB migration control schema differs from the frozen contract",
         )
         .with_detail("control_contract", contract));
@@ -3697,8 +3636,7 @@ fn payload_digest(payload: &[u8]) -> String {
 
 fn map_orm_error(error: OrmError) -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_provider_error",
+        ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution store operation failed",
     )
     .with_detail("provider", error.to_string())
@@ -3721,8 +3659,7 @@ fn schema_cleanup_failure(
     operation: &'static str,
 ) -> Diagnostic {
     let mut diagnostic = failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_schema_guard_cleanup_uncertain",
+        ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
         "TypeDB schema transaction termination was not acknowledged",
     )
     .with_detail("operation", operation)
@@ -3737,43 +3674,35 @@ fn schema_cleanup_failure(
 
 fn stale_fence() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_execution_stale_fence",
+        ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
         "migration execution lease is not the current active holder and fence",
     )
 }
 
 fn no_open_plan() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_open_plan_missing",
+        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
         "migration journal write requires one open execution plan",
     )
 }
 
 fn record_identity_mismatch() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_record_identity_mismatch",
+        ErrorCode::MIGRATION_TYPEDB_RECORD_IDENTITY_MISMATCH,
         "persisted migration record does not match independently verified execution evidence",
     )
 }
 
 fn malformed_provider_row(field: &str) -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_row_malformed",
+        ErrorCode::MIGRATION_TYPEDB_ROW_MALFORMED,
         "TypeDB migration control row is missing a canonical scalar field",
     )
     .with_detail("field", field.to_owned())
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 async fn rollback_and_close(transaction: &mut Transaction) -> Result<(), OrmError> {

@@ -1,6 +1,6 @@
 //! Versioned defaults that affect schema semantics without changing declarations.
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::SemanticProfileId;
 use crate::value::Cardinality;
 
@@ -47,9 +47,8 @@ impl SemanticProfile {
                     key_owns_cardinality: exactly_one,
                 })
             }
-            _ => Err(Diagnostic::stable(
-                DiagnosticCategory::UnsupportedCapability,
-                "unsupported_semantic_profile",
+            _ => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::UNSUPPORTED_SEMANTIC_PROFILE,
                 "semantic profile has no frozen schema-default table",
             )),
         }

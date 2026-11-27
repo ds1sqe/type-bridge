@@ -6,7 +6,7 @@ use type_bridge_contract::error_code::ErrorCode;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration_assertion::{
@@ -173,8 +173,7 @@ pub fn lower_migration_assertion(
     let plan = validated.plan();
     if plan.outputs().is_empty() {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_no_outputs",
+            ErrorCode::MIGRATION_ASSERTION_NO_OUTPUTS,
             "provider execution requires at least one selected evidence binding",
         ));
     }
@@ -307,8 +306,7 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
         let validated_evidence = match item {
             AnswerItem::Row(row) => validate_evidence_row(&row, validated),
             AnswerItem::Document(_) => Err(assertion_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_result_not_row",
+                ErrorCode::MIGRATION_ASSERTION_RESULT_NOT_ROW,
                 "provider returned a document for a selected-row assertion",
             )),
         };
@@ -355,8 +353,7 @@ async fn execute_with_provider<P: AssertionProviderCall + ?Sized>(
     if stats.stopped_early {
         return Err(MigrationAssertionExecutionError::ResultValidation(
             assertion_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_provider_stream_not_exhausted",
+                ErrorCode::MIGRATION_ASSERTION_PROVIDER_STREAM_NOT_EXHAUSTED,
                 "provider stopped before the bounded assertion reached its terminal frame",
             ),
         ));
@@ -389,8 +386,7 @@ fn preflight(
 ) -> Result<(), Diagnostic> {
     if validated.structural_limits() != context.structural_limits {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::ResourceLimit,
-            "migration_assertion_structural_limits_mismatch",
+            ErrorCode::MIGRATION_ASSERTION_STRUCTURAL_LIMITS_MISMATCH,
             "execution must use the exact structural policy used during validation",
         ));
     }
@@ -403,15 +399,13 @@ fn preflight(
         || validated.plan().managed_semantics() != context.source_state.managed_semantic_schema()
     {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::Integrity,
-            "migration_assertion_source_managed_semantic_mismatch",
+            ErrorCode::MIGRATION_ASSERTION_SOURCE_MANAGED_SEMANTIC_MISMATCH,
             "provider source state does not match the validated managed semantic schema",
         ));
     }
     if validated.source_state().declared_identity() != context.source_state.declared_identity() {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::Integrity,
-            "migration_assertion_source_declared_identity_mismatch",
+            ErrorCode::MIGRATION_ASSERTION_SOURCE_DECLARED_IDENTITY_MISMATCH,
             "provider source state does not match the full declaration used by resolution",
         ));
     }
@@ -421,8 +415,7 @@ fn preflight(
 #[cfg(test)]
 fn assertion_tql_error(_: tql::TqlError) -> Diagnostic {
     assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_typeql_shape",
+        ErrorCode::MIGRATION_ASSERTION_TYPEQL_SHAPE,
         "validated assertion cannot be lowered to TypeQL",
     )
 }
@@ -454,8 +447,7 @@ fn validate_evidence_row(
 ) -> Result<(), Diagnostic> {
     let object = row.as_object().ok_or_else(|| {
         assertion_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_result_row_malformed",
+            ErrorCode::MIGRATION_ASSERTION_RESULT_ROW_MALFORMED,
             "provider row must be a JSON object keyed by selected variables",
         )
     })?;
@@ -466,8 +458,7 @@ fn validate_evidence_row(
             .any(|column| !object.contains_key(column.variable().as_str()))
     {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_result_column_mismatch",
+            ErrorCode::MIGRATION_ASSERTION_RESULT_COLUMN_MISMATCH,
             "provider row columns do not exactly match the derived row schema",
         ));
     }
@@ -475,8 +466,7 @@ fn validate_evidence_row(
     for (column, binding) in columns.iter().zip(validated.plan().outputs()) {
         let domain = validated.binding_domain(binding).ok_or_else(|| {
             assertion_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_result_domain_missing",
+                ErrorCode::MIGRATION_ASSERTION_RESULT_DOMAIN_MISSING,
                 "derived output binding has no validated type domain",
             )
         })?;
@@ -572,8 +562,7 @@ fn assertion_evidence_shape(
     let columns = validated.row_schema().columns();
     if columns.len() != validated.plan().outputs().len() {
         return Err(assertion_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_result_column_mismatch",
+            ErrorCode::MIGRATION_ASSERTION_RESULT_COLUMN_MISMATCH,
             "derived row schema does not match the canonical output bindings",
         ));
     }
@@ -583,8 +572,7 @@ fn assertion_evidence_shape(
         .map(|(column, binding)| {
             let domain = validated.binding_domain(binding).ok_or_else(|| {
                 assertion_diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_assertion_result_domain_missing",
+                    ErrorCode::MIGRATION_ASSERTION_RESULT_DOMAIN_MISSING,
                     "derived output binding has no validated type domain",
                 )
             })?;
@@ -630,8 +618,7 @@ fn reject_unexpected_concept_fields(
         return Ok(());
     }
     Err(assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_result_concept_malformed",
+        ErrorCode::MIGRATION_ASSERTION_RESULT_CONCEPT_MALFORMED,
         "provider concept evidence contains unexpected typed fields",
     )
     .with_detail("binding", binding.as_str())
@@ -720,8 +707,7 @@ where
 
 fn malformed_concept(binding: &QueryVariable, missing_fields: &[&str]) -> Diagnostic {
     assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_result_concept_malformed",
+        ErrorCode::MIGRATION_ASSERTION_RESULT_CONCEPT_MALFORMED,
         "provider concept evidence is missing a required typed field",
     )
     .with_detail("binding", binding.as_str())
@@ -736,8 +722,7 @@ fn malformed_concept(binding: &QueryVariable, missing_fields: &[&str]) -> Diagno
 
 fn invalid_concept(binding: &QueryVariable, invalid_fields: &[&str]) -> Diagnostic {
     assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_result_concept_malformed",
+        ErrorCode::MIGRATION_ASSERTION_RESULT_CONCEPT_MALFORMED,
         "provider concept evidence contains an invalid typed field",
     )
     .with_detail("binding", binding.as_str())
@@ -752,8 +737,7 @@ fn invalid_concept(binding: &QueryVariable, invalid_fields: &[&str]) -> Diagnost
 
 fn malformed_value() -> Diagnostic {
     assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_result_value_malformed",
+        ErrorCode::MIGRATION_ASSERTION_RESULT_VALUE_MALFORMED,
         "provider attribute value is outside its declared canonical scalar domain",
     )
 }
@@ -782,8 +766,7 @@ fn type_mismatch(
         })
         .collect::<Vec<_>>();
     assertion_diagnostic(
-        DiagnosticCategory::InvalidContract,
-        "migration_assertion_result_type_mismatch",
+        ErrorCode::MIGRATION_ASSERTION_RESULT_TYPE_MISMATCH,
         "provider concept type lies outside the derived row-schema domain",
     )
     .with_detail("binding", binding.as_str())
@@ -800,16 +783,8 @@ fn type_mismatch(
     )
 }
 
-fn assertion_diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
+fn assertion_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

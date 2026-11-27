@@ -2,8 +2,9 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_orm::session::context::TransactionContext;
 use type_bridge_schema_migration::{DataStepDirection, ExecutionFuture};
@@ -70,8 +71,7 @@ impl MigrationUserSteps {
     ) -> Result<(), Diagnostic> {
         if self.steps.contains_key(&id) {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_user_step_duplicate",
+                ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 "user step is already registered",
             )
             .with_detail("step_id", id.as_str().to_owned()));
@@ -94,8 +94,7 @@ impl MigrationUserSteps {
             })) {
                 Ok(value) => value,
                 Err(_) => std::task::Poll::Ready(Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_user_step_panicked",
+                    ErrorCode::MIGRATION_USER_STEP_PANICKED,
                     "user migration callback panicked; its transaction will be rolled back",
                 ))),
             }
@@ -111,8 +110,7 @@ impl MigrationUserSteps {
         self.steps.get(id).and_then(|step| match direction {
             DataStepDirection::Forward => Some(&step.forward),
             DataStepDirection::Reverse => step.reverse.as_ref(),
-        }).ok_or_else(|| failure(DiagnosticCategory::InvalidContract,
-            "migration_user_step_unregistered", "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code")
+        }).ok_or_else(|| failure(ErrorCode::MIGRATION_USER_STEP_UNREGISTERED, "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code")
             .with_detail("step_id", id.as_str().to_owned()))
     }
 }

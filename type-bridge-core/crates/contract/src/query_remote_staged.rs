@@ -3,7 +3,7 @@
 
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::error_code::{ErrorCategory, ErrorCode};
 use crate::execution_limits::diagnostic as execution_limit;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
@@ -67,16 +67,15 @@ pub const CAP_QUERY_REMOTE_ANSWER_DIMENSIONS: &str = "query.remote.answer-dimens
 /// Admission capability for authenticated write staging.
 pub const CAP_QUERY_REMOTE_WRITE: &str = "query.remote.write";
 
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
+fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
-fn limit(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::ResourceLimit, code, message)
+fn limit(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 fn mismatch() -> Diagnostic {
-    Diagnostic::stable(
-        DiagnosticCategory::Integrity,
-        "query_remote_binding_mismatch",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::QUERY_REMOTE_BINDING_MISMATCH,
         "staged reply does not bind the expected request",
     )
 }
@@ -89,7 +88,7 @@ fn validate_reply_binding(
 ) -> Result<(), Diagnostic> {
     if format != QUERY_REMOTE_REPLY_FORMAT {
         return Err(invalid(
-            "query_remote_format_unsupported",
+            ErrorCode::QUERY_REMOTE_FORMAT_UNSUPPORTED,
             "unsupported staged reply format",
         ));
     }
@@ -229,7 +228,7 @@ impl StagedLimits {
             || self.admission_window_milliseconds == 0
         {
             return Err(limit(
-                "query_remote_limits",
+                ErrorCode::QUERY_REMOTE_LIMITS,
                 "staged budgets exceed the supported range",
             ));
         }
@@ -397,7 +396,7 @@ impl StagedPlan {
         }
         let bytes = unhex(&wire.plan_bytes).map_err(|_| {
             invalid(
-                "query_remote_plan_bytes",
+                ErrorCode::QUERY_REMOTE_PLAN_BYTES,
                 "embedded plan bytes are not canonical lowercase hexadecimal",
             )
         })?;
@@ -415,14 +414,14 @@ impl StagedPlan {
                 || !wire.result_refs.is_empty())
         {
             return Err(invalid(
-                "query_stage_hydration_template",
+                ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
                 "hydration requires a document fetch over exact root types without invocation inputs",
             ));
         }
         if !wire.result_refs.is_empty() {
             if plan.given_rows().is_some() {
                 return Err(invalid(
-                    "query_stage_result_ref_bound",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_BOUND,
                     "a referenced input template requires an unbound plan",
                 ));
             }
@@ -433,14 +432,14 @@ impl StagedPlan {
         if let Some(bound) = plan.given_rows() {
             if bound != wire.rows {
                 return Err(invalid(
-                    "query_remote_given_mismatch",
+                    ErrorCode::QUERY_REMOTE_GIVEN_MISMATCH,
                     "bound plan rows differ from staged invocation rows",
                 ));
             }
         } else if plan.inputs().is_empty() {
             if !wire.rows.is_empty() {
                 return Err(invalid(
-                    "query_remote_unexpected_rows",
+                    ErrorCode::QUERY_REMOTE_UNEXPECTED_ROWS,
                     "a plan without columns has no invocation rows",
                 ));
             }
@@ -466,13 +465,13 @@ impl StagedPlan {
     pub fn bound_plan(&self, schema: &DeclaredSchema) -> Result<QueryPlan, Diagnostic> {
         if self.hydration().is_some() {
             return Err(invalid(
-                "query_stage_hydration_unresolved",
+                ErrorCode::QUERY_STAGE_HYDRATION_UNRESOLVED,
                 "hydration requires selected identities from the staged transaction",
             ));
         }
         if !self.result_refs().is_empty() {
             return Err(invalid(
-                "query_stage_result_ref_unresolved",
+                ErrorCode::QUERY_STAGE_RESULT_REF_UNRESOLVED,
                 "result references must bind inside the staged transaction",
             ));
         }
@@ -544,7 +543,7 @@ impl StagedRequest {
     ) -> Result<Self, Diagnostic> {
         query_limits.validate_plan().map_err(|_| {
             invalid(
-                "query_remote_query_limits",
+                ErrorCode::QUERY_REMOTE_QUERY_LIMITS,
                 "caller query limits are invalid",
             )
         })?;
@@ -555,7 +554,12 @@ impl StagedRequest {
         let expires = spec
             .prepared_at_unix_ms
             .checked_add(limits.admission_window_milliseconds)
-            .ok_or_else(|| invalid("query_remote_time", "staged request lifetime is invalid"))?;
+            .ok_or_else(|| {
+                invalid(
+                    ErrorCode::QUERY_REMOTE_TIME,
+                    "staged request lifetime is invalid",
+                )
+            })?;
         let wire = RequestWire {
             advertisement: advertisement.fingerprint()?.digest_hex(),
             expires_at_unix_ms: expires,
@@ -578,7 +582,7 @@ impl StagedRequest {
         wire.limits.validate()?;
         if wire.format != QUERY_REMOTE_REQUEST_FORMAT {
             return Err(invalid(
-                "query_remote_format",
+                ErrorCode::QUERY_REMOTE_FORMAT,
                 "unsupported staged request format",
             ));
         }
@@ -594,13 +598,13 @@ impl StagedRequest {
                 > advertisement.admission_window_milliseconds()
         {
             return Err(invalid(
-                "query_remote_time",
+                ErrorCode::QUERY_REMOTE_TIME,
                 "staged request lifetime is invalid",
             ));
         }
         if wire.plans.is_empty() || wire.plans.len() > wire.limits.max_staged_plans as usize {
             return Err(limit(
-                "query_remote_plan_limit",
+                ErrorCode::QUERY_REMOTE_PLAN_LIMIT,
                 "staged plan count exceeds its budget",
             ));
         }
@@ -616,7 +620,7 @@ impl StagedRequest {
         }))
         .map_err(|_| {
             invalid(
-                "query_remote_query_limits",
+                ErrorCode::QUERY_REMOTE_QUERY_LIMITS,
                 "receiver query limits are invalid",
             )
         })?;
@@ -642,7 +646,7 @@ impl StagedRequest {
             || (writes > 0 && wire.kind == Some(StagedKind::Read))
         {
             return Err(invalid(
-                "query_remote_kind",
+                ErrorCode::QUERY_REMOTE_KIND,
                 "transaction kind refuses the staged operations",
             ));
         }
@@ -733,7 +737,7 @@ impl StagedRequest {
     ) -> Result<Self, Diagnostic> {
         limits.validate_plan().map_err(|_| {
             invalid(
-                "query_remote_query_limits",
+                ErrorCode::QUERY_REMOTE_QUERY_LIMITS,
                 "receiver query limits are invalid",
             )
         })?;
@@ -770,7 +774,7 @@ impl StagedRequest {
         let request = Self::rebuild(wire, schema, advertisement, limits, None)?;
         if request.encode()?.as_slice() != bytes {
             return Err(invalid(
-                "query_remote_noncanonical",
+                ErrorCode::QUERY_REMOTE_NONCANONICAL,
                 "staged request reconstruction changes canonical bytes",
             ));
         }
@@ -795,7 +799,7 @@ impl StagedRequest {
             || self.wire.prepared_at_unix_ms > now_unix_ms.saturating_add(MAX_REMOTE_CLOCK_SKEW_MS)
         {
             return Err(invalid(
-                "query_remote_expired",
+                ErrorCode::QUERY_REMOTE_EXPIRED,
                 "staged request is expired or prepared beyond the clock-skew allowance",
             ));
         }
@@ -1276,7 +1280,7 @@ impl SdkDiagnosticProjection {
         )?;
         if bytes.len() > MAX_REMOTE_ENVELOPE_BYTES {
             return Err(limit(
-                "query_remote_diagnostic_limit",
+                ErrorCode::QUERY_REMOTE_DIAGNOSTIC_LIMIT,
                 "SDK diagnostic exceeds its byte ceiling",
             ));
         }
@@ -1285,7 +1289,7 @@ impl SdkDiagnosticProjection {
 }
 fn bad_diagnostic() -> Diagnostic {
     invalid(
-        "query_remote_diagnostic",
+        ErrorCode::QUERY_REMOTE_DIAGNOSTIC,
         "staged reply has an invalid SDK diagnostic projection",
     )
 }
@@ -1517,7 +1521,7 @@ impl VerifiedStagedReply {
             && matches!(raw.outcome, OutcomeWire::Committed)
         {
             return Err(invalid(
-                "query_remote_answer_count",
+                ErrorCode::QUERY_REMOTE_ANSWER_COUNT,
                 "staged reply answer count differs from its plan stack",
             ));
         }
@@ -1536,7 +1540,7 @@ impl VerifiedStagedReply {
         let correlations = validate_reply(&wire, request)?;
         if to_canonical_json_with_limits(&wire, STAGED_REMOTE_CODEC_LIMITS)?.as_slice() != payload {
             return Err(invalid(
-                "query_remote_noncanonical",
+                ErrorCode::QUERY_REMOTE_NONCANONICAL,
                 "staged reply reconstruction changes canonical bytes",
             ));
         }
@@ -1599,7 +1603,7 @@ fn validate_reply(
                     )
                     .map_err(|_| {
                         limit(
-                            "query_remote_execution_timeline_limit",
+                            ErrorCode::QUERY_REMOTE_EXECUTION_TIMELINE_LIMIT,
                             "Execution timeline exceeds the request statement bound",
                         )
                     })?;
@@ -1609,14 +1613,14 @@ fn validate_reply(
             Ok(vec![])
         } else {
             Err(invalid(
-                "query_remote_partial_answers",
+                ErrorCode::QUERY_REMOTE_PARTIAL_ANSWERS,
                 "failed transactions do not expose partial answers",
             ))
         };
     }
     if wire.answers.len() != request.plans().len() {
         return Err(invalid(
-            "query_remote_answer_count",
+            ErrorCode::QUERY_REMOTE_ANSWER_COUNT,
             "answer count does not match the staged stack",
         ));
     }
@@ -1636,7 +1640,7 @@ fn validate_reply(
             let iids = entry.hydration_iids(&wire.answers[dependency.source_plan as usize])?;
             let StagedAnswer::Documents { documents } = answer else {
                 return Err(invalid(
-                    "query_stage_hydration_answer",
+                    ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                     "hydration must return documents",
                 ));
             };
@@ -1657,7 +1661,7 @@ fn validate_reply(
             });
             if !roots.eq(iids.iter().map(|id| Some(id.as_str()))) {
                 return Err(invalid(
-                    "query_stage_hydration_answer",
+                    ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                     "hydration documents must match the selected partition identities in first-selected order",
                 ));
             }
@@ -1668,7 +1672,7 @@ fn validate_reply(
             dimensions[index] = dimensions[index].saturating_add(count);
             if ceilings[index].is_some_and(|maximum| dimensions[index] > maximum) {
                 return Err(limit(
-                    "query_remote_answer_dimensions",
+                    ErrorCode::QUERY_REMOTE_ANSWER_DIMENSIONS,
                     "aggregate staged evidence exceeds its semantic answer budget",
                 ));
             }
@@ -1722,7 +1726,12 @@ pub fn decode_remote_value_with_limits(
     limits: crate::limits::CodecLimits,
 ) -> Result<RemoteValue, Diagnostic> {
     serde_json::from_value::<ValueWire>(value)
-        .map_err(|_| invalid("query_remote_answer_concept", "invalid staged row cell"))?
+        .map_err(|_| {
+            invalid(
+                ErrorCode::QUERY_REMOTE_ANSWER_CONCEPT,
+                "invalid staged row cell",
+            )
+        })?
         .rebuild(limits)
 }
 
@@ -1802,7 +1811,7 @@ fn decode_answer(
     }
     Ok(
         match serde_json::from_value(value)
-            .map_err(|_| invalid("query_remote_answer_kind", "invalid staged answer"))?
+            .map_err(|_| invalid(ErrorCode::QUERY_REMOTE_ANSWER_KIND, "invalid staged answer"))?
         {
             Wire::Rows { rows } => StagedAnswer::Rows {
                 rows: rows
@@ -1897,7 +1906,7 @@ fn validate_answer(
 
     let bad = || {
         invalid(
-            "query_remote_answer_kind",
+            ErrorCode::QUERY_REMOTE_ANSWER_KIND,
             "staged evidence does not match its plan operation and output",
         )
     };
@@ -2037,14 +2046,14 @@ fn preflight_reply_payload(
     }
     let peek: Peek<'_> = serde_json::from_slice(payload).map_err(|_| {
         invalid(
-            "query_remote_reply_shape",
+            ErrorCode::QUERY_REMOTE_REPLY_SHAPE,
             "staged reply has an invalid framing shape",
         )
     })?;
     validate_reply_binding(peek.format, peek.nonce, peek.request, request)?;
     let outcome: OutcomePeek<'_> = serde_json::from_str(peek.outcome.get()).map_err(|_| {
         invalid(
-            "query_remote_reply_shape",
+            ErrorCode::QUERY_REMOTE_REPLY_SHAPE,
             "staged reply has an invalid outcome framing",
         )
     })?;
@@ -2059,13 +2068,13 @@ fn preflight_reply_payload(
         "failed" => {
             if peek.answers.get() != "[]" {
                 return Err(invalid(
-                    "query_remote_partial_answers",
+                    ErrorCode::QUERY_REMOTE_PARTIAL_ANSWERS,
                     "failed transactions do not expose partial answers",
                 ));
             }
             let diagnostic = outcome.diagnostic.ok_or_else(|| {
                 invalid(
-                    "query_remote_reply_shape",
+                    ErrorCode::QUERY_REMOTE_REPLY_SHAPE,
                     "staged failed reply is missing its diagnostic",
                 )
             })?;
@@ -2078,7 +2087,7 @@ fn preflight_reply_payload(
             )
         }
         _ => Err(invalid(
-            "query_remote_reply_shape",
+            ErrorCode::QUERY_REMOTE_REPLY_SHAPE,
             "staged reply has an unsupported outcome",
         )),
     }
@@ -2108,7 +2117,7 @@ fn preflight_diagnostic(bytes: &[u8], statement_limit: u32) -> Result<(), Diagno
     let peek: Peek<'_> = serde_json::from_slice(bytes).map_err(|_| {
         if bytes.len() > crate::limits::MAX_DIAGNOSTIC_BYTES {
             limit(
-                "query_remote_diagnostic_limit",
+                ErrorCode::QUERY_REMOTE_DIAGNOSTIC_LIMIT,
                 "SDK diagnostic exceeds its byte ceiling",
             )
         } else {
@@ -2127,7 +2136,7 @@ fn preflight_diagnostic(bytes: &[u8], statement_limit: u32) -> Result<(), Diagno
     }
     if ordinary_bytes > crate::limits::MAX_DIAGNOSTIC_BYTES {
         return Err(limit(
-            "query_remote_diagnostic_limit",
+            ErrorCode::QUERY_REMOTE_DIAGNOSTIC_LIMIT,
             "SDK diagnostic exceeds its byte ceiling",
         ));
     }

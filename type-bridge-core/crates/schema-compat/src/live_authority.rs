@@ -8,7 +8,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::reserved::{
     LEGACY_CUTOVER_ANCHOR_ENTITY, LEGACY_CUTOVER_ANCHOR_FINGERPRINT, LEGACY_CUTOVER_ANCHOR_KEY,
     LEGACY_CUTOVER_ANCHOR_SCOPE, MANAGED_CONTROL_ENTITY, MANAGED_CONTROL_LEASE_FENCE,
@@ -85,7 +86,7 @@ pub fn managed_fence_schema_presence(export: &str) -> Result<LiveQueryControlPre
     let full = parse_live_authority_export(
         export,
         is_managed_fence_label,
-        "migration_typedb_control_schema_mismatch",
+        ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
         "reserved fence-mirror schema differs from the frozen contract",
     )?;
     managed_fence_presence_from_declared(&full.declared, &full.stripped_offsets, false)
@@ -101,7 +102,7 @@ pub fn legacy_ledger_schema_presence(export: &str) -> Result<LiveLegacyLedgerPre
     let full = parse_live_authority_export(
         export,
         is_legacy_ledger_label,
-        "migration_typedb_legacy_ledger_mismatch",
+        ErrorCode::MIGRATION_TYPEDB_LEGACY_LEDGER_MISMATCH,
         "legacy migration-ledger facts differ from the frozen v1 contract",
     )?;
     legacy_ledger_presence_from_declared(&full.declared, &full.stripped_offsets)
@@ -115,7 +116,7 @@ pub fn import_legacy_fence_schema_presence(
     let full = parse_live_authority_export(
         export,
         |label| label.starts_with(type_bridge_contract::reserved::IMPORT_LEGACY_INTERNAL_PREFIX),
-        "migration_typedb_control_schema_mismatch",
+        ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
         "legacy fence schema differs from its frozen import contract",
     )?;
     managed_fence_presence_from_declared(&full.declared, &full.stripped_offsets, true)
@@ -127,8 +128,7 @@ fn import_fence_schema() -> Result<DeclaredSchema, Diagnostic> {
     )
     .map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "migration_import_control_schema_invalid",
+            ErrorCode::MIGRATION_IMPORT_CONTROL_SCHEMA_INVALID,
             "frozen import schema cannot be decoded",
         )
     })
@@ -153,15 +153,13 @@ pub fn without_import_control(full: DeclaredSchema) -> Result<(DeclaredSchema, b
         let id = fact.id();
         let source = full.source(&id).cloned().ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_import_control_provenance",
+                ErrorCode::MIGRATION_IMPORT_CONTROL_PROVENANCE,
                 "control fact has no source provenance",
             )
         })?;
         let value = serde_json::to_value(&id).map_err(|_| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_import_control_identity",
+                ErrorCode::MIGRATION_IMPORT_CONTROL_IDENTITY,
                 "control fact identity cannot be inspected",
             )
         })?;
@@ -180,8 +178,7 @@ pub fn without_import_control(full: DeclaredSchema) -> Result<(DeclaredSchema, b
     if old.declared_identity_fingerprint() != import_fence_schema()?.declared_identity_fingerprint()
     {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_import_control_schema_mismatch",
+            ErrorCode::MIGRATION_IMPORT_CONTROL_SCHEMA_MISMATCH,
             "retained legacy control schema differs from the frozen managed partition",
         ));
     }
@@ -212,8 +209,7 @@ fn managed_fence_presence_from_declared(
     };
     if !contains_exact_schema_subset(full, &expected) {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved fence-mirror schema differs from the frozen contract",
         ));
     }
@@ -234,8 +230,7 @@ fn legacy_ledger_presence_from_declared(
     let expected = frozen_legacy_ledger_schema()?;
     if !contains_exact_schema_subset(full, &expected) {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_legacy_ledger_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_LEGACY_LEDGER_MISMATCH,
             "legacy migration-ledger facts differ from the frozen v1 contract",
         ));
     }
@@ -249,7 +244,7 @@ fn legacy_ledger_presence_from_declared(
 fn parse_live_authority_export(
     export: &str,
     relevant_label: fn(&str) -> bool,
-    mismatch_code: &'static str,
+    mismatch_code: ErrorCode,
     mismatch_message: &'static str,
 ) -> Result<ParsedLiveAuthorityExport, Diagnostic> {
     let presence_source = match writer_authority_presence_source(export, relevant_label) {
@@ -261,8 +256,7 @@ fn parse_live_authority_export(
             )
             .map_err(|_| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_empty_projection_invalid",
+                    ErrorCode::MIGRATION_TYPEDB_EMPTY_PROJECTION_INVALID,
                     "empty writer-authority projection cannot form a declared schema",
                 )
             })?;
@@ -272,11 +266,7 @@ fn parse_live_authority_export(
             });
         }
         WriterAuthorityPresenceSource::KnownMismatch => {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                mismatch_code,
-                mismatch_message,
-            ));
+            return Err(failure(mismatch_code, mismatch_message));
         }
         WriterAuthorityPresenceSource::Projected(source) => source,
         WriterAuthorityPresenceSource::Unfiltered => export.to_owned(),
@@ -286,8 +276,7 @@ fn parse_live_authority_export(
         released_typeql_to_declared_presence_projection_with_references(document, &presence_source)
             .map_err(|_| {
                 failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_typedb_export_invalid",
+                    ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
                     "TypeDB schema export cannot be normalized into V2 facts",
                 )
             })?;
@@ -723,8 +712,7 @@ fn schema_mentions_labels(
     for fact in schema.facts() {
         let identity = serde_json::to_value(fact.id()).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_fact_identity_encode_failed",
+                ErrorCode::MIGRATION_TYPEDB_FACT_IDENTITY_ENCODE_FAILED,
                 "schema fact identity cannot be inspected for reserved labels",
             )
         })?;
@@ -749,22 +737,19 @@ fn expected_facts_carry_stripped_extensions(
     for fact in expected.facts() {
         let source = actual.source(&fact.id()).ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_export_missing_provenance",
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE,
                 "normalized TypeDB export fact has no source provenance",
             )
         })?;
         let start = usize::try_from(source.byte_start()).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_export_invalid_provenance",
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID_PROVENANCE,
                 "normalized TypeDB export provenance exceeds the host byte range",
             )
         })?;
         let end = usize::try_from(source.byte_end()).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_export_invalid_provenance",
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID_PROVENANCE,
                 "normalized TypeDB export provenance exceeds the host byte range",
             )
         })?;
@@ -845,8 +830,7 @@ pub fn rebuild_live_query_authority(
     let parsed = released_typeql_to_declared_lossless_projection_with_references(document, export)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_export_invalid",
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
                 "TypeDB schema export cannot be normalized into V2 facts",
             )
         })?;
@@ -882,15 +866,13 @@ fn partition_declared_schema(full: DeclaredSchema) -> Result<QueryAuthorityParti
         let id = fact.id();
         let source = full.source(&id).cloned().ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_export_missing_provenance",
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE,
                 "normalized TypeDB export fact has no source provenance",
             )
         })?;
         let id_value = serde_json::to_value(&id).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_fact_identity_encode_failed",
+                ErrorCode::MIGRATION_TYPEDB_FACT_IDENTITY_ENCODE_FAILED,
                 "schema fact identity cannot be inspected for reserved labels",
             )
         })?;
@@ -907,16 +889,14 @@ fn partition_declared_schema(full: DeclaredSchema) -> Result<QueryAuthorityParti
     let user =
         DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), user).map_err(|_| {
             failure(
-                DiagnosticCategory::Integrity,
-                "reserved_schema_cross_reference",
+                ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                 "user schema facts reference the reserved TypeDB control namespace",
             )
         })?;
     let internal = DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), internal)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::Integrity,
-                "reserved_schema_cross_reference",
+                ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                 "reserved TypeDB control facts reference user schema declarations",
             )
         })?;
@@ -924,8 +904,7 @@ fn partition_declared_schema(full: DeclaredSchema) -> Result<QueryAuthorityParti
         DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), legacy_control).map_err(
             |_| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "reserved_schema_cross_reference",
+                    ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "legacy migration-ledger facts reference user schema declarations",
                 )
             },
@@ -943,8 +922,7 @@ fn verify_fence_mirror_partition(internal: &DeclaredSchema) -> Result<(), Diagno
     let expected = frozen_fence_mirror_schema()?;
     if internal.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved fence-mirror schema differs from the frozen contract",
         ));
     }
@@ -955,8 +933,7 @@ fn frozen_fence_mirror_schema() -> Result<DeclaredSchema, Diagnostic> {
     let expected_document = DocumentId::new("typebridge-managed-fence-schema.typeql")?;
     typeql_to_declared(expected_document, MANAGED_FENCE_SCHEMA_TYPEQL).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_frozen_schema_invalid",
+            ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
             "frozen TypeDB fence-mirror schema cannot be normalized",
         )
     })
@@ -969,8 +946,7 @@ fn verify_legacy_control_partition(legacy_control: &DeclaredSchema) -> Result<()
     let expected = frozen_legacy_ledger_schema()?;
     if legacy_control.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_legacy_ledger_mismatch",
+            ErrorCode::MIGRATION_TYPEDB_LEGACY_LEDGER_MISMATCH,
             "legacy migration-ledger facts differ from the frozen v1 contract",
         ));
     }
@@ -981,8 +957,7 @@ fn frozen_legacy_ledger_schema() -> Result<DeclaredSchema, Diagnostic> {
     let expected_document = DocumentId::new("typebridge-legacy-ledger-schema.typeql")?;
     typeql_to_declared(expected_document, LEGACY_LEDGER_SCHEMA_TYPEQL).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_frozen_schema_invalid",
+            ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
             "frozen legacy migration-ledger schema cannot be normalized",
         )
     })
@@ -999,8 +974,7 @@ fn rebuild_candidate_state(
         .semantic_profile()
         .ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_candidate_profile_missing",
+                ErrorCode::MIGRATION_TYPEDB_CANDIDATE_PROFILE_MISSING,
                 "candidate managed state carries no semantic-profile identity",
             )
         })?
@@ -1016,8 +990,7 @@ fn rebuild_candidate_state(
             let id = fact.id();
             let source = user.source(&id).cloned().ok_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_export_missing_provenance",
+                    ErrorCode::MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE,
                     "normalized TypeDB export fact has no source provenance",
                 )
             })?;
@@ -1031,8 +1004,7 @@ fn rebuild_candidate_state(
     )
     .map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_observation_rebuild_failed",
+            ErrorCode::MIGRATION_TYPEDB_OBSERVATION_REBUILD_FAILED,
             "live managed facts cannot form a declared schema under the candidate context",
         )
     })?;
@@ -1048,8 +1020,7 @@ fn map_schema_error(error: DeltaError) -> Diagnostic {
             .map(|entry| entry.diagnostic().clone())
             .unwrap_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_observation_rebuild_failed",
+                    ErrorCode::MIGRATION_TYPEDB_OBSERVATION_REBUILD_FAILED,
                     "live managed schema does not resolve under the candidate context",
                 )
             }),
@@ -1074,12 +1045,8 @@ fn value_mentions_legacy_control_label(value: &Value) -> bool {
     }
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

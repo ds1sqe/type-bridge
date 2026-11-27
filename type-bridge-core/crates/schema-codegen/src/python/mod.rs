@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod render;
 
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -83,7 +84,7 @@ impl PythonEmitter {
             || projection.code_resources() != resources
         {
             return Err(invalid(
-                "python_emitter_evidence_mismatch",
+                ErrorCode::PYTHON_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, handler, or resource evidence does not match this emitter",
             ));
         }

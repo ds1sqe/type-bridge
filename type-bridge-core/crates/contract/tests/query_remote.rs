@@ -1952,18 +1952,14 @@ fn missing_player_proof_cell_keeps_coordinates_in_signed_failure() {
 
 #[test]
 fn pre_request_failure_preserves_diagnostics_and_authenticates() {
-    use type_bridge_contract::diagnostic::{
-        Diagnostic, DiagnosticCategory, DiagnosticCode, DiagnosticPath, DiagnosticPathSegment,
-    };
-    let diagnostic = Diagnostic::new(
-        DiagnosticCategory::ResourceLimit,
-        DiagnosticCode::new("staged_admission_full").unwrap(),
-        "queue is full",
-    )
-    .with_detail("capacity", 3_i64)
-    .with_path(DiagnosticPath::from_segments(vec![
-        DiagnosticPathSegment::Field("plans".into()),
-    ]));
+    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticPath, DiagnosticPathSegment};
+    use type_bridge_contract::error_code::ErrorCode;
+
+    let diagnostic = Diagnostic::new(ErrorCode::QUERY_REMOTE_ADMISSION_WINDOW, "queue is full")
+        .with_detail("capacity", 3_i64)
+        .with_path(DiagnosticPath::from_segments(vec![
+            DiagnosticPathSegment::Field("plans".into()),
+        ]));
     let nonce = "staged_failure_nonce_0001";
     let failure = StagedFailure::new(Some(nonce.into()), &diagnostic).unwrap();
     let keys = Keys::new();
@@ -2003,12 +1999,8 @@ fn pre_request_failure_preserves_diagnostics_and_authenticates() {
 
 #[test]
 fn pre_request_failure_rejects_invalid_payloads_and_fallback_is_bounded() {
-    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
-    let diagnostic = Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new("staged_refused").unwrap(),
-        "refused",
-    );
+    use type_bridge_contract::diagnostic::Diagnostic;
+    let diagnostic = Diagnostic::new(ErrorCode::WRITE_POLICY_REFUSED, "refused");
     let failure = StagedFailure::new(None, &diagnostic).unwrap();
     let value = serde_json::to_value(&failure).unwrap();
     for (field, replacement) in [

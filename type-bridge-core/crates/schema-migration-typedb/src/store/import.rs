@@ -9,6 +9,7 @@ use crate::legacy_ledger::{
 };
 use serde::{Deserialize, Serialize};
 use type_bridge_contract::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::CodecLimits;
 use type_bridge_contract::reserved::{
     IMPORT_COMPLETE_RECORD_KIND, IMPORT_LEGACY_JOURNAL_CONTROL_SCHEMA_TYPEQL,
@@ -61,17 +62,12 @@ struct ImportRow {
 
 fn pending() -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_journal_import_pending",
+        ErrorCode::MIGRATION_JOURNAL_IMPORT_PENDING,
         "run migration apply, rollback or upgrade-profile to import the legacy journal",
     )
 }
 fn invalid(message: &'static str) -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_journal_import_invalid",
-        message,
-    )
+    failure(ErrorCode::MIGRATION_JOURNAL_IMPORT_INVALID, message)
 }
 
 async fn legacy_read(
@@ -454,8 +450,7 @@ impl TypeDbMigrationStore<'_> {
             || import_rows_digest(&source.rows) != complete.source_records_digest
         {
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_old_writer_after_import",
+                ErrorCode::MIGRATION_OLD_WRITER_AFTER_IMPORT,
                 "the old journal changed after import; stop old migration runners and reconcile history",
             ));
         }
@@ -487,12 +482,11 @@ impl TypeDbMigrationStore<'_> {
                 .await
                 .map_err(|error| {
                     let code = if error.is_contract_violation() {
-                        "migration_journal_import_invalid"
+                        ErrorCode::MIGRATION_JOURNAL_IMPORT_INVALID
                     } else {
-                        "migration_legacy_applied_set_unreadable"
+                        ErrorCode::MIGRATION_LEGACY_APPLIED_SET_UNREADABLE
                     };
                     failure(
-                        DiagnosticCategory::Integrity,
                         code,
                         "legacy applied partition or cutover sentinel cannot be verified",
                     )

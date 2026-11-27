@@ -1,5 +1,4 @@
 use type_bridge_contract::capability::CapabilityId;
-use type_bridge_contract::diagnostic::DiagnosticCategory;
 use type_bridge_contract::error_code::{ErrorCategory, ErrorCode};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::OwnsFactId;
@@ -51,11 +50,11 @@ fn category_vocabulary_is_exact_without_changing_the_wire_category() {
     assert_eq!(SdkDiagnosticVersion::CURRENT.get(), 1);
 
     assert_eq!(
-        DiagnosticCategory::InvalidContract.as_str(),
+        type_bridge_contract::error_code::ErrorCategory::InvalidContract.as_str(),
         "invalid_contract"
     );
     assert_eq!(
-        DiagnosticCategory::UnsupportedCapability.as_str(),
+        type_bridge_contract::error_code::ErrorCategory::UnsupportedCapability.as_str(),
         "unsupported_capability"
     );
 }

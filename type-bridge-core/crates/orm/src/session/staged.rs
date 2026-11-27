@@ -18,7 +18,7 @@ use crate::match_request::{
     ValidatedMatchResult,
 };
 pub use crate::query_plan_exec::{PlanAnswer, merge_plan_answers};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::failure::Failure;
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::query_remote::{SdkDiagnosticProjection, StagedPlan, StagedRequest};
@@ -1283,12 +1283,9 @@ impl Drop for Execution {
 
 /// Keep a malformed plan answer's structured code in the commit error.
 pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
-    MatchError::new(
-        ErrorCode::find(diagnostic.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-        diagnostic.message(),
-    )
-    .at(MatchErrorPathSegment::Result)
-    .into()
+    MatchError::new(diagnostic.code(), diagnostic.message())
+        .at(MatchErrorPathSegment::Result)
+        .into()
 }
 
 fn result_ref_error(diagnostic: Diagnostic) -> OrmError {
@@ -1331,12 +1328,7 @@ pub(crate) async fn bounded<T>(
 
 /// Refusal of work the proxy route cannot carry.
 pub(crate) fn proxy_refusal(message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::UnsupportedCapability,
-        DiagnosticCode::new("staged_proxy_unsupported")
-            .expect("the static proxy code is canonical"),
-        message,
-    )
+    Diagnostic::new(ErrorCode::STAGED_PROXY_UNSUPPORTED, message)
 }
 
 /// Type a signed staged failure like the direct commit would: the released
@@ -1976,9 +1968,7 @@ impl Transaction {
     fn admit_typed(&self) -> Result<(), PendingError> {
         if self.options.kind == Some(TransactionKind::Schema) {
             return Err(PendingError::NotAllowedInKind(Box::new(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("borrowed_target_not_read_only")
-                    .expect("the static borrowed-target code is canonical"),
+                ErrorCode::BORROWED_TARGET_NOT_READ_ONLY,
                 "typed reads and plans cannot be staged in a schema transaction",
             ))));
         }

@@ -5,7 +5,8 @@ use crate::runtime::{TypeBridgeDatabase, TypeBridgeWriteTransaction};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Condvar, Mutex};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_schema_migration_typedb::MigrationUserSteps;
 
@@ -80,8 +81,7 @@ impl UserSteps {
         let id = MigrationStepId::new(id)?;
         if self.callbacks.contains_key(&id) {
             return Err(crate::diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "migration_user_step_duplicate",
+                ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 "A callback is already registered for this step",
             ));
         }
@@ -166,8 +166,7 @@ impl UserSteps {
 }
 fn failed() -> Diagnostic {
     crate::diagnostic::stable(
-        DiagnosticCategory::InvalidContract,
-        "migration_user_step_failed",
+        ErrorCode::MIGRATION_USER_STEP_FAILED,
         "C migration callback failed; its transaction will be rolled back",
     )
 }

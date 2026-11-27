@@ -225,9 +225,7 @@ pub(crate) fn preflight_json(
     }
     let invalid = || {
         crate::diagnostic::Diagnostic::new(
-            crate::diagnostic::DiagnosticCategory::InvalidContract,
-            crate::diagnostic::DiagnosticCode::new("query_remote_execution_timeline")
-                .expect("static code"),
+            crate::error_code::ErrorCode::QUERY_REMOTE_EXECUTION_TIMELINE,
             "Execution timeline has invalid phase records",
         )
     };
@@ -238,9 +236,7 @@ pub(crate) fn preflight_json(
     if Records(&mut state).deserialize(&mut deserializer).is_err() {
         if state.over_limit {
             return Err(crate::diagnostic::Diagnostic::new(
-                crate::diagnostic::DiagnosticCategory::ResourceLimit,
-                crate::diagnostic::DiagnosticCode::new("query_remote_execution_timeline_limit")
-                    .expect("static code"),
+                crate::error_code::ErrorCode::QUERY_REMOTE_EXECUTION_TIMELINE_LIMIT,
                 "Execution timeline exceeds the request statement bound",
             ));
         }

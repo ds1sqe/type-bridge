@@ -6,7 +6,7 @@ use serde::de::{DeserializeOwned, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::limits::{CANONICAL_CODEC_LIMITS, CodecLimits};
 
 /// A format version owned by a later schema/query/migration envelope.
@@ -53,9 +53,8 @@ pub fn ensure_format_version(
     if actual == supported {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "unsupported_format_version",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::UNSUPPORTED_FORMAT_VERSION,
             "contract format version is not supported",
         )
         .with_detail("actual", i64::from(actual.get()))
@@ -71,9 +70,8 @@ pub fn ensure_codec_version(
     if actual == supported {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "unsupported_codec_version",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::UNSUPPORTED_CODEC_VERSION,
             "canonical codec version is not supported",
         )
         .with_detail("actual", i64::from(actual.get()))
@@ -93,18 +91,16 @@ pub fn to_canonical_json_with_limits<T: Serialize>(
 ) -> Result<Vec<u8>, Diagnostic> {
     let mut value = json_value(value)?;
     normalize_numbers(&mut value).map_err(|()| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "canonical_json_encode_failed",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_ENCODE_FAILED,
             "value contains a number outside the canonical JSON domain",
         )
     })?;
     sort_object_keys(&mut value);
     inspect(&value, 1, limits)?;
     let bytes = serde_json::to_vec(&value).map_err(|_| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "canonical_json_encode_failed",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_ENCODE_FAILED,
             "value cannot be encoded as canonical JSON",
         )
     })?;
@@ -114,9 +110,8 @@ pub fn to_canonical_json_with_limits<T: Serialize>(
 
 pub(crate) fn json_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Diagnostic> {
     serde_json::to_value(value).map_err(|_| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "canonical_json_encode_failed",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_ENCODE_FAILED,
             "value cannot be represented as canonical JSON",
         )
     })
@@ -142,49 +137,43 @@ where
     let mut value = match serde_json::from_slice::<UniqueValue>(bytes) {
         Ok(value) => value.0,
         Err(error) if error.to_string().contains(DUPLICATE_KEY_MARKER) => {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_canonical_json_key",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::DUPLICATE_CANONICAL_JSON_KEY,
                 "canonical JSON objects cannot contain duplicate keys",
             ));
         }
         Err(_) => {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "malformed_canonical_json",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MALFORMED_CANONICAL_JSON,
                 "input is not valid canonical JSON",
             ));
         }
     };
     inspect(&value, 1, limits)?;
     normalize_numbers(&mut value).map_err(|()| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "malformed_canonical_json",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::MALFORMED_CANONICAL_JSON,
             "input is not valid canonical JSON",
         )
     })?;
     sort_object_keys(&mut value);
     let canonical = serde_json::to_vec(&value).map_err(|_| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "canonical_json_encode_failed",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_ENCODE_FAILED,
             "decoded JSON cannot be re-encoded",
         )
     })?;
     if canonical != bytes {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "non_canonical_json",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::NON_CANONICAL_JSON,
             "input is valid JSON but not the canonical encoding",
         )
         .with_detail("actual_bytes", count(bytes.len()))
         .with_detail("canonical_bytes", count(canonical.len())));
     }
     serde_json::from_value(value).map_err(|_| {
-        Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "invalid_canonical_value",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::INVALID_CANONICAL_VALUE,
             "canonical JSON does not satisfy the requested contract type",
         )
     })
@@ -360,9 +349,8 @@ fn normalize_numbers(value: &mut Value) -> Result<(), ()> {
 
 fn inspect(value: &Value, depth: usize, limits: CodecLimits) -> Result<(), Diagnostic> {
     if depth > limits.max_depth {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
-            "canonical_json_too_deep",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_TOO_DEEP,
             "canonical JSON exceeds the nesting-depth ceiling",
         )
         .with_detail("maximum_depth", count(limits.max_depth)));
@@ -392,9 +380,8 @@ fn ensure_bytes(actual: usize, limits: CodecLimits) -> Result<(), Diagnostic> {
     if actual <= limits.max_bytes {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
-            "canonical_json_too_large",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_JSON_TOO_LARGE,
             "canonical JSON exceeds the byte ceiling",
         )
         .with_detail("actual_bytes", count(actual))
@@ -405,9 +392,8 @@ fn ensure_collection(actual: usize, limits: CodecLimits) -> Result<(), Diagnosti
     if actual <= limits.max_collection_len {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
-            "canonical_collection_too_large",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_COLLECTION_TOO_LARGE,
             "canonical JSON collection exceeds its member ceiling",
         )
         .with_detail("actual_items", count(actual))
@@ -418,9 +404,8 @@ fn ensure_string(actual: usize, limits: CodecLimits) -> Result<(), Diagnostic> {
     if actual <= limits.max_string_bytes {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
-            "canonical_string_too_large",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::CANONICAL_STRING_TOO_LARGE,
             "canonical JSON string exceeds its byte ceiling",
         )
         .with_detail("actual_bytes", count(actual))

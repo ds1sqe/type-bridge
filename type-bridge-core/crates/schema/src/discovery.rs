@@ -6,8 +6,9 @@ use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::schema::{
     DocumentFingerprint, DocumentId, MAX_DOCUMENT_ID_BYTES, SchemaDiagnostic, SchemaDiagnostics,
     SchemaDocumentSetFingerprint,
@@ -527,28 +528,32 @@ where
     let manifest_input = manifest.as_ref();
     let manifest_parent = manifest_input.parent().ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_has_no_root",
+            ErrorCode::SCHEMA_MANIFEST_HAS_NO_ROOT,
             "schema-set manifest must have a containing directory",
             [("manifest", display_path(manifest_input))],
         )
     })?;
-    let root = canonicalize_path(source, manifest_parent, "schema_root_unavailable")?;
-    let canonical_manifest =
-        canonicalize_path(source, manifest_input, "schema_manifest_unavailable")?;
+    let root = canonicalize_path(source, manifest_parent, ErrorCode::SCHEMA_ROOT_UNAVAILABLE)?;
+    let canonical_manifest = canonicalize_path(
+        source,
+        manifest_input,
+        ErrorCode::SCHEMA_MANIFEST_UNAVAILABLE,
+    )?;
     if !canonical_manifest.starts_with(&root) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_root_escape",
+            ErrorCode::SCHEMA_MANIFEST_ROOT_ESCAPE,
             "schema-set manifest resolves outside its schema root",
             [("manifest", display_path(manifest_input))],
         ));
     }
-    let manifest_metadata = metadata(source, &canonical_manifest, "schema_manifest_unavailable")?;
+    let manifest_metadata = metadata(
+        source,
+        &canonical_manifest,
+        ErrorCode::SCHEMA_MANIFEST_UNAVAILABLE,
+    )?;
     if manifest_metadata.kind != SchemaSourceKind::File {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_not_regular",
+            ErrorCode::SCHEMA_MANIFEST_NOT_REGULAR,
             "schema-set manifest must resolve to a regular file",
             [("manifest", display_path(manifest_input))],
         ));
@@ -558,8 +563,7 @@ where
     let patterns = validate_patterns(patterns, limits)?;
     if patterns.is_empty() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "empty_schema_source_patterns",
+            ErrorCode::EMPTY_SCHEMA_SOURCE_PATTERNS,
             "schema-set manifest must select at least one source pattern",
             std::iter::empty::<(&str, String)>(),
         ));
@@ -618,28 +622,32 @@ where
     let manifest_input = manifest.as_ref();
     let manifest_parent = manifest_input.parent().ok_or_else(|| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_has_no_root",
+            ErrorCode::SCHEMA_MANIFEST_HAS_NO_ROOT,
             "schema-set manifest must have a containing directory",
             [("manifest", display_path(manifest_input))],
         )
     })?;
-    let root = canonicalize_path(source, manifest_parent, "schema_root_unavailable")?;
-    let canonical_manifest =
-        canonicalize_path(source, manifest_input, "schema_manifest_unavailable")?;
+    let root = canonicalize_path(source, manifest_parent, ErrorCode::SCHEMA_ROOT_UNAVAILABLE)?;
+    let canonical_manifest = canonicalize_path(
+        source,
+        manifest_input,
+        ErrorCode::SCHEMA_MANIFEST_UNAVAILABLE,
+    )?;
     if !canonical_manifest.starts_with(&root) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_root_escape",
+            ErrorCode::SCHEMA_MANIFEST_ROOT_ESCAPE,
             "schema-set manifest resolves outside its schema root",
             [("manifest", display_path(manifest_input))],
         ));
     }
-    let manifest_metadata = metadata(source, &canonical_manifest, "schema_manifest_unavailable")?;
+    let manifest_metadata = metadata(
+        source,
+        &canonical_manifest,
+        ErrorCode::SCHEMA_MANIFEST_UNAVAILABLE,
+    )?;
     if manifest_metadata.kind != SchemaSourceKind::File {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_not_regular",
+            ErrorCode::SCHEMA_MANIFEST_NOT_REGULAR,
             "schema-set manifest must resolve to a regular file",
             [("manifest", display_path(manifest_input))],
         ));
@@ -719,7 +727,7 @@ where
     for value in patterns {
         if validated.len() >= limits.max_patterns() {
             return Err(resource_failure(
-                "schema_source_pattern_count_limit",
+                ErrorCode::SCHEMA_SOURCE_PATTERN_COUNT_LIMIT,
                 "schema source pattern count exceeds its configured limit",
                 [("maximum", limits.max_patterns().to_string())],
             ));
@@ -777,7 +785,8 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
             .then_with(|| left.raw_portable.cmp(&right.raw_portable))
     });
 
-    let manifest_identity = metadata(source, manifest, "schema_manifest_unavailable")?.identity;
+    let manifest_identity =
+        metadata(source, manifest, ErrorCode::SCHEMA_MANIFEST_UNAVAILABLE)?.identity;
     let mut selected = Vec::new();
     let mut ownership: BTreeMap<String, String> = BTreeMap::new();
 
@@ -790,8 +799,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
             matched = true;
             if !candidate.portable.ends_with(".yaml") {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_source_not_yaml",
+                    ErrorCode::SCHEMA_SOURCE_NOT_YAML,
                     "schema source patterns may select only lowercase .yaml files",
                     [
                         ("pattern", pattern.original.clone()),
@@ -803,8 +811,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
                 CandidateKind::File(canonical) => canonical,
                 CandidateKind::RootEscape => {
                     return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "schema_source_symlink_escape",
+                        ErrorCode::SCHEMA_SOURCE_SYMLINK_ESCAPE,
                         "schema source resolves outside the canonical schema root",
                         [("path", candidate.portable.clone())],
                     ));
@@ -813,8 +820,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
                 | CandidateKind::NonRegular
                 | CandidateKind::Unavailable => {
                     return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "schema_source_not_regular",
+                        ErrorCode::SCHEMA_SOURCE_NOT_REGULAR,
                         "schema source must resolve to a regular file",
                         [("path", candidate.portable.clone())],
                     ));
@@ -823,8 +829,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
             let owner_key = candidate.raw_portable.clone();
             if let Some(first_pattern) = ownership.get(&owner_key) {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "overlapping_schema_source_patterns",
+                    ErrorCode::OVERLAPPING_SCHEMA_SOURCE_PATTERNS,
                     "schema source is selected by more than one pattern",
                     [
                         ("path", candidate.portable.clone()),
@@ -837,8 +842,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
             let state = PathState::capture(source, &candidate.lexical, canonical)?;
             if state.target.identity == manifest_identity {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_manifest_selected_as_source",
+                    ErrorCode::SCHEMA_MANIFEST_SELECTED_AS_SOURCE,
                     "schema source pattern may not select the schema-set manifest",
                     [("path", candidate.portable.clone())],
                 ));
@@ -853,8 +857,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
         }
         if !matched {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "empty_schema_source_pattern",
+                ErrorCode::EMPTY_SCHEMA_SOURCE_PATTERN,
                 "every schema source pattern must match at least one source",
                 [("pattern", pattern.original.clone())],
             ));
@@ -863,7 +866,7 @@ fn select_sources<S: SchemaSourceService + ?Sized>(
 
     if selected.len() > limits.parse_limits().max_documents() {
         return Err(resource_failure(
-            "schema_document_count_limit",
+            ErrorCode::SCHEMA_DOCUMENT_COUNT_LIMIT,
             "discovered schema document count exceeds its configured limit",
             [
                 ("actual", selected.len().to_string()),
@@ -892,7 +895,7 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
 ) -> Result<(), SchemaDiagnostics> {
     if depth > limits.max_depth() {
         return Err(resource_failure(
-            "schema_discovery_depth_limit",
+            ErrorCode::SCHEMA_DISCOVERY_DEPTH_LIMIT,
             "schema source discovery exceeds its configured directory depth",
             [("maximum", limits.max_depth().to_string())],
         ));
@@ -901,8 +904,7 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
         .read_directory_names(physical_directory)
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_directory_unavailable",
+                ErrorCode::SCHEMA_DIRECTORY_UNAVAILABLE,
                 "schema source directory cannot be read",
                 [("path", display_path(physical_directory))],
             )
@@ -912,14 +914,14 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
     for file_name in entries {
         *inspected = inspected.checked_add(1).ok_or_else(|| {
             resource_failure(
-                "schema_discovery_entry_limit",
+                ErrorCode::SCHEMA_DISCOVERY_ENTRY_LIMIT,
                 "schema source discovery entry count overflowed",
                 std::iter::empty::<(&str, String)>(),
             )
         })?;
         if *inspected > limits.max_entries() {
             return Err(resource_failure(
-                "schema_discovery_entry_limit",
+                ErrorCode::SCHEMA_DISCOVERY_ENTRY_LIMIT,
                 "schema source discovery exceeds its configured entry limit",
                 [("maximum", limits.max_entries().to_string())],
             ));
@@ -927,8 +929,7 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
 
         let file_name = file_name.into_string().map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_source_path_not_utf8",
+                ErrorCode::SCHEMA_SOURCE_PATH_NOT_UTF8,
                 "schema source paths must be valid UTF-8",
                 std::iter::empty::<(&str, String)>(),
             )
@@ -967,8 +968,7 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
                 .is_some_and(|metadata| metadata.kind == SchemaSourceKind::Symlink)
             {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_source_symlink_escape",
+                    ErrorCode::SCHEMA_SOURCE_SYMLINK_ESCAPE,
                     "schema source directory resolves outside the canonical schema root",
                     [("path", normalized_segments.join("/"))],
                 ));
@@ -978,11 +978,10 @@ fn walk_directory<S: SchemaSourceService + ?Sized>(
             continue;
         }
         let canonical_directory =
-            canonicalize_path(source, &lexical, "schema_directory_unavailable")?;
+            canonicalize_path(source, &lexical, ErrorCode::SCHEMA_DIRECTORY_UNAVAILABLE)?;
         if ancestors.contains(&canonical_directory) {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_source_symlink_cycle",
+                ErrorCode::SCHEMA_SOURCE_SYMLINK_CYCLE,
                 "schema source directory symlink forms a cycle",
                 [("path", normalized_segments.join("/"))],
             ));
@@ -1065,8 +1064,7 @@ fn reject_path_collisions(selected: &[SelectedSource]) -> Result<(), SchemaDiagn
         if let Some(first) = collisions.get(&key) {
             if first != &source.raw_portable {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_source_path_collision",
+                    ErrorCode::SCHEMA_SOURCE_PATH_COLLISION,
                     "schema sources collide after NFC normalization or Unicode case-folding",
                     [
                         ("first_path", first.clone()),
@@ -1081,8 +1079,7 @@ fn reject_path_collisions(selected: &[SelectedSource]) -> Result<(), SchemaDiagn
     for source in selected {
         if source.raw_portable != source.portable {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_source_path_not_nfc",
+                ErrorCode::SCHEMA_SOURCE_PATH_NOT_NFC,
                 "schema source paths must use NFC spelling",
                 [("path", source.raw_portable.clone())],
             ));
@@ -1096,8 +1093,7 @@ fn reject_file_aliases(selected: &[SelectedSource]) -> Result<(), SchemaDiagnost
     for source in selected {
         if let Some(first) = identities.get(&source.state.target.identity) {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_source_file_alias",
+                ErrorCode::SCHEMA_SOURCE_FILE_ALIAS,
                 "multiple schema source paths resolve to the same file identity",
                 [
                     ("first_path", first.clone()),
@@ -1129,7 +1125,7 @@ fn capture_sources<S: SchemaSourceService + ?Sized>(
         }
         if source.state.target.len > limits.max_document_bytes() as u64 {
             return Err(resource_failure(
-                "schema_document_size_limit",
+                ErrorCode::SCHEMA_DOCUMENT_SIZE_LIMIT,
                 "schema source exceeds its configured byte limit",
                 [
                     ("path", source.portable.clone()),
@@ -1152,7 +1148,7 @@ fn capture_sources<S: SchemaSourceService + ?Sized>(
         }
         if bytes.len() > limits.max_document_bytes() {
             return Err(resource_failure(
-                "schema_document_size_limit",
+                ErrorCode::SCHEMA_DOCUMENT_SIZE_LIMIT,
                 "schema source exceeds its configured byte limit",
                 [
                     ("path", source.portable.clone()),
@@ -1170,22 +1166,21 @@ fn capture_sources<S: SchemaSourceService + ?Sized>(
 
         aggregate_bytes = aggregate_bytes.checked_add(bytes.len()).ok_or_else(|| {
             resource_failure(
-                "schema_aggregate_size_limit",
+                ErrorCode::SCHEMA_AGGREGATE_SIZE_LIMIT,
                 "schema aggregate source size overflowed",
                 std::iter::empty::<(&str, String)>(),
             )
         })?;
         if aggregate_bytes > limits.max_aggregate_bytes() {
             return Err(resource_failure(
-                "schema_aggregate_size_limit",
+                ErrorCode::SCHEMA_AGGREGATE_SIZE_LIMIT,
                 "schema aggregate source size exceeds its configured limit",
                 [("maximum_bytes", limits.max_aggregate_bytes().to_string())],
             ));
         }
         let source_text = String::from_utf8(bytes).map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_source_not_utf8",
+                ErrorCode::SCHEMA_SOURCE_NOT_UTF8,
                 "schema source content must be valid UTF-8",
                 [("path", source.portable.clone())],
             )
@@ -1303,7 +1298,7 @@ fn capture_manifest_source<S: SchemaSourceService + ?Sized>(
     }
     if state.target.len > limits.max_document_bytes() as u64 {
         return Err(resource_failure(
-            "schema_manifest_size_limit",
+            ErrorCode::SCHEMA_MANIFEST_SIZE_LIMIT,
             "schema-set manifest exceeds its configured byte limit",
             [("maximum_bytes", limits.max_document_bytes().to_string())],
         ));
@@ -1322,7 +1317,7 @@ fn capture_manifest_source<S: SchemaSourceService + ?Sized>(
     }
     if bytes.len() > limits.max_document_bytes() {
         return Err(resource_failure(
-            "schema_manifest_size_limit",
+            ErrorCode::SCHEMA_MANIFEST_SIZE_LIMIT,
             "schema-set manifest exceeds its configured byte limit",
             [("maximum_bytes", limits.max_document_bytes().to_string())],
         ));
@@ -1334,8 +1329,7 @@ fn capture_manifest_source<S: SchemaSourceService + ?Sized>(
     }
     String::from_utf8(bytes).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_manifest_not_utf8",
+            ErrorCode::SCHEMA_MANIFEST_NOT_UTF8,
             "schema-set manifest content must be valid UTF-8",
             std::iter::empty::<(&str, String)>(),
         )
@@ -1357,7 +1351,7 @@ impl PathState {
         let lexical_metadata = source
             .symlink_metadata(lexical)
             .map_err(|_| snapshot_changed("schema source path metadata became unavailable"))?;
-        let target_metadata = metadata(source, canonical, "schema_source_unavailable")?;
+        let target_metadata = metadata(source, canonical, ErrorCode::SCHEMA_SOURCE_UNAVAILABLE)?;
         Ok(Self {
             lexical: lexical_metadata,
             target: target_metadata,
@@ -1448,11 +1442,10 @@ fn reject_snapshot_change<T: PartialEq>(
 fn canonicalize_path<S: SchemaSourceService + ?Sized>(
     source: &S,
     path: &Path,
-    code: &'static str,
+    code: ErrorCode,
 ) -> Result<PathBuf, SchemaDiagnostics> {
     source.canonicalize(path).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
             code,
             "schema discovery path cannot be resolved",
             [("path", display_path(path))],
@@ -1463,11 +1456,10 @@ fn canonicalize_path<S: SchemaSourceService + ?Sized>(
 fn metadata<S: SchemaSourceService + ?Sized>(
     source: &S,
     path: &Path,
-    code: &'static str,
+    code: ErrorCode,
 ) -> Result<SchemaSourceObservation, SchemaDiagnostics> {
     source.metadata(path).map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
             code,
             "schema discovery path metadata cannot be read",
             [("path", display_path(path))],
@@ -1481,40 +1473,26 @@ fn display_path(path: &Path) -> String {
 
 fn snapshot_changed(message: &'static str) -> SchemaDiagnostics {
     failure(
-        DiagnosticCategory::Integrity,
-        "schema_discovery_snapshot_changed",
+        ErrorCode::SCHEMA_DISCOVERY_SNAPSHOT_CHANGED,
         message,
         std::iter::empty::<(&str, String)>(),
     )
 }
 
-fn resource_failure<I, K>(
-    code: &'static str,
-    message: &'static str,
-    details: I,
-) -> SchemaDiagnostics
+fn resource_failure<I, K>(code: ErrorCode, message: &'static str, details: I) -> SchemaDiagnostics
 where
     I: IntoIterator<Item = (K, String)>,
     K: Into<String>,
 {
-    failure(DiagnosticCategory::ResourceLimit, code, message, details)
+    failure(code, message, details)
 }
 
-fn failure<I, K>(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-    details: I,
-) -> SchemaDiagnostics
+fn failure<I, K>(code: ErrorCode, message: &'static str, details: I) -> SchemaDiagnostics
 where
     I: IntoIterator<Item = (K, String)>,
     K: Into<String>,
 {
-    let mut diagnostic = Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static schema diagnostic code is valid"),
-        message,
-    );
+    let mut diagnostic = Diagnostic::new(code, message);
     for (key, value) in details {
         diagnostic = diagnostic.with_detail(key, value);
     }

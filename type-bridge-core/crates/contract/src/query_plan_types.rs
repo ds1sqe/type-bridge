@@ -26,9 +26,7 @@ impl TypeMatchMode {
             "isa" => Ok(Self::Isa),
             "isa!" => Ok(Self::IsaExact),
             _ => Err(crate::diagnostic::Diagnostic::new(
-                crate::diagnostic::DiagnosticCategory::InvalidContract,
-                crate::diagnostic::DiagnosticCode::new("query_plan_type_match_mode")
-                    .expect("static code"),
+                crate::error_code::ErrorCode::QUERY_PLAN_TYPE_MATCH_MODE,
                 "type-match mode must be explicit: isa or isa!",
             )),
         }

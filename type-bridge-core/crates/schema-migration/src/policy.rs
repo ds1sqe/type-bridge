@@ -9,7 +9,8 @@
 
 use std::collections::BTreeMap;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::managed_scope::SemanticProfileBinding;
 use type_bridge_contract::migration::MigrationPlanFingerprint;
 use type_bridge_contract::migration::{MigrationId, MigrationManifestDigest};
@@ -75,19 +76,19 @@ impl MigrationSafetyPolicy {
         match (class, decision) {
             (SafetyClass::Destructive | SafetyClass::Opaque, SafetyPolicyDecision::Allow) => {
                 return Err(failure(
-                    "migration_policy_forbidden_allow",
+                    ErrorCode::MIGRATION_POLICY_FORBIDDEN_ALLOW,
                     "destructive and opaque work cannot carry a standing allowance",
                 ));
             }
             (SafetyClass::BackfillRequired, SafetyPolicyDecision::Allow) => {
                 return Err(failure(
-                    "migration_policy_forbidden_allow",
+                    ErrorCode::MIGRATION_POLICY_FORBIDDEN_ALLOW,
                     "backfill work cannot carry a standing allowance",
                 ));
             }
             (SafetyClass::Unsupported, decision) if decision != SafetyPolicyDecision::Reject => {
                 return Err(failure(
-                    "migration_policy_unresolvable_class",
+                    ErrorCode::MIGRATION_POLICY_UNRESOLVABLE_CLASS,
                     "unsupported work cannot be admitted by policy",
                 ));
             }
@@ -212,10 +213,6 @@ impl MigrationApplyApproval {
     }
 }
 
-fn failure(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static policy diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

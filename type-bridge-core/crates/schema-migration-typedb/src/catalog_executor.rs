@@ -1,9 +1,9 @@
 //! Provider-bound execution of catalog-authorized migration plans.
 
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_contract::schema::DocumentId;
 use type_bridge_orm::Database;
@@ -167,7 +167,7 @@ pub async fn verify_catalog_state(
         .map(|manifest| manifest.source_schema())
         .ok_or_else(|| {
             failure(
-                "migration_catalog_verify_empty_history",
+                ErrorCode::MIGRATION_CATALOG_VERIFY_EMPTY_HISTORY,
                 "read-only catalog verification requires a replay-verified genesis manifest",
             )
         })?;
@@ -183,7 +183,7 @@ pub async fn verify_catalog_state(
         .await
         .map_err(|_| {
             failure(
-                "migration_catalog_verify_export_failed",
+                ErrorCode::MIGRATION_CATALOG_VERIFY_EXPORT_FAILED,
                 "managed database schema export failed during read-only catalog verification",
             )
         })?;
@@ -196,7 +196,7 @@ pub async fn verify_catalog_state(
     let after = applied_basis(store.load_applied_read_only(&scope).await?);
     if before != after {
         return Err(failure(
-            "migration_catalog_verify_mixed_authority",
+            ErrorCode::MIGRATION_CATALOG_VERIFY_MIXED_AUTHORITY,
             "applied migration authority changed during read-only catalog verification",
         ));
     }
@@ -276,19 +276,13 @@ fn require_rollback_group_limit(
 
 fn execution_group_limit() -> Diagnostic {
     Diagnostic::new(
-        DiagnosticCategory::ResourceLimit,
-        DiagnosticCode::new("migration_execution_group_limit")
-            .expect("static catalog executor diagnostic code"),
+        ErrorCode::MIGRATION_EXECUTION_GROUP_LIMIT,
         "migration plan exceeds the transaction-group execution ceiling",
     )
 }
 
-fn failure(code: &str, message: &str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new(code).expect("static catalog executor diagnostic code"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 fn catalog_binding(

@@ -449,11 +449,11 @@ fn validate_thing(
 
 fn document_error(kind: &str) -> Diagnostic {
     let code = match kind {
-        "key" => "query_remote_document_key",
-        "type" => "query_remote_document_type",
-        "attribute" => "query_remote_document_attribute",
-        "role" => "query_remote_document_role",
-        _ => "query_remote_document_value",
+        "key" => crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_KEY,
+        "type" => crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_TYPE,
+        "attribute" => crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_ATTRIBUTE,
+        "role" => crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_ROLE,
+        _ => crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
     };
     invalid(
         code,

@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod render;
 mod reserved;
 
@@ -78,7 +79,7 @@ impl TypeScriptEmitter {
             || projection.code_resources() != resources
         {
             return Err(invalid(
-                "typescript_emitter_evidence_mismatch",
+                ErrorCode::TYPESCRIPT_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, handler, or resource evidence does not match this emitter",
             ));
         }

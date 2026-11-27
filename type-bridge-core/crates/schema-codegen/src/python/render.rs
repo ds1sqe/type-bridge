@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -1775,9 +1776,9 @@ fn register_name(
 }
 
 fn facet_error(message: &'static str) -> Diagnostic {
-    invalid("python_emitter_facet_mismatch", message)
+    invalid(ErrorCode::PYTHON_EMITTER_FACET_MISMATCH, message)
 }
 
 fn name_error(message: impl Into<String>) -> Diagnostic {
-    invalid("python_emitter_name_collision", message)
+    invalid(ErrorCode::PYTHON_EMITTER_NAME_COLLISION, message)
 }

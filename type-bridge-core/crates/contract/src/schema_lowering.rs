@@ -7,7 +7,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::codec::from_canonical_json;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -226,9 +226,8 @@ impl SchemaLoweringProfileBinding {
             .and_then(serde_json::Value::as_str)
             .and_then(|id| SchemaLoweringProfileId::new(id).ok())
         else {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "schema_lowering_profile_id_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::SCHEMA_LOWERING_PROFILE_ID_MISMATCH,
                 "canonical schema-lowering profile bytes do not carry a frozen profile id",
             ));
         };

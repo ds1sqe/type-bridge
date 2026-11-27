@@ -1,5 +1,6 @@
 //! Descriptor-derived authority and hydration metadata shared by typed reads.
 use super::{ComparisonOp, MissingOrder, SortDirection, StableOrderSpec, ValidatedMatchRequest};
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::{BoundFieldId, FetchShape, FetchSlot, MatchExpr, MatchMode, MatchRequest, ThingKind};
 use crate::_descriptor::{
@@ -11,7 +12,7 @@ use crate::_schema::{SchemaInfo, generator::try_generate_define_block};
 use crate::AttributeValue;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::limits::QueryLimits;
@@ -57,7 +58,7 @@ impl MatchRequestAdapterAuthority {
         let schema = SchemaInfo::from_descriptors(&registry.snapshot());
         let source = try_generate_define_block(&schema).map_err(|_| {
             integrity(
-                "query_adapter_registry_projection",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_PROJECTION,
                 "registered schema cannot render",
             )
         })?;
@@ -71,14 +72,14 @@ impl MatchRequestAdapterAuthority {
         )
         .map_err(|_| {
             integrity(
-                "query_adapter_registry_projection",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_PROJECTION,
                 "validated descriptor registry cannot be projected into V2 schema authority",
             )
         })?;
         let profile = SemanticProfileId::new(V1_ADAPTER_SEMANTIC_PROFILE)?;
         let resolved = resolve(&declared, &profile).map_err(|_| {
             integrity(
-                "query_adapter_registry_projection",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_PROJECTION,
                 "validated descriptor registry cannot be resolved as V2 schema authority",
             )
         })?;
@@ -89,7 +90,7 @@ impl MatchRequestAdapterAuthority {
         );
         let managed = managed_schema_state(&declared, &delta_context).map_err(|_| {
             integrity(
-                "query_adapter_registry_projection",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_PROJECTION,
                 "validated descriptor registry cannot form managed V2 schema authority",
             )
         })?;
@@ -124,9 +125,7 @@ pub(crate) fn validate_match_literal_limits(
     {
         return Err(limits.annotate(
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_adapter_literal_byte_limit")
-                    .expect("static adapter diagnostic code"),
+                ErrorCode::QUERY_ADAPTER_LITERAL_BYTE_LIMIT,
                 "a predicate literal exceeds the canonical artifact byte ceiling",
             )
             .with_detail("actual_bytes", byte_count(actual))
@@ -139,9 +138,7 @@ pub(crate) fn validate_match_literal_limits(
     {
         return Err(limits.annotate_limit(
             Diagnostic::new(
-                DiagnosticCategory::ResourceLimit,
-                DiagnosticCode::new("query_string_value_byte_limit")
-                    .expect("static adapter diagnostic code"),
+                ErrorCode::QUERY_STRING_VALUE_BYTE_LIMIT,
                 "a string value exceeds the configured byte ceiling",
             )
             .with_detail("actual_bytes", byte_count(actual))
@@ -179,7 +176,7 @@ pub(crate) fn build_hydration(
     for relation in &role_hydrated {
         let resolved = schema.types().get(relation).ok_or_else(|| {
             integrity(
-                "query_adapter_schema_mismatch",
+                ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
                 "binding hydration relation is absent from resolved schema",
             )
         })?;
@@ -190,7 +187,7 @@ pub(crate) fn build_hydration(
                     .get(role)
                     .ok_or_else(|| {
                         integrity(
-                            "query_adapter_schema_mismatch",
+                            ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
                             "effective role lacks resolved player authority",
                         )
                     })?
@@ -223,7 +220,7 @@ pub(crate) fn hydration_descriptor(
 ) -> Result<HydrationDescriptor, Diagnostic> {
     let resolved = schema.types().get(id).ok_or_else(|| {
         integrity(
-            "query_adapter_schema_mismatch",
+            ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
             "hydration descriptor is absent from resolved schema",
         )
     })?;
@@ -236,7 +233,7 @@ pub(crate) fn hydration_descriptor(
             .find(|candidate| candidate.attr_name == attribute.label().as_str())
             .ok_or_else(|| {
                 integrity(
-                    "query_adapter_registry_authority_mismatch",
+                    ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                     "registered hydration descriptor omits a resolved effective attribute",
                 )
             })?;
@@ -246,7 +243,7 @@ pub(crate) fn hydration_descriptor(
                 &TypeId::new(TypeKind::Attribute, attribute.label().as_str().to_owned()).map_err(
                     |_| {
                         integrity(
-                            "query_adapter_schema_mismatch",
+                            ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
                             "resolved attribute label is malformed",
                         )
                     },
@@ -255,7 +252,7 @@ pub(crate) fn hydration_descriptor(
             .and_then(ResolvedType::value_type)
             .ok_or_else(|| {
                 integrity(
-                    "query_adapter_schema_mismatch",
+                    ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
                     "resolved owned attribute lacks a scalar value type",
                 )
             })?
@@ -266,7 +263,7 @@ pub(crate) fn hydration_descriptor(
                 != (owns.is_key() || owns.is_unique())
         {
             return Err(integrity(
-                "query_adapter_registry_authority_mismatch",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                 "registered field type, cardinality, or uniqueness contradicts resolved schema",
             ));
         }
@@ -289,7 +286,7 @@ pub(crate) fn hydration_descriptor(
     let roles = if hydrate_roles {
         let TypeDescriptorRef::Relation(registered) = registered else {
             return Err(integrity(
-                "query_adapter_registry_authority_mismatch",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                 "resolved relation is registered as an entity",
             ));
         };
@@ -315,13 +312,13 @@ pub(crate) fn hydration_roles(
             .find(|role| role.role_name == effective_id.label().as_str())
             .ok_or_else(|| {
                 integrity(
-                    "query_adapter_registry_authority_mismatch",
+                    ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                     "registered relation omits a resolved effective role",
                 )
             })?;
         if registered_role_cardinality(registered_role)? != effective.cardinality() {
             return Err(integrity(
-                "query_adapter_registry_authority_mismatch",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                 "registered role cardinality contradicts resolved schema",
             ));
         }
@@ -330,7 +327,7 @@ pub(crate) fn hydration_roles(
             .get(effective_id)
             .ok_or_else(|| {
                 integrity(
-                    "query_adapter_schema_mismatch",
+                    ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
                     "effective role lacks resolved accepted-player authority",
                 )
             })?
@@ -356,7 +353,7 @@ pub(crate) fn hydration_roles(
             .collect::<BTreeSet<_>>();
         if &covered != accepted {
             return Err(integrity(
-                "query_adapter_registry_authority_mismatch",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                 "registered role-player declarations do not cover resolved accepted players",
             ));
         }
@@ -390,7 +387,7 @@ pub(crate) fn adapt_field(
         .get(usize::from(field.binding.get()))
         .ok_or_else(|| {
             integrity(
-                "query_adapter_unknown_binding",
+                ErrorCode::QUERY_ADAPTER_UNKNOWN_BINDING,
                 "validated field references no declared binding",
             )
         })?;
@@ -448,7 +445,7 @@ pub(crate) fn constructible_closure(
 ) -> Result<Vec<TypeId>, Diagnostic> {
     let resolved = schema.types().get(declared).ok_or_else(|| {
         integrity(
-            "query_adapter_schema_mismatch",
+            ErrorCode::QUERY_ADAPTER_SCHEMA_MISMATCH,
             "registered descriptor is absent from resolved schema",
         )
     })?;
@@ -478,7 +475,7 @@ pub(crate) fn registered_descriptor(
 ) -> Result<TypeDescriptorRef, Diagnostic> {
     let descriptor = registry.get(id.label().as_str()).ok_or_else(|| {
         integrity(
-            "query_adapter_registry_authority_mismatch",
+            ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
             "resolved hydration descriptor has no registered model descriptor",
         )
     })?;
@@ -486,7 +483,7 @@ pub(crate) fn registered_descriptor(
         Ok(descriptor)
     } else {
         Err(integrity(
-            "query_adapter_registry_authority_mismatch",
+            ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
             "registered hydration descriptor kind contradicts resolved schema",
         ))
     }
@@ -518,13 +515,13 @@ pub(crate) fn registered_attribute(
 ) -> Result<OwnedAttributeDescriptor, Diagnostic> {
     let owner = registry.descriptor_type_name(&field.owner).ok_or_else(|| {
         integrity(
-            "query_adapter_registry_authority_mismatch",
+            ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
             "validated field owner is no longer registered",
         )
     })?;
     let descriptor = registry.get(&owner).ok_or_else(|| {
         integrity(
-            "query_adapter_registry_authority_mismatch",
+            ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
             "validated field owner is no longer registered",
         )
     })?;
@@ -534,7 +531,7 @@ pub(crate) fn registered_attribute(
         .cloned()
         .ok_or_else(|| {
             integrity(
-                "query_adapter_registry_authority_mismatch",
+                ErrorCode::QUERY_ADAPTER_REGISTRY_AUTHORITY_MISMATCH,
                 "validated field is absent from its registered owner",
             )
         })
@@ -628,7 +625,7 @@ pub(crate) fn request_binding_type(
         .get(usize::from(binding))
         .ok_or_else(|| {
             integrity(
-                "query_adapter_unknown_binding",
+                ErrorCode::QUERY_ADAPTER_UNKNOWN_BINDING,
                 "validated output references no declared binding",
             )
         })?;
@@ -639,7 +636,7 @@ pub(crate) fn descriptor_role_id(owner: &str, role: &str) -> Result<RoleId, Diag
     let owner = descriptor_id_type(owner)?;
     if owner.kind() != TypeKind::Relation {
         return Err(integrity(
-            "query_adapter_role_owner",
+            ErrorCode::QUERY_ADAPTER_ROLE_OWNER,
             "validated role owner is not relation-kind",
         ));
     }
@@ -649,7 +646,7 @@ pub(crate) fn descriptor_role_id(owner: &str, role: &str) -> Result<RoleId, Diag
 pub(crate) fn descriptor_id_type(descriptor: &str) -> Result<TypeId, Diagnostic> {
     let (prefix, label) = descriptor.split_once(':').ok_or_else(|| {
         integrity(
-            "query_adapter_descriptor_malformed",
+            ErrorCode::QUERY_ADAPTER_DESCRIPTOR_MALFORMED,
             "validated descriptor identity is not kind-qualified",
         )
     })?;
@@ -658,7 +655,7 @@ pub(crate) fn descriptor_id_type(descriptor: &str) -> Result<TypeId, Diagnostic>
         "relation" => TypeKind::Relation,
         _ => {
             return Err(integrity(
-                "query_adapter_descriptor_malformed",
+                ErrorCode::QUERY_ADAPTER_DESCRIPTOR_MALFORMED,
                 "validated descriptor identity has an unsupported kind",
             ));
         }
@@ -676,18 +673,14 @@ pub(crate) fn descriptor_type(descriptor: &str, kind: ThingKind) -> Result<TypeI
         Ok(id)
     } else {
         Err(integrity(
-            "query_adapter_descriptor_malformed",
+            ErrorCode::QUERY_ADAPTER_DESCRIPTOR_MALFORMED,
             "validated descriptor kind disagrees with the binding thing kind",
         ))
     }
 }
 
-pub(crate) fn integrity(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::Integrity,
-        DiagnosticCode::new(code).expect("static adapter diagnostic code"),
-        message,
-    )
+pub(crate) fn integrity(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 pub(crate) fn adapt_output(
@@ -704,7 +697,7 @@ pub(crate) fn adapt_output(
             FetchSlot::Collect { distinct, .. } => {
                 let proof = validated.collection_order(slot.binding()).ok_or_else(|| {
                     integrity(
-                        "query_adapter_collection_order_proof",
+                        ErrorCode::QUERY_ADAPTER_COLLECTION_ORDER_PROOF,
                         "validated collection output lacks its stable-order proof",
                     )
                 })?;
@@ -792,7 +785,7 @@ pub(crate) fn adapt_expression(
         },
         MatchExpr::ScalarComparison { .. } => {
             return Err(integrity(
-                "query_adapter_function_state",
+                ErrorCode::QUERY_ADAPTER_FUNCTION_STATE,
                 "schema-function predicates require native plan adaptation",
             ));
         }
@@ -817,7 +810,7 @@ pub(crate) fn adapt_expression(
                 .filter(|binding| binding.thing_kind == ThingKind::Relation)
                 .ok_or_else(|| {
                     integrity(
-                        "query_adapter_unknown_binding",
+                        ErrorCode::QUERY_ADAPTER_UNKNOWN_BINDING,
                         "validated role edge references no relation binding",
                     )
                 })?;
@@ -901,7 +894,7 @@ pub(crate) fn adapt_compatibility_expression(
             if predicate_has_schema_function(expression) =>
         {
             Err(integrity(
-                "query_adapter_function_scope",
+                ErrorCode::QUERY_ADAPTER_FUNCTION_SCOPE,
                 "schema-function predicates must remain in the root conjunction",
             ))
         }
@@ -943,7 +936,7 @@ pub(crate) fn adapt_comparator(operator: ComparisonOp) -> ModelComparator {
 pub(crate) fn adapt_value(value: &AttributeValue) -> Result<ModelValue, Diagnostic> {
     let malformed = || {
         integrity(
-            "query_adapter_validated_literal_malformed",
+            ErrorCode::QUERY_ADAPTER_VALIDATED_LITERAL_MALFORMED,
             "a validated V1 literal no longer satisfies its released scalar domain",
         )
     };
@@ -984,7 +977,7 @@ pub(crate) fn adapt_value(value: &AttributeValue) -> Result<ModelValue, Diagnost
     };
     Ok(ModelValue::canonical(canonical.ok_or_else(|| {
         integrity(
-            "query_adapter_literal_state",
+            ErrorCode::QUERY_ADAPTER_LITERAL_STATE,
             "validated literal adaptation produced no canonical or released value",
         )
     })?))
@@ -1060,7 +1053,7 @@ pub(crate) fn document_roles(
                 })
                 .ok_or_else(|| {
                     integrity(
-                        "query_plan_adapter_role",
+                        ErrorCode::QUERY_PLAN_ADAPTER_ROLE,
                         "effective role has no declared schema token",
                     )
                 })?;

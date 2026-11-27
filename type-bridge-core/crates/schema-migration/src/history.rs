@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde_json::Value;
 use type_bridge_contract::codec::from_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::migration::{MigrationFormat, MigrationId, MigrationManifestDigest};
 use type_bridge_contract::schema::DeclaredSchema;
@@ -76,8 +77,7 @@ impl CanonicalMigrationHistoryEvidence {
     pub fn require_unchanged(&self, directory: &MigrationDirectory) -> Result<(), Diagnostic> {
         let candidates = collect_canonical_candidates(directory).map_err(|cause| {
             failure(
-                DiagnosticCategory::Integrity,
-                "migration_history_authority_revalidation_failed",
+                ErrorCode::MIGRATION_HISTORY_AUTHORITY_REVALIDATION_FAILED,
                 "canonical migration authority cannot be revalidated through its retained directory",
             )
             .with_detail("cause_code", cause.code().as_str().to_owned())
@@ -99,8 +99,7 @@ impl CanonicalMigrationHistoryEvidence {
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>();
             return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_history_authority_membership_changed",
+                ErrorCode::MIGRATION_HISTORY_AUTHORITY_MEMBERSHIP_CHANGED,
                 "canonical migration file membership changed after discovery",
             )
             .with_detail("added", added)
@@ -113,8 +112,7 @@ impl CanonicalMigrationHistoryEvidence {
             let observed_digest = MigrationManifestDigest::compute(&candidate.bytes);
             if observed_digest != expected.digest {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_history_authority_digest_changed",
+                    ErrorCode::MIGRATION_HISTORY_AUTHORITY_DIGEST_CHANGED,
                     "canonical migration file digest changed after discovery",
                 )
                 .with_detail("file", path.display().to_string())
@@ -125,8 +123,7 @@ impl CanonicalMigrationHistoryEvidence {
             // of a hypothetical digest collision.
             if candidate.bytes != expected.bytes {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_history_authority_bytes_changed",
+                    ErrorCode::MIGRATION_HISTORY_AUTHORITY_BYTES_CHANGED,
                     "canonical migration file bytes changed after discovery",
                 )
                 .with_detail("file", path.display().to_string()));
@@ -165,7 +162,7 @@ impl MigrationHistoryGraph {
             let id = manifest.id().clone();
             if by_id.insert(id, manifest).is_some() {
                 return Err(graph_failure(
-                    "migration_history_duplicate_id",
+                    ErrorCode::MIGRATION_HISTORY_DUPLICATE_ID,
                     "migration history contains a duplicate compound identity",
                 ));
             }
@@ -181,7 +178,7 @@ impl MigrationHistoryGraph {
             .collect::<Vec<_>>();
         if bridges.len() > 1 {
             return Err(graph_failure(
-                "migration_history_multiple_legacy_bridges",
+                ErrorCode::MIGRATION_HISTORY_MULTIPLE_LEGACY_BRIDGES,
                 "migration history contains more than one legacy-frontier bridge",
             ));
         }
@@ -189,7 +186,7 @@ impl MigrationHistoryGraph {
             for (id, manifest) in &by_id {
                 if manifest.parents().is_empty() && id != bridge {
                     return Err(graph_failure(
-                        "migration_history_root_beside_legacy_bridge",
+                        ErrorCode::MIGRATION_HISTORY_ROOT_BESIDE_LEGACY_BRIDGE,
                         "a bridged lineage admits no root other than its legacy bridge",
                     ));
                 }
@@ -206,14 +203,14 @@ impl MigrationHistoryGraph {
             let direct = manifest.parents().iter().cloned().collect::<BTreeSet<_>>();
             if direct.contains(id) {
                 return Err(graph_failure(
-                    "migration_history_self_parent",
+                    ErrorCode::MIGRATION_HISTORY_SELF_PARENT,
                     "migration history contains a self-parent edge",
                 ));
             }
             for parent in &direct {
                 if !by_id.contains_key(parent) {
                     return Err(graph_failure(
-                        "migration_history_missing_parent",
+                        ErrorCode::MIGRATION_HISTORY_MISSING_PARENT,
                         "migration history references a missing parent",
                     ));
                 }
@@ -239,7 +236,7 @@ impl MigrationHistoryGraph {
             for parent in &parents[id] {
                 if by_id[parent].target_state() != manifest.source_state() {
                     return Err(graph_failure(
-                        "migration_history_parent_state_mismatch",
+                        ErrorCode::MIGRATION_HISTORY_PARENT_STATE_MISMATCH,
                         "a migration does not start at its parent's verified target state",
                     )
                     .with_detail("migration_id", display_id(id))
@@ -318,7 +315,7 @@ impl MigrationHistoryGraph {
             [head] => Ok(Some(head)),
             heads => Err(divergent_heads(
                 graph_failure(
-                    "migration_history_ambiguous_default_head",
+                    ErrorCode::MIGRATION_HISTORY_AMBIGUOUS_DEFAULT_HEAD,
                     "implicit default head is ambiguous in a multi-head history",
                 ),
                 heads,
@@ -335,21 +332,21 @@ impl MigrationHistoryGraph {
         for id in applied {
             let direct = self.parents.get(id).ok_or_else(|| {
                 graph_failure(
-                    "migration_history_unknown_applied_id",
+                    ErrorCode::MIGRATION_HISTORY_UNKNOWN_APPLIED_ID,
                     "applied set contains an identity outside verified history",
                 )
             })?;
             if self.manifests[id].is_join() {
                 if !direct.iter().any(|parent| applied.contains(parent)) {
                     return Err(graph_failure(
-                        "migration_history_join_without_applied_parent",
+                        ErrorCode::MIGRATION_HISTORY_JOIN_WITHOUT_APPLIED_PARENT,
                         "an applied join has no applied parent",
                     )
                     .with_detail("migration_id", display_id(id)));
                 }
             } else if direct.iter().any(|parent| !applied.contains(parent)) {
                 return Err(graph_failure(
-                    "migration_history_applied_not_downward_closed",
+                    ErrorCode::MIGRATION_HISTORY_APPLIED_NOT_DOWNWARD_CLOSED,
                     "applied set omits an ancestor of an applied migration",
                 ));
             }
@@ -433,7 +430,7 @@ impl MigrationHistoryGraph {
         while let Some(id) = pending.pop() {
             let direct = self.parents.get(&id).ok_or_else(|| {
                 graph_failure(
-                    "migration_history_unknown_apply_target",
+                    ErrorCode::MIGRATION_HISTORY_UNKNOWN_APPLY_TARGET,
                     "apply target is outside verified history",
                 )
             })?;
@@ -442,7 +439,7 @@ impl MigrationHistoryGraph {
             }
             if covered.contains(&id) {
                 return Err(graph_failure(
-                    "migration_apply_target_superseded",
+                    ErrorCode::MIGRATION_APPLY_TARGET_SUPERSEDED,
                     "the target builds on a migration an applied join superseded",
                 )
                 .with_detail("migration_id", display_id(&id)));
@@ -483,7 +480,7 @@ impl MigrationHistoryGraph {
             .map(|parent| (*parent).clone())
             .ok_or_else(|| {
                 graph_failure(
-                    "migration_apply_join_unreachable",
+                    ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
                     "no parent of the join continues the applied frontier",
                 )
                 .with_detail("migration_id", display_id(join))
@@ -512,7 +509,7 @@ impl MigrationHistoryGraph {
     ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
         if removals.iter().any(|id| !self.manifests.contains_key(id)) {
             return Err(graph_failure(
-                "migration_history_unknown_rollback_target",
+                ErrorCode::MIGRATION_HISTORY_UNKNOWN_ROLLBACK_TARGET,
                 "rollback target is outside verified history",
             ));
         }
@@ -565,7 +562,7 @@ impl MigrationHistoryGraph {
         let lineage = |id: &MigrationId| {
             if !self.manifests.contains_key(id) {
                 return Err(graph_failure(
-                    "migration_merge_unknown_head",
+                    ErrorCode::MIGRATION_MERGE_UNKNOWN_HEAD,
                     "merge head is outside verified history",
                 ));
             }
@@ -594,7 +591,7 @@ impl MigrationHistoryGraph {
         };
         if maximal.iter().any(|id| identity(id) != identity(first)) {
             return Err(graph_failure(
-                "migration_merge_ambiguous_base",
+                ErrorCode::MIGRATION_MERGE_AMBIGUOUS_BASE,
                 "the merged heads have several latest common ancestors with different schemas",
             )
             .with_detail(
@@ -617,13 +614,13 @@ impl MigrationHistoryGraph {
         for id in removals {
             if !self.manifests.contains_key(id) {
                 return Err(graph_failure(
-                    "migration_history_unknown_rollback_target",
+                    ErrorCode::MIGRATION_HISTORY_UNKNOWN_ROLLBACK_TARGET,
                     "rollback target is outside verified history",
                 ));
             }
             if !applied.contains(id) {
                 return Err(graph_failure(
-                    "migration_history_rollback_not_applied",
+                    ErrorCode::MIGRATION_HISTORY_ROLLBACK_NOT_APPLIED,
                     "rollback target is not in the applied set",
                 ));
             }
@@ -632,7 +629,7 @@ impl MigrationHistoryGraph {
                 .any(|child| applied.contains(child) && !removals.contains(child))
             {
                 return Err(graph_failure(
-                    "migration_history_remaining_applied_descendant",
+                    ErrorCode::MIGRATION_HISTORY_REMAINING_APPLIED_DESCENDANT,
                     "rollback would leave an applied descendant without its ancestor",
                 ));
             }
@@ -697,8 +694,7 @@ pub fn require_adoption_authority_pair_state(
         return Ok(());
     }
     Err(failure(
-        DiagnosticCategory::Integrity,
-        "migration_adoption_authority_incomplete",
+        ErrorCode::MIGRATION_ADOPTION_AUTHORITY_INCOMPLETE,
         "adopted genesis and one sole-root legacy bridge must be present together",
     )
     .with_detail("adopted_genesis_present", adopted_genesis_present)
@@ -738,7 +734,7 @@ where
         let manifest = verify(&candidate.path, &candidate.bytes)?;
         if encode_verified_manifest(&manifest)? != candidate.bytes {
             return Err(discovery_failure(
-                "migration_discovery_verifier_bytes_mismatch",
+                ErrorCode::MIGRATION_DISCOVERY_VERIFIER_BYTES_MISMATCH,
                 "injected verifier returned an artifact for different bytes",
             ));
         }
@@ -830,7 +826,7 @@ pub fn discover_history_for_profile_upgrade_in(
     let target =
         MigrationProfile::for_semantic_profile(workspace.semantic_profile()).ok_or_else(|| {
             upgrade_failure(
-                "migration_upgrade_profile_unsupported_target",
+                ErrorCode::MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_TARGET,
                 "the workspace semantic profile is not a migration profile",
             )
             .with_detail(
@@ -850,7 +846,7 @@ pub fn discover_history_for_profile_upgrade_in(
     let parent = match graph.heads() {
         [] => {
             return Err(upgrade_failure(
-                "migration_upgrade_profile_empty_history",
+                ErrorCode::MIGRATION_UPGRADE_PROFILE_EMPTY_HISTORY,
                 "an empty migration history has no TypeDB line to upgrade from",
             ));
         }
@@ -858,7 +854,7 @@ pub fn discover_history_for_profile_upgrade_in(
         heads => {
             return Err(divergent_heads(
                 upgrade_failure(
-                    "migration_upgrade_profile_divergent_heads",
+                    ErrorCode::MIGRATION_UPGRADE_PROFILE_DIVERGENT_HEADS,
                     "a profile upgrade needs one history head; merge the heads first",
                 ),
                 heads,
@@ -869,7 +865,7 @@ pub fn discover_history_for_profile_upgrade_in(
     let history_profile = graph.manifests[&parent].semantic_profile().id();
     let from = MigrationProfile::for_semantic_profile(history_profile).ok_or_else(|| {
         upgrade_failure(
-            "migration_upgrade_profile_unsupported_history",
+            ErrorCode::MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_HISTORY,
             "the migration history is on a profile with no migration registry",
         )
         .with_detail("history_profile", history_profile.as_str().to_owned())
@@ -883,11 +879,11 @@ pub fn discover_history_for_profile_upgrade_in(
             });
         }
         std::cmp::Ordering::Equal => upgrade_failure(
-            "migration_upgrade_profile_same_profile",
+            ErrorCode::MIGRATION_UPGRADE_PROFILE_SAME_PROFILE,
             "the migration history is already on the workspace profile",
         ),
         std::cmp::Ordering::Greater => upgrade_failure(
-            "migration_upgrade_profile_downgrade",
+            ErrorCode::MIGRATION_UPGRADE_PROFILE_DOWNGRADE,
             "the migration history is on a newer profile than the workspace",
         ),
     };
@@ -899,12 +895,8 @@ pub fn discover_history_for_profile_upgrade_in(
         ))
 }
 
-fn upgrade_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static profile-upgrade diagnostic code"),
-        message,
-    )
+fn upgrade_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 /// Discover and replay-verify a history without requiring its heads to be on
@@ -922,7 +914,7 @@ fn discover_any_profile_history_in(
         let (id, parents) = peek_manifest_identity(&candidate.bytes)?;
         if index_by_id.insert(id.clone(), index).is_some() {
             return Err(discovery_failure(
-                "migration_discovery_duplicate_id",
+                ErrorCode::MIGRATION_DISCOVERY_DUPLICATE_ID,
                 "two canonical migration files claim the same migration identity",
             ));
         }
@@ -932,7 +924,7 @@ fn discover_any_profile_history_in(
         for parent in parents {
             if !index_by_id.contains_key(parent) {
                 return Err(discovery_failure(
-                    "migration_discovery_unknown_parent",
+                    ErrorCode::MIGRATION_DISCOVERY_UNKNOWN_PARENT,
                     "canonical migration references a parent absent from the directory",
                 ));
             }
@@ -953,7 +945,7 @@ fn discover_any_profile_history_in(
                 for parent in rest {
                     if verified_by_id[parent].target_state() != first_parent.target_state() {
                         return Err(discovery_failure(
-                            "migration_discovery_divergent_merge_sources",
+                            ErrorCode::MIGRATION_DISCOVERY_DIVERGENT_MERGE_SOURCES,
                             "merge manifest parents reached different verified target states",
                         ));
                     }
@@ -1011,7 +1003,7 @@ fn validate_profile_lineage(
         .collect::<Vec<_>>();
     if bridges.len() > 1 {
         return Err(graph_failure(
-            "migration_history_multiple_profile_bridges",
+            ErrorCode::MIGRATION_HISTORY_MULTIPLE_PROFILE_BRIDGES,
             "migration history crosses more than one profile-upgrade bridge",
         ));
     }
@@ -1024,13 +1016,13 @@ fn validate_profile_lineage(
                         || parent.lowering_profile() != bridge.from_lowering_profile()
                     {
                         return Err(graph_failure(
-                            "migration_history_profile_bridge_parent_mismatch",
+                            ErrorCode::MIGRATION_HISTORY_PROFILE_BRIDGE_PARENT_MISMATCH,
                             "a profile bridge must move from its parent's exact profile",
                         ));
                     }
                     if parent.target_state() != manifest.source_state() {
                         return Err(graph_failure(
-                            "migration_history_profile_bridge_state_mismatch",
+                            ErrorCode::MIGRATION_HISTORY_PROFILE_BRIDGE_STATE_MISMATCH,
                             "a profile bridge must start at its parent's verified target state",
                         ));
                     }
@@ -1040,7 +1032,7 @@ fn validate_profile_lineage(
                         || parent.lowering_profile() != manifest.lowering_profile()
                     {
                         return Err(graph_failure(
-                            "migration_history_profile_change_without_bridge",
+                            ErrorCode::MIGRATION_HISTORY_PROFILE_CHANGE_WITHOUT_BRIDGE,
                             "a migration changes profile from its parent without a profile bridge",
                         ));
                     }
@@ -1060,12 +1052,12 @@ fn validate_profile_lineage(
         return Err(
             if manifest.semantic_profile() == bridge.semantic_profile() {
                 graph_failure(
-                    "migration_history_root_beside_profile_bridge",
+                    ErrorCode::MIGRATION_HISTORY_ROOT_BESIDE_PROFILE_BRIDGE,
                     "a bridged lineage admits no new-profile migration outside the bridge's descendants",
                 )
             } else {
                 graph_failure(
-                    "migration_history_old_profile_not_bridge_ancestor",
+                    ErrorCode::MIGRATION_HISTORY_OLD_PROFILE_NOT_BRIDGE_ANCESTOR,
                     "every migration on the old profile must be an ancestor of the profile bridge",
                 )
             },
@@ -1126,13 +1118,13 @@ pub(crate) fn require_workspace_profile_heads(
                     str::to_owned,
                 );
             graph_failure(
-                "migration_history_profile_upgrade_required",
+                ErrorCode::MIGRATION_HISTORY_PROFILE_UPGRADE_REQUIRED,
                 "the migration history is on an older TypeDB profile than the workspace",
             )
             .with_detail("hint", hint)
         } else {
             graph_failure(
-                "migration_history_profile_not_workspace",
+                ErrorCode::MIGRATION_HISTORY_PROFILE_NOT_WORKSPACE,
                 "a migration history head is not on the workspace semantic profile",
             )
         };
@@ -1149,7 +1141,7 @@ fn require_stem_binding(
 ) -> Result<(), Diagnostic> {
     if manifest.id().name().as_str() != stem {
         return Err(discovery_failure(
-            "migration_discovery_filename_manifest_mismatch",
+            ErrorCode::MIGRATION_DISCOVERY_FILENAME_MANIFEST_MISMATCH,
             "filename stem does not equal the verified manifest name",
         ));
     }
@@ -1200,7 +1192,7 @@ fn read_bounded(
 
     let file = directory.open_regular_readonly(name).map_err(|_| {
         discovery_failure(
-            "migration_discovery_file_unreadable",
+            ErrorCode::MIGRATION_DISCOVERY_FILE_UNREADABLE,
             "canonical migration file cannot be read",
         )
     })?;
@@ -1210,14 +1202,13 @@ fn read_bounded(
         .read_to_end(&mut bytes)
         .map_err(|_| {
             discovery_failure(
-                "migration_discovery_file_unreadable",
+                ErrorCode::MIGRATION_DISCOVERY_FILE_UNREADABLE,
                 "canonical migration file cannot be read",
             )
         })?;
     if bytes.len() > limit {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_discovery_file_oversized",
+            ErrorCode::MIGRATION_DISCOVERY_FILE_OVERSIZED,
             "canonical migration file exceeds the document byte ceiling",
         ));
     }
@@ -1232,13 +1223,12 @@ fn collect_canonical_candidates(
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::InvalidData {
                 failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "migration_discovery_entry_limit",
+                    ErrorCode::MIGRATION_DISCOVERY_ENTRY_LIMIT,
                     "canonical migration directory exceeds the entry ceiling",
                 )
             } else {
                 discovery_failure(
-                    "migration_discovery_directory_unreadable",
+                    ErrorCode::MIGRATION_DISCOVERY_DIRECTORY_UNREADABLE,
                     "canonical migration directory cannot be read",
                 )
             }
@@ -1250,19 +1240,19 @@ fn collect_canonical_candidates(
     for entry in entries {
         if entry.is_directory() {
             return Err(discovery_failure(
-                "migration_discovery_nested_authority",
+                ErrorCode::MIGRATION_DISCOVERY_NESTED_AUTHORITY,
                 "nested directories cannot contain canonical migration authority",
             ));
         }
         if !entry.is_regular() {
             return Err(discovery_failure(
-                "migration_discovery_non_regular_entry",
+                ErrorCode::MIGRATION_DISCOVERY_NON_REGULAR_ENTRY,
                 "canonical migration directory contains a non-regular entry",
             ));
         }
         let file_name = entry.file_name().to_owned().into_string().map_err(|_| {
             discovery_failure(
-                "migration_discovery_non_utf8_filename",
+                ErrorCode::MIGRATION_DISCOVERY_NON_UTF8_FILENAME,
                 "canonical migration filename is not valid UTF-8",
             )
         })?;
@@ -1271,7 +1261,7 @@ fn collect_canonical_candidates(
         };
         if stem.is_empty() {
             return Err(discovery_failure(
-                "migration_discovery_empty_stem",
+                ErrorCode::MIGRATION_DISCOVERY_EMPTY_STEM,
                 "canonical migration filename has an empty manifest-name stem",
             ));
         }
@@ -1286,8 +1276,7 @@ fn collect_canonical_candidates(
         aggregate_bytes = aggregate_bytes.saturating_add(bytes.len());
         if aggregate_bytes > MAX_HISTORY_AGGREGATE_BYTES {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_discovery_history_limit",
+                ErrorCode::MIGRATION_DISCOVERY_HISTORY_LIMIT,
                 "canonical migration history exceeds the aggregate byte ceiling",
             ));
         }
@@ -1303,7 +1292,7 @@ fn collect_canonical_candidates(
 fn open_directory(path: &Path) -> Result<MigrationDirectory, Diagnostic> {
     MigrationDirectory::open_ambient(path).map_err(|_| {
         discovery_failure(
-            "migration_discovery_directory_unreadable",
+            ErrorCode::MIGRATION_DISCOVERY_DIRECTORY_UNREADABLE,
             "canonical migration directory cannot be read",
         )
     })
@@ -1317,7 +1306,7 @@ fn sniff_format(bytes: &[u8]) -> Result<(), Diagnostic> {
         .and_then(Value::as_str);
     if format.is_none_or(|format| MigrationFormat::new(format).is_err()) {
         return Err(discovery_failure(
-            "migration_discovery_unknown_format",
+            ErrorCode::MIGRATION_DISCOVERY_UNKNOWN_FORMAT,
             "canonical migration format is absent or unsupported",
         ));
     }
@@ -1333,7 +1322,7 @@ fn topological_order(
     let order = order_apply_subset(&all, &applied, parents, children)?;
     if order.len() != parents.len() {
         return Err(graph_failure(
-            "migration_history_cycle",
+            ErrorCode::MIGRATION_HISTORY_CYCLE,
             "migration history contains a parent cycle",
         ));
     }
@@ -1377,7 +1366,7 @@ fn order_apply_subset(
     }
     if !remaining.is_empty() {
         return Err(graph_failure(
-            "migration_history_cycle",
+            ErrorCode::MIGRATION_HISTORY_CYCLE,
             "migration history contains a parent cycle",
         ));
     }
@@ -1422,7 +1411,7 @@ fn order_rollback_subset(
     }
     if !remaining.is_empty() {
         return Err(graph_failure(
-            "migration_history_cycle",
+            ErrorCode::MIGRATION_HISTORY_CYCLE,
             "rollback subset contains a parent cycle",
         ));
     }
@@ -1444,18 +1433,14 @@ pub(crate) fn display_id(id: &MigrationId) -> String {
     format!("{}/{}", id.app_label().as_str(), id.name().as_str())
 }
 
-fn graph_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::Integrity, code, message)
+fn graph_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    failure(code, message)
 }
 
-fn discovery_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::InvalidContract, code, message)
+fn discovery_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    failure(code, message)
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static history diagnostic code is canonical"),
-        message,
-    )
+fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }

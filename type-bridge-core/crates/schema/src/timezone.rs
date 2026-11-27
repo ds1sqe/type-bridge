@@ -1,5 +1,6 @@
 use chrono::{FixedOffset, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::temporal::{
     CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, TimeZoneDesignator,
 };
@@ -26,7 +27,7 @@ pub fn parse_provider_datetime(value: &str) -> Result<CanonicalDateTime, Diagnos
     }
     let (seconds, fraction) = value.rsplit_once('.').ok_or_else(|| {
         timezone_diagnostic(
-            "invalid_provider_datetime",
+            ErrorCode::INVALID_PROVIDER_DATETIME,
             "provider datetime is outside its scalar grammar",
         )
     })?;
@@ -51,13 +52,13 @@ pub fn parse_provider_datetime_tz(value: &str) -> Result<CanonicalDateTimeTz, Di
     if let Some(body) = value.strip_suffix(']') {
         let (local, name) = body.rsplit_once('[').ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ,
                 "named timezone values must end with one bracketed IANA zone",
             )
         })?;
         if local.contains(['[', ']']) || name.is_empty() {
             return Err(timezone_diagnostic(
-                "invalid_provider_datetime_tz",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ,
                 "named timezone values must contain one non-empty bracketed IANA zone",
             ));
         }
@@ -77,13 +78,13 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
     if let Some(body) = value.strip_suffix(']') {
         let (prefix, name) = body.rsplit_once('[').ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "named datetime-tz evidence must end with one bracketed IANA zone",
             )
         })?;
         if prefix.contains(['[', ']']) || name.is_empty() {
             return Err(timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "named datetime-tz evidence must contain one non-empty bracketed IANA zone",
             ));
         }
@@ -103,7 +104,7 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
         let local = local.parse::<CanonicalDateTime>().or_else(|_| {
             parse_legacy_driver_local_datetime(local).ok_or_else(|| {
                 timezone_diagnostic(
-                    "invalid_provider_datetime_tz_evidence",
+                    ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                     "legacy named datetime-tz evidence is not an upstream driver display",
                 )
             })
@@ -113,7 +114,7 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
     value.parse::<CanonicalDateTimeTz>().or_else(|_| {
         parse_legacy_driver_fixed_datetime_tz(value).ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "datetime-tz evidence is outside the exact or legacy driver grammar",
             )
         })
@@ -223,7 +224,7 @@ pub fn validate_provider_duration(value: CanonicalDuration) -> Result<(), Diagno
     if negative || u32::try_from(months).is_err() || u32::try_from(days).is_err() || nanos.is_none()
     {
         return Err(temporal_diagnostic(
-            "provider_duration_out_of_range",
+            ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
             "duration is outside the exact TypeDB driver scalar domain",
         ));
     }
@@ -262,7 +263,7 @@ pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), 
             }
             TimeZoneDesignator::OffsetSeconds(seconds) if seconds % 60 != 0 => {
                 return Err(temporal_diagnostic(
-                    "provider_datetime_tz_literal_offset_precision",
+                    ErrorCode::PROVIDER_DATETIME_TZ_LITERAL_OFFSET_PRECISION,
                     "TypeDB TypeQL literals cannot represent fixed offsets with seconds",
                 ));
             }
@@ -274,7 +275,7 @@ pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), 
 
 fn named_offset_mismatch(value: &CanonicalDateTimeTz, name: &str) -> Diagnostic {
     timezone_diagnostic(
-        "provider_datetime_tz_offset_mismatch",
+        ErrorCode::PROVIDER_DATETIME_TZ_OFFSET_MISMATCH,
         "named timezone effective offset does not match the pinned provider resolution",
     )
     .with_detail("zone", name)
@@ -294,14 +295,14 @@ fn resolve_named(
         LocalResult::Single(value) => value,
         LocalResult::Ambiguous(_, _) => {
             return Err(timezone_diagnostic(
-                "ambiguous_named_timezone_local_datetime",
+                ErrorCode::AMBIGUOUS_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime maps to multiple UTC instants",
             )
             .with_detail("zone", authored_name));
         }
         LocalResult::None => {
             return Err(timezone_diagnostic(
-                "nonexistent_named_timezone_local_datetime",
+                ErrorCode::NONEXISTENT_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime does not map to a UTC instant",
             )
             .with_detail("zone", authored_name));
@@ -329,7 +330,7 @@ fn resolve_named_evidence(
         LocalResult::Ambiguous(earlier, later) => offset_matches(earlier) || offset_matches(later),
         LocalResult::None => {
             return Err(timezone_diagnostic(
-                "nonexistent_named_timezone_local_datetime",
+                ErrorCode::NONEXISTENT_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime does not map to a UTC instant",
             )
             .with_detail("zone", authored_name));
@@ -337,7 +338,7 @@ fn resolve_named_evidence(
     };
     if !matches {
         return Err(timezone_diagnostic(
-            "provider_datetime_tz_evidence_offset_mismatch",
+            ErrorCode::PROVIDER_DATETIME_TZ_EVIDENCE_OFFSET_MISMATCH,
             "provider datetime-tz evidence offset does not match the named timezone",
         )
         .with_detail("zone", authored_name)
@@ -356,7 +357,7 @@ fn named_timezone(authored_name: &str) -> Result<chrono_tz::Tz, Diagnostic> {
         .find(|timezone| timezone.name().eq_ignore_ascii_case(authored_name))
         .ok_or_else(|| {
             timezone_diagnostic(
-                "unknown_named_timezone",
+                ErrorCode::UNKNOWN_NAMED_TIMEZONE,
                 "named timezone is not present in the pinned IANA database",
             )
             .with_detail("zone", authored_name)
@@ -380,27 +381,17 @@ fn chrono_datetime(value: CanonicalDateTime) -> Result<NaiveDateTime, Diagnostic
 
 fn provider_datetime_tz_out_of_range() -> Diagnostic {
     timezone_diagnostic(
-        "provider_datetime_tz_out_of_range",
+        ErrorCode::PROVIDER_DATETIME_TZ_OUT_OF_RANGE,
         "datetime-tz instant is outside the pinned provider implementation range",
     )
 }
 
-fn timezone_diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static timezone diagnostic code is valid"),
-        message,
-    )
-    .with_detail("timezone_policy", TYPEDB_3_12_1_TIMEZONE_POLICY_ID)
+fn timezone_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message).with_detail("timezone_policy", TYPEDB_3_12_1_TIMEZONE_POLICY_ID)
 }
 
-fn temporal_diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static temporal diagnostic code is valid"),
-        message,
-    )
-    .with_detail("temporal_policy", TYPEDB_3_12_1_TEMPORAL_POLICY_ID)
+fn temporal_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message).with_detail("temporal_policy", TYPEDB_3_12_1_TEMPORAL_POLICY_ID)
 }
 
 #[cfg(test)]

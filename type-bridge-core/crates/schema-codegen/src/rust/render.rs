@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod new_input;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -22,7 +23,7 @@ macro_rules! canonical_text {
     ($value:expr) => {{
         String::from_utf8(to_canonical_json($value)?).map_err(|_| {
             invalid(
-                "rust_emitter_non_utf8_canonical_json",
+                ErrorCode::RUST_EMITTER_NON_UTF8_CANONICAL_JSON,
                 "canonical JSON must be UTF-8",
             )
         })?
@@ -2710,7 +2711,7 @@ fn safe_rustdoc_line(line: &str) -> String {
 }
 
 pub(super) fn facet_error(message: &'static str) -> Diagnostic {
-    invalid("rust_emitter_facet_mismatch", message)
+    invalid(ErrorCode::RUST_EMITTER_FACET_MISMATCH, message)
 }
 
 fn reserve_rust_name(
@@ -2721,7 +2722,7 @@ fn reserve_rust_name(
 ) -> Result<(), Diagnostic> {
     if name.starts_with("__tb_") {
         return Err(invalid(
-            "rust_emitter_name_collision",
+            ErrorCode::RUST_EMITTER_NAME_COLLISION,
             format!(
                 "Rust name `{name}` in namespace `{namespace}` collides between `generated implementation binding prefix __tb_` and `{identity}`"
             ),
@@ -2730,7 +2731,7 @@ fn reserve_rust_name(
     let key = (namespace.to_owned(), name.to_owned());
     if let Some(previous) = reservations.insert(key, identity.clone()) {
         return Err(invalid(
-            "rust_emitter_name_collision",
+            ErrorCode::RUST_EMITTER_NAME_COLLISION,
             format!(
                 "Rust name `{name}` in namespace `{namespace}` collides between `{previous}` and `{identity}`"
             ),
@@ -2745,7 +2746,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
         .find(|name| !name.starts_with("__tb_"))
     {
         return Err(invalid(
-            "rust_emitter_internal_helper_inventory",
+            ErrorCode::RUST_EMITTER_INTERNAL_HELPER_INVENTORY,
             format!("generated helper `{name}` is not __tb_-owned"),
         ));
     }

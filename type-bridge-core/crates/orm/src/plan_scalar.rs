@@ -1,7 +1,8 @@
 //! Canonical scalar conversion and host-text admission shared by plan bindings.
 
 use crate::plan_lowering::failure;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
 use type_bridge_contract::value::{
     CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue, ValueTypeTag,
@@ -29,8 +30,7 @@ pub fn plan_value_type(value: &str) -> Result<ValueTypeTag, Diagnostic> {
     match value {
         "integer" => Ok(ValueTypeTag::Long),
         "long" => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "query_builder_value_type",
+            ErrorCode::QUERY_BUILDER_VALUE_TYPE,
             "integer plan values use the spelling integer",
         )),
         other => other.parse().map_err(Diagnostic::from),
@@ -71,8 +71,7 @@ pub fn plan_scalar(
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration),
         _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "query_builder_scalar_host_type",
+            ErrorCode::QUERY_BUILDER_SCALAR_HOST_TYPE,
             "host scalar kind does not match the declared canonical value type",
         )),
     }
@@ -83,8 +82,7 @@ pub fn plan_scalar(
 #[must_use]
 pub fn plan_scalar_host_type_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_builder_scalar_host_type",
+        ErrorCode::QUERY_BUILDER_SCALAR_HOST_TYPE,
         "host scalar kind does not match the declared canonical value type",
     )
 }
@@ -94,8 +92,7 @@ pub fn plan_scalar_host_type_error() -> Diagnostic {
 #[must_use]
 pub fn plan_scalar_integer_range_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_builder_scalar_integer_range",
+        ErrorCode::QUERY_BUILDER_SCALAR_INTEGER_RANGE,
         "long scalar must fit the exact signed 64-bit domain",
     )
 }
@@ -106,8 +103,7 @@ pub fn plan_scalar_integer_range_error() -> Diagnostic {
 #[must_use]
 pub fn plan_scalar_unicode_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_builder_scalar_unicode",
+        ErrorCode::QUERY_BUILDER_SCALAR_UNICODE,
         "string scalar must be valid Unicode without surrogate code points",
     )
 }
@@ -117,8 +113,7 @@ pub fn plan_scalar_unicode_error() -> Diagnostic {
 #[doc(hidden)]
 pub fn host_string_unicode_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_host_string_unicode",
+        ErrorCode::QUERY_HOST_STRING_UNICODE,
         "host string input must be valid Unicode without surrogate code points",
     )
 }
@@ -128,8 +123,7 @@ pub fn host_string_unicode_error() -> Diagnostic {
 #[must_use]
 pub fn host_string_type_error() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_host_string_type",
+        ErrorCode::QUERY_HOST_STRING_TYPE,
         "host string input must be a string value",
     )
 }

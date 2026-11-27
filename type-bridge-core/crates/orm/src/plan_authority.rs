@@ -5,8 +5,9 @@ use crate::plan_lowering::failure;
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, OnceLock};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::managed_scope::ManagedScopeId;
@@ -275,15 +276,13 @@ pub fn verify_schema_authority(
 ) -> Result<type_bridge_schema::VerifiedSchemaAuthority, Diagnostic> {
     if !is_authority_fingerprint(fingerprint) {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "schema_authority_fingerprint_invalid",
+            ErrorCode::SCHEMA_AUTHORITY_FINGERPRINT_INVALID,
             "a schema authority fingerprint is 64 lowercase hexadecimal characters",
         ));
     }
     if bytes.len() > type_bridge_schema::MAX_SCHEMA_AUTHORITY_BYTES {
         return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "schema_authority_too_large",
+            ErrorCode::SCHEMA_AUTHORITY_TOO_LARGE,
             "schema authority exceeds the canonical byte ceiling",
         ));
     }
@@ -294,16 +293,14 @@ pub fn verify_schema_authority(
     .map_err(|error| {
         error.contract().cloned().unwrap_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "schema_authority_invalid",
+                ErrorCode::SCHEMA_AUTHORITY_INVALID,
                 "the bytes are not a verifiable canonical schema authority",
             )
         })
     })?;
     if verified.authority_fingerprint().digest().to_hex() != fingerprint {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "schema_authority_fingerprint_mismatch",
+            ErrorCode::SCHEMA_AUTHORITY_FINGERPRINT_MISMATCH,
             "the schema authority bytes do not match the expected fingerprint",
         ));
     }
@@ -337,8 +334,7 @@ fn require_selectable_profile(profile: &SemanticProfileId) -> Result<(), Diagnos
         .is_none()
     {
         return Err(failure(
-            DiagnosticCategory::UnsupportedCapability,
-            "unsupported_semantic_profile",
+            ErrorCode::UNSUPPORTED_SEMANTIC_PROFILE,
             "semantic profile is not supported by this release",
         )
         .with_detail("semantic_profile", profile.as_str().to_owned()));
@@ -348,16 +344,14 @@ fn require_selectable_profile(profile: &SemanticProfileId) -> Result<(), Diagnos
 
 fn schema_rejected() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "query_prepared_schema_rejected",
+        ErrorCode::QUERY_PREPARED_SCHEMA_REJECTED,
         "the declared schema does not resolve under this profile",
     )
 }
 
 fn cancelled() -> Diagnostic {
     failure(
-        DiagnosticCategory::Cancelled,
-        "provider_cancelled",
+        ErrorCode::PROVIDER_CANCELLED,
         "provider answer processing was cancelled",
     )
 }
@@ -470,8 +464,7 @@ pub async fn query_import_pending(
             crate::session::staged::PlanAnswer::Exists(false) => {}
             _ => {
                 return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "query_prepared_control_invalid",
+                    ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                     "new managed authority exists without exactly one valid control row",
                 ));
             }
@@ -497,8 +490,7 @@ fn current_authority_presence_plans()
         )
         .map_err(|_| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "query_prepared_control_invalid",
+                ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                 "the frozen managed control schema is invalid",
             )
         })?;
@@ -556,8 +548,7 @@ async fn verify_query_control_scope(
     let documents = managed_control_documents(&answer, &plans[0])?;
     if documents.len() != 1 {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor database must have exactly one managed control row",
         ));
     }
@@ -567,53 +558,46 @@ async fn verify_query_control_scope(
             .and_then(provider_scalar)
             .ok_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "query_prepared_control_invalid",
+                    ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                     "the executor managed control row is malformed",
                 )
             })
     };
     if scalar("scope")? != expected_scope.as_str() {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_managed_scope_mismatch",
+            ErrorCode::QUERY_PREPARED_MANAGED_SCOPE_MISMATCH,
             "the executor database is bound to a different managed scope",
         ));
     }
     let fence = scalar("fence")?;
     let parsed_fence = fence.parse::<u64>().map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed fence is not a canonical unsigned integer",
         )
     })?;
     if parsed_fence == 0 || parsed_fence.to_string() != fence {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed fence is not a canonical unsigned integer",
         ));
     }
     if scalar("state")? != "free" {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_migration_in_progress",
+            ErrorCode::QUERY_PREPARED_MIGRATION_IN_PROGRESS,
             "the executor database has an active or invalid migration fence",
         ));
     }
     let holder = managed_control_answer(transaction, &plans[1], deadline, cancellation).await?;
     let crate::session::staged::PlanAnswer::Exists(held) = holder else {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed holder authority returned an invalid answer",
         ));
     };
     if held {
         return Err(failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_migration_in_progress",
+            ErrorCode::QUERY_PREPARED_MIGRATION_IN_PROGRESS,
             "the executor database has an active or invalid migration fence",
         ));
     }
@@ -644,18 +628,16 @@ async fn managed_control_answer(
         .await?
         .map_err(|error| {
             if matches!(&error, crate::OrmError::Match(error) if matches!(error.category(), ErrorCategory::ResultDecode)) {
-                return failure(DiagnosticCategory::Integrity, "query_prepared_control_invalid", "the executor managed control row is malformed");
+                return failure(ErrorCode::QUERY_PREPARED_CONTROL_INVALID, "the executor managed control row is malformed");
             }
             failure(
-                DiagnosticCategory::Integrity,
-                "query_prepared_control_unavailable",
+                ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
                 "the executor could not read managed control authority",
             )
         })?;
     result.into_iter().next().ok_or_else(|| {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed control returned no answer",
         )
     })
@@ -667,8 +649,7 @@ fn managed_control_documents(
 ) -> Result<Vec<serde_json::Value>, Diagnostic> {
     let invalid = || {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed control row is malformed",
         )
     };
@@ -705,8 +686,7 @@ fn provider_scalar(value: &serde_json::Value) -> Option<&str> {
 
 pub(crate) fn deadline_exceeded() -> Diagnostic {
     failure(
-        DiagnosticCategory::ResourceLimit,
-        "transaction_deadline_exceeded",
+        ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         "provider transaction deadline expired",
     )
 }
@@ -748,8 +728,7 @@ fn build_managed_control_plans(
     )
     .map_err(|_| {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "query_prepared_control_invalid",
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the frozen managed control schema is invalid",
         )
     })?;

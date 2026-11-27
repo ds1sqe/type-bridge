@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use type_bridge_contract::error_code::ErrorCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
@@ -2381,11 +2382,7 @@ fn require_profile_upgrade_target(
         .map_err(display)?;
     if &target != workspace_profile {
         let diagnostic = Diagnostic::new(
-            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-            type_bridge_contract::diagnostic::DiagnosticCode::new(
-                "migration_upgrade_profile_target_not_workspace_profile",
-            )
-            .expect("static diagnostic code"),
+            ErrorCode::MIGRATION_UPGRADE_PROFILE_TARGET_NOT_WORKSPACE_PROFILE,
             format!(
                 "--to {} is not the workspace semantic profile {}",
                 target.as_str(),
@@ -2423,11 +2420,7 @@ fn retired_profile_upgrade_refusal(
     from: type_bridge_schema_migration::MigrationProfile,
 ) -> Diagnostic {
     let diagnostic = Diagnostic::new(
-        type_bridge_contract::diagnostic::DiagnosticCategory::UnsupportedCapability,
-        type_bridge_contract::diagnostic::DiagnosticCode::new(
-            "migration_upgrade_profile_retired_history",
-        )
-        .expect("static diagnostic code"),
+        ErrorCode::MIGRATION_UPGRADE_PROFILE_RETIRED_HISTORY,
         format!(
             "the migration history is on the retired profile {}; this release cannot bridge it",
             from.semantic_profile_id().as_str()
@@ -2723,7 +2716,9 @@ fn resolve_credential_with(
 #[cfg(test)]
 mod credential_error_redaction_tests {
     use super::*;
-    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+    use type_bridge_contract::diagnostic::Diagnostic;
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_typedb_runtime::RuntimeError;
 
     #[test]
@@ -2827,8 +2822,7 @@ mod credential_error_redaction_tests {
     #[test]
     fn migration_runner_display_omits_provider_details() {
         let diagnostic = Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new("migration_provider_test_failed").expect("static code"),
+            ErrorCode::MIGRATION_PROVIDER_TEST_FAILED,
             "migration provider operation failed",
         )
         .with_detail("provider", PROVIDER_TEXT);
@@ -2853,8 +2847,7 @@ mod credential_error_redaction_tests {
 
         let diagnostic = || {
             Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_provider_test_failed").expect("static code"),
+                ErrorCode::MIGRATION_PROVIDER_TEST_FAILED,
                 "migration provider operation failed",
             )
             .with_detail("provider", PROVIDER_TEXT)
@@ -3692,11 +3685,7 @@ mod migration_command_tests {
     #[test]
     fn a_diagnostic_prints_its_leftover_files_then_its_hint() {
         let diagnostic = Diagnostic::new(
-            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-            type_bridge_contract::diagnostic::DiagnosticCode::new(
-                "workspace_migration_rebase_remove_failed",
-            )
-            .unwrap(),
+            ErrorCode::WORKSPACE_MIGRATION_REBASE_REMOVE_FAILED,
             "rebased branch file could not be removed",
         )
         .with_detail(

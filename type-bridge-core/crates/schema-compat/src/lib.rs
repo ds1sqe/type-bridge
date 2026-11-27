@@ -47,9 +47,10 @@ pub use shadow::{
 };
 
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{
     AttributeId, FunctionId, Label, RoleId, StructId, TypeId, TypeKind,
 };
@@ -102,8 +103,7 @@ fn ensure_typeql_source_size(
         return Ok(());
     }
     Err(error(
-        DiagnosticCategory::InvalidContract,
-        "typeql_schema_size_limit",
+        ErrorCode::TYPEQL_SCHEMA_SIZE_LIMIT,
         "TypeQL schema source exceeds the compatibility parser limit",
         None,
     ))
@@ -193,8 +193,7 @@ pub(crate) fn released_unresolved_capability_ranges(
 ) -> Result<ReleasedReferenceProjection, SchemaDiagnostics> {
     let queries = typeql::parse_queries(released.source()).map_err(|parse_error| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "invalid_typeql_schema",
+            ErrorCode::INVALID_TYPEQL_SCHEMA,
             format!("TypeQL schema parsing failed: {parse_error}"),
             None,
         )
@@ -207,8 +206,7 @@ pub(crate) fn released_unresolved_capability_ranges(
             }
             _ => {
                 return Err(error(
-                    DiagnosticCategory::InvalidContract,
-                    "expected_typeql_define",
+                    ErrorCode::EXPECTED_TYPEQL_DEFINE,
                     "schema compatibility input must contain only define queries",
                     query_span(document, released.original_source(), query.span)?,
                 ));
@@ -691,16 +689,14 @@ fn typeql_to_declared_with_references_impl(
     // must still be a define, and their definables merge in source order.
     let queries = typeql::parse_queries(parser_source).map_err(|parse_error| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "invalid_typeql_schema",
+            ErrorCode::INVALID_TYPEQL_SCHEMA,
             format!("TypeQL schema parsing failed: {parse_error}"),
             None,
         )
     })?;
     if queries.is_empty() {
         return Err(error(
-            DiagnosticCategory::InvalidContract,
-            "expected_typeql_define",
+            ErrorCode::EXPECTED_TYPEQL_DEFINE,
             "schema compatibility input must contain at least one define query",
             None,
         ));
@@ -713,8 +709,7 @@ fn typeql_to_declared_with_references_impl(
             }
             _ => {
                 return Err(error(
-                    DiagnosticCategory::InvalidContract,
-                    "expected_typeql_define",
+                    ErrorCode::EXPECTED_TYPEQL_DEFINE,
                     "schema compatibility input must contain only define queries",
                     query_span(&document, source, query.span)?,
                 ));
@@ -771,8 +766,7 @@ fn typeql_to_declared_with_references_impl(
             let label = typeql_label(&declaration.label);
             let id = ids.get(&label).cloned().ok_or_else(|| {
                 error(
-                    DiagnosticCategory::InvalidContract,
-                    "unknown_typeql_type",
+                    ErrorCode::UNKNOWN_TYPEQL_TYPE,
                     format!("TypeQL declaration `{label}` has no inferred type identity"),
                     query_span(&document, source, declaration.span)
                         .ok()
@@ -883,8 +877,7 @@ fn typeql_to_declared_with_references_impl(
         for (label, annotations) in merged_type_annotations {
             let id = ids.get(&label).cloned().ok_or_else(|| {
                 error(
-                    DiagnosticCategory::InvalidContract,
-                    "unknown_typeql_type",
+                    ErrorCode::UNKNOWN_TYPEQL_TYPE,
                     format!("TypeQL declaration `{label}` has no inferred type identity"),
                     None,
                 )
@@ -919,8 +912,7 @@ fn typeql_to_declared_with_references_impl(
             }
             let id = ids.get(&label).cloned().ok_or_else(|| {
                 error(
-                    DiagnosticCategory::InvalidContract,
-                    "unknown_typeql_type",
+                    ErrorCode::UNKNOWN_TYPEQL_TYPE,
                     format!("TypeQL declaration `{label}` has no inferred type identity"),
                     query_span(&document, source, declaration.span)
                         .ok()
@@ -1011,8 +1003,7 @@ fn typeql_to_declared_with_references_impl(
         match definable {
             Definable::TypeRename(_) | Definable::RoleTypeRename(_) => {
                 return Err(error(
-                    DiagnosticCategory::InvalidContract,
-                    "expected_typeql_define",
+                    ErrorCode::EXPECTED_TYPEQL_DEFINE,
                     "schema compatibility input must contain only define declarations",
                     None,
                 ));
@@ -1142,7 +1133,7 @@ fn infer_type_kinds(
                     document,
                     source,
                     declaration.span,
-                    "unsupported_typeql_kind",
+                    ErrorCode::UNSUPPORTED_TYPEQL_KIND,
                     message,
                 )
             })?;
@@ -1159,7 +1150,7 @@ fn infer_type_kinds(
                         document,
                         source,
                         capability.span,
-                        "conflicting_typeql_kind",
+                        ErrorCode::CONFLICTING_TYPEQL_KIND,
                         message,
                     )
                 })?;
@@ -1180,7 +1171,7 @@ fn infer_type_kinds(
                         document,
                         source,
                         declaration.span,
-                        "conflicting_typeql_kind",
+                        ErrorCode::CONFLICTING_TYPEQL_KIND,
                         format!("TypeQL label `{label}` is declared with incompatible kinds"),
                     ));
                 }
@@ -1232,7 +1223,7 @@ fn infer_type_kinds(
                         document,
                         source,
                         declaration.span,
-                        "conflicting_typeql_kind",
+                        ErrorCode::CONFLICTING_TYPEQL_KIND,
                         format!(
                             "released standalone plays label `{}` conflicts with an attribute declaration",
                             typeql_label(&declaration.label)
@@ -1245,7 +1236,7 @@ fn infer_type_kinds(
                         document,
                         source,
                         declaration.span,
-                        "conflicting_typeql_kind",
+                        ErrorCode::CONFLICTING_TYPEQL_KIND,
                         format!(
                             "released standalone plays label `{}` cannot resolve to a struct",
                             typeql_label(&declaration.label)
@@ -1266,7 +1257,7 @@ fn infer_type_kinds(
                     document,
                     source,
                     declaration.span,
-                    "ambiguous_typeql_kind",
+                    ErrorCode::AMBIGUOUS_TYPEQL_KIND,
                     format!(
                         "TypeQL declaration `{}` does not identify an entity, relation, or attribute kind",
                         typeql_label(&declaration.label)
@@ -1327,7 +1318,7 @@ fn insert_capability(
                     document,
                     source,
                     sub.span,
-                    "unknown_typeql_parent",
+                    ErrorCode::UNKNOWN_TYPEQL_PARENT,
                     format!("unknown TypeQL parent `{parent_label}`"),
                 )
             })?;
@@ -1342,7 +1333,7 @@ fn insert_capability(
                     document,
                     source,
                     value.span,
-                    "unsupported_typeql_value_type",
+                    ErrorCode::UNSUPPORTED_TYPEQL_VALUE_TYPE,
                     message,
                 )
             })?;
@@ -1362,7 +1353,7 @@ fn insert_capability(
                         document,
                         source,
                         owns.span,
-                        "unsupported_typeql_owns",
+                        ErrorCode::UNSUPPORTED_TYPEQL_OWNS,
                         message,
                     )
                 })?;
@@ -1371,7 +1362,7 @@ fn insert_capability(
                     document,
                     source,
                     owns.span,
-                    "unknown_typeql_attribute",
+                    ErrorCode::UNKNOWN_TYPEQL_ATTRIBUTE,
                     format!("unknown owned attribute `{attribute_label}`"),
                 )
             })?;
@@ -1380,7 +1371,7 @@ fn insert_capability(
                     document,
                     source,
                     owns.span,
-                    "invalid_typeql_owned_kind",
+                    ErrorCode::INVALID_TYPEQL_OWNED_KIND,
                     "TypeQL owns targets must be attribute types",
                 ));
             }
@@ -1404,7 +1395,7 @@ fn insert_capability(
                         document,
                         source,
                         relates.span,
-                        "unsupported_typeql_relates",
+                        ErrorCode::UNSUPPORTED_TYPEQL_RELATES,
                         message,
                     )
                 })?;
@@ -1423,7 +1414,7 @@ fn insert_capability(
                                 document,
                                 source,
                                 specialized.span(),
-                                "unsupported_typeql_role_specialization",
+                                ErrorCode::UNSUPPORTED_TYPEQL_ROLE_SPECIALIZATION,
                                 message,
                             )
                         })
@@ -1470,7 +1461,7 @@ fn insert_capability(
                 document,
                 source,
                 alias.span,
-                "unsupported_typeql_alias",
+                ErrorCode::UNSUPPORTED_TYPEQL_ALIAS,
                 "TypeQL aliases require an explicit capability contract",
             ));
         }
@@ -1497,7 +1488,7 @@ fn insert_struct(
             document,
             source,
             annotation.span(),
-            "unsupported_typeql_struct_annotation",
+            ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_ANNOTATION,
             "struct annotations are not part of the portable V2 fact contract",
         ));
     }
@@ -1511,7 +1502,7 @@ fn insert_struct(
                 document,
                 source,
                 annotation.span(),
-                "unsupported_typeql_struct_field_annotation",
+                ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_FIELD_ANNOTATION,
                 "struct field annotations are not live-pinned for the portable contract",
             ));
         }
@@ -1520,7 +1511,7 @@ fn insert_struct(
                 document,
                 source,
                 field.span,
-                "unsupported_typeql_struct_field",
+                ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_FIELD,
                 message,
             )
         })?;
@@ -1529,7 +1520,7 @@ fn insert_struct(
                 document,
                 source,
                 field.span,
-                "unsupported_typeql_struct_field",
+                ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_FIELD,
                 message,
             )
         })?;
@@ -1559,7 +1550,7 @@ fn insert_function(
                 document,
                 source,
                 argument.span,
-                "unsupported_typeql_function_parameter",
+                ErrorCode::UNSUPPORTED_TYPEQL_FUNCTION_PARAMETER,
                 message,
             )
         })?;
@@ -1568,7 +1559,7 @@ fn insert_function(
                 document,
                 source,
                 argument.span,
-                "unsupported_typeql_function_parameter",
+                ErrorCode::UNSUPPORTED_TYPEQL_FUNCTION_PARAMETER,
                 "optional function parameters are not part of the V2 signature contract",
             ));
         }
@@ -1577,7 +1568,7 @@ fn insert_function(
                 document,
                 source,
                 argument.span,
-                "anonymous_typeql_function_parameter",
+                ErrorCode::ANONYMOUS_TYPEQL_FUNCTION_PARAMETER,
                 "function parameters must use named variables",
             )
         })?;
@@ -1607,8 +1598,7 @@ fn insert_function(
         .map_err(|diagnostic| contract(diagnostic, function_span.clone()))?;
     let block_span = function.block.span.ok_or_else(|| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "missing_typeql_function_body_span",
+            ErrorCode::MISSING_TYPEQL_FUNCTION_BODY_SPAN,
             "TypeQL parser did not retain the function body span",
             Some(function_span.clone()),
         )
@@ -1617,8 +1607,7 @@ fn insert_function(
         .get(block_span.begin_offset..block_span.end_offset)
         .ok_or_else(|| {
             error(
-                DiagnosticCategory::InvalidContract,
-                "invalid_typeql_function_body_span",
+                ErrorCode::INVALID_TYPEQL_FUNCTION_BODY_SPAN,
                 "TypeQL function body span is outside the original source",
                 Some(function_span.clone()),
             )
@@ -1653,7 +1642,7 @@ fn return_elements(
                     document,
                     source,
                     span,
-                    "unsupported_typeql_function_return",
+                    ErrorCode::UNSUPPORTED_TYPEQL_FUNCTION_RETURN,
                     message,
                 )
             })?;
@@ -1758,8 +1747,7 @@ fn insert_released_annotations(
                 validate_annotation_string(&regex.regex, "regex", annotation_span.clone())?;
                 let text = regex.regex.unescape_regex().map_err(|unescape_error| {
                     error(
-                        DiagnosticCategory::InvalidContract,
-                        "invalid_typeql_regex",
+                        ErrorCode::INVALID_TYPEQL_REGEX,
                         format!("TypeQL regex decoding failed: {unescape_error}"),
                         Some(annotation_span.clone()),
                     )
@@ -1775,8 +1763,7 @@ fn insert_released_annotations(
                 validate_annotation_string(&doc.doc, "doc", annotation_span.clone())?;
                 let text = doc.doc.unescape().map_err(|unescape_error| {
                     error(
-                        DiagnosticCategory::InvalidContract,
-                        "invalid_typeql_doc",
+                        ErrorCode::INVALID_TYPEQL_DOC,
                         format!("TypeQL documentation decoding failed: {unescape_error}"),
                         Some(annotation_span.clone()),
                     )
@@ -1789,8 +1776,7 @@ fn insert_released_annotations(
                 validate_annotation_string(&meta.key, "meta_key", annotation_span.clone())?;
                 let key = meta.key.unescape().map_err(|unescape_error| {
                     error(
-                        DiagnosticCategory::InvalidContract,
-                        "invalid_typeql_meta_key",
+                        ErrorCode::INVALID_TYPEQL_META_KEY,
                         format!("TypeQL metadata key decoding failed: {unescape_error}"),
                         Some(annotation_span.clone()),
                     )
@@ -1798,8 +1784,7 @@ fn insert_released_annotations(
                 validate_annotation_string(&meta.value, "meta_value", annotation_span.clone())?;
                 let value = meta.value.unescape().map_err(|unescape_error| {
                     error(
-                        DiagnosticCategory::InvalidContract,
-                        "invalid_typeql_meta_value",
+                        ErrorCode::INVALID_TYPEQL_META_VALUE,
                         format!("TypeQL metadata value decoding failed: {unescape_error}"),
                         Some(annotation_span.clone()),
                     )
@@ -1815,8 +1800,7 @@ fn insert_released_annotations(
             }
             Annotation::Cascade(_) | Annotation::Subkey(_) => {
                 return Err(error(
-                    DiagnosticCategory::UnsupportedCapability,
-                    "unsupported_typeql_annotation",
+                    ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                     "TypeQL annotation has no portable V2 annotation identity",
                     Some(annotation_span),
                 ));
@@ -1839,8 +1823,7 @@ fn insert_released_annotations(
             Annotation::Values(values) => {
                 if values.values.len() > MAX_CANONICAL_COLLECTION_LEN {
                     return Err(error(
-                        DiagnosticCategory::InvalidContract,
-                        "values_annotation_member_limit_exceeded",
+                        ErrorCode::VALUES_ANNOTATION_MEMBER_LIMIT_EXCEEDED,
                         format!(
                             "@values contains {} members; the maximum is {MAX_CANONICAL_COLLECTION_LEN}",
                             values.values.len()
@@ -1904,8 +1887,7 @@ fn annotation_identity_kind(
             validate_annotation_string(&meta.key, "meta_key", annotation_span.clone())?;
             let key = meta.key.unescape().map_err(|unescape_error| {
                 error(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_typeql_meta_key",
+                    ErrorCode::INVALID_TYPEQL_META_KEY,
                     format!("TypeQL metadata key decoding failed: {unescape_error}"),
                     Some(annotation_span.clone()),
                 )
@@ -1915,8 +1897,7 @@ fn annotation_identity_kind(
         }
         Annotation::Cascade(_) | Annotation::Subkey(_) => {
             return Err(error(
-                DiagnosticCategory::UnsupportedCapability,
-                "unsupported_typeql_annotation",
+                ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                 "TypeQL annotation has no portable V2 annotation identity",
                 Some(annotation_span),
             ));
@@ -1929,14 +1910,8 @@ fn validate_annotation_string(
     domain: &'static str,
     span: SourceSpan,
 ) -> Result<(), SchemaDiagnostics> {
-    validate_quoted_string(value, domain).map_err(|conversion| {
-        error(
-            DiagnosticCategory::InvalidContract,
-            conversion.code(),
-            conversion.message(),
-            Some(span),
-        )
-    })
+    validate_quoted_string(value, domain)
+        .map_err(|conversion| error(conversion.code(), conversion.message(), Some(span)))
 }
 
 fn annotation_literal(
@@ -1965,7 +1940,7 @@ fn reject_annotations_if_present(
             document,
             source,
             annotation.span(),
-            "unsupported_root_sub_annotation",
+            ErrorCode::UNSUPPORTED_ROOT_SUB_ANNOTATION,
             "annotations on built-in root sub declarations have no portable subject identity",
         ));
     }
@@ -2073,8 +2048,7 @@ fn typeql_label(label: &typeql::type_::Label) -> String {
 fn parse_u64(value: &str, span: &SourceSpan) -> Result<u64, SchemaDiagnostics> {
     value.parse().map_err(|_| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "invalid_typeql_cardinality",
+            ErrorCode::INVALID_TYPEQL_CARDINALITY,
             "TypeQL cardinality is outside the portable unsigned 64-bit domain",
             Some(span.clone()),
         )
@@ -2096,8 +2070,7 @@ fn source_span(
         || !source.is_char_boundary(span.end_offset)
     {
         return Err(error(
-            DiagnosticCategory::InvalidContract,
-            "invalid_typeql_source_span",
+            ErrorCode::INVALID_TYPEQL_SOURCE_SPAN,
             "TypeQL parser returned a source span outside the original input",
             None,
         ));
@@ -2135,16 +2108,14 @@ fn line_column(source: &str, offset: usize) -> Result<(u32, u32), SchemaDiagnost
         + 1;
     let line = u32::try_from(line_count).map_err(|_| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "typeql_source_position_overflow",
+            ErrorCode::TYPEQL_SOURCE_POSITION_OVERFLOW,
             "TypeQL source line exceeds the portable position domain",
             None,
         )
     })?;
     let column = u32::try_from(column_count).map_err(|_| {
         error(
-            DiagnosticCategory::InvalidContract,
-            "typeql_source_position_overflow",
+            ErrorCode::TYPEQL_SOURCE_POSITION_OVERFLOW,
             "TypeQL source column exceeds the portable position domain",
             None,
         )
@@ -2156,31 +2127,21 @@ fn at(
     document: &DocumentId,
     source: &str,
     span: Option<Span>,
-    code: &'static str,
+    code: ErrorCode,
     message: impl Into<String>,
 ) -> SchemaDiagnostics {
     match source_span(document, source, span) {
-        Ok(span) => error(
-            DiagnosticCategory::InvalidContract,
-            code,
-            message,
-            Some(span),
-        ),
+        Ok(span) => error(code, message, Some(span)),
         Err(error) => error,
     }
 }
 
 fn error(
-    category: DiagnosticCategory,
-    code: &'static str,
+    code: ErrorCode,
     message: impl Into<String>,
     primary: Option<SourceSpan>,
 ) -> SchemaDiagnostics {
-    let diagnostic = Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static schema compatibility diagnostic code is valid"),
-        message,
-    );
+    let diagnostic = Diagnostic::new(code, message);
     SchemaDiagnostics::one(SchemaDiagnostic::new(diagnostic, primary))
 }
 

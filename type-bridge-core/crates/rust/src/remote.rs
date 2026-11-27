@@ -1022,9 +1022,9 @@ mod tests {
     use tokio::sync::Notify;
     use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
     use type_bridge_contract::codec::to_canonical_json;
-    use type_bridge_contract::diagnostic::{
-        Diagnostic, DiagnosticCategory, DiagnosticCode, DiagnosticPath, DiagnosticPathSegment,
-    };
+    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticPath, DiagnosticPathSegment};
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
@@ -1283,8 +1283,7 @@ mod tests {
         assert_eq!(remote.path(), local.path());
 
         let diagnostic = Diagnostic::new(
-            DiagnosticCategory::UnsupportedCapability,
-            DiagnosticCode::new("missing_remote_capability").unwrap(),
+            ErrorCode::MISSING_REMOTE_CAPABILITY,
             "the remote executor does not advertise one required capability",
         )
         .at(DiagnosticPathSegment::Field("capabilities".into()))
@@ -1308,8 +1307,7 @@ mod tests {
     #[test]
     fn remote_model_resource_limits_use_released_generated_error_codes() {
         let internal = Diagnostic::new(
-            DiagnosticCategory::ResourceLimit,
-            DiagnosticCode::new("query_model_role_player_limit").unwrap(),
+            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
             "internal model execution detail",
         );
         let error = remote_model_hydration_error(RemoteModelQueryError::Diagnostic(internal));
@@ -1484,11 +1482,7 @@ mod tests {
         let refusal = type_bridge_orm::remote_signing::encode_unbound_staged_failure(
             None,
             &type_bridge_contract::diagnostic::Diagnostic::new(
-                type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-                type_bridge_contract::diagnostic::DiagnosticCode::new(
-                    "query_remote_authority_unpublished",
-                )
-                .unwrap(),
+                ErrorCode::QUERY_REMOTE_AUTHORITY_UNPUBLISHED,
                 "the executor does not publish its schema authority",
             ),
             &advertisement.fingerprint().unwrap(),
@@ -2571,8 +2565,7 @@ mod tests {
         let advertisement = advertisement_contract.encode().unwrap();
         let exchanges = Arc::new(Mutex::new(Vec::new()));
         let failure = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("remote_application_failure").unwrap(),
+            ErrorCode::REMOTE_APPLICATION_FAILURE,
             "provider-secret remote query literal and endpoint",
         )
         .with_path(DiagnosticPath::from_segments([
@@ -2899,8 +2892,7 @@ mod tests {
         let capability_calls = Arc::new(Mutex::new(0));
         let exchanges = Arc::new(Mutex::new(Vec::new()));
         let diagnostic = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("remote_application_failure").unwrap(),
+            ErrorCode::REMOTE_APPLICATION_FAILURE,
             "the remote application rejected this query",
         )
         .with_path(DiagnosticPath::from_segments([

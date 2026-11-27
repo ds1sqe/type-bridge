@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tracing::Instrument as _;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_schema::{ManagedDeltaContext, SafetyClass, VerifiedSchemaAuthority};
 use type_bridge_schema_migration::{
@@ -161,8 +162,7 @@ impl DatabaseDeletionPlanState {
     {
         let plan = self.plan.take().ok_or_else(|| {
             stable(
-                DiagnosticCategory::InvalidContract,
-                "c_database_deletion_plan_closed",
+                ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
         })?;
@@ -184,8 +184,7 @@ impl DatabaseDeletionPlanState {
     {
         let plan = self.plan.take().ok_or_else(|| {
             stable(
-                DiagnosticCategory::InvalidContract,
-                "c_database_deletion_plan_closed",
+                ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
         })?;
@@ -241,8 +240,7 @@ impl MigrationCatalogState {
         let catalog = MigrationCatalog::open(history_bundle, &context)?;
         let fingerprint_json = serde_json::to_vec(catalog.fingerprint()).map_err(|_| {
             stable(
-                DiagnosticCategory::Integrity,
-                "c_migration_catalog_fingerprint_encoding_failed",
+                ErrorCode::C_MIGRATION_CATALOG_FINGERPRINT_ENCODING_FAILED,
                 "The verified migration catalog fingerprint could not be encoded",
             )
         })?;
@@ -533,8 +531,7 @@ impl MigrationPlanState {
     ) -> Result<Arc<Self>, Diagnostic> {
         if !Arc::ptr_eq(self, &approvals.preview) {
             return Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_plan_mismatch",
+                ErrorCode::C_MIGRATION_APPROVAL_PLAN_MISMATCH,
                 "Migration approvals belong to a different preview owner",
             ));
         }
@@ -652,8 +649,7 @@ impl MigrationApprovalBuilderState {
     pub(crate) fn approve(&mut self, index: usize) -> Result<(), Diagnostic> {
         let entry = self.preview.entry(index).ok_or_else(|| {
             stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_index_invalid",
+                ErrorCode::C_MIGRATION_APPROVAL_INDEX_INVALID,
                 "Migration approval index is outside the preview",
             )
         })?;
@@ -663,13 +659,11 @@ impl MigrationApprovalBuilderState {
                 Ok(())
             }
             SafetyPolicyDecision::Allow => Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_not_required",
+                ErrorCode::C_MIGRATION_APPROVAL_NOT_REQUIRED,
                 "Migration preview entry does not require explicit approval",
             )),
             SafetyPolicyDecision::Reject => Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_policy_rejected",
+                ErrorCode::C_MIGRATION_APPROVAL_POLICY_REJECTED,
                 "Migration preview entry cannot be admitted by approval",
             )),
         }
@@ -770,8 +764,7 @@ fn identity_set(
 
 fn identity_encoding_failed() -> Diagnostic {
     stable(
-        DiagnosticCategory::Integrity,
-        "c_migration_identity_encoding_invalid",
+        ErrorCode::C_MIGRATION_IDENTITY_ENCODING_INVALID,
         "A retained migration identity is not valid UTF-8",
     )
 }
@@ -780,15 +773,12 @@ fn plan_diagnostic(error: MigrationApplyPlanError) -> Diagnostic {
     match error {
         MigrationApplyPlanError::Contract(diagnostic) => diagnostic,
         MigrationApplyPlanError::Schema(_) => stable(
-            DiagnosticCategory::Integrity,
-            "c_migration_preview_schema_replay_failed",
+            ErrorCode::C_MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
             "Migration preview schema replay failed",
         ),
-        MigrationApplyPlanError::Lowering(diagnostic) => Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(diagnostic.code()).expect("lowering diagnostic code is canonical"),
-            "Migration preview lowering was rejected",
-        ),
+        MigrationApplyPlanError::Lowering(diagnostic) => {
+            Diagnostic::new(diagnostic.code(), "Migration preview lowering was rejected")
+        }
     }
 }
 

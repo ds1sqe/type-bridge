@@ -6,7 +6,6 @@ use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use type_bridge_contract::diagnostic::DiagnosticCategory;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::limits::{
@@ -351,7 +350,7 @@ fn canonical_decode_error(
     if let Some(diagnostic) = SdkExecutionDiagnostic::from_canonical_limit(&error, true) {
         return diagnostic;
     }
-    if error.category() == DiagnosticCategory::ResourceLimit {
+    if error.category() == type_bridge_contract::error_code::ErrorCategory::ResourceLimit {
         canonical_input_limit()
     } else {
         invalid()
@@ -473,7 +472,8 @@ fn encode_bytes(
     encode().map_err(|error| {
         if let Some(diagnostic) = SdkExecutionDiagnostic::from_canonical_limit(&error, false) {
             diagnostic
-        } else if error.category() == DiagnosticCategory::ResourceLimit {
+        } else if error.category() == type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        {
             canonical_output_limit()
         } else {
             invalid()

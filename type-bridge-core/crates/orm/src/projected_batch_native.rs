@@ -1600,7 +1600,7 @@ struct Consumer<'a, R> {
 
 fn evidence(error: Diagnostic) -> OrmError {
     crate::match_request::MatchError::new(
-        ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
+        error.code(),
         "Native batch returned invalid typed evidence",
     )
     .into()

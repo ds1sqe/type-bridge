@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
@@ -34,8 +35,8 @@ fn no_source(error: Diagnostic) -> SchemaDiagnostics {
     SchemaDiagnostics::one(SchemaDiagnostic::new(error, None))
 }
 
-fn projection_error(code: &'static str, message: impl Into<String>) -> SchemaDiagnostics {
-    crate::diagnostic::diagnostic(DiagnosticCategory::InvalidContract, code, message, None)
+fn projection_error(code: ErrorCode, message: impl Into<String>) -> SchemaDiagnostics {
+    crate::diagnostic::diagnostic(code, message, None)
 }
 
 fn python_class_name(label: &str) -> String {
@@ -131,7 +132,7 @@ fn python_identifier(mut value: String) -> Result<TargetIdentifier, SchemaDiagno
         || value.starts_with("__") && value.ends_with("__")
     {
         return Err(projection_error(
-            "reserved_python_projection_identifier",
+            ErrorCode::RESERVED_PYTHON_PROJECTION_IDENTIFIER,
             "projected Python name collides with generated runtime state",
         ));
     }
@@ -155,7 +156,7 @@ fn typescript_identifier(mut value: String) -> Result<TargetIdentifier, SchemaDi
             | "__proto__"
     ) {
         return Err(projection_error(
-            "reserved_typescript_projection_identifier",
+            ErrorCode::RESERVED_TYPESCRIPT_PROJECTION_IDENTIFIER,
             "projected TypeScript name collides with generated runtime state",
         ));
     }
@@ -179,7 +180,7 @@ impl<'a> ProjectionNamer<'a> {
         let c_symbol_prefix = if target == BindingTarget::C {
             if config.c_naming_policy() != Some(CNamingPolicy::TypeBridgeV2) {
                 return Err(projection_error(
-                    "unsupported_c_naming_policy",
+                    ErrorCode::UNSUPPORTED_C_NAMING_POLICY,
                     "C projection does not recognize the configured naming policy",
                 ));
             }
@@ -188,7 +189,7 @@ impl<'a> ProjectionNamer<'a> {
                     .c_symbol_prefix()
                     .ok_or_else(|| {
                         projection_error(
-                            "missing_c_symbol_prefix",
+                            ErrorCode::MISSING_C_SYMBOL_PREFIX,
                             "C projection configuration omits its symbol prefix",
                         )
                     })?
@@ -255,7 +256,7 @@ impl<'a> ProjectionNamer<'a> {
             self.c_label_identifier(label)
         } else {
             Err(projection_error(
-                "unsupported_binding_projection_target",
+                ErrorCode::UNSUPPORTED_BINDING_PROJECTION_TARGET,
                 "schema projection does not support this binding target",
             ))
         }
@@ -272,7 +273,7 @@ impl<'a> ProjectionNamer<'a> {
             self.c_member_identifier(label)
         } else {
             Err(projection_error(
-                "unsupported_binding_projection_target",
+                ErrorCode::UNSUPPORTED_BINDING_PROJECTION_TARGET,
                 "schema projection does not support this binding target",
             ))
         }
@@ -385,7 +386,7 @@ impl<'a> ProjectionNamer<'a> {
             c_identifier(format!("{}_ref", name.as_str()))
         } else {
             Err(projection_error(
-                "unsupported_binding_projection_target",
+                ErrorCode::UNSUPPORTED_BINDING_PROJECTION_TARGET,
                 "schema projection does not support this binding target",
             ))
         }
@@ -774,7 +775,7 @@ impl NameRegistry {
                     }
                 }
                 return Err(projection_error(
-                    "projection_name_collision",
+                    ErrorCode::PROJECTION_NAME_COLLISION,
                     format!(
                         "projected name `{}` in namespace `{}` collides between `{}` and `{}`",
                         key.1, key.0, previous, identity
@@ -841,7 +842,7 @@ fn read_model_use(id: &TypeId) -> Result<ProjectedModelUse, SchemaDiagnostics> {
         TypeKind::Relation => ProjectedModelForm::Reference,
         TypeKind::Attribute | TypeKind::Struct => {
             return Err(projection_error(
-                "invalid_projection_reference",
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "only entity and relation types can be projected as role players",
             ));
         }
@@ -860,7 +861,7 @@ fn create_model_uses(id: &TypeId) -> Result<BTreeSet<ProjectedModelUse>, SchemaD
             ProjectedModelUse::new(id.clone(), ProjectedModelForm::Reference),
         ])),
         TypeKind::Attribute | TypeKind::Struct => Err(projection_error(
-            "invalid_projection_reference",
+            ErrorCode::INVALID_PROJECTION_REFERENCE,
             "only entity and relation types can be projected as role players",
         )),
     }
@@ -887,13 +888,13 @@ fn immediate_specialization(
     ranked.sort();
     let Some((distance, role)) = ranked.first().cloned() else {
         return Err(projection_error(
-            "invalid_projection_reference",
+            ErrorCode::INVALID_PROJECTION_REFERENCE,
             "specialized role has no declaring relation in the resolved ancestor chain",
         ));
     };
     if ranked.get(1).is_some_and(|next| next.0 == distance) {
         return Err(projection_error(
-            "ambiguous_role_specialization_projection",
+            ErrorCode::AMBIGUOUS_ROLE_SPECIALIZATION_PROJECTION,
             "more than one replaced role is nearest to the specializing relation",
         ));
     }
@@ -926,11 +927,11 @@ fn resolve_type_reference(
                 ))),
                 ([], [structure]) => Ok(ProjectedTypeRef::Struct(structure.clone())),
                 ([], []) => Err(projection_error(
-                    "unknown_projection_type_reference",
+                    ErrorCode::UNKNOWN_PROJECTION_TYPE_REFERENCE,
                     "function signature references an unknown projected type",
                 )),
                 _ => Err(projection_error(
-                    "ambiguous_projection_type_reference",
+                    ErrorCode::AMBIGUOUS_PROJECTION_TYPE_REFERENCE,
                     "function signature label resolves to more than one projected type",
                 )),
             }
@@ -972,7 +973,7 @@ fn link_components(resolved: &ResolvedSchema) -> Result<Vec<BTreeSet<TypeId>>, S
         for member in component {
             if membership.insert(member.clone(), index).is_some() {
                 return Err(projection_error(
-                    "invalid_projection_emission_plan",
+                    ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
                     "resolver SCC partition repeats a model identity",
                 ));
             }
@@ -985,7 +986,7 @@ fn link_components(resolved: &ResolvedSchema) -> Result<Vec<BTreeSet<TypeId>>, S
             .any(|id| !membership.contains_key(id))
     {
         return Err(projection_error(
-            "invalid_projection_emission_plan",
+            ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
             "resolver SCC partition does not cover every model",
         ));
     }
@@ -1032,7 +1033,7 @@ fn link_components(resolved: &ResolvedSchema) -> Result<Vec<BTreeSet<TypeId>>, S
     }
     if ordered.len() != components.len() {
         return Err(projection_error(
-            "invalid_projection_emission_plan",
+            ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
             "resolver SCC condensation graph is cyclic",
         ));
     }
@@ -1172,7 +1173,7 @@ fn project_with_known_stems(
     let mut escapes = Vec::new();
     if config.target() != target {
         return Err(projection_error(
-            "projection_config_target_mismatch",
+            ErrorCode::PROJECTION_CONFIG_TARGET_MISMATCH,
             "projection configuration belongs to a different target",
         ));
     }
@@ -1187,8 +1188,7 @@ fn project_with_known_stems(
                     .is_some_and(ResolvedType::is_abstract)
             {
                 return Err(crate::diagnostic::diagnostic(
-                    DiagnosticCategory::UnsupportedCapability,
-                    "projection_abstract_attribute_ownership",
+                    ErrorCode::PROJECTION_ABSTRACT_ATTRIBUTE_OWNERSHIP,
                     format!(
                         "{} owns abstract attribute {}; generated models must own its concrete subtypes instead",
                         owner.label().as_str(),
@@ -1203,7 +1203,7 @@ fn project_with_known_stems(
     for item in config.type_name_overrides() {
         if !resolved.types().contains_key(item.type_id()) {
             return Err(projection_error(
-                "unknown_type_name_override",
+                ErrorCode::UNKNOWN_TYPE_NAME_OVERRIDE,
                 format!(
                     "type-name override refers to unknown type {:?}",
                     item.type_id()
@@ -1262,7 +1262,7 @@ fn project_with_known_stems(
             )?;
             if chosen != *item.name() {
                 return Err(projection_error(
-                    "projection_name_collision",
+                    ErrorCode::PROJECTION_NAME_COLLISION,
                     format!(
                         "explicit C name `{}` for `{}` conflicts with a reserved C symbol",
                         item.name().as_str(),
@@ -1344,7 +1344,7 @@ fn project_with_known_stems(
                 .get(owns_id.attribute())
                 .ok_or_else(|| {
                     projection_error(
-                        "invalid_projection_reference",
+                        ErrorCode::INVALID_PROJECTION_REFERENCE,
                         "ordered ownership is absent from the effective ownership map",
                     )
                 })?;
@@ -1353,7 +1353,7 @@ fn project_with_known_stems(
                 type_bridge_contract::schema::SchemaFactId::Owns(fact_id) => fact_id.clone(),
                 _ => {
                     return Err(projection_error(
-                        "invalid_projection_reference",
+                        ErrorCode::INVALID_PROJECTION_REFERENCE,
                         "declared resolution origin for owns fact is not an Owns fact ID",
                     ));
                 }
@@ -1473,7 +1473,7 @@ fn project_with_known_stems(
                         BindingTarget::Rust => rust_identifier(candidate),
                         _ => {
                             return Err(projection_error(
-                                "unsupported_binding_projection_target",
+                                ErrorCode::UNSUPPORTED_BINDING_PROJECTION_TARGET,
                                 "unsupported role namespace",
                             ));
                         }
@@ -1492,7 +1492,7 @@ fn project_with_known_stems(
             };
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(
-                    "invalid_projection_reference",
+                    ErrorCode::INVALID_PROJECTION_REFERENCE,
                     "effective relates role is absent from the resolved role index",
                 )
             })?;
@@ -1586,7 +1586,7 @@ fn project_with_known_stems(
                 .is_some()
             {
                 return Err(projection_error(
-                    "invalid_runtime_projection_map",
+                    ErrorCode::INVALID_RUNTIME_PROJECTION_MAP,
                     "an effective playing identity appears more than once",
                 ));
             }
@@ -1641,7 +1641,7 @@ fn project_with_known_stems(
                 && config.rust_create_policy() != Some(RustCreatePolicy::ModelNewV2)
             {
                 return Err(projection_error(
-                    "unsupported_rust_create_policy",
+                    ErrorCode::UNSUPPORTED_RUST_CREATE_POLICY,
                     "Rust projection does not recognize the configured create policy",
                 ));
             }

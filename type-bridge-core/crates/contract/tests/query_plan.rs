@@ -697,7 +697,6 @@ fn deletion_ends_lifetime_for_projection_and_read_tail() {
 
 #[test]
 fn write_and_read_stages_share_caller_selected_limits() {
-    use type_bridge_contract::diagnostic::DiagnosticCategory;
     use type_bridge_contract::limits::QueryLimits;
     let mut limits = QueryLimits::CANONICAL;
     limits.structural.predicate_nodes = 1;
@@ -712,7 +711,10 @@ fn write_and_read_stages_share_caller_selected_limits() {
         limits,
     )
     .unwrap_err();
-    assert_eq!(error.category(), DiagnosticCategory::ResourceLimit);
+    assert_eq!(
+        error.category(),
+        type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+    );
 }
 
 #[test]
@@ -2112,7 +2114,6 @@ fn native_output_columns_use_the_binding_budget_while_v1_remains_frozen() {
 
 #[test]
 fn native_write_stages_refuse_ordered_collections_without_a_scalar_escape() {
-    use type_bridge_contract::diagnostic::DiagnosticCategory;
     use type_bridge_contract::query_plan::AttachItem;
     let schema = schema_with_ordered_collections();
     let mut stages = stage_plans()
@@ -2172,7 +2173,7 @@ fn native_write_stages_refuse_ordered_collections_without_a_scalar_escape() {
         let error = QueryPlan::new(spec(pipeline, vec![]), &schema).unwrap_err();
         assert_eq!(
             error.category(),
-            DiagnosticCategory::UnsupportedCapability,
+            type_bridge_contract::error_code::ErrorCategory::UnsupportedCapability,
             "{name}"
         );
         assert_eq!(
@@ -2528,7 +2529,7 @@ fn rows_refuses_flat_document_output_before_execution() {
     assert_eq!(error.code().as_str(), "query_plan_rows_document_output");
     assert_eq!(
         error.category(),
-        type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract
+        type_bridge_contract::error_code::ErrorCategory::InvalidPlan
     );
 }
 

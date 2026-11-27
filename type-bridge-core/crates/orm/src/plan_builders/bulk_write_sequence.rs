@@ -1,5 +1,6 @@
 //! Preserve per-row Put visibility in one straight-line native pipeline.
 use super::*;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_assertion::BindingId;
 
 pub(super) fn requires_sequence(
@@ -350,7 +351,7 @@ fn one(
                 }
                 if lookup.len() == 1 {
                     return Err(invalid(
-                        "manager_identity_missing",
+                        ErrorCode::MANAGER_IDENTITY_MISSING,
                         "Mutation requires an IID or key attributes",
                     ));
                 }
@@ -509,7 +510,7 @@ fn one(
     if returning_single {
         let [root] = outputs.as_slice() else {
             return Err(invalid(
-                "manager_plan_invariant",
+                ErrorCode::MANAGER_PLAN_INVARIANT,
                 "A single write must retain one root binding",
             ));
         };

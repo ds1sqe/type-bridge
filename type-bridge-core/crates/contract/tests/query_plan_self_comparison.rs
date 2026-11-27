@@ -3,6 +3,7 @@
 mod support;
 
 use support::*;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::AttributeId;
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
@@ -10,8 +11,6 @@ use type_bridge_contract::query_plan::{
     QueryPlan, Set, Stage, WriteReturns,
 };
 use type_bridge_contract::value::ValueTypeTag;
-
-const CODE: &str = "query_plan_attribute_self_comparison";
 const COMPARATORS: [ValueComparator; 6] = [
     ValueComparator::Equal,
     ValueComparator::NotEqual,
@@ -54,7 +53,11 @@ fn assert_refused(
             request.output = QueryOutput::Rows { columns: vec![] };
         }
         let error = QueryPlan::new(request, &schema()).unwrap_err();
-        assert_eq!(error.code().as_str(), CODE, "{comparator:?}");
+        assert_eq!(
+            error.code().as_str(),
+            ErrorCode::QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON.as_str(),
+            "{comparator:?}"
+        );
         assert!(error.message().contains("TypeDB 3.12-3.14"));
         assert!(error.message().contains("independent witnesses"));
     }
@@ -144,7 +147,7 @@ fn builder_refuses_attribute_self_comparison() {
                 .unwrap_err()
                 .code()
                 .as_str(),
-            CODE
+            ErrorCode::QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON.as_str()
         );
     }
 }

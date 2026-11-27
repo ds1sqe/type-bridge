@@ -13,8 +13,9 @@ use std::error::Error;
 use std::fmt;
 use std::io::{Read as _, Write};
 use std::path::PathBuf;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration::{
     MigrationId, MigrationStep, MigrationStepId, SchemaDeltaStep,
@@ -204,8 +205,7 @@ pub fn generate_next_migration(
     )?;
     if graph.manifest(&id).is_some() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_duplicate_name",
+            ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         ));
     }
@@ -255,7 +255,7 @@ pub fn generate_backfill_migration(
             MigrationStepId::new("backfill")?,
             request.plan.clone(),
         )?],
-        "migration_backfill_generation_schema_drift",
+        ErrorCode::MIGRATION_BACKFILL_GENERATION_SCHEMA_DRIFT,
     )
 }
 
@@ -267,8 +267,7 @@ pub fn generate_data_migration(
 ) -> Result<GeneratedMigration, Diagnostic> {
     if steps.is_empty() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_data_steps_empty",
+            ErrorCode::MIGRATION_DATA_STEPS_EMPTY,
             "data migration requires at least one step",
         ));
     }
@@ -276,14 +275,14 @@ pub fn generate_data_migration(
         graph,
         request,
         steps.iter().cloned().map(MigrationStep::Data).collect(),
-        "migration_data_generation_schema_drift",
+        ErrorCode::MIGRATION_DATA_GENERATION_SCHEMA_DRIFT,
     )
 }
 fn generate_data_steps(
     graph: &MigrationHistoryGraph,
     request: &MigrationGenerationRequest<'_>,
     steps: Vec<MigrationStep>,
-    drift_code: &'static str,
+    drift_code: ErrorCode,
 ) -> Result<GeneratedMigration, Diagnostic> {
     require_app_label(graph, request.app_label)?;
     let (source, parents) = match graph.default_head()? {
@@ -301,7 +300,6 @@ fn generate_data_steps(
         managed_schema_state(request.desired, request.context).map_err(delta_diagnostic)?;
     if source_state != desired_state {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
             drift_code,
             "data authoring requires current Split-YAML to equal the committed head",
         ));
@@ -313,8 +311,7 @@ fn generate_data_steps(
     )?;
     if graph.manifest(&id).is_some() {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_duplicate_name",
+            ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         ));
     }
@@ -335,8 +332,7 @@ pub fn require_app_label(graph: &MigrationHistoryGraph, app_label: &str) -> Resu
         .any(|(id, _)| id.app_label().as_str() != app_label)
     {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_foreign_app_label",
+            ErrorCode::MIGRATION_GENERATION_FOREIGN_APP_LABEL,
             "history contains a migration from a different application lineage",
         ));
     }
@@ -646,8 +642,7 @@ fn sync_authoring_directory(directory: &MigrationDirectory) -> Result<(), Diagno
 
 fn write_conflict() -> Diagnostic {
     failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_generation_write_conflict",
+        ErrorCode::MIGRATION_GENERATION_WRITE_CONFLICT,
         "generated migration file already exists in the target directory",
     )
 }
@@ -658,8 +653,7 @@ fn write_conflict() -> Diagnostic {
 /// filesystem calls.
 fn write_failed(operation: &'static str, error: &std::io::Error) -> Diagnostic {
     failure(
-        DiagnosticCategory::Integrity,
-        "migration_generation_write_failed",
+        ErrorCode::MIGRATION_GENERATION_WRITE_FAILED,
         format!("generated migration file could not be created: {operation}: {error}"),
     )
 }
@@ -765,8 +759,7 @@ fn author_steps(
             .map(|diagnostic| diagnostic.diagnostic().clone())
             .unwrap_or_else(|| {
                 failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_generation_resolution_failed",
+                    ErrorCode::MIGRATION_GENERATION_RESOLUTION_FAILED,
                     "assertion source resolution failed without a diagnostic",
                 )
             })
@@ -819,16 +812,8 @@ fn author_steps(
     Ok(steps)
 }
 
-pub(crate) fn failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: impl Into<String>,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static generation diagnostic code is canonical"),
-        message,
-    )
+pub(crate) fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

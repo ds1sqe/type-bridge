@@ -2,6 +2,7 @@
 use pyo3::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_orm::ProviderRuntimeOwner;
 use type_bridge_schema_migration_typedb::MigrationUserSteps;
@@ -21,7 +22,7 @@ impl UserSteps {
         let id = MigrationStepId::new(id).map_err(super::py_catalog_diagnostic)?;
         if self.0.contains_key(&id) {
             return Err(super::py_catalog_code(
-                "migration_user_step_duplicate",
+                ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 String::new(),
             ));
         }
@@ -91,8 +92,7 @@ fn failed(error: impl std::fmt::Display) -> type_bridge_contract::diagnostic::Di
     let cause = error.to_string();
     use type_bridge_contract::diagnostic::*;
     Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new("migration_user_step_failed").expect("static diagnostic"),
+        ErrorCode::MIGRATION_USER_STEP_FAILED,
         format!("Python migration callback failed; its transaction will be rolled back: {cause}"),
     )
     .with_detail("cause", cause)

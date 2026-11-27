@@ -5,7 +5,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 
 use crate::abi::{
     TypeBridgeByteView, TypeBridgeDiagnostics, TypeBridgeSchemaPackage, TypeBridgeStatus, guarded,
@@ -128,13 +128,7 @@ const DELETE_OWNED_PAIR: u32 = 3;
 const DELETE_OWNED_JOURNAL_ORPHAN: u32 = 4;
 
 fn failure_status(diagnostic: &Diagnostic) -> TypeBridgeStatus {
-    match diagnostic.category() {
-        DiagnosticCategory::InvalidContract => TypeBridgeStatus::InvalidArgument,
-        DiagnosticCategory::UnsupportedCapability => TypeBridgeStatus::Unsupported,
-        DiagnosticCategory::ResourceLimit => TypeBridgeStatus::ResourceLimit,
-        DiagnosticCategory::Cancelled => TypeBridgeStatus::Cancelled,
-        DiagnosticCategory::Integrity => TypeBridgeStatus::ExecutionFailed,
-    }
+    crate::execution_diagnostic::status_for_category(diagnostic.category())
 }
 
 unsafe fn initialize_diagnostics(

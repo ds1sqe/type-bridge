@@ -1,6 +1,7 @@
 //! IID-only dependencies between plans in one staged transaction.
 
 use super::*;
+use crate::error_code::ErrorCode;
 use crate::id::{TypeId, TypeKind};
 use crate::migration_assertion_wire::TypeIdWire;
 use crate::query_plan::InputColumnId;
@@ -51,8 +52,8 @@ impl<'de> Deserialize<'de> for StagedResultRef {
     }
 }
 
-fn result_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::Integrity, code, message)
+fn result_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 fn parents(schema: &DeclaredSchema) -> BTreeMap<TypeId, TypeId> {
@@ -87,25 +88,25 @@ impl StagedPlan {
     pub fn hydration_iids(&self, answer: &StagedAnswer) -> Result<Vec<crate::id::Iid>, Diagnostic> {
         let dependency = self.hydration().ok_or_else(|| {
             invalid(
-                "query_stage_hydration_template",
+                ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
                 "expected a hydration dependency",
             )
         })?;
         let Some(crate::query_plan::Stage::Fetch(document)) = self.plan.pipeline().last() else {
             return Err(invalid(
-                "query_stage_hydration_template",
+                ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
                 "expected a terminal document fetch",
             ));
         };
         let types = self.plan.binding_types(document.thing).ok_or_else(|| {
             invalid(
-                "query_stage_hydration_type",
+                ErrorCode::QUERY_STAGE_HYDRATION_TYPE,
                 "hydration requires a typed document root",
             )
         })?;
         let StagedAnswer::Rows { rows } = answer else {
             return Err(result_failure(
-                "query_stage_hydration_source",
+                ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                 "hydration requires selected rows",
             ));
         };
@@ -121,7 +122,7 @@ impl StagedPlan {
                 Some(RemoteValue::Thing { .. } | RemoteValue::Absent) => {}
                 _ => {
                     return Err(result_failure(
-                        "query_stage_hydration_column",
+                        ErrorCode::QUERY_STAGE_HYDRATION_COLUMN,
                         "expected a selected thing column",
                     ));
                 }
@@ -176,7 +177,7 @@ impl StagedPlan {
         for reference in self.result_refs() {
             if previous.is_some_and(|column| column >= reference.input) {
                 return Err(invalid(
-                    "query_stage_result_ref_input",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_INPUT,
                     "result reference columns must be unique and ascending",
                 ));
             }
@@ -188,25 +189,25 @@ impl StagedPlan {
                     .any(|pair| pair[0] >= pair[1])
             {
                 return Err(invalid(
-                    "query_stage_result_ref_type",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_TYPE,
                     "IID input types must be a nonempty canonical allow-set",
                 ));
             }
             if reference.source_plan != source {
                 return Err(invalid(
-                    "query_stage_result_ref_sources",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_SOURCES,
                     "one plan cannot reference different result sources",
                 ));
             }
             let Some(column) = self.plan.inputs().get(usize::from(reference.input.get())) else {
                 return Err(invalid(
-                    "query_stage_result_ref_input",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_INPUT,
                     "result reference input column is outside the plan",
                 ));
             };
             if column.value_type() != ValueTypeTag::String {
                 return Err(invalid(
-                    "query_stage_result_ref_input",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_INPUT,
                     "an IID reference requires a string input column",
                 ));
             }
@@ -217,7 +218,7 @@ impl StagedPlan {
                     .is_some_and(Option::is_some)
                 {
                     return Err(invalid(
-                        "query_stage_result_ref_template",
+                        ErrorCode::QUERY_STAGE_RESULT_REF_TEMPLATE,
                         "result reference cells cannot carry authored values",
                     ));
                 }
@@ -249,7 +250,7 @@ impl StagedPlan {
         for source in sources {
             *source = source.checked_add(offset).ok_or_else(|| {
                 invalid(
-                    "query_stage_result_ref_order",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_ORDER,
                     "result reference source index overflowed",
                 )
             })?;
@@ -272,7 +273,7 @@ impl StagedPlan {
         let source_index = self.result_refs()[0].source_plan as usize;
         let source = answers.get(source_index).ok_or_else(|| {
             result_failure(
-                "query_stage_result_ref_answer",
+                ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                 "result reference requires an earlier answer",
             )
         })?;
@@ -294,14 +295,14 @@ impl StagedPlan {
         }
         let StagedAnswer::Rows { rows: source } = source else {
             return Err(result_failure(
-                "query_stage_result_ref_answer",
+                ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                 "result reference requires an earlier row answer",
             ));
         };
         let inherit = self.rows().len() == 1 && source.len() > 1;
         if source.len() > 1 && source.len() != self.rows().len() && !inherit {
             return Err(result_failure(
-                "query_stage_result_ref_rows",
+                ErrorCode::QUERY_STAGE_RESULT_REF_ROWS,
                 "result references require a singleton source, one template row, or equal counts",
             ));
         }
@@ -313,7 +314,7 @@ impl StagedPlan {
                 .allows_input_rows(source.len())
         {
             return Err(limit(
-                "query_invocation_row_limit",
+                ErrorCode::QUERY_INVOCATION_ROW_LIMIT,
                 "result reference rows exceed the input row limit",
             ));
         }
@@ -345,7 +346,7 @@ impl StagedPlan {
                     Some(RemoteValue::Absent) if optional => None,
                     None if source.is_empty() => {
                         return Err(result_failure(
-                            "query_stage_result_ref_missing",
+                            ErrorCode::QUERY_STAGE_RESULT_REF_MISSING,
                             "a required IID input has no source row",
                         )
                         .with_detail("source_plan", i64::from(reference.source_plan))
@@ -354,7 +355,7 @@ impl StagedPlan {
                     }
                     Some(RemoteValue::Absent) => {
                         return Err(result_failure(
-                            "query_stage_result_ref_missing",
+                            ErrorCode::QUERY_STAGE_RESULT_REF_MISSING,
                             "a required IID input has an absent source",
                         )
                         .with_detail("source_plan", i64::from(reference.source_plan))
@@ -364,7 +365,7 @@ impl StagedPlan {
                     }
                     _ => {
                         return Err(result_failure(
-                            "query_stage_result_ref_answer",
+                            ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                             "source column is not a compatible thing IID",
                         ));
                     }
@@ -391,7 +392,7 @@ pub fn validate_staged_result_refs(
             && previous != hydration.provider_bytes
         {
             return Err(invalid(
-                "query_stage_hydration_budget",
+                ErrorCode::QUERY_STAGE_HYDRATION_BUDGET,
                 "partitions of one selection must share one provider byte budget",
             ));
         }
@@ -399,13 +400,13 @@ pub fn validate_staged_result_refs(
             .get(hydration.source_plan as usize)
             .ok_or_else(|| {
                 invalid(
-                    "query_stage_hydration_source",
+                    ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                     "hydration requires an earlier row selection",
                 )
             })?;
         let QueryOutput::Rows { columns } = source.plan.output() else {
             return Err(invalid(
-                "query_stage_hydration_source",
+                ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
                 "hydration requires thing rows",
             ));
         };
@@ -419,13 +420,13 @@ pub fn validate_staged_result_refs(
             })
             .ok_or_else(|| {
                 invalid(
-                    "query_stage_hydration_column",
+                    ErrorCode::QUERY_STAGE_HYDRATION_COLUMN,
                     "hydration source must select a thing column",
                 )
             })?;
         let Some(crate::query_plan::Stage::Fetch(document)) = entry.plan.pipeline().last() else {
             return Err(invalid(
-                "query_stage_hydration_template",
+                ErrorCode::QUERY_STAGE_HYDRATION_TEMPLATE,
                 "hydration requires a terminal document fetch",
             ));
         };
@@ -435,7 +436,7 @@ pub fn validate_staged_result_refs(
             .is_none_or(|types| types.is_disjoint(source_types))
         {
             return Err(invalid(
-                "query_stage_hydration_type",
+                ErrorCode::QUERY_STAGE_HYDRATION_TYPE,
                 "hydration partition does not intersect the selected types",
             ));
         }
@@ -452,7 +453,7 @@ pub fn validate_staged_result_refs(
                 .filter(|_| (reference.source_plan as usize) < index)
             else {
                 return Err(invalid(
-                    "query_stage_result_ref_order",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_ORDER,
                     "a result reference must name an earlier plan",
                 ));
             };
@@ -461,7 +462,7 @@ pub fn validate_staged_result_refs(
                     || schema.fact(&SchemaFactId::Type(type_id.clone())).is_none()
             }) {
                 return Err(invalid(
-                    "query_stage_result_ref_type",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_TYPE,
                     "result reference expects a declared thing type",
                 ));
             }
@@ -473,13 +474,13 @@ pub fn validate_staged_result_refs(
                     }
             ) {
                 return Err(invalid(
-                    "query_stage_result_ref_column",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_COLUMN,
                     "source plan must return thing IID rows",
                 ));
             }
             let QueryOutput::Rows { columns } = source.plan.output() else {
                 return Err(invalid(
-                    "query_stage_result_ref_column",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_COLUMN,
                     "source plan must select a thing IID column",
                 ));
             };
@@ -495,7 +496,7 @@ pub fn validate_staged_result_refs(
                 .filter(|types| !types.is_empty())
                 .ok_or_else(|| {
                     invalid(
-                        "query_stage_result_ref_column",
+                        ErrorCode::QUERY_STAGE_RESULT_REF_COLUMN,
                         "source column must answer thing IIDs",
                     )
                 })?;
@@ -504,7 +505,7 @@ pub fn validate_staged_result_refs(
                 .any(|actual| !subtype(&parents, actual, &reference.expected_types))
             {
                 return Err(invalid(
-                    "query_stage_result_ref_type",
+                    ErrorCode::QUERY_STAGE_RESULT_REF_TYPE,
                     "source IID types are incompatible with the referenced input",
                 ));
             }

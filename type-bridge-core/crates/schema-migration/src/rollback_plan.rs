@@ -8,8 +8,9 @@
 
 use crate::function_dependencies::apply_delta;
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::{
     MigrationId, MigrationManifestDigest, MigrationStep, MigrationStepId,
 };
@@ -134,8 +135,7 @@ impl VerifiedMigrationRollbackManifest {
             .and_then(|candidate| candidate.contract().reverse())
             .ok_or_else(|| {
                 contract_failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_rollback_missing_reverse_step",
+                    ErrorCode::MIGRATION_ROLLBACK_MISSING_REVERSE_STEP,
                     "rollback step names a forward step without a verified reverse program",
                 )
             })
@@ -267,8 +267,7 @@ fn build_verified_migration_rollback_plan_inner(
 ) -> Result<VerifiedMigrationRollbackPlan, MigrationApplyPlanError> {
     if lowering_binding.available_capabilities() != delta_context.available_capabilities() {
         return Err(contract_failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_rollback_capability_context_mismatch",
+            ErrorCode::MIGRATION_ROLLBACK_CAPABILITY_CONTEXT_MISMATCH,
             "schema and lowering contexts must expose the same capability set",
         )
         .into());
@@ -279,8 +278,7 @@ fn build_verified_migration_rollback_plan_inner(
     let (Some(mut current_schema), Some(mut current_state)) = (frontier_schema, frontier_state)
     else {
         return Err(contract_failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_rollback_empty_applied",
+            ErrorCode::MIGRATION_ROLLBACK_EMPTY_APPLIED,
             "rollback requires at least one applied migration",
         )
         .into());
@@ -292,15 +290,13 @@ fn build_verified_migration_rollback_plan_inner(
     for id in &ordered_ids {
         let manifest = graph.manifest(id).ok_or_else(|| {
             contract_failure(
-                DiagnosticCategory::Integrity,
-                "migration_rollback_missing_verified_manifest",
+                ErrorCode::MIGRATION_ROLLBACK_MISSING_VERIFIED_MANIFEST,
                 "rollback planning returned an identity without a verified manifest",
             )
         })?;
         if manifest.is_legacy_bridge() {
             return Err(contract_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_legacy_bridge_permanent",
+                ErrorCode::MIGRATION_ROLLBACK_LEGACY_BRIDGE_PERMANENT,
                 "the legacy cutover bridge is a permanent lineage root and cannot be rolled back",
             )
             .into());
@@ -311,8 +307,7 @@ fn build_verified_migration_rollback_plan_inner(
             || manifest.semantic_profile().id() != delta_context.semantic_profile()
         {
             return Err(contract_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_profile_bridge",
+                ErrorCode::MIGRATION_ROLLBACK_PROFILE_BRIDGE,
                 "rollback cannot cross a profile-upgrade bridge back to an older TypeDB line",
             )
             .into());
@@ -321,16 +316,14 @@ fn build_verified_migration_rollback_plan_inner(
             || manifest.lowering_profile().fingerprint() != lowering_binding.profile_fingerprint()
         {
             return Err(contract_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_lowering_profile_mismatch",
+                ErrorCode::MIGRATION_ROLLBACK_LOWERING_PROFILE_MISMATCH,
                 "manifest lowering profile differs from the explicit execution binding",
             )
             .into());
         }
         if !manifest.reversible() {
             return Err(contract_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_irreversible",
+                ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE,
                 "manifest carries no verified reverse program and stays manually reversible",
             )
             .into());
@@ -340,8 +333,7 @@ fn build_verified_migration_rollback_plan_inner(
                 != manifest.target_schema().declared_identity_fingerprint()
         {
             return Err(contract_failure(
-                DiagnosticCategory::Integrity,
-                "migration_rollback_state_chain_mismatch",
+                ErrorCode::MIGRATION_ROLLBACK_STATE_CHAIN_MISMATCH,
                 "manifest target state does not continue the rollback chain",
             )
             .into());
@@ -376,8 +368,7 @@ fn build_verified_migration_rollback_plan_inner(
             if let Some(data) = step.as_data() {
                 if data.reverse().is_none() {
                     return Err(contract_failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_rollback_irreversible_data",
+                        ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE_DATA,
                         "data step has no reverse program",
                     )
                     .into());
@@ -390,8 +381,7 @@ fn build_verified_migration_rollback_plan_inner(
             if let Some((contract, plan)) = step.as_backfill() {
                 if contract.reverse().is_none() || plan.reverse().is_none() {
                     return Err(contract_failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_rollback_irreversible_backfill",
+                        ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE_BACKFILL,
                         "backfill step carries no verified reverse program",
                     )
                     .into());
@@ -402,8 +392,7 @@ fn build_verified_migration_rollback_plan_inner(
                 )?;
                 if plan.managed_semantics() != boundary_state.managed_semantic_schema() {
                     return Err(contract_failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_rollback_backfill_schema_mismatch",
+                        ErrorCode::MIGRATION_ROLLBACK_BACKFILL_SCHEMA_MISMATCH,
                         "backfill reverse is not bound to the current historical schema",
                     )
                     .into());
@@ -424,8 +413,7 @@ fn build_verified_migration_rollback_plan_inner(
             };
             let reverse = schema_step.contract().reverse().ok_or_else(|| {
                 contract_failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_rollback_irreversible",
+                    ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE,
                     "schema step carries no verified reverse program",
                 )
             })?;
@@ -440,8 +428,7 @@ fn build_verified_migration_rollback_plan_inner(
                 != step_source.declared_identity_fingerprint()
             {
                 return Err(contract_failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_rollback_reverse_replay_mismatch",
+                    ErrorCode::MIGRATION_ROLLBACK_REVERSE_REPLAY_MISMATCH,
                     "independent reverse replay does not restore the exact step source",
                 )
                 .into());
@@ -470,8 +457,7 @@ fn build_verified_migration_rollback_plan_inner(
                 SafetyPolicyDecision::Allow => false,
                 SafetyPolicyDecision::Reject => {
                     return Err(contract_failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_rollback_safety_policy_rejected",
+                        ErrorCode::MIGRATION_ROLLBACK_SAFETY_POLICY_REJECTED,
                         "explicit policy rejects the reverse program classification",
                     )
                     .into());
@@ -486,8 +472,7 @@ fn build_verified_migration_rollback_plan_inner(
                     }
                     if !bound {
                         return Err(contract_failure(
-                            DiagnosticCategory::InvalidContract,
-                            "migration_rollback_approval_required",
+                            ErrorCode::MIGRATION_ROLLBACK_APPROVAL_REQUIRED,
                             "reverse program requires an approval bound to this exact rollback",
                         )
                         .into());

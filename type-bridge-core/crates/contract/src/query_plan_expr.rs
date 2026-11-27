@@ -1,6 +1,7 @@
 //! Closed staged expression syntax and TypeDB 3.13.6 scalar inference.
 
 use super::*;
+use crate::error_code::ErrorCode;
 
 /// Numeric binary operations supported by TypeDB expressions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -101,8 +102,7 @@ impl Expr {
         *nodes = nodes.saturating_add(1);
         if depth > limits.structural.predicate_depth || *nodes > limits.structural.predicate_nodes {
             return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_expression_limit",
+                crate::error_code::ErrorCode::QUERY_PLAN_EXPRESSION_LIMIT,
                 "expression exceeds the structural ceiling",
             ));
         }
@@ -113,7 +113,7 @@ impl Expr {
                     Ok(ValueTypeTag::String)
                 } else {
                     Err(invalid(
-                        "query_plan_iid_untyped_thing",
+                        ErrorCode::QUERY_PLAN_IID_UNTYPED_THING,
                         "iid expressions require a present entity or relation binding",
                     ))
                 }
@@ -123,7 +123,7 @@ impl Expr {
                 let right = rhs.infer(bindings, inputs, things, limits, depth + 1, nodes)?;
                 if !numeric(left) || !numeric(right) {
                     return Err(invalid(
-                        "query_plan_expression_type",
+                        ErrorCode::QUERY_PLAN_EXPRESSION_TYPE,
                         "arithmetic requires numeric operands",
                     ));
                 }
@@ -152,7 +152,7 @@ impl Expr {
                 };
                 if args.len() != arity {
                     return Err(invalid(
-                        "query_plan_expression_arity",
+                        ErrorCode::QUERY_PLAN_EXPRESSION_ARITY,
                         "builtin has the wrong argument count",
                     ));
                 }
@@ -170,14 +170,14 @@ impl Expr {
                             args[1].infer(bindings, inputs, things, limits, depth + 1, nodes)?;
                         if first != second {
                             return Err(invalid(
-                                "query_plan_expression_type",
+                                ErrorCode::QUERY_PLAN_EXPRESSION_TYPE,
                                 "min and max require matching numeric domains",
                             ));
                         }
                         Ok(first)
                     }
                     _ => Err(invalid(
-                        "query_plan_expression_type",
+                        ErrorCode::QUERY_PLAN_EXPRESSION_TYPE,
                         "builtin does not accept this scalar domain",
                     )),
                 }
@@ -244,7 +244,7 @@ pub(super) fn operand_type(
         QueryOperand::Literal { value } => Ok(value.value_type()),
         QueryOperand::Binding { binding } => bindings.get(binding).copied().ok_or_else(|| {
             invalid(
-                "query_plan_expression_binding",
+                ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
                 "expression requires a present, already typed scalar binding",
             )
         }),
@@ -254,13 +254,13 @@ pub(super) fn operand_type(
                 .filter(|input| input.id() == *column)
                 .ok_or_else(|| {
                     invalid(
-                        "query_plan_unknown_input",
+                        ErrorCode::QUERY_PLAN_UNKNOWN_INPUT,
                         "expression references an undeclared input",
                     )
                 })?;
             if input.optional() {
                 return Err(invalid(
-                    "query_plan_expression_optional_input",
+                    ErrorCode::QUERY_PLAN_EXPRESSION_OPTIONAL_INPUT,
                     "expression requires a present input",
                 ));
             }

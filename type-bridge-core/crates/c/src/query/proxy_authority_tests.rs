@@ -4,6 +4,7 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::atomic::AtomicUsize;
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::*;
 use crate::canonical_archive::{
@@ -452,11 +453,7 @@ fn unpublished_proxy_authority_surfaces_the_signed_refusal() {
     let refusal = type_bridge_orm::remote_signing::encode_unbound_staged_failure(
         None,
         &type_bridge_contract::diagnostic::Diagnostic::new(
-            type_bridge_contract::diagnostic::DiagnosticCategory::Integrity,
-            type_bridge_contract::diagnostic::DiagnosticCode::new(
-                "query_remote_authority_unpublished",
-            )
-            .unwrap(),
+            ErrorCode::QUERY_REMOTE_AUTHORITY_UNPUBLISHED,
             "the executor does not publish its schema authority",
         ),
         &advertisement.fingerprint().unwrap(),

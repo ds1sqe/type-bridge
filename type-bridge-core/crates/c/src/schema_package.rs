@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{
     MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES,
 };
@@ -28,8 +29,7 @@ pub(crate) fn open(
         || descriptor.reserved != [0; 4]
     {
         return Err(rejected(stable(
-            DiagnosticCategory::InvalidContract,
-            "c_schema_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_DESCRIPTOR_LAYOUT_MISMATCH,
             "C schema descriptor size or reserved fields are invalid",
         )));
     }
@@ -92,8 +92,7 @@ pub(crate) unsafe fn open_chunked(
         || descriptor.reserved != [0; 4]
     {
         return Err(rejected(stable(
-            DiagnosticCategory::InvalidContract,
-            "c_schema_chunked_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_CHUNKED_DESCRIPTOR_LAYOUT_MISMATCH,
             "C chunked schema descriptor size or reserved fields are invalid",
         )));
     }
@@ -142,8 +141,7 @@ pub(crate) unsafe fn open_chunked(
     });
     if aggregate_chunks.is_none_or(|count| count > MAX_CANONICAL_COLLECTION_LEN) {
         return Err(rejected(stable(
-            DiagnosticCategory::ResourceLimit,
-            "c_schema_chunk_count_limit_exceeded",
+            ErrorCode::C_SCHEMA_CHUNK_COUNT_LIMIT_EXCEEDED,
             "C chunked schema descriptor exceeds its aggregate chunk ceiling",
         )));
     }
@@ -155,8 +153,7 @@ pub(crate) unsafe fn open_chunked(
     )
     .map_err(|_| {
         rejected(stable(
-            DiagnosticCategory::ResourceLimit,
-            "c_schema_chunk_allocation_failed",
+            ErrorCode::C_SCHEMA_CHUNK_ALLOCATION_FAILED,
             "The C runtime could not allocate bounded schema chunk storage",
         ))
     })?;
@@ -209,8 +206,7 @@ unsafe fn snapshot_chunked(
             TypeBridgeStatus::ResourceLimit,
             vec![
                 stable(
-                    DiagnosticCategory::ResourceLimit,
-                    "c_schema_descriptor_byte_limit_exceeded",
+                    ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                     "C schema descriptor byte view exceeds its stable limit",
                 )
                 .at(
@@ -227,8 +223,7 @@ unsafe fn snapshot_chunked(
         .filter(|bytes| *bytes <= SCHEMA_PACKAGE_HOSTED_OBJECT_BYTES_MAX)
         .ok_or_else(|| {
             rejected(stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_schema_chunk_table_limit_exceeded",
+                ErrorCode::C_SCHEMA_CHUNK_TABLE_LIMIT_EXCEEDED,
                 "C chunked schema descriptor table exceeds its hosted-object ceiling",
             ))
         })?;
@@ -241,8 +236,7 @@ unsafe fn snapshot_chunked(
     )
     .map_err(|_| {
         rejected(stable(
-            DiagnosticCategory::ResourceLimit,
-            "c_schema_chunk_allocation_failed",
+            ErrorCode::C_SCHEMA_CHUNK_ALLOCATION_FAILED,
             "The C runtime could not allocate bounded schema chunk storage",
         ))
     })?;
@@ -261,8 +255,7 @@ unsafe fn snapshot_chunked(
         }
         total = total.checked_add(chunk.length).ok_or_else(|| {
             rejected(stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_schema_descriptor_byte_limit_exceeded",
+                ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                 "C schema descriptor byte view exceeds its stable limit",
             ))
         })?;
@@ -341,8 +334,7 @@ fn open_owned(
             != binding_bytes
     {
         return Err(rejected(stable(
-            DiagnosticCategory::Integrity,
-            "c_schema_package_evidence_mismatch",
+            ErrorCode::C_SCHEMA_PACKAGE_EVIDENCE_MISMATCH,
             "generated C schema package evidence does not describe one exact authority and projection",
         )));
     }
@@ -351,8 +343,7 @@ fn open_owned(
         type_bridge_orm::InstalledRuntimeProjection::try_new(projection.clone())
             .map_err(|_| {
                 rejected(stable(
-                    DiagnosticCategory::Integrity,
-                    "c_schema_package_runtime_projection_invalid",
+                    ErrorCode::C_SCHEMA_PACKAGE_RUNTIME_PROJECTION_INVALID,
                     "generated C runtime projection could not be installed",
                 ))
             })?
@@ -385,9 +376,7 @@ fn abi_unsupported(abi_major: u32, abi_minor: u32) -> (TypeBridgeStatus, Vec<Dia
     let expected = format!("{ABI_MAJOR}.{ABI_MINOR}");
     rejected(
         Diagnostic::new(
-            DiagnosticCategory::UnsupportedCapability,
-            DiagnosticCode::new("c_schema_descriptor_abi_unsupported")
-                .expect("static C ABI diagnostic code is valid"),
+            ErrorCode::C_SCHEMA_DESCRIPTOR_ABI_UNSUPPORTED,
             format!(
                 "C schema descriptor targets ABI {found}, but this runtime implements ABI \
                  {expected}; regenerate the schema package"
@@ -404,15 +393,13 @@ fn rejected(error: Diagnostic) -> (TypeBridgeStatus, Vec<Diagnostic>) {
 }
 
 pub(crate) fn status_for(diagnostics: &[Diagnostic]) -> TypeBridgeStatus {
-    if diagnostics
-        .iter()
-        .any(|error| error.category() == DiagnosticCategory::ResourceLimit)
-    {
+    if diagnostics.iter().any(|error| {
+        error.category() == type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+    }) {
         TypeBridgeStatus::ResourceLimit
-    } else if diagnostics
-        .iter()
-        .any(|error| error.category() == DiagnosticCategory::UnsupportedCapability)
-    {
+    } else if diagnostics.iter().any(|error| {
+        error.category() == type_bridge_contract::error_code::ErrorCategory::UnsupportedCapability
+    }) {
         TypeBridgeStatus::Unsupported
     } else {
         TypeBridgeStatus::SchemaPackageRejected

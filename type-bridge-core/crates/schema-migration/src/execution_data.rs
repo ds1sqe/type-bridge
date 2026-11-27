@@ -3,7 +3,8 @@ use crate::{
     ExecutionFence, ExecutionScope, GroupJournalEventKind, MigrationLease,
     VerifiedSchemaMigrationManifest, verified_manifest_digest,
 };
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration::{MigrationId, MigrationManifestDigest, MigrationStepId};
 use type_bridge_contract::migration_data::DataStep;
 
@@ -48,11 +49,7 @@ impl DataStepEventRecord {
             || kind == GroupJournalEventKind::FormalOnlyAdvanced
         {
             return Err(Diagnostic::new(
-                DiagnosticCategory::Integrity,
-                type_bridge_contract::diagnostic::DiagnosticCode::new(
-                    "migration_data_event_identity",
-                )
-                .expect("static code"),
+                ErrorCode::MIGRATION_DATA_EVENT_IDENTITY,
                 "data event is not bound to a reversible verified step, direction and scope",
             ));
         }

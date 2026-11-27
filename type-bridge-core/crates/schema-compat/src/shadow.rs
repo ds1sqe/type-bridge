@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::TypeKind;
@@ -206,17 +207,17 @@ impl ShadowLaneRejection {
 /// Explanation for a lane skipped after a prerequisite rejection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShadowLaneNotRun {
-    code: &'static str,
+    code: ErrorCode,
 }
 
 impl ShadowLaneNotRun {
-    fn new(code: &'static str) -> Self {
+    fn new(code: ErrorCode) -> Self {
         Self { code }
     }
 
     /// Return the stable prerequisite-failure code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         self.code
     }
 }
@@ -415,12 +416,12 @@ impl V1ShadowReport {
 /// Internal setup failure distinct from a parser or resolver lane rejection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct V1ShadowInternalError {
-    code: &'static str,
+    code: ErrorCode,
     message: String,
 }
 
 impl V1ShadowInternalError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -429,7 +430,7 @@ impl V1ShadowInternalError {
 
     /// Return the stable internal-error code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         self.code
     }
 
@@ -458,7 +459,10 @@ pub fn v1_shadow_report(
     profile: &SemanticProfileId,
 ) -> Result<V1ShadowReport, V1ShadowInternalError> {
     let document = DocumentId::new(SHADOW_DOCUMENT).map_err(|diagnostic| {
-        V1ShadowInternalError::new("shadow_document_id_invalid", diagnostic.to_string())
+        V1ShadowInternalError::new(
+            ErrorCode::SHADOW_DOCUMENT_ID_INVALID,
+            diagnostic.to_string(),
+        )
     })?;
 
     let v1_direct_result = archive::parse_unresolved(typeql);
@@ -468,7 +472,10 @@ pub fn v1_shadow_report(
     };
 
     let semantic_profile = SemanticProfile::resolve(profile).map_err(|diagnostic| {
-        V1ShadowInternalError::new("shadow_semantic_profile_invalid", diagnostic.to_string())
+        V1ShadowInternalError::new(
+            ErrorCode::SHADOW_SEMANTIC_PROFILE_INVALID,
+            diagnostic.to_string(),
+        )
     })?;
     let v1_effective_result = type_bridge_core_lib::__internal::archive::parse_resolved(typeql);
     let v1_effective_projection = v1_effective_result
@@ -512,7 +519,7 @@ pub fn v1_shadow_report(
             ShadowLaneOutcome::Accepted(ShadowLaneSummary::new(resolved.types().len()))
         }
         Some(Err(diagnostics)) => rejected_v2(diagnostics),
-        None => ShadowLaneOutcome::NotRun(ShadowLaneNotRun::new("v2_declared_rejected")),
+        None => ShadowLaneOutcome::NotRun(ShadowLaneNotRun::new(ErrorCode::V2_DECLARED_REJECTED)),
     };
 
     let comparison = match (&v1_effective_projection, &v2_effective_projection) {

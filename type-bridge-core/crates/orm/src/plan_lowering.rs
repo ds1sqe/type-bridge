@@ -1,7 +1,8 @@
 //! Shared deterministic TypeQL lowering for query plans.
 
 use crate::migration_assertion::render_comparator;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{
     InputColumn, InputRow, LocalFunction, QueryOperand, QueryPattern,
@@ -62,8 +63,7 @@ pub(crate) fn given_rows_spec(
         .map(|column| {
             if given_type_keyword(column.value_type()).is_none() {
                 return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "query_given_value_unsupported",
+                    ErrorCode::QUERY_GIVEN_VALUE_UNSUPPORTED,
                     "this input value type has no proven given transport",
                 ));
             }
@@ -79,8 +79,7 @@ pub(crate) fn given_rows_spec(
                     None => Ok(crate::session::backend::GivenValue::Empty),
                     Some(value) => given_value(value).ok_or_else(|| {
                         failure(
-                            DiagnosticCategory::InvalidContract,
-                            "query_given_value_unsupported",
+                            ErrorCode::QUERY_GIVEN_VALUE_UNSUPPORTED,
                             "this input value has no lossless given transport",
                         )
                     }),
@@ -154,8 +153,7 @@ fn given_value(
 pub(crate) fn ast<T>(result: Result<T, tql::TqlError>) -> Result<T, Diagnostic> {
     result.map_err(|_| {
         failure(
-            DiagnosticCategory::Integrity,
-            "query_ast_lowering",
+            ErrorCode::QUERY_AST_LOWERING,
             "validated query cannot be represented by the TypeQL adapter",
         )
     })
@@ -278,8 +276,7 @@ fn lower_input_iids(
             ast(tql::render_pattern(&guard))?.len() + ast(tql::render_pattern(&literal))?.len();
         let next = remaining.get().checked_sub(bytes).ok_or_else(|| {
             failure(
-                DiagnosticCategory::ResourceLimit,
-                "query_plan_lowered_typeql_byte_limit",
+                ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
                 "literal IID terms exceed the lowered TypeQL byte ceiling",
             )
         })?;
@@ -631,14 +628,13 @@ fn lower_scoped_patterns_inner(
                 for length in usize::from(*min_depth)..=usize::from(*max_depth) {
                     if length == 0 {
                         // TypeDB requires an exact typed witness in each identity branch.
-                        let validated = validated.ok_or_else(|| failure(DiagnosticCategory::Integrity, "query_reachable_scope", "a validated reachable pattern appears outside the root query scope"))?;
+                        let validated = validated.ok_or_else(|| failure(ErrorCode::QUERY_REACHABLE_SCOPE, "a validated reachable pattern appears outside the root query scope"))?;
                         let domain = validated
                             .binding_types(source_id)
                             .filter(|domain| !domain.is_empty())
                             .ok_or_else(|| {
                                 failure(
-                                    DiagnosticCategory::Integrity,
-                                    "query_reachable_source_domain",
+                                    ErrorCode::QUERY_REACHABLE_SOURCE_DOMAIN,
                                     "a validated reachable source has no schema-derived domain",
                                 )
                             })?;
@@ -721,8 +717,7 @@ pub(crate) fn lower_operand(
                     .and_then(Option::as_ref)
                     .ok_or_else(|| {
                         failure(
-                            DiagnosticCategory::InvalidContract,
-                            "query_missing_input_value",
+                            ErrorCode::QUERY_MISSING_INPUT_VALUE,
                             "pattern reads an input column absent from the bound row",
                         )
                     })?,
@@ -732,8 +727,7 @@ pub(crate) fn lower_operand(
                     .get(usize::from(column.get()))
                     .ok_or_else(|| {
                         failure(
-                            DiagnosticCategory::InvalidContract,
-                            "query_missing_input_value",
+                            ErrorCode::QUERY_MISSING_INPUT_VALUE,
                             "pattern reads an undeclared input column",
                         )
                     })?
@@ -753,23 +747,14 @@ pub(crate) fn local_variable(
         .map(|binding| binding.variable().as_str())
         .ok_or_else(|| {
             failure(
-                DiagnosticCategory::Integrity,
-                "query_unknown_binding",
+                ErrorCode::QUERY_UNKNOWN_BINDING,
                 "validated plan references an unknown binding",
             )
         })
 }
 
-pub(crate) fn failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static query lowering diagnostic code"),
-        message,
-    )
+pub(crate) fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use type_bridge_contract::diagnostic::DiagnosticCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::schema::{
@@ -178,7 +177,7 @@ entities:
     let negative = negative.iter().next().expect("one diagnostic is emitted");
     assert_eq!(
         negative.diagnostic().category(),
-        DiagnosticCategory::InvalidContract,
+        type_bridge_contract::error_code::ErrorCategory::InvalidContract,
     );
     assert!(negative.primary().is_some());
 

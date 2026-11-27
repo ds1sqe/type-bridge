@@ -9,7 +9,8 @@ use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_model_evidence::{
@@ -52,7 +53,7 @@ impl<'plan> HydrationAuthority<'plan> {
             || descriptors.len() != projection.descriptors().len()
         {
             return Err(validation_error(
-                "query_model_hydration_authority",
+                ErrorCode::QUERY_MODEL_HYDRATION_AUTHORITY,
                 "validated hydration authority contains duplicate identities",
             ));
         }
@@ -65,7 +66,7 @@ impl<'plan> HydrationAuthority<'plan> {
     pub(crate) fn binding(&self, binding: u16) -> ExecResult<&'plan HydrationBinding> {
         self.bindings.get(&binding).copied().ok_or_else(|| {
             validation_error(
-                "query_model_hydration_binding",
+                ErrorCode::QUERY_MODEL_HYDRATION_BINDING,
                 "provider hydration references an unknown binding",
             )
         })
@@ -82,13 +83,13 @@ impl<'plan> HydrationAuthority<'plan> {
             .filter(|descriptor| descriptor.descriptor().label().as_str() == label);
         let descriptor = matches.next().ok_or_else(|| {
             validation_error(
-                "query_model_hydration_descriptor",
+                ErrorCode::QUERY_MODEL_HYDRATION_DESCRIPTOR,
                 "provider hydration returned an unknown concrete type",
             )
         })?;
         if matches.next().is_some() {
             return Err(validation_error(
-                "query_model_hydration_descriptor",
+                ErrorCode::QUERY_MODEL_HYDRATION_DESCRIPTOR,
                 "provider hydration label is ambiguous across thing kinds",
             ));
         }
@@ -143,7 +144,7 @@ impl GraphBuilder {
     pub(crate) fn insert(&mut self, node: NodeDraft) -> ExecResult<()> {
         if !is_canonical_thing_iid(&node.iid) {
             return Err(evidence_error(
-                "query_model_hydration_iid",
+                ErrorCode::QUERY_MODEL_HYDRATION_IID,
                 "hydration returned a malformed provider IID",
             ));
         }
@@ -153,13 +154,13 @@ impl GraphBuilder {
                 || previous.attributes != node.attributes
             {
                 return Err(evidence_error(
-                    "query_model_hydration_conflict",
+                    ErrorCode::QUERY_MODEL_HYDRATION_CONFLICT,
                     "one provider IID carries contradictory concrete hydration evidence",
                 ));
             }
             if previous.full && node.full && previous.roles != node.roles {
                 return Err(evidence_error(
-                    "query_model_hydration_conflict",
+                    ErrorCode::QUERY_MODEL_HYDRATION_CONFLICT,
                     "one provider IID carries contradictory relation-role evidence",
                 ));
             }
@@ -170,7 +171,7 @@ impl GraphBuilder {
                     previous.full = true;
                 } else {
                     return Err(validation_error(
-                        "query_model_hydration_state",
+                        ErrorCode::QUERY_MODEL_HYDRATION_STATE,
                         "hydration merge lost an existing provider identity",
                     ));
                 }
@@ -182,7 +183,7 @@ impl GraphBuilder {
             .saturating_add(1);
         if next_nodes > self.max_nodes {
             return Err(resource_error(
-                "query_model_graph_limit",
+                ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
                 "hydration construction exceeded the caller's graph-node budget",
             ));
         }
@@ -194,7 +195,7 @@ impl GraphBuilder {
                     .checked_add(u64::try_from(values.len()).unwrap_or(u64::MAX))
                     .ok_or_else(|| {
                         resource_error(
-                            "query_model_attribute_limit",
+                            ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
                             "hydration attribute-value counter overflowed",
                         )
                     })
@@ -205,7 +206,7 @@ impl GraphBuilder {
             .filter(|total| *total <= self.max_attribute_values)
             .ok_or_else(|| {
                 resource_error(
-                    "query_model_attribute_limit",
+                    ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
                     "hydration construction exceeded the caller's attribute-value budget",
                 )
             })?;
@@ -222,7 +223,7 @@ impl GraphBuilder {
                 .checked_add(u64::try_from(role.players.len()).unwrap_or(u64::MAX))
                 .ok_or_else(|| {
                     resource_error(
-                        "query_model_role_player_limit",
+                        ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
                         "hydration role-player counter overflowed",
                     )
                 })
@@ -233,7 +234,7 @@ impl GraphBuilder {
             .filter(|total| *total <= self.max_role_players)
             .ok_or_else(|| {
                 resource_error(
-                    "query_model_role_player_limit",
+                    ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
                     "hydration construction exceeded the caller's role-player budget",
                 )
             })?;
@@ -243,7 +244,7 @@ impl GraphBuilder {
     pub(crate) fn node(&self, iid: &str) -> ExecResult<&NodeDraft> {
         self.nodes.get(iid).ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_missing",
+                ErrorCode::QUERY_MODEL_HYDRATION_MISSING,
                 "selected provider identity lacks complete hydration evidence",
             )
         })
@@ -258,7 +259,7 @@ impl GraphBuilder {
             }
             let node = self.nodes.get(&iid).ok_or_else(|| {
                 evidence_error(
-                    "query_model_hydration_missing",
+                    ErrorCode::QUERY_MODEL_HYDRATION_MISSING,
                     "output references a provider identity absent from hydration evidence",
                 )
             })?;
@@ -274,7 +275,7 @@ impl GraphBuilder {
             .map(|(index, iid)| {
                 let index = u32::try_from(index).map_err(|_| {
                     resource_error(
-                        "query_model_graph_limit",
+                        ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
                         "hydration graph ordinal exceeds the contract range",
                     )
                 })?;
@@ -312,7 +313,7 @@ impl GraphBuilder {
                                     })
                                     .ok_or_else(|| {
                                         evidence_error(
-                                            "query_model_hydration_missing",
+                                            ErrorCode::QUERY_MODEL_HYDRATION_MISSING,
                                             "relation role references missing player hydration",
                                         )
                                     })
@@ -352,7 +353,7 @@ impl FinishedGraph {
             .map(|node| HydrationReference::new(declared.clone(), node))
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_hydration_missing",
+                    ErrorCode::QUERY_MODEL_HYDRATION_MISSING,
                     "output references a provider identity pruned from its hydration graph",
                 )
             })
@@ -418,7 +419,7 @@ pub(crate) fn decode_hydrated_document(
     if let Ok(wire) = serde_json::from_value::<HydratedThingWire>(value.clone()) {
         if expected_binding.is_some_and(|expected| expected != wire.binding) {
             return Err(evidence_error(
-                "query_model_hydration_binding",
+                ErrorCode::QUERY_MODEL_HYDRATION_BINDING,
                 "hydration document contains the wrong binding ordinal",
             ));
         }
@@ -426,7 +427,7 @@ pub(crate) fn decode_hydrated_document(
     }
     let object = value.as_object().ok_or_else(|| {
         evidence_error(
-            "query_model_hydration_document",
+            ErrorCode::QUERY_MODEL_HYDRATION_DOCUMENT,
             "TypeDB hydration document is not an object",
         )
     })?;
@@ -434,7 +435,7 @@ pub(crate) fn decode_hydrated_document(
         .or_else(|| object.get("binding").and_then(json_u16))
         .ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_binding",
+                ErrorCode::QUERY_MODEL_HYDRATION_BINDING,
                 "TypeDB hydration document omits its binding ordinal",
             )
         })?;
@@ -443,7 +444,7 @@ pub(crate) fn decode_hydrated_document(
         .and_then(json_string)
         .ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_iid",
+                ErrorCode::QUERY_MODEL_HYDRATION_IID,
                 "TypeDB hydration document omits its provider IID",
             )
         })?
@@ -453,7 +454,7 @@ pub(crate) fn decode_hydrated_document(
         .and_then(json_string)
         .ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_descriptor",
+                ErrorCode::QUERY_MODEL_HYDRATION_DESCRIPTOR,
                 "TypeDB hydration document omits its concrete type",
             )
         })?;
@@ -468,7 +469,7 @@ pub(crate) fn decode_hydrated_document(
             .is_some_and(|value| value.as_array().is_none_or(|roles| !roles.is_empty()))
         {
             return Err(evidence_error(
-                "query_model_hydration_roles",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
                 "hydrated entity unexpectedly carries relation roles",
             ));
         }
@@ -501,7 +502,7 @@ pub(crate) fn decode_exact_thing(
         (Vec::new(), Vec::new())
     } else {
         return Err(evidence_error(
-            "query_model_hydration_roles",
+            ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
             "hydrated entity unexpectedly carries relation roles",
         ));
     };
@@ -531,7 +532,7 @@ pub(crate) fn validate_binding_concrete(
         Ok(())
     } else {
         Err(evidence_error(
-            "query_model_hydration_descriptor",
+            ErrorCode::QUERY_MODEL_HYDRATION_DESCRIPTOR,
             "hydrated concrete type is outside the binding's validated subtype closure",
         ))
     }
@@ -545,7 +546,7 @@ pub(crate) fn decode_wildcard_attributes(
         None => None,
         Some(value) => Some(value.as_object().ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_attributes",
+                ErrorCode::QUERY_MODEL_HYDRATION_ATTRIBUTES,
                 "TypeDB wildcard hydration attributes are not an object",
             )
         })?),
@@ -559,7 +560,7 @@ pub(crate) fn decode_wildcard_attributes(
             && field.alias() != field.attribute().label().as_str()
         {
             return Err(evidence_error(
-                "query_model_hydration_attributes",
+                ErrorCode::QUERY_MODEL_HYDRATION_ATTRIBUTES,
                 "TypeDB wildcard hydration repeats one projected attribute under two names",
             ));
         }
@@ -577,7 +578,7 @@ pub(crate) fn decode_wildcard_attributes(
                 .any(|field| field.alias() == name || field.attribute().label().as_str() == name);
             if !known {
                 return Err(evidence_error(
-                    "query_model_hydration_attributes",
+                    ErrorCode::QUERY_MODEL_HYDRATION_ATTRIBUTES,
                     "TypeDB wildcard hydration returned an undeclared attribute",
                 ));
             }
@@ -623,13 +624,13 @@ pub(crate) fn decode_exact_attributes(
             })
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_hydration_attributes",
+                    ErrorCode::QUERY_MODEL_HYDRATION_ATTRIBUTES,
                     "typed hydration returned an undeclared attribute",
                 )
             })?;
         if attribute.value_type != value_type_label(field.value_type()) {
             return Err(evidence_error(
-                "query_model_hydration_value_type",
+                ErrorCode::QUERY_MODEL_HYDRATION_VALUE_TYPE,
                 "typed hydration attribute declares the wrong scalar domain",
             ));
         }
@@ -644,7 +645,7 @@ pub(crate) fn decode_exact_attributes(
             .is_some()
         {
             return Err(evidence_error(
-                "query_model_hydration_attributes",
+                ErrorCode::QUERY_MODEL_HYDRATION_ATTRIBUTES,
                 "typed hydration returns one attribute more than once",
             ));
         }
@@ -680,7 +681,7 @@ pub(crate) fn canonicalize_field_values(
                 .semantic_cmp_same_domain(&values[current])
                 .ok_or_else(|| {
                     evidence_error(
-                        "query_model_hydration_value_order",
+                        ErrorCode::QUERY_MODEL_HYDRATION_VALUE_ORDER,
                         "unordered hydration values are not comparable in their validated domain",
                     )
                 })?;
@@ -705,7 +706,7 @@ pub(crate) fn decode_wildcard_roles(
         None => &[][..],
         Some(value) => value.as_array().ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_roles",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
                 "TypeDB nested role hydration is not a list",
             )
         })?,
@@ -718,13 +719,13 @@ pub(crate) fn decode_wildcard_roles(
     for document in documents {
         let document = document.as_object().ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_roles",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
                 "TypeDB nested role hydration member is not an object",
             )
         })?;
         let role_label = document.get("role").and_then(json_string).ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_roles",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
                 "TypeDB nested role hydration omits the role label",
             )
         })?;
@@ -734,7 +735,7 @@ pub(crate) fn decode_wildcard_roles(
             .and_then(json_string)
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_hydration_role_player",
+                    ErrorCode::QUERY_MODEL_HYDRATION_ROLE_PLAYER,
                     "TypeDB nested role hydration omits the player IID",
                 )
             })?
@@ -744,7 +745,7 @@ pub(crate) fn decode_wildcard_roles(
             .and_then(json_string)
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_hydration_role_player",
+                    ErrorCode::QUERY_MODEL_HYDRATION_ROLE_PLAYER,
                     "TypeDB nested role hydration omits the player concrete type",
                 )
             })?;
@@ -811,7 +812,7 @@ pub(crate) fn decode_exact_roles(
         let role = projected_role(descriptor, &wire_role.role)?;
         if grouped.contains_key(role.role()) {
             return Err(evidence_error(
-                "query_model_hydration_roles",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
                 "typed hydration returns one relation role more than once",
             ));
         }
@@ -829,7 +830,7 @@ pub(crate) fn decode_exact_roles(
             });
             if !compatible {
                 return Err(evidence_error(
-                    "query_model_hydration_role_player",
+                    ErrorCode::QUERY_MODEL_HYDRATION_ROLE_PLAYER,
                     "typed hydration role player violates its declared-to-concrete authority",
                 ));
             }
@@ -873,7 +874,7 @@ pub(crate) fn complete_roles(
     }
     if !grouped.is_empty() {
         return Err(evidence_error(
-            "query_model_hydration_roles",
+            ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
             "hydration returned a role outside the concrete projection",
         ));
     }
@@ -902,7 +903,7 @@ pub(crate) fn projected_role<'a>(
     };
     if matches.next().is_some() {
         return Err(evidence_error(
-            "query_model_hydration_roles",
+            ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
             "hydration role label is ambiguous under the concrete relation",
         ));
     }
@@ -919,7 +920,7 @@ fn specializing_role<'a>(
 ) -> ExecResult<&'a HydrationRole> {
     let undeclared = || {
         evidence_error(
-            "query_model_hydration_roles",
+            ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
             "hydration returned an undeclared relation role",
         )
     };
@@ -933,7 +934,7 @@ fn specializing_role<'a>(
     let role = matches.next().ok_or_else(undeclared)?;
     if matches.next().is_some() {
         return Err(evidence_error(
-            "query_model_hydration_roles",
+            ErrorCode::QUERY_MODEL_HYDRATION_ROLES,
             "hydration role label is ambiguous under the concrete relation",
         ));
     }
@@ -957,7 +958,7 @@ pub(crate) fn declared_player_type(role: &HydrationRole, concrete: &TypeId) -> E
         .map(|player| player.declared_descriptor().clone())
         .ok_or_else(|| {
             evidence_error(
-                "query_model_hydration_role_player",
+                ErrorCode::QUERY_MODEL_HYDRATION_ROLE_PLAYER,
                 "hydrated role player is outside the role's concrete player closure",
             )
         })
@@ -969,7 +970,7 @@ pub(crate) fn compatibility_value_from_json(
 ) -> ExecResult<ModelValue> {
     let value = AttributeValue::from_json(value, value_type_label(expected)).ok_or_else(|| {
         evidence_error(
-            "query_model_hydration_value_type",
+            ErrorCode::QUERY_MODEL_HYDRATION_VALUE_TYPE,
             "hydration attribute value does not match its validated scalar domain",
         )
     })?;
@@ -998,7 +999,7 @@ pub(crate) fn validate_wire_kind(kind: WireThingKind, expected: TypeKind) -> Exe
         Ok(())
     } else {
         Err(evidence_error(
-            "query_model_hydration_kind",
+            ErrorCode::QUERY_MODEL_HYDRATION_KIND,
             "hydration thing kind contradicts its concrete descriptor",
         ))
     }
@@ -1009,7 +1010,7 @@ pub(crate) fn node_kind(kind: TypeKind) -> ExecResult<HydrationNodeKind> {
         TypeKind::Entity => Ok(HydrationNodeKind::Entity),
         TypeKind::Relation => Ok(HydrationNodeKind::Relation),
         TypeKind::Attribute | TypeKind::Struct => Err(validation_error(
-            "query_model_hydration_kind",
+            ErrorCode::QUERY_MODEL_HYDRATION_KIND,
             "model hydration projection contains a non-thing descriptor",
         )),
     }
@@ -1143,7 +1144,7 @@ pub(crate) fn order_field_value<'a>(
         .unwrap_or_default();
     if values.len() > 1 {
         return Err(field_evidence_error(
-            "query_model_order_non_scalar",
+            ErrorCode::QUERY_MODEL_ORDER_NON_SCALAR,
             "stable order field carries more than one hydrated scalar value",
             field,
         ));
@@ -1162,7 +1163,7 @@ pub(crate) fn compare_optional_values(
             type_bridge_contract::query_plan::ModelMissingOrder::First => Ok(Ordering::Less),
             type_bridge_contract::query_plan::ModelMissingOrder::Last => Ok(Ordering::Greater),
             type_bridge_contract::query_plan::ModelMissingOrder::Reject => Err(evidence_error(
-                "query_model_order_missing",
+                ErrorCode::QUERY_MODEL_ORDER_MISSING,
                 "stable order rejects missing hydrated values",
             )),
         },
@@ -1170,13 +1171,13 @@ pub(crate) fn compare_optional_values(
             type_bridge_contract::query_plan::ModelMissingOrder::First => Ok(Ordering::Greater),
             type_bridge_contract::query_plan::ModelMissingOrder::Last => Ok(Ordering::Less),
             type_bridge_contract::query_plan::ModelMissingOrder::Reject => Err(evidence_error(
-                "query_model_order_missing",
+                ErrorCode::QUERY_MODEL_ORDER_MISSING,
                 "stable order rejects missing hydrated values",
             )),
         },
         (Some(left), Some(right)) => left.semantic_cmp_same_domain(right).ok_or_else(|| {
             evidence_error(
-                "query_model_order_value_type",
+                ErrorCode::QUERY_MODEL_ORDER_VALUE_TYPE,
                 "stable order values are not comparable in their validated domain",
             )
         }),
@@ -1193,7 +1194,7 @@ pub(crate) fn validate_solution_order(
             == Ordering::Greater
         {
             return Err(evidence_error(
-                "query_model_unstable_provider_order",
+                ErrorCode::QUERY_MODEL_UNSTABLE_PROVIDER_ORDER,
                 "provider solutions violate the validator-derived stable total order",
             ));
         }
@@ -1236,7 +1237,7 @@ pub(crate) fn compare_solutions_by_order(
         let right = solution_field_values(right, graph, term.field())?;
         if left.len() > 1 || right.len() > 1 {
             return Err(field_evidence_error(
-                "query_model_order_non_scalar",
+                ErrorCode::QUERY_MODEL_ORDER_NON_SCALAR,
                 "stable order field carries more than one hydrated scalar value",
                 term.field(),
             ));
@@ -1261,13 +1262,13 @@ pub(crate) fn compare_solutions_by_order(
     for binding in order.identity_tiebreakers() {
         let left = left.bindings.get(&binding.get()).ok_or_else(|| {
             evidence_error(
-                "query_model_solution_binding",
+                ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                 "stable-order identity tie breaker references a missing binding",
             )
         })?;
         let right = right.bindings.get(&binding.get()).ok_or_else(|| {
             evidence_error(
-                "query_model_solution_binding",
+                ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                 "stable-order identity tie breaker references a missing binding",
             )
         })?;
@@ -1295,7 +1296,7 @@ pub(crate) fn charge_selected_solution_semantics(
             let node = graph.node(iid)?;
             hydrated_things = hydrated_things.checked_add(1).ok_or_else(|| {
                 resource_error(
-                    "query_model_graph_limit",
+                    ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
                     "hydrated thing multiplicity counter overflowed",
                 )
             })?;
@@ -1303,7 +1304,7 @@ pub(crate) fn charge_selected_solution_semantics(
                 .checked_add(node_attribute_value_count(node)?)
                 .ok_or_else(|| {
                     resource_error(
-                        "query_model_attribute_limit",
+                        ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
                         "hydrated attribute-value multiplicity counter overflowed",
                     )
                 })?;
@@ -1311,7 +1312,7 @@ pub(crate) fn charge_selected_solution_semantics(
                 for player in &role.players {
                     hydrated_things = hydrated_things.checked_add(1).ok_or_else(|| {
                         resource_error(
-                            "query_model_graph_limit",
+                            ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
                             "hydrated thing multiplicity counter overflowed",
                         )
                     })?;
@@ -1319,7 +1320,7 @@ pub(crate) fn charge_selected_solution_semantics(
                         .checked_add(node_attribute_value_count(graph.node(&player.iid)?)?)
                         .ok_or_else(|| {
                             resource_error(
-                                "query_model_attribute_limit",
+                                ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
                                 "hydrated attribute-value multiplicity counter overflowed",
                             )
                         })?;
@@ -1329,13 +1330,13 @@ pub(crate) fn charge_selected_solution_semantics(
     }
     if hydrated_things > limits.max_graph_nodes {
         return Err(resource_error(
-            "query_model_graph_limit",
+            ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
             "provider hydration exceeded the hydrated-thing ceiling",
         ));
     }
     if attribute_values > limits.max_attribute_values {
         return Err(resource_error(
-            "query_model_attribute_limit",
+            ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
             "provider hydration exceeded the attribute-value ceiling",
         ));
     }
@@ -1350,7 +1351,7 @@ pub(crate) fn node_attribute_value_count(node: &NodeDraft) -> ExecResult<u64> {
                 .checked_add(u64::try_from(values.len()).unwrap_or(u64::MAX))
                 .ok_or_else(|| {
                     resource_error(
-                        "query_model_attribute_limit",
+                        ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
                         "hydrated attribute-value counter overflowed",
                     )
                 })
@@ -1373,7 +1374,7 @@ fn predicate_field_values<'a>(
             .get(&field.binding().get())
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_solution_binding",
+                    ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                     "predicate witness omits its binding",
                 )
             })?;
@@ -1386,7 +1387,7 @@ fn predicate_field_values<'a>(
             .map(Vec::as_slice)
             .ok_or_else(|| {
                 evidence_error(
-                    "query_model_predicate_evidence",
+                    ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                     "predicate witness column is missing",
                 )
             });
@@ -1458,13 +1459,13 @@ fn recheck_pattern(
             }
             let relation_iid = solution.bindings.get(&relation.get()).ok_or_else(|| {
                 evidence_error(
-                    "query_model_solution_binding",
+                    ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                     "role edge references a missing relation binding",
                 )
             })?;
             let player_iid = solution.bindings.get(&player.get()).ok_or_else(|| {
                 evidence_error(
-                    "query_model_solution_binding",
+                    ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                     "role edge references a missing player binding",
                 )
             })?;
@@ -1533,7 +1534,7 @@ pub(crate) fn solution_field_values<'a>(
         .get(&field.binding().get())
         .ok_or_else(|| {
             evidence_error(
-                "query_model_solution_binding",
+                ErrorCode::QUERY_MODEL_SOLUTION_BINDING,
                 "field predicate references a missing binding",
             )
         })?;
@@ -1558,7 +1559,7 @@ pub(crate) fn compare_predicate_values(
                 .map(|ordering| ordering == Ordering::Equal)
                 .ok_or_else(|| {
                     evidence_error(
-                        "query_model_predicate_equal_type",
+                        ErrorCode::QUERY_MODEL_PREDICATE_EQUAL_TYPE,
                         "predicate values do not share their validated scalar domain",
                     )
                 })?;
@@ -1574,7 +1575,7 @@ pub(crate) fn compare_predicate_values(
         | ModelComparator::GreaterOrEqual => {
             let ordering = left.semantic_cmp_same_domain(right).ok_or_else(|| {
                 evidence_error(
-                    "query_model_predicate_order_type",
+                    ErrorCode::QUERY_MODEL_PREDICATE_ORDER_TYPE,
                     "predicate values are not order-compatible",
                 )
             })?;
@@ -1602,7 +1603,7 @@ pub(crate) fn compare_predicate_values(
                     .map(|regex| regex.is_match(&left))
                     .map_err(|_| {
                         validation_error(
-                            "query_model_regex",
+                            ErrorCode::QUERY_MODEL_REGEX,
                             "validated compatibility predicate contains an invalid regular expression",
                         )
                     }),
@@ -1615,7 +1616,7 @@ pub(crate) fn compare_predicate_values(
 pub(crate) fn compatibility_string(value: &ModelValue) -> ExecResult<String> {
     if value.value_type() != ValueTypeTag::String {
         return Err(evidence_error(
-            "query_model_predicate_string_type",
+            ErrorCode::QUERY_MODEL_PREDICATE_STRING_TYPE,
             "string predicate operator received a non-string value",
         ));
     }
@@ -1626,22 +1627,22 @@ pub(crate) fn compatibility_string(value: &ModelValue) -> ExecResult<String> {
     }
     value.released_text().ok_or_else(|| {
         evidence_error(
-            "query_model_predicate_string_type",
+            ErrorCode::QUERY_MODEL_PREDICATE_STRING_TYPE,
             "string predicate value has no canonical or released representation",
         )
     })
 }
 
-pub(crate) fn validation_error(code: &'static str, message: &'static str) -> PlanExecutionError {
-    PlanExecutionError::Validation(failure(DiagnosticCategory::InvalidContract, code, message))
+pub(crate) fn validation_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
+    PlanExecutionError::Validation(failure(code, message))
 }
 
-pub(crate) fn evidence_error(code: &'static str, message: &'static str) -> PlanExecutionError {
+pub(crate) fn evidence_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
     PlanExecutionError::Validation(evidence_failure(code, message))
 }
 
 pub(crate) fn field_evidence_error(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     field: &ModelField,
 ) -> PlanExecutionError {
@@ -1672,7 +1673,7 @@ pub(crate) fn compare_optional_field_values(
             if diagnostic.code().as_str() == "query_model_order_missing" =>
         {
             field_evidence_error(
-                "query_model_order_missing",
+                ErrorCode::QUERY_MODEL_ORDER_MISSING,
                 "stable order rejects missing hydrated values",
                 field,
             )
@@ -1681,7 +1682,7 @@ pub(crate) fn compare_optional_field_values(
             if diagnostic.code().as_str() == "query_model_order_value_type" =>
         {
             field_evidence_error(
-                "query_model_order_value_type",
+                ErrorCode::QUERY_MODEL_ORDER_VALUE_TYPE,
                 "stable order values are not comparable in their validated domain",
                 field,
             )
@@ -1690,12 +1691,12 @@ pub(crate) fn compare_optional_field_values(
     })
 }
 
-pub(crate) fn resource_error(code: &'static str, message: &'static str) -> PlanExecutionError {
-    PlanExecutionError::Validation(failure(DiagnosticCategory::ResourceLimit, code, message))
+pub(crate) fn resource_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
+    PlanExecutionError::Validation(failure(code, message))
 }
 
-pub(crate) fn evidence_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::Integrity, code, message)
+pub(crate) fn evidence_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
+    failure(code, message)
 }
 
 /// Issue graph references from documents already validated against the plan.
@@ -1752,7 +1753,7 @@ pub(crate) fn validate_plan_documents(
     let bytes = serde_json::to_vec(documents)
         .map_err(|_| {
             evidence_error(
-                "query_plan_hydration_document",
+                ErrorCode::QUERY_PLAN_HYDRATION_DOCUMENT,
                 "fetch documents cannot encode",
             )
         })?
@@ -1785,21 +1786,25 @@ pub(crate) fn validate_plan_documents(
     }
     let counts = answer.resource_counts();
     for (actual, maximum, code) in [
-        (counts[0], limits.graph_nodes, "query_model_graph_limit"),
+        (
+            counts[0],
+            limits.graph_nodes,
+            ErrorCode::QUERY_MODEL_GRAPH_LIMIT,
+        ),
         (
             counts[1],
             limits.attribute_values,
-            "query_model_attribute_limit",
+            ErrorCode::QUERY_MODEL_ATTRIBUTE_LIMIT,
         ),
         (
             counts[2],
             limits.collection_members,
-            "query_model_collection_limit",
+            ErrorCode::QUERY_MODEL_COLLECTION_LIMIT,
         ),
         (
             counts[3],
             limits.role_players,
-            "query_model_role_player_limit",
+            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
         ),
     ] {
         if actual > maximum {
@@ -1833,7 +1838,7 @@ pub(crate) fn insert_hydration_partitions<'a>(
                     answers.get(*index)
                 else {
                     return Err(evidence_error(
-                        "query_plan_result_documents",
+                        ErrorCode::QUERY_PLAN_RESULT_DOCUMENTS,
                         "hydration plan did not return documents",
                     ));
                 };
@@ -1845,7 +1850,7 @@ pub(crate) fn insert_hydration_partitions<'a>(
                     })
                 }) {
                     return Err(evidence_error(
-                        "query_plan_result_type",
+                        ErrorCode::QUERY_PLAN_RESULT_TYPE,
                         "concrete hydration partition returned another type",
                     ));
                 }
@@ -1871,7 +1876,7 @@ fn insert_partitioned_plan_documents(
     use type_bridge_contract::query_plan::{DocumentRole, Stage, ThingDocument};
     let conflict = || {
         evidence_error(
-            "query_plan_hydration_conflict",
+            ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
             "split model fetch carries contradictory or incomplete evidence",
         )
     };
@@ -1993,7 +1998,7 @@ pub(crate) fn insert_plan_documents(
         })
         .ok_or_else(|| {
             validation_error(
-                "query_plan_hydration_fetch",
+                ErrorCode::QUERY_PLAN_HYDRATION_FETCH,
                 "model materialization requires a thing fetch",
             )
         })?;
@@ -2014,11 +2019,14 @@ fn insert_thing_documents(
     let mut order = Vec::new();
     for value in documents {
         let iid = value.get("_iid").and_then(json_string).ok_or_else(|| {
-            evidence_error("query_plan_hydration_iid", "fetch document omits its IID")
+            evidence_error(
+                ErrorCode::QUERY_PLAN_HYDRATION_IID,
+                "fetch document omits its IID",
+            )
         })?;
         let concrete = value.get("_type").and_then(json_string).ok_or_else(|| {
             evidence_error(
-                "query_plan_hydration_type",
+                ErrorCode::QUERY_PLAN_HYDRATION_TYPE,
                 "fetch document omits its concrete type",
             )
         })?;
@@ -2029,7 +2037,7 @@ fn insert_thing_documents(
             })
         }) {
             return Err(evidence_error(
-                "query_plan_hydration_roles",
+                ErrorCode::QUERY_PLAN_HYDRATION_ROLES,
                 "model fetch omits an effective relation role",
             ));
         }
@@ -2042,7 +2050,7 @@ fn insert_thing_documents(
             .or_insert_with(|| (root.clone(), BTreeMap::new()));
         if *stored != root {
             return Err(evidence_error(
-                "query_plan_hydration_conflict",
+                ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
                 "one IID has contradictory fetch evidence",
             ));
         }
@@ -2060,7 +2068,7 @@ fn insert_thing_documents(
                     .and_then(JsonValue::as_array)
                     .ok_or_else(|| {
                         evidence_error(
-                            "query_plan_hydration_roles",
+                            ErrorCode::QUERY_PLAN_HYDRATION_ROLES,
                             "collected role list is missing",
                         )
                     })?;
@@ -2079,13 +2087,16 @@ fn insert_thing_documents(
             };
             if !player_documents.is_empty() && projected_role(descriptor, &role_name)?.ordered() {
                 return Err(evidence_error(
-                    "query_plan_hydration_ordered_role",
+                    ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
                     "populated ordered roles require provider fetch ordinals",
                 ));
             }
             for player in player_documents {
                 let iid = player.get("_iid").and_then(json_string).ok_or_else(|| {
-                    evidence_error("query_plan_hydration_iid", "player document omits its IID")
+                    evidence_error(
+                        ErrorCode::QUERY_PLAN_HYDRATION_IID,
+                        "player document omits its IID",
+                    )
                 })?;
                 let key = (index, iid.to_owned());
                 let player = serde_json::json!({ "role": role_name, "player_concept_id": iid, "player_concrete_type": player["_type"], "attributes": player["attributes"] });
@@ -2093,7 +2104,7 @@ fn insert_thing_documents(
                     && previous != player
                 {
                     return Err(evidence_error(
-                        "query_plan_hydration_conflict",
+                        ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
                         "one player IID has contradictory fetch evidence",
                     ));
                 }

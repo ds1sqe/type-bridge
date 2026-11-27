@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDuration, CanonicalTime, TimeZoneDesignator,
 };
@@ -9,19 +10,19 @@ use typeql::value::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiteralConversionError {
-    code: &'static str,
+    code: ErrorCode,
     message: String,
 }
 
 impl LiteralConversionError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
     }
 
-    pub(crate) const fn code(&self) -> &'static str {
+    pub(crate) const fn code(&self) -> ErrorCode {
         self.code
     }
 
@@ -59,7 +60,7 @@ pub(crate) fn canonical_literal(
         }
         ValueLiteral::Duration(value) => canonical_duration(value).map(CanonicalValue::Duration),
         ValueLiteral::Struct(_) => Err(LiteralConversionError::new(
-            "unsupported_typeql_struct_literal",
+            ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_LITERAL,
             "struct literals are not canonical scalar annotation values",
         )),
     }
@@ -624,16 +625,16 @@ fn signed_text(sign: Option<Sign>, value: &str) -> String {
 
 fn invalid(domain: &'static str, message: impl Into<String>) -> LiteralConversionError {
     let code = match domain {
-        "boolean" => "invalid_typeql_boolean",
-        "integer" => "invalid_typeql_integer",
-        "double" => "invalid_typeql_double",
-        "decimal" => "invalid_typeql_decimal",
-        "string" => "invalid_typeql_string",
-        "date" => "invalid_typeql_date",
-        "datetime" => "invalid_typeql_datetime",
-        "datetime_tz" => "invalid_typeql_datetime_tz",
-        "duration" => "invalid_typeql_duration",
-        _ => "invalid_typeql_literal",
+        "boolean" => ErrorCode::INVALID_TYPEQL_BOOLEAN,
+        "integer" => ErrorCode::INVALID_TYPEQL_INTEGER,
+        "double" => ErrorCode::INVALID_TYPEQL_DOUBLE,
+        "decimal" => ErrorCode::INVALID_TYPEQL_DECIMAL,
+        "string" => ErrorCode::INVALID_TYPEQL_STRING,
+        "date" => ErrorCode::INVALID_TYPEQL_DATE,
+        "datetime" => ErrorCode::INVALID_TYPEQL_DATETIME,
+        "datetime_tz" => ErrorCode::INVALID_TYPEQL_DATETIME_TZ,
+        "duration" => ErrorCode::INVALID_TYPEQL_DURATION,
+        _ => ErrorCode::INVALID_TYPEQL_LITERAL,
     };
     LiteralConversionError::new(code, message)
 }

@@ -1,11 +1,12 @@
 //! Bounded canonical wire decoder for trusted runtime projections.
 
+use crate::error_code::ErrorCode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{from_canonical_json, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::Fingerprint;
 use crate::id::{AttributeId, FunctionId, Label, RoleId, StructId, TypeId};
 use crate::projection::{
@@ -39,7 +40,7 @@ pub fn decode_runtime_projection_verified(
     let expected_binding = from_canonical_json::<Fingerprint>(expected_binding)?;
     if wire.semantic_fingerprint != expected_semantic {
         return Err(integrity(
-            "runtime_projection_semantic_fingerprint_mismatch",
+            ErrorCode::RUNTIME_PROJECTION_SEMANTIC_FINGERPRINT_MISMATCH,
             "runtime projection and detached semantic fingerprints differ",
         ));
     }
@@ -48,25 +49,25 @@ pub fn decode_runtime_projection_verified(
     let actual_binding = rebuilt.projection_fingerprint().as_fingerprint();
     if actual_binding != &embedded_binding || actual_binding != &expected_binding {
         return Err(integrity(
-            "runtime_projection_fingerprint_mismatch",
+            ErrorCode::RUNTIME_PROJECTION_FINGERPRINT_MISMATCH,
             "runtime projection content does not match its embedded and detached binding fingerprints",
         ));
     }
     if to_canonical_json(&rebuilt)? != projection {
         return Err(invalid(
-            "non_canonical_runtime_projection",
+            ErrorCode::NON_CANONICAL_RUNTIME_PROJECTION,
             "runtime projection bytes normalize after trusted reconstruction",
         ));
     }
     Ok(rebuilt)
 }
 
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
+fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
-fn integrity(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::Integrity, code, message)
+fn integrity(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message)
 }
 
 fn target_name(target: BindingTarget, value: String) -> Result<TargetIdentifier, Diagnostic> {
@@ -81,7 +82,7 @@ fn target_name(target: BindingTarget, value: String) -> Result<TargetIdentifier,
 fn collect_unique<K, V>(
     values: impl IntoIterator<Item = V>,
     key: impl Fn(&V) -> K,
-    code: &'static str,
+    code: ErrorCode,
 ) -> Result<BTreeMap<K, V>, Diagnostic>
 where
     K: Ord,
@@ -205,7 +206,7 @@ impl ProjectionConfigWire {
                 ..
             } => {
                 return Err(invalid(
-                    "python_naming_policy_requires_regeneration",
+                    ErrorCode::PYTHON_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this Python package uses naming policy v1; regenerate it with the current generator",
                 ));
             }
@@ -218,7 +219,7 @@ impl ProjectionConfigWire {
                 ..
             } => {
                 return Err(invalid(
-                    "typescript_naming_policy_requires_regeneration",
+                    ErrorCode::TYPESCRIPT_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this TypeScript package uses naming policy v1; regenerate it with the current generator",
                 ));
             }
@@ -231,7 +232,7 @@ impl ProjectionConfigWire {
                 ..
             } => {
                 return Err(invalid(
-                    "rust_naming_policy_requires_regeneration",
+                    ErrorCode::RUST_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this Rust package uses naming policy v1; regenerate it with the current generator",
                 ));
             }
@@ -240,7 +241,7 @@ impl ProjectionConfigWire {
                 ..
             } => {
                 return Err(invalid(
-                    "rust_create_policy_requires_regeneration",
+                    ErrorCode::RUST_CREATE_POLICY_REQUIRES_REGENERATION,
                     "this Rust package uses create policy v1; regenerate it with the current generator",
                 ));
             }
@@ -253,7 +254,7 @@ impl ProjectionConfigWire {
                 ..
             } => {
                 return Err(invalid(
-                    "c_naming_policy_requires_regeneration",
+                    ErrorCode::C_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this C package uses naming policy v1; regenerate it with the current generator",
                 ));
             }
@@ -486,7 +487,7 @@ fn annotations(
     collect_unique(
         values,
         |value| value.id().clone(),
-        "duplicate_projected_annotation",
+        ErrorCode::DUPLICATE_PROJECTED_ANNOTATION,
     )
 }
 
@@ -588,7 +589,7 @@ impl MultiplicityWire {
         };
         if rebuilt.required() != self.required || container != self.container {
             return Err(invalid(
-                "invalid_projected_multiplicity",
+                ErrorCode::INVALID_PROJECTED_MULTIPLICITY,
                 "projected multiplicity does not match its cardinality",
             ));
         }
@@ -732,7 +733,7 @@ impl DeclarationWire {
         let roles = collect_unique(
             roles,
             |value| value.role().clone(),
-            "duplicate_declared_role",
+            ErrorCode::DUPLICATE_DECLARED_ROLE,
         )?;
         let direct_fields = self
             .direct_fields
@@ -824,7 +825,11 @@ impl CreateWire {
             .into_iter()
             .map(CreateRoleWire::rebuild)
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_create_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_CREATE_ROLE,
+        )?;
         let mut projection = CreateProjection::new(self.enabled, fields, roles)?;
         if let Some(name) = target_name {
             projection = projection.with_target_name(name);
@@ -893,9 +898,8 @@ impl CompleteReadWire {
         if self.role_upcasts.iter().any(|entry| {
             entry.ancestors.len() > crate::limits::CANONICAL_CODEC_LIMITS.max_collection_len
         }) {
-            return Err(Diagnostic::stable(
-                crate::diagnostic::DiagnosticCategory::ResourceLimit,
-                "projection_role_upcast_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::PROJECTION_ROLE_UPCAST_LIMIT_EXCEEDED,
                 "projection role-upcast ancestors exceed the canonical collection limit",
             ));
         }
@@ -909,11 +913,15 @@ impl CompleteReadWire {
             .into_iter()
             .map(ReadRoleWire::rebuild)
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_read_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_READ_ROLE,
+        )?;
         let role_upcasts = collect_unique(
             self.role_upcasts,
             |value| value.role.clone(),
-            "duplicate_role_upcast",
+            ErrorCode::DUPLICATE_ROLE_UPCAST,
         )?
         .into_iter()
         .map(|(role, value)| (role, value.ancestors))
@@ -958,7 +966,7 @@ impl ReferenceReadWire {
         };
         if projection.construction_policy() != expected_policy {
             return Err(invalid(
-                "invalid_reference_construction_policy",
+                ErrorCode::INVALID_REFERENCE_CONSTRUCTION_POLICY,
                 "reference construction policy wire mismatch",
             ));
         }
@@ -987,13 +995,21 @@ impl QueryTokensWire {
             .into_iter()
             .map(|value| value.rebuild(target))
             .collect::<Result<Vec<_>, _>>()?;
-        let fields = collect_unique(fields, |value| value.id().clone(), "duplicate_query_field")?;
+        let fields = collect_unique(
+            fields,
+            |value| value.id().clone(),
+            ErrorCode::DUPLICATE_QUERY_FIELD,
+        )?;
         let roles = self
             .roles
             .into_iter()
             .map(|value| value.rebuild(target))
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_query_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_QUERY_ROLE,
+        )?;
         let mut projection = QueryTokenProjection::new(self.type_id, fields, roles)?;
         if let Some(name) = target_name {
             projection = projection.with_target_name(name);
@@ -1228,7 +1244,7 @@ impl RuntimeProjectionWire {
         let models = collect_unique(
             models,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_model",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_MODEL,
         )?;
         let structs = self
             .structs
@@ -1238,7 +1254,7 @@ impl RuntimeProjectionWire {
         let structs = collect_unique(
             structs,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_struct",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_STRUCT,
         )?;
         let functions = self
             .functions
@@ -1248,7 +1264,7 @@ impl RuntimeProjectionWire {
         let functions = collect_unique(
             functions,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_function",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_FUNCTION,
         )?;
         let playing = self
             .playing_facts
@@ -1258,7 +1274,7 @@ impl RuntimeProjectionWire {
         let playing = collect_unique(
             playing,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_playing",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_PLAYING,
         )?;
         RuntimeProjection::try_new(
             target,

@@ -7,8 +7,9 @@
 //! applies its own arm and then the join.
 
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::{MigrationId, MigrationStep, MigrationStepId};
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 use type_bridge_contract::migration_data::{DataProgram, DataStep};
@@ -113,8 +114,7 @@ pub fn select_merge_heads(
     let heads = graph.heads();
     let heads_required = || {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_merge_heads_required",
+            ErrorCode::MIGRATION_MERGE_HEADS_REQUIRED,
             "a merge joins exactly two distinct history heads",
         )
         .with_detail("heads", heads.iter().map(display_id).collect::<Vec<_>>())
@@ -124,8 +124,7 @@ pub fn select_merge_heads(
             for id in pair {
                 if graph.manifest(id).is_none() {
                     return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_merge_unknown_head",
+                        ErrorCode::MIGRATION_MERGE_UNKNOWN_HEAD,
                         "merge head is outside verified history",
                     )
                     .with_detail("migration_id", display_id(id)));
@@ -142,8 +141,7 @@ pub fn select_merge_heads(
         (None, [first, second]) => [first.clone(), second.clone()],
         (None, [] | [_]) => {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_merge_not_divergent",
+                ErrorCode::MIGRATION_MERGE_NOT_DIVERGENT,
                 "the history has at most one head; there is nothing to merge",
             ));
         }
@@ -193,8 +191,7 @@ pub fn generate_merge_migration(
         let profile = manifest(head).semantic_profile().id();
         if profile != request.context.semantic_profile() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_merge_profile_divergence",
+                ErrorCode::MIGRATION_MERGE_PROFILE_DIVERGENCE,
                 "a merged head is on another semantic profile than the workspace",
             )
             .with_detail("migration_id", display_id(head))
@@ -226,8 +223,7 @@ pub fn generate_merge_migration(
         .any(|id| graph.manifest(id).is_some())
     {
         return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_duplicate_name",
+            ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         )
         .into());
@@ -425,8 +421,7 @@ pub fn select_rebase_branch(
     let heads = graph.heads();
     let heads_required = || {
         failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_rebase_heads_required",
+            ErrorCode::MIGRATION_REBASE_HEADS_REQUIRED,
             "a rebase moves one history head onto another",
         )
         .with_detail("heads", heads.iter().map(display_id).collect::<Vec<_>>())
@@ -434,8 +429,7 @@ pub fn select_rebase_branch(
     for id in std::iter::once(onto).chain(branch) {
         if graph.manifest(id).is_none() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rebase_unknown_migration",
+                ErrorCode::MIGRATION_REBASE_UNKNOWN_MIGRATION,
                 "rebase names a migration outside verified history",
             )
             .with_detail("migration_id", display_id(id)));
@@ -511,8 +505,7 @@ pub fn generate_rebase(
             || candidate.is_legacy_bridge()
         {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rebase_nonlinear_branch",
+                ErrorCode::MIGRATION_REBASE_NONLINEAR_BRANCH,
                 "a rebased branch is a chain of single-parent ordinary migrations",
             )
             .with_detail("migration_id", display_id(id))
@@ -527,8 +520,7 @@ pub fn generate_rebase(
             .collect::<Vec<_>>();
         if !applied.is_empty() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rebase_branch_applied",
+                ErrorCode::MIGRATION_REBASE_BRANCH_APPLIED,
                 "an environment holds a migration of the rebased branch, applied or in an open plan",
             )
             .with_detail("environment", (*environment).to_owned())
@@ -545,8 +537,7 @@ pub fn generate_rebase(
         let profile = manifest(head).semantic_profile().id();
         if profile != request.context.semantic_profile() {
             return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_merge_profile_divergence",
+                ErrorCode::MIGRATION_MERGE_PROFILE_DIVERGENCE,
                 "a rebased head is on another semantic profile than the workspace",
             )
             .with_detail("migration_id", display_id(head))
@@ -650,8 +641,7 @@ pub fn render_join_preview(
         .filter(|manifest| manifest.is_join())
         .ok_or_else(|| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_preview_not_a_join",
+                ErrorCode::MIGRATION_PREVIEW_NOT_A_JOIN,
                 "join preview requested for a migration that is not a join in history",
             )
         })?;
@@ -739,8 +729,7 @@ impl Transplant<'_> {
         )
         .map_err(|cause| {
             failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_merge_arm_unrepresentable",
+                ErrorCode::MIGRATION_MERGE_ARM_UNREPRESENTABLE,
                 "no schema delta can bring the arm to the workspace schema",
             )
             .with_detail("head", display_id(self.head))
@@ -777,7 +766,7 @@ impl Transplant<'_> {
             };
             let unbindable = |cause| {
                 refusal(
-                    "migration_merge_step_unbindable",
+                    ErrorCode::MIGRATION_MERGE_STEP_UNBINDABLE,
                     "a transplanted step cannot be bound to the merged schema",
                     cause,
                 )
@@ -798,7 +787,7 @@ impl Transplant<'_> {
                 let segment = author_delta_segment(current, &target, self.context, &step_id)
                     .map_err(|cause| {
                         refusal(
-                            "migration_merge_arm_unrepresentable",
+                            ErrorCode::MIGRATION_MERGE_ARM_UNREPRESENTABLE,
                             "no schema delta can express a transplanted step",
                             cause,
                         )
@@ -879,13 +868,13 @@ impl Transplant<'_> {
 }
 
 fn step_failure(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     migration: &MigrationId,
     step: &str,
     cause: &Diagnostic,
 ) -> Diagnostic {
-    failure(DiagnosticCategory::InvalidContract, code, message)
+    failure(code, message)
         .with_detail("migration_id", display_id(migration))
         .with_detail("step", step.to_owned())
         .with_detail("cause", cause.code().as_str().to_owned())

@@ -23,6 +23,7 @@
 //!   things, then by its visible ordered value columns.
 
 use super::*;
+use crate::error_code::ErrorCode;
 use crate::id::FunctionId;
 use crate::limits::MAX_OUTPUT_NAME_BYTES;
 
@@ -715,7 +716,7 @@ impl ReadPlan {
             Ok(())
         } else {
             Err(invalid(
-                "query_plan_disconnected",
+                ErrorCode::QUERY_PLAN_DISCONNECTED,
                 "created bindings that no pattern connects need an explicit cross join",
             ))
         }

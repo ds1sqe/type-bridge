@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 
 /// Maximum UTF-8 byte length of one canonical label.
 pub const MAX_LABEL_BYTES: usize = 255;
@@ -39,9 +39,8 @@ impl Iid {
     pub fn new(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if !is_canonical_thing_iid(&value) {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_iid",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_IID,
                 "IID must be 0x followed by one to 256 hexadecimal digits",
             ));
         }
@@ -158,8 +157,7 @@ impl Label {
         let value = value.into();
         if is_typeql_3_12_1_reserved_label(&value) {
             return Err(Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("malformed_id").expect("static diagnostic code"),
+                crate::error_code::ErrorCode::MALFORMED_ID,
                 format!("reserved TypeQL keyword {value:?} cannot be used as a schema label"),
             ));
         }
@@ -170,9 +168,8 @@ impl Label {
         if valid {
             Ok(Self(value))
         } else {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "malformed_id",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MALFORMED_ID,
                 "identifier label is empty, oversized, reserved, or contains invalid characters",
             )
             .with_detail(

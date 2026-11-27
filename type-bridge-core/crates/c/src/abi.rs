@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticPathSegment};
+use type_bridge_contract::diagnostic::DiagnosticPathSegment;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{
     MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES,
@@ -103,8 +103,7 @@ impl TypeBridgeByteView {
         }
         if self.length > maximum {
             let diagnostic = stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_schema_descriptor_byte_limit_exceeded",
+                ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                 "C schema descriptor byte view exceeds its stable limit",
             )
             .at(DiagnosticPathSegment::Field(field.to_owned()));
@@ -127,12 +126,8 @@ pub(crate) fn invalid_view(
     (
         TypeBridgeStatus::InvalidArgument,
         vec![
-            stable(
-                DiagnosticCategory::InvalidContract,
-                "c_schema_descriptor_invalid_view",
-                message,
-            )
-            .at(DiagnosticPathSegment::Field(field.to_owned())),
+            stable(ErrorCode::C_SCHEMA_DESCRIPTOR_INVALID_VIEW, message)
+                .at(DiagnosticPathSegment::Field(field.to_owned())),
         ],
     )
 }
