@@ -6,6 +6,10 @@ pub mod locks;
 #[path = "../../../../../tests/support/sdk_profile_matrix.rs"]
 pub mod sdk_profile_matrix;
 
+#[path = "../../../../../tests/support/build_target.rs"]
+mod build_target;
+pub use build_target::test_build_target;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -806,17 +810,13 @@ pub fn repository_root() -> PathBuf {
         .expect("repository root canonicalizes")
 }
 
+/// Cargo's default target directory for the core workspace.
+pub fn workspace_target() -> PathBuf {
+    repository_root().join("type-bridge-core/target")
+}
+
 pub fn cargo_target() -> PathBuf {
-    env::var_os("ACCEPTANCE_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .expect("schema-codegen has crates parent")
-                .parent()
-                .expect("crates has core parent")
-                .join("target/tmp_acceptance_target")
-        })
+    test_build_target("tmp_acceptance_target", &workspace_target())
 }
 
 pub fn cargo_with_env(arguments: &[&str], environment: &[(&str, &std::ffi::OsStr)]) -> Output {

@@ -7,6 +7,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "../../../../tests/support/build_target.rs"]
+mod build_target;
+
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct Stage(PathBuf);
@@ -68,8 +71,10 @@ fn cargo_check(manifest: &Path) -> Output {
         .arg(manifest)
         .env(
             "CARGO_TARGET_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/generated_only_public_surface"),
+            build_target::test_build_target(
+                "generated_only_public_surface",
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+            ),
         )
         .output()
         .expect("external consumer cargo check starts")

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE = resolve(HERE, "../../../..");
 const ROOT = resolve(CORE, "..");
-const STAGE = resolve(CORE, "target/schema-codegen-typescript-acceptance");
+const STAGE = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? resolve(CORE, "target"), "schema-codegen-typescript-acceptance");
 const GENERATED = resolve(STAGE, "generated_package");
 const BLOCKERS = resolve(STAGE, "generated_blockers");
 const ORDERED = resolve(STAGE, "generated_ordered");

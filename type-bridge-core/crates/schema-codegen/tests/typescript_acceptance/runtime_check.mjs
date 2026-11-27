@@ -14,7 +14,7 @@ import {
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Plan, PlanError } from "@type-bridge/node";
 import { installRuntimeProjection } from "@type-bridge/node/runtime-projection";
-import { loadNative } from "../../crates/node/dist/native.js";
+const { loadNative } = await import(new URL("native.js", import.meta.resolve("@type-bridge/node")));
 
 import {
   Actor,

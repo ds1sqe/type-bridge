@@ -7,6 +7,7 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+source scripts/ci/test_build_target.sh
 
 # PyO3 0.29 supports the declared CPython matrix and abi3-py312 directly.
 # Do not opt unverified future Python versions into source builds by default.
@@ -87,7 +88,7 @@ run_rust() {
         -p type-bridge-contract --features serde-backend-conformance
 
     run_step "released validation-rule wire without feature unification" \
-        env CARGO_TARGET_DIR=type-bridge-core/target/rule-wire-standalone \
+        env CARGO_TARGET_DIR="$(test_build_target rule-wire-standalone)" \
         cargo test --locked \
         --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml
 
@@ -98,7 +99,7 @@ run_rust() {
     # The live Rust consumer otherwise compiles only in TypeDB-backed runs.
     run_step "generated Rust live consumer check without TypeDB" \
         env TYPE_BRIDGE_RUST_PROJECTION_PREFLIGHT_ONLY=1 \
-        ACCEPTANCE_TARGET_DIR="$PWD/type-bridge-core/target/rust-projection-live-preflight" \
+        ACCEPTANCE_TARGET_DIR="$(test_build_target rust-projection-live-preflight)" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-schema-codegen --test rust_projection_live \
         generated_rust_projection_round_trips_exact_live_models -- --exact --ignored

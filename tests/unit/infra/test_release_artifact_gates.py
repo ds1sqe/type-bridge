@@ -990,7 +990,7 @@ def test_standalone_released_rule_wire_runs_in_every_acceptance_entrypoint() -> 
         assert "rule-wire-standalone/Cargo.toml" in source
         assert "cargo test --locked" in source
         assert "CARGO_TARGET_DIR" in source
-        assert "target/rule-wire-standalone" in source
+        assert re.search(r"(target/|test_build_target )rule-wire-standalone", source)
 
 
 def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> None:

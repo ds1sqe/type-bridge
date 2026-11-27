@@ -23,6 +23,7 @@
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
+source scripts/ci/test_build_target.sh
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -565,7 +566,7 @@ run_step "cargo test --all-targets" \
     cargo test --manifest-path type-bridge-core/Cargo.toml --all-targets
 
 run_step "released validation-rule wire without feature unification" \
-    env CARGO_TARGET_DIR=type-bridge-core/target/rule-wire-standalone \
+    env CARGO_TARGET_DIR="$(test_build_target rule-wire-standalone)" \
     cargo test --locked \
     --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml
 
@@ -1043,7 +1044,7 @@ run_live_lane() {
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
             TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE="type_bridge_rust_projection_live_${$}" \
-            ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_projection_live_target" \
+            ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_projection_live_target)" \
             "${sdk_rust_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
             generated_rust_projection_round_trips_exact_live_models \
@@ -1076,7 +1077,7 @@ run_live_lane() {
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE="type_bridge_c_projection_live_${$}" \
-                ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_c_projection_live_target" \
+                ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_c_projection_live_target)" \
                 "${sdk_c_env[@]}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_generated_person_and_membership_crud_round_trips_on_profile_server \
@@ -1269,7 +1270,7 @@ run_tls_transport_steps() {
                 SSL_CERT_FILE="$fixture_root_ca" \
                 TYPE_BRIDGE_RUST_PROJECTION_TLS=1 \
                 TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE="type_bridge_rust_projection_tls_${$}" \
-                ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_projection_live_target" \
+                ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_projection_live_target)" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 generated_rust_projection_round_trips_exact_live_models \
                 --manifest-path type-bridge-core/Cargo.toml \

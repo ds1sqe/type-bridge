@@ -11,7 +11,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parents[3]
 ROOT = HERE.parents[4]
-STAGE = CORE / "target" / "schema-codegen-python-acceptance"
+STAGE = (
+    ROOT / os.environ.get("CARGO_TARGET_DIR", CORE / "target") / "schema-codegen-python-acceptance"
+)
 DOCUMENTED_EXAMPLES = (
     ROOT / "tests" / "contracts" / "typed_query" / "python" / "documented_examples.py"
 )

@@ -27,7 +27,7 @@ mod support;
 use support::sdk_profile_matrix::{self, SdkProfile};
 use support::{
     Stage as TempDirectory, base64, command_exists, free_port, native_library, repository_root,
-    runtime_include, write_package,
+    runtime_include, test_build_target, write_package,
 };
 
 /// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
@@ -1687,9 +1687,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     .expect("Rust-only setup manifest is staged");
     fs::write(setup_root.join("Cargo.lock"), SETUP_LOCK)
         .expect("Rust-only setup lockfile is staged");
-    let target = env::var_os("ACCEPTANCE_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| stage.path().join("target"));
+    let target = test_build_target("c-projection-live", stage.path());
     let environment = vec![
         ("TYPEDB_ADDRESS".to_owned(), address.clone()),
         ("TYPEDB_HTTP_PORT".to_owned(), http_port.clone()),
@@ -2064,9 +2062,7 @@ fn sdk_models_data_model_runtime_live() {
     let mut isolated = IsolatedDatabase {
         cargo: env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")),
         manifest,
-        target: env::var_os("ACCEPTANCE_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| stage.path().join("query-target")),
+        target: test_build_target("c-query-live", stage.path()),
         environment: environment.clone(),
         active: false,
     };

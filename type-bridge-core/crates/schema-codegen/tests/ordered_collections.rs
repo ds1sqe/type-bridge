@@ -18,7 +18,10 @@ use type_bridge_schema_codegen::{
 };
 
 mod support;
-use support::{Stage, c_abi_version, c_descriptor_abi, c_pkg_config_requires, write_package};
+use support::{
+    Stage, c_abi_version, c_descriptor_abi, c_pkg_config_requires, test_build_target,
+    workspace_target, write_package,
+};
 
 const UNORDERED_SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
@@ -611,12 +614,7 @@ fn assert_generated_packages_compile_for_all_targets(source: &str) {
             .arg(patch)
             .env(
                 "CARGO_TARGET_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join("target/ordered-four-target"),
+                test_build_target("ordered-four-target", &workspace_target()),
             ),
         "ordered generated Rust compile",
     );
@@ -2599,10 +2597,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .arg(consumer.join("Cargo.toml"))
             .env(
                 "CARGO_TARGET_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .join("target/ordered-rust-projected"),
+                test_build_target("ordered-rust-projected", &workspace_target()),
             ),
         "ordered generated Rust common-validation consumer",
     );
@@ -2646,10 +2641,7 @@ fn main() {}
         .arg(foreign_consumer.join("Cargo.toml"))
         .env(
             "CARGO_TARGET_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .join("target/ordered-rust-projected"),
+            test_build_target("ordered-rust-projected", &workspace_target()),
         )
         .output()
         .unwrap();

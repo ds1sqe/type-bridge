@@ -21,7 +21,7 @@ use type_bridge_schema_codegen::RustEmitter;
 mod c_provider;
 mod support;
 use support::sdk_profile_matrix::{self, SdkProfile};
-use support::{Stage, base64, free_port};
+use support::{Stage, base64, free_port, test_build_target};
 
 const SCHEMA: &str = include_str!("acceptance/schema.yaml");
 const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
@@ -437,9 +437,7 @@ fn generated_rust_projection_round_trips_exact_live_models() {
     let crates_dir = crate_dir
         .parent()
         .expect("schema-codegen has a crates parent");
-    let target_dir = env::var_os("ACCEPTANCE_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| stage.path().join("target"));
+    let target_dir = test_build_target("rust-projection-live", stage.path());
 
     // Public consumer is staged, scanned, and compiled before either live subprocess.
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
