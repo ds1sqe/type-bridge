@@ -733,6 +733,16 @@ assert.throws(
     error.details.kind.value === "match_mode" &&
     error.details.value.value === "subtype",
 );
+// A predicate over a binding the query does not hold is a TypeBridgeError.
+const generatedRemoteUnattached = generatedRemoteSession.exact(Person);
+assert.throws(
+  () =>
+    generatedRemoteSession
+      .select(generatedRemotePerson)
+      .where(generatedRemoteUnattached.identifier.eq("unattached")),
+  (error) =>
+    error instanceof TypeBridgeError && error.code === "unattached_binding",
+);
 const native = loadNative();
 const originalPrepareRemoteRows = native.planPrepareRemoteModelRows;
 let capturedFailurePending;
@@ -1339,8 +1349,10 @@ for (const sessionSlots of [undefined, 4n]) {
       assert.equal(closed.isClosed, true);
       survivor.where(coreScore.ge(1n)).sort(coreScore.desc());
       // The same native refusal `where` raises on a closed query.
-      assert.throws(() => closed.sort(coreScore.asc()), /"code":"query_resource_closed"/);
-      assert.throws(() => closed.where(coreScore.ge(1n)), /"code":"query_resource_closed"/);
+      const closedQuery = (error) =>
+        error instanceof TypeBridgeError && error.code === "query_resource_closed";
+      assert.throws(() => closed.sort(coreScore.asc()), closedQuery);
+      assert.throws(() => closed.where(coreScore.ge(1n)), closedQuery);
     }
     // groupBy matches an unselected group binding after the explicit
     // matches, exactly as a trailing match(...) does (and as Rust does).

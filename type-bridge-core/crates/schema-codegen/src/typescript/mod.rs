@@ -157,43 +157,73 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 187_981);
+        assert_eq!(RUNTIME_SOURCE.len(), 188_235);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "11175a53e78a92beab6c08f5f9fde762acc0164e7db2f24a2ee255ccd03683cd"
+            "c2deceda091ab99730f1be078f9f7a4ae127a2642209e482585bd6459c19540e"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "569d7e600d58e9b98270235406447a01293adfd1ae4be76b77c09b282833d9f6"
+            "98c183a61c2b0e4c2737a7031972c1f6274b1b060953057130eaee67e5493f2b"
         );
     }
 
-    /// A native handle refuses by throwing an `Error` whose message is the
-    /// core's error JSON; only `coreCall` (or the manager wrapper) turns it
-    /// into a `TypeBridgeError`, so every handle call goes through one.
+    /// A native object refuses by throwing an `Error` whose message is the
+    /// core's error JSON; only a lowering wrapper (`coreCall`, the manager
+    /// wrapper, `explained`) turns it into a `TypeBridgeError`, so every
+    /// method call on a native receiver runs inside one.
     #[test]
-    fn native_handle_calls_raise_type_bridge_errors() {
+    fn native_calls_raise_type_bridge_errors() {
+        // The native session, its bindings and query handles, and the module.
+        const RECEIVERS: &[&str] = &["handle.", "binding.", "#session.", "native.", "#native."];
+        const WRAPPERS: &[&str] = &["coreCall(", "projectedManagerNativeCall(", "explained("];
         let source = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
+        // Whether `at` lies inside a wrapper's parentheses.
+        let wrapped = |at: usize| {
+            WRAPPERS.iter().any(|wrapper| {
+                source[..at].match_indices(wrapper).any(|(start, _)| {
+                    let open = start + wrapper.len() - 1;
+                    let mut depth = 0usize;
+                    for (offset, c) in source[open..].char_indices() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    return open + offset > at;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    false
+                })
+            })
+        };
         let mut unwrapped = Vec::new();
-        for (index, _) in source.match_indices(".handle.") {
-            let rest = &source[index + ".handle.".len()..];
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect();
-            if name.is_empty() || !rest[name.len()..].starts_with('(') {
-                continue;
-            }
-            let line_start = source[..index].rfind('\n').map_or(0, |start| start + 1);
-            let line = &source[line_start..index];
-            if !line.contains("coreCall(") && !line.contains("projectedManagerNativeCall(") {
+        for receiver in RECEIVERS {
+            for (index, _) in source.match_indices(receiver) {
+                let before = source[..index].chars().next_back();
+                // `x.handle.f(` and a bare `handle.f(`, not `somehandle.f(`.
+                if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '#') {
+                    continue;
+                }
+                let rest = &source[index + receiver.len()..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                if name.is_empty() || !rest[name.len()..].starts_with('(') || wrapped(index) {
+                    continue;
+                }
                 let number = source[..index].matches('\n').count() + 1;
-                unwrapped.push(format!("{number}: .handle.{name}("));
+                unwrapped.push(format!("{number}: {receiver}{name}("));
             }
         }
+        unwrapped.sort();
         assert!(
             unwrapped.is_empty(),
-            "native calls outside coreCall: {unwrapped:?}"
+            "native calls outside a lowering wrapper: {unwrapped:?}"
         );
     }
 

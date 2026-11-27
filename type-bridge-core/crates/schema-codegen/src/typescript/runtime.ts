@@ -2799,9 +2799,11 @@ class BoundVarValue<
     const attributeTypeKey = attributeModelTypeKey(definition.attribute);
     return new BoundFieldValue<Value, Model>({
       name: definition.name,
-      handle: own.binding.fieldOwnedBy(
-        own.projection.matchModelType(definition.owner),
-        definition.name,
+      handle: coreCall(() =>
+        own.binding.fieldOwnedBy(
+          own.projection.matchModelType(definition.owner),
+          definition.name,
+        ),
       ),
       projection: own.projection,
       attributeTypeKey,
@@ -2830,9 +2832,11 @@ class BoundVarValue<
       );
     }
     return new BoundRoleValue<Player, SubtypeRoot>({
-      handle: own.binding.roleOwnedBy(
-        own.projection.matchModelType(definition.owner),
-        roleIdentityLabel(definition.role),
+      handle: coreCall(() =>
+        own.binding.roleOwnedBy(
+          own.projection.matchModelType(definition.owner),
+          roleIdentityLabel(definition.role),
+        ),
       ),
       projection: own.projection,
       acceptedPlayers: new Set(definition.acceptedPlayers),
@@ -2841,19 +2845,19 @@ class BoundVarValue<
 
   iid(iid: Iid): Predicate {
     const own = boundVarState(this);
-    return new PredicateValue(own.binding.iid(iidText(iid)), own.projection);
+    return new PredicateValue(coreCall(() => own.binding.iid(iidText(iid))), own.projection);
   }
 
   iidIn(iids: readonly Iid[]): Predicate {
     const own = boundVarState(this);
-    return new PredicateValue(own.binding.iidIn(iids.map(iidText)), own.projection);
+    return new PredicateValue(coreCall(() => own.binding.iidIn(iids.map(iidText))), own.projection);
   }
 
   collect(): Collected<Model> {
     const own = boundVarState(this);
     return new CollectedValue({
       ...own,
-      handle: own.binding.collect(),
+      handle: coreCall(() => own.binding.collect()),
       collection: true,
     });
   }
@@ -3069,7 +3073,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
         item.projection,
         "generated binding",
       );
-      handle = handle.addHidden(item.binding);
+      handle = coreCall(() => handle.addHidden(item.binding));
       matched.push(item.binding);
     }
     return createQuery<Output, Connection>({
@@ -3089,7 +3093,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
         item.projection,
         "generated predicate",
       );
-      handle = handle.wherePredicate(item.handle);
+      handle = coreCall(() => handle.wherePredicate(item.handle));
     }
     return createQuery<Output, Connection>({ ...state, handle });
   }
@@ -3504,7 +3508,7 @@ export class GroupedQuery<out Group extends object, Connection extends QueryConn
     const matched = [...state.matched];
     for (const binding of grouped.group.bindings) {
       if (binding === grouped.root || matched.includes(binding)) continue;
-      handle = handle.addHidden(binding);
+      handle = coreCall(() => handle.addHidden(binding));
       matched.push(binding);
     }
     return handle === state.handle
@@ -3722,7 +3726,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
 
   /** Close this authoring session and invalidate every descendant query terminal. */
   close(): void {
-    this.#session.close();
+    coreCall(() => this.#session.close());
   }
   get isClosed(): boolean {
     return this.#session.isClosed;
@@ -3746,7 +3750,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     const binding = coreCall(() => this.#session.binding(label, matchMode));
     const state: BoundVarState = {
       binding,
-      handle: binding.one(),
+      handle: coreCall(() => binding.one()),
       projection: this.#projection,
       modelTypeKey: entry.token.typeKey,
       collection: false,
@@ -3780,14 +3784,12 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
         "schema-function inputs require projected attribute values",
       );
     }
+    const json = JSON.stringify({
+      value_type: wire.value.valueType,
+      value: wire.value.value,
+    });
     return createFunctionInput({
-      handle: this.#session.functionValueJson(
-        wire.typeKey,
-        JSON.stringify({
-          value_type: wire.value.valueType,
-          value: wire.value.value,
-        }),
-      ),
+      handle: coreCall(() => this.#session.functionValueJson(wire.typeKey, json)),
       projection: this.#projection,
     });
   }
@@ -3816,7 +3818,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
             binding.projection,
             "schema function binding",
           );
-          return binding.binding.functionArgument();
+          return coreCall(() => binding.binding.functionArgument());
         }
         const input = functionInputStates.get(argument as object);
         if (input !== undefined) {
@@ -3926,7 +3928,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
     );
     const only = selections.length === 1 ? boundVarStates.get(selections[0]!) : undefined;
     return createQuery<PositionalOutput<Selections>, Connection>({
-      handle: this.#session.query(shape),
+      handle: coreCall(() => this.#session.query(shape)),
       projection: this.#projection,
       executor: this.#executor,
       orders: Object.freeze([]),
@@ -3954,7 +3956,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
       ),
     );
     return createQuery<NamedOutput<Shape>, Connection>({
-      handle: this.#session.query(shape),
+      handle: coreCall(() => this.#session.query(shape)),
       projection: this.#projection,
       executor: this.#executor,
       orders: Object.freeze([]),
