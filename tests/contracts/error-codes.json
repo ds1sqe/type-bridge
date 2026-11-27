@@ -157,6 +157,11 @@
     },
     {
       "category": "invalid_contract",
+      "code": "ambiguous_field_identity",
+      "message": "A generated ownership identity resolves to more than one projected field"
+    },
+    {
+      "category": "invalid_contract",
       "code": "ambiguous_named_timezone_local_datetime",
       "message": "named timezone local datetime maps to multiple UTC instants"
     },
@@ -174,6 +179,11 @@
       "category": "invalid_contract",
       "code": "ambiguous_projection_type_reference",
       "message": "function signature label resolves to more than one projected type"
+    },
+    {
+      "category": "integrity",
+      "code": "ambiguous_provider_attribute",
+      "message": "A provider attribute matches more than one projected field"
     },
     {
       "category": "invalid_input",
@@ -1591,6 +1601,11 @@
       "message": "Empty output"
     },
     {
+      "category": "invalid_plan",
+      "code": "empty_predicate",
+      "message": "Boolean composition requires at least one predicate"
+    },
+    {
       "category": "invalid_contract",
       "code": "empty_range_annotation",
       "message": "range annotations require at least one bound"
@@ -1849,6 +1864,11 @@
       "category": "invalid_plan",
       "code": "function_comparison_type_mismatch",
       "message": "schema-function scalar comparison requires identical operand domains"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "function_input_not_attribute",
+      "message": "A generated scalar function input must be a projected attribute wrapper"
     },
     {
       "category": "invalid_plan",
@@ -2217,8 +2237,18 @@
     },
     {
       "category": "invalid_contract",
+      "code": "invalid_function_attribute_identity",
+      "message": "A generated function input attribute identity is not canonical"
+    },
+    {
+      "category": "invalid_contract",
       "code": "invalid_function_body",
       "message": "Invalid function body"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "invalid_function_identity",
+      "message": "A generated function identity is not canonical"
     },
     {
       "category": "invalid_contract",
@@ -2244,6 +2274,11 @@
       "category": "invalid_input",
       "code": "invalid_input",
       "message": "Invalid input"
+    },
+    {
+      "category": "integrity",
+      "code": "invalid_installed_projection",
+      "message": "The installed projection does not match the generated model"
     },
     {
       "category": "invalid_contract",
@@ -2329,6 +2364,16 @@
       "category": "invalid_contract",
       "code": "invalid_owns_owner",
       "message": "only entity and relation types can own attributes"
+    },
+    {
+      "category": "integrity",
+      "code": "invalid_player_attributes",
+      "message": "Provider role player attributes are outside the projected descriptor"
+    },
+    {
+      "category": "invalid_input",
+      "code": "invalid_player_identity",
+      "message": "A role-player identity is not canonical"
     },
     {
       "category": "invalid_contract",
@@ -2567,6 +2612,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "invalid_selected_shape",
+      "message": "The selected result shape does not match the query's bindings"
+    },
+    {
+      "category": "invalid_plan",
       "code": "invalid_semantic_id",
       "message": "Invalid semantic id"
     },
@@ -2659,6 +2709,16 @@
       "category": "invalid_contract",
       "code": "legacy_writer_data_plan_shape",
       "message": "legacy writer guard contradicts its frozen schema"
+    },
+    {
+      "category": "internal",
+      "code": "lifecycle_hook_failed",
+      "message": "A lifecycle hook failed"
+    },
+    {
+      "category": "invalid_input",
+      "code": "lifecycle_hook_rejected",
+      "message": "A lifecycle hook rejected the operation"
     },
     {
       "category": "invalid_plan",
@@ -5131,9 +5191,24 @@
       "message": "C projection configuration omits its symbol prefix"
     },
     {
+      "category": "integrity",
+      "code": "missing_concrete_type",
+      "message": "A provider row omitted its concrete type"
+    },
+    {
+      "category": "invalid_input",
+      "code": "missing_field_evidence",
+      "message": "Required field evidence is absent"
+    },
+    {
       "category": "result_decode",
       "code": "missing_hydrated_concept",
       "message": "batched hydration omitted a requested binding/IID pair"
+    },
+    {
+      "category": "integrity",
+      "code": "missing_iid",
+      "message": "A provider row omitted its IID"
     },
     {
       "category": "invalid_plan",
@@ -5159,6 +5234,16 @@
       "category": "result_decode",
       "code": "missing_page_total",
       "message": "provider omitted a requested same-snapshot page total"
+    },
+    {
+      "category": "integrity",
+      "code": "missing_player_iid",
+      "message": "A provider role player omitted its IID"
+    },
+    {
+      "category": "integrity",
+      "code": "missing_player_type",
+      "message": "A provider role player omitted its concrete type"
     },
     {
       "category": "result_decode",
@@ -5199,6 +5284,11 @@
       "category": "invalid_input",
       "code": "missing_required_role",
       "message": "A required projected role has no player"
+    },
+    {
+      "category": "invalid_input",
+      "code": "missing_role_evidence",
+      "message": "Required relation role evidence is missing"
     },
     {
       "category": "invalid_contract",
@@ -5429,6 +5519,11 @@
       "category": "invalid_input",
       "code": "noncanonical_iid",
       "message": "Noncanonical iid"
+    },
+    {
+      "category": "invalid_input",
+      "code": "noncanonical_player_iid",
+      "message": "A relation reference IID must be canonical"
     },
     {
       "category": "invalid_contract",
@@ -5689,6 +5784,26 @@
       "category": "invalid_plan",
       "code": "plan_schema_mismatch",
       "message": "One plan uses one generated schema package"
+    },
+    {
+      "category": "invalid_input",
+      "code": "player_not_allowed",
+      "message": "The selected player is outside the role"
+    },
+    {
+      "category": "invalid_input",
+      "code": "player_not_constructible",
+      "message": "The selected player is not constructible"
+    },
+    {
+      "category": "invalid_input",
+      "code": "player_not_projected",
+      "message": "The selected player is not projected"
+    },
+    {
+      "category": "invalid_input",
+      "code": "player_reference_not_projected",
+      "message": "The selected player has no projected reference target"
     },
     {
       "category": "result_decode",
@@ -6574,6 +6689,11 @@
       "category": "invalid_contract",
       "code": "query_invocation_value_type",
       "message": "input value type differs from the declared column type"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_limits_after_binding",
+      "message": "Query limits must be set before the session creates a binding"
     },
     {
       "category": "invalid_input",
@@ -8376,6 +8496,11 @@
       "message": "The application's remote transport failed"
     },
     {
+      "category": "provider",
+      "code": "remote_code_unknown",
+      "message": "The remote executor reported a code this client does not know"
+    },
+    {
       "category": "resource_limit",
       "code": "request_byte_limit",
       "message": "Request byte limit exceeded"
@@ -9466,6 +9591,21 @@
       "message": "provider returned a page total that was not requested"
     },
     {
+      "category": "integrity",
+      "code": "unexpected_provider_attribute",
+      "message": "A provider row contains an unprojected attribute"
+    },
+    {
+      "category": "integrity",
+      "code": "unexpected_provider_role",
+      "message": "A provider row contains an unprojected active role"
+    },
+    {
+      "category": "invalid_input",
+      "code": "unexpected_reference_key",
+      "message": "A reference-key identity is not one projected field of the selected model"
+    },
+    {
       "category": "invalid_input",
       "code": "unexpected_role_evidence",
       "message": "Unexpected role evidence"
@@ -9511,6 +9651,11 @@
       "message": "Unknown field"
     },
     {
+      "category": "invalid_plan",
+      "code": "unknown_field_owner",
+      "message": "The field owner is not registered in this session"
+    },
+    {
       "category": "invalid_contract",
       "code": "unknown_generated_descriptor_player",
       "message": "generated playing descriptor names an undeclared player"
@@ -9529,6 +9674,11 @@
       "category": "result_decode",
       "code": "unknown_hydrated_descriptor",
       "message": "Unknown hydrated descriptor"
+    },
+    {
+      "category": "integrity",
+      "code": "unknown_model_identity",
+      "message": "A hydrated model is not installed"
     },
     {
       "category": "invalid_contract",
@@ -10096,9 +10246,24 @@
       "message": "Wrong concrete model type"
     },
     {
+      "category": "integrity",
+      "code": "wrong_concrete_type",
+      "message": "A provider row has the wrong exact concrete type"
+    },
+    {
+      "category": "invalid_input",
+      "code": "wrong_model_identity",
+      "message": "The generated and requested model identities differ"
+    },
+    {
       "category": "invalid_input",
       "code": "wrong_model_kind",
       "message": "Wrong model kind"
+    },
+    {
+      "category": "invalid_input",
+      "code": "wrong_player_kind",
+      "message": "The selected player is not an entity or relation"
     },
     {
       "category": "invalid_input",
@@ -10154,6 +10319,11 @@
       "category": "invalid_contract",
       "code": "yaml_tag_not_supported",
       "message": "YAML tags are not supported by schema documents"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "zero_limit",
+      "message": "Row fetches require a nonzero limit"
     },
     {
       "category": "invalid_plan",

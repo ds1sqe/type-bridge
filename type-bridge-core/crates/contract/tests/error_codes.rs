@@ -6,26 +6,41 @@
 
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 use type_bridge_contract::error_code::{ErrorCategory, ErrorCode};
 
+// Structs, not `serde_json::Value`, so the key order does not depend on
+// whether some crate in the build enables serde_json's `preserve_order`.
+#[derive(Serialize)]
+struct Corpus {
+    categories: Vec<&'static str>,
+    codes: Vec<Code>,
+    corpus_id: &'static str,
+    description: &'static str,
+    version: u32,
+}
+
+#[derive(Serialize)]
+struct Code {
+    category: &'static str,
+    code: &'static str,
+    message: &'static str,
+}
+
 fn rendered() -> String {
-    let codes: Vec<Value> = ErrorCode::all()
-        .map(|code| {
-            json!({
-                "code": code.as_str(),
-                "category": code.category().as_str(),
-                "message": code.message(),
+    let corpus = Corpus {
+        categories: ErrorCategory::ALL.map(ErrorCategory::as_str).to_vec(),
+        codes: ErrorCode::all()
+            .map(|code| Code {
+                category: code.category().as_str(),
+                code: code.as_str(),
+                message: code.message(),
             })
-        })
-        .collect();
-    let corpus = json!({
-        "corpus_id": "type-bridge.error-codes",
-        "version": 1,
-        "description": "The TypeBridge error vocabulary, rendered from the core table (contract error_code.rs). Every SDK reports exactly these categories and codes; each code has one category and one public message. Codes are stable; messages may change.",
-        "categories": ErrorCategory::ALL.map(ErrorCategory::as_str),
-        "codes": codes,
-    });
+            .collect(),
+        corpus_id: "type-bridge.error-codes",
+        description: "The TypeBridge error vocabulary, rendered from the core table (contract error_code.rs). Every SDK reports exactly these categories and codes; each code has one category and one public message. Codes are stable; messages may change.",
+        version: 1,
+    };
     let mut text = serde_json::to_string_pretty(&corpus).expect("the corpus encodes");
     text.push('\n');
     text

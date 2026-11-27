@@ -35,11 +35,13 @@ codes! {
     ADOPTION_SCOPE_SELECTION_MISMATCH = "adoption_scope_selection_mismatch", InvalidContract, "the rebuilt declaration is not exactly the canonical managed direct selection";
     ADOPTION_SCOPE_SOURCE_MISMATCH = "adoption_scope_source_mismatch", InvalidContract, "the canonical managed selection references a fact without provenance";
     ADOPTION_SEMANTIC_PROFILE_MISMATCH = "adoption_semantic_profile_mismatch", InvalidContract, "the adoption profile differs from the profile used to canonicalize observation";
+    AMBIGUOUS_FIELD_IDENTITY = "ambiguous_field_identity", InvalidContract, "A generated ownership identity resolves to more than one projected field";
     AMBIGUOUS_NAMED_TIMEZONE_LOCAL_DATETIME = "ambiguous_named_timezone_local_datetime", InvalidContract, "named timezone local datetime maps to multiple UTC instants";
     AMBIGUOUS_OBSERVED_PROVENANCE = "ambiguous_observed_provenance", InvalidContract, "direct, inherited, and synthesized provenance could not be recovered unambiguously";
     AMBIGUOUS_PLAIN_YAML_SCALAR = "ambiguous_plain_yaml_scalar", InvalidContract, "plain scalar is ambiguous; quote it to preserve string semantics";
     AMBIGUOUS_PROJECTION_TYPE_REFERENCE = "ambiguous_projection_type_reference", InvalidContract, "function signature label resolves to more than one projected type";
     // Several sites use this code with different texts.
+    AMBIGUOUS_PROVIDER_ATTRIBUTE = "ambiguous_provider_attribute", Integrity, "A provider attribute matches more than one projected field";
     AMBIGUOUS_REFERENCE_KEYS = "ambiguous_reference_keys", InvalidInput, "Ambiguous reference keys";
     AMBIGUOUS_ROLE_SPECIALIZATION_PROJECTION = "ambiguous_role_specialization_projection", InvalidContract, "more than one replaced role is nearest to the specializing relation";
     AMBIGUOUS_TYPEQL_KIND = "ambiguous_typeql_kind", InvalidContract, "Ambiguous typeql kind";
@@ -345,6 +347,7 @@ codes! {
     EMPTY_IID_SET = "empty_iid_set", InvalidPlan, "IID-set predicates require at least one IID";
     // Several sites use this code with different texts.
     EMPTY_OUTPUT = "empty_output", InvalidPlan, "Empty output";
+    EMPTY_PREDICATE = "empty_predicate", InvalidPlan, "Boolean composition requires at least one predicate";
     EMPTY_RANGE_ANNOTATION = "empty_range_annotation", InvalidContract, "range annotations require at least one bound";
     EMPTY_REDUCERS = "empty_reducers", InvalidPlan, "typed reductions require at least one reducer term";
     EMPTY_SCHEMA_DEFINE = "empty_schema_define", InvalidContract, "schema define operation requires at least one fact";
@@ -403,6 +406,7 @@ codes! {
     FUNCTION_COMPARISON_OPERATOR_UNSUPPORTED = "function_comparison_operator_unsupported", InvalidPlan, "schema-function comparisons admit only equality and scalar ordering operators";
     FUNCTION_COMPARISON_TYPE = "function_comparison_type", InvalidPlan, "schema-function comparison operands must have the same scalar domain";
     FUNCTION_COMPARISON_TYPE_MISMATCH = "function_comparison_type_mismatch", InvalidPlan, "schema-function scalar comparison requires identical operand domains";
+    FUNCTION_INPUT_NOT_ATTRIBUTE = "function_input_not_attribute", InvalidPlan, "A generated scalar function input must be a projected attribute wrapper";
     FUNCTION_NOT_ROOT = "function_not_root", InvalidPlan, "schema-function calls are admitted only in the root conjunction";
     FUNCTION_PARAMETER_DOMAIN_UNSUPPORTED = "function_parameter_domain_unsupported", InvalidPlan, "generated match functions do not yet admit struct parameters";
     FUNCTION_RETURN_DOMAIN_UNSUPPORTED = "function_return_domain_unsupported", InvalidPlan, "generated match functions require a built-in scalar return";
@@ -493,13 +497,16 @@ codes! {
     INVALID_FINGERPRINT_DIGEST = "invalid_fingerprint_digest", Integrity, "Invalid fingerprint digest";
     INVALID_FINGERPRINT_IDENTIFIER = "invalid_fingerprint_identifier", Integrity, "fingerprint metadata identifier is malformed";
     // Several sites use this code with different texts.
+    INVALID_FUNCTION_ATTRIBUTE_IDENTITY = "invalid_function_attribute_identity", InvalidContract, "A generated function input attribute identity is not canonical";
     INVALID_FUNCTION_BODY = "invalid_function_body", InvalidContract, "Invalid function body";
+    INVALID_FUNCTION_IDENTITY = "invalid_function_identity", InvalidContract, "A generated function identity is not canonical";
     INVALID_FUNCTION_RETURN_SHAPE = "invalid_function_return_shape", InvalidContract, "function returns require exactly one scalar, tuple, or stream shape";
     INVALID_FUNCTION_STREAM_RETURN = "invalid_function_stream_return", InvalidContract, "stream function returns require a non-empty bounded element list";
     INVALID_FUNCTION_TUPLE_RETURN = "invalid_function_tuple_return", InvalidContract, "tuple function returns require between two and the collection limit elements";
     // Several sites use this code with different texts.
     INVALID_IID = "invalid_iid", InvalidPlan, "Invalid iid";
     INVALID_INPUT = "invalid_input", InvalidInput, "Invalid input";
+    INVALID_INSTALLED_PROJECTION = "invalid_installed_projection", Integrity, "The installed projection does not match the generated model";
     INVALID_INTEGER_VALUE = "invalid_integer_value", InvalidContract, "integer annotation value is not an i64";
     INVALID_MANAGED_DECLARED_IDENTITY_FINGERPRINT = "invalid_managed_declared_identity_fingerprint", Integrity, "managed declared-identity fingerprint metadata is invalid";
     INVALID_MANAGED_SCOPE_BINDING = "invalid_managed_scope_binding", Integrity, "managed scope profile binding does not match the frozen registry";
@@ -521,6 +528,8 @@ codes! {
     // Several sites use this code with different texts.
     INVALID_OUTPUT_NAME = "invalid_output_name", InvalidPlan, "Invalid output name";
     INVALID_OWNS_OWNER = "invalid_owns_owner", InvalidContract, "only entity and relation types can own attributes";
+    INVALID_PLAYER_ATTRIBUTES = "invalid_player_attributes", Integrity, "Provider role player attributes are outside the projected descriptor";
+    INVALID_PLAYER_IDENTITY = "invalid_player_identity", InvalidInput, "A role-player identity is not canonical";
     INVALID_PLAYING_PROJECTION_REFERENCE = "invalid_playing_projection_reference", InvalidContract, "playing metadata has a mismatched role or annotation subject";
     INVALID_PLAYS_PLAYER = "invalid_plays_player", InvalidContract, "only entity and relation types can play roles";
     INVALID_PROJECTED_FUNCTION_ANNOTATION = "invalid_projected_function_annotation", InvalidContract, "function annotations require the projected function subject";
@@ -582,6 +591,7 @@ codes! {
     INVALID_SCHEMA_SUB_SHAPE = "invalid_schema_sub_shape", InvalidContract, "sub must be a scalar or mapping";
     INVALID_SCHEMA_VALUE_SHAPE = "invalid_schema_value_shape", InvalidContract, "attribute value must be a scalar or mapping";
     // Several sites use this code with different texts.
+    INVALID_SELECTED_SHAPE = "invalid_selected_shape", InvalidPlan, "The selected result shape does not match the query's bindings";
     INVALID_SEMANTIC_ID = "invalid_semantic_id", InvalidPlan, "Invalid semantic id";
     INVALID_SEMANTIC_SCHEMA_FINGERPRINT = "invalid_semantic_schema_fingerprint", Integrity, "semantic schema fingerprint wire metadata is inconsistent";
     // Several sites use this code with different texts.
@@ -602,6 +612,8 @@ codes! {
     INVALID_UNSIGNED_INTEGER = "invalid_unsigned_integer", InvalidContract, "value must be an unsigned integer";
     KEY_ANNOTATION_CONFLICT = "key_annotation_conflict", InvalidContract, "key cannot be combined with unique or cardinality";
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
+    LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
+    LIFECYCLE_HOOK_REJECTED = "lifecycle_hook_rejected", InvalidInput, "A lifecycle hook rejected the operation";
     LITERAL_TYPE_MISMATCH = "literal_type_mismatch", InvalidPlan, "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics";
     MALFORMED_CANONICAL_JSON = "malformed_canonical_json", InvalidContract, "input is not valid canonical JSON";
     MALFORMED_CAPABILITY_ID = "malformed_capability_id", InvalidContract, "capability ID must be a bounded lowercase namespaced identifier";
@@ -1182,13 +1194,18 @@ codes! {
     MIGRATION_USER_STEP_UNREGISTERED = "migration_user_step_unregistered", InvalidContract, "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code";
     MISSING_C_PROJECTION_IDENTIFIER = "missing_c_projection_identifier", InvalidContract, "C projection omits a required create, reference, query-token, player-union, or plays identifier";
     MISSING_C_SYMBOL_PREFIX = "missing_c_symbol_prefix", InvalidContract, "C projection configuration omits its symbol prefix";
+    MISSING_CONCRETE_TYPE = "missing_concrete_type", Integrity, "A provider row omitted its concrete type";
+    MISSING_FIELD_EVIDENCE = "missing_field_evidence", InvalidInput, "Required field evidence is absent";
     MISSING_HYDRATED_CONCEPT = "missing_hydrated_concept", ResultDecode, "batched hydration omitted a requested binding/IID pair";
+    MISSING_IID = "missing_iid", Integrity, "A provider row omitted its IID";
     MISSING_LOWERED_ATTRIBUTE = "missing_lowered_attribute", InvalidPlan, "validated field is no longer owned by its descriptor";
     MISSING_LOWERED_FIELD_DESCRIPTOR = "missing_lowered_field_descriptor", InvalidPlan, "validated field owner is no longer registered";
     MISSING_ORDER_VALUE = "missing_order_value", ResultDecode, "provider omitted a value required by stable ordering";
     MISSING_PAGE_ROOT = "missing_page_root", InvalidPlan, "page root must appear exactly once as a singular output slot";
     MISSING_PAGE_TOTAL = "missing_page_total", ResultDecode, "provider omitted a requested same-snapshot page total";
     // Several sites use this code with different texts.
+    MISSING_PLAYER_IID = "missing_player_iid", Integrity, "A provider role player omitted its IID";
+    MISSING_PLAYER_TYPE = "missing_player_type", Integrity, "A provider role player omitted its concrete type";
     MISSING_PROVIDER_BINDING = "missing_provider_binding", ResultDecode, "Missing provider binding";
     MISSING_PROVIDER_CAPABILITY = "missing_provider_capability", UnsupportedCapability, "provider does not advertise every capability required by this request";
     MISSING_PROVIDER_CONCEPT_ID = "missing_provider_concept_id", ResultDecode, "TypeDB selected binding did not contain an IID";
@@ -1197,6 +1214,7 @@ codes! {
     MISSING_REQUIRED_FIELD = "missing_required_field", InvalidInput, "A required projected ownership has no value";
     MISSING_REQUIRED_MEMBER = "missing_required_member", InvalidInput, "Missing required member";
     MISSING_REQUIRED_ROLE = "missing_required_role", InvalidInput, "A required projected role has no player";
+    MISSING_ROLE_EVIDENCE = "missing_role_evidence", InvalidInput, "Required relation role evidence is missing";
     MISSING_RUST_PROJECTION_IDENTIFIER = "missing_rust_projection_identifier", InvalidContract, "Rust projection omits a required create, reference, query-token, player-union, or plays identifier";
     MISSING_SCHEMA_DOCUMENT_KEY = "missing_schema_document_key", InvalidContract, "required schema key is missing";
     MISSING_TARGET_PROJECTION_HANDLER = "missing_target_projection_handler", InvalidContract, "projection fingerprint inputs omit the target's generator handler";
@@ -1248,6 +1266,7 @@ codes! {
     NONCANONICAL_HYDRATED_IID = "noncanonical_hydrated_iid", Integrity, "The hydrated thing IID is not canonical TypeDB identity text";
     // Several sites use this code with different texts.
     NONCANONICAL_IID = "noncanonical_iid", InvalidInput, "Noncanonical iid";
+    NONCANONICAL_PLAYER_IID = "noncanonical_player_iid", InvalidInput, "A relation reference IID must be canonical";
     NONEXISTENT_NAMED_TIMEZONE_LOCAL_DATETIME = "nonexistent_named_timezone_local_datetime", InvalidContract, "named timezone local datetime does not map to a UTC instant";
     NOT_UNIQUE = "not_unique", Cardinality, "The query selected more than one distinct result where exactly one was required";
     NULLABLE_ORDER_FIELD_UNSUPPORTED = "nullable_order_field_unsupported", UnsupportedCapability, "the selected provider cannot window by a nullable order field without filtering missing roots";
@@ -1303,6 +1322,10 @@ codes! {
     PLAN_RETURNING_MODELS_SLOT_LIMIT = "plan_returning_models_slot_limit", Integrity, "model projection exceeds the supported model slot count";
     PLAN_ROW_OUT_OF_RANGE = "plan_row_out_of_range", InvalidInput, "The requested row is outside this result";
     PLAN_SCHEMA_MISMATCH = "plan_schema_mismatch", InvalidPlan, "One plan uses one generated schema package";
+    PLAYER_NOT_ALLOWED = "player_not_allowed", InvalidInput, "The selected player is outside the role";
+    PLAYER_NOT_CONSTRUCTIBLE = "player_not_constructible", InvalidInput, "The selected player is not constructible";
+    PLAYER_NOT_PROJECTED = "player_not_projected", InvalidInput, "The selected player is not projected";
+    PLAYER_REFERENCE_NOT_PROJECTED = "player_reference_not_projected", InvalidInput, "The selected player has no projected reference target";
     PREDICATE_EVIDENCE_MISMATCH = "predicate_evidence_mismatch", ResultDecode, "provider hydration does not contain a witness for each authored comparison";
     PREDICATE_LIMIT_EXCEEDED = "predicate_limit_exceeded", ResourceLimit, "predicate tree exceeds canonical size or depth limits";
     // Several sites use this code with different texts.
@@ -1510,6 +1533,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_INVOCATION_UNEXPECTED_INPUTS = "query_invocation_unexpected_inputs", InvalidPlan, "Query invocation unexpected inputs";
     QUERY_INVOCATION_VALUE_TYPE = "query_invocation_value_type", InvalidContract, "input value type differs from the declared column type";
+    QUERY_LIMITS_AFTER_BINDING = "query_limits_after_binding", InvalidPlan, "Query limits must be set before the session creates a binding";
     QUERY_LIMITS_INVALID = "query_limits_invalid", InvalidInput, "Query limits invalid";
     // Several sites use this code with different texts.
     QUERY_MISSING_INPUT_VALUE = "query_missing_input_value", InvalidContract, "Query missing input value";
@@ -1939,6 +1963,7 @@ codes! {
     RELATION_REQUIRES_PLAYER = "relation_requires_player", InvalidInput, "A relation requires at least one player to survive commit";
     RELATION_REQUIRES_ROLE_PLAYER = "relation_requires_role_player", InvalidInput, "Projected relation writes require at least one final role player";
     REMOTE_APPLICATION_FAILURE = "remote_application_failure", Provider, "The application's remote transport failed";
+    REMOTE_CODE_UNKNOWN = "remote_code_unknown", Provider, "The remote executor reported a code this client does not know";
     REQUEST_BYTE_LIMIT = "request_byte_limit", ResourceLimit, "Request byte limit exceeded";
     REQUEST_TOKEN_MISMATCH = "request_token_mismatch", ResultDecode, "validated result belongs to a different request invocation";
     RESERVED_PYTHON_PROJECTION_IDENTIFIER = "reserved_python_projection_identifier", InvalidContract, "projected Python name collides with generated runtime state";
@@ -2179,6 +2204,9 @@ codes! {
     UNEXPECTED_HYDRATED_CONCEPT = "unexpected_hydrated_concept", ResultDecode, "batched hydration returned an unrequested binding/IID pair";
     UNEXPECTED_HYDRATED_ROOT = "unexpected_hydrated_root", ResultDecode, "page re-match returned a root outside the selected root set";
     UNEXPECTED_PAGE_TOTAL = "unexpected_page_total", ResultDecode, "provider returned a page total that was not requested";
+    UNEXPECTED_PROVIDER_ATTRIBUTE = "unexpected_provider_attribute", Integrity, "A provider row contains an unprojected attribute";
+    UNEXPECTED_PROVIDER_ROLE = "unexpected_provider_role", Integrity, "A provider row contains an unprojected active role";
+    UNEXPECTED_REFERENCE_KEY = "unexpected_reference_key", InvalidInput, "A reference-key identity is not one projected field of the selected model";
     UNEXPECTED_ROLE_EVIDENCE = "unexpected_role_evidence", InvalidInput, "Unexpected role evidence";
     UNEXPECTED_YAML_COLLECTION_END = "unexpected_yaml_collection_end", InvalidContract, "unexpected YAML collection closing event";
     UNEXPECTED_YAML_END = "unexpected_yaml_end", InvalidContract, "unexpected end of YAML structure";
@@ -2191,11 +2219,13 @@ codes! {
     UNKNOWN_ENUM_VALUE = "unknown_enum_value", InvalidInput, "The value is not an accepted spelling of its enum";
     // Several sites use this code with different texts.
     UNKNOWN_FIELD = "unknown_field", InvalidPlan, "Unknown field";
+    UNKNOWN_FIELD_OWNER = "unknown_field_owner", InvalidPlan, "The field owner is not registered in this session";
     UNKNOWN_GENERATED_DESCRIPTOR_PLAYER = "unknown_generated_descriptor_player", InvalidContract, "generated playing descriptor names an undeclared player";
     UNKNOWN_GENERATED_DESCRIPTOR_TYPE = "unknown_generated_descriptor_type", InvalidContract, "generated descriptor references an undeclared or wrong-kind type";
     UNKNOWN_HYDRATED_ATTRIBUTE = "unknown_hydrated_attribute", ResultDecode, "hydrated attribute is not registered on its concrete descriptor";
     // Several sites use this code with different texts.
     UNKNOWN_HYDRATED_DESCRIPTOR = "unknown_hydrated_descriptor", ResultDecode, "Unknown hydrated descriptor";
+    UNKNOWN_MODEL_IDENTITY = "unknown_model_identity", Integrity, "A hydrated model is not installed";
     UNKNOWN_NAMED_TIMEZONE = "unknown_named_timezone", InvalidContract, "named timezone is not present in the pinned IANA database";
     // Several sites use this code with different texts.
     UNKNOWN_PROJECTED_FUNCTION = "unknown_projected_function", InvalidPlan, "Unknown projected function";
@@ -2325,7 +2355,10 @@ codes! {
     WRONG_ATTRIBUTE_KIND = "wrong_attribute_kind", InvalidInput, "Canonical scalar validation requires an attribute type";
     WRONG_CONCRETE_MODEL_TYPE = "wrong_concrete_model_type", InvalidInput, "Wrong concrete model type";
     // Several sites use this code with different texts.
+    WRONG_CONCRETE_TYPE = "wrong_concrete_type", Integrity, "A provider row has the wrong exact concrete type";
+    WRONG_MODEL_IDENTITY = "wrong_model_identity", InvalidInput, "The generated and requested model identities differ";
     WRONG_MODEL_KIND = "wrong_model_kind", InvalidInput, "Wrong model kind";
+    WRONG_PLAYER_KIND = "wrong_player_kind", InvalidInput, "The selected player is not an entity or relation";
     WRONG_RESULT_SHAPE = "wrong_result_shape", InvalidInput, "provider reduction value does not fit its requested reducer";
     WRONG_SCALAR_DOMAIN = "wrong_scalar_domain", InvalidInput, "A value does not have the field's scalar domain";
     WRONG_THING_KIND = "wrong_thing_kind", InvalidInput, "Projected model values require an entity or relation type";
@@ -2338,5 +2371,6 @@ codes! {
     // Several sites use this code with different texts.
     YAML_SOURCE_SPAN_UNAVAILABLE = "yaml_source_span_unavailable", Integrity, "Yaml source span unavailable";
     YAML_TAG_NOT_SUPPORTED = "yaml_tag_not_supported", InvalidContract, "YAML tags are not supported by schema documents";
+    ZERO_LIMIT = "zero_limit", InvalidPlan, "Row fetches require a nonzero limit";
     ZERO_WINDOW_LIMIT = "zero_window_limit", InvalidPlan, "row and page limits must be positive";
 }
