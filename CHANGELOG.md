@@ -1783,6 +1783,31 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   queued. Rust and C deliver records synchronously and need no flush. See
   [Debugging plans](docs/guide/debugging.md#wait-for-queued-records).
 
+- `type-bridge migration merge --name <name>` joins two divergent history
+  heads. It writes one arm per head, an ordinary migration that replays the
+  other branch (schema steps, backfills and query-plan programs re-bound;
+  TypeQL and user programs copied and listed), and a step-free join in the
+  new manifest format `typebridge.migration/v2`. A database at either head
+  applies its own arm and then the join; rollback returns it to its head.
+  The merged Split-YAML is the resolution: the merge refuses while it would
+  lose a change the workspace did not keep (`dropped`), cannot decide
+  (`undecided`) or left at the base value of a conflict (`unresolved`);
+  only a change proven impossible is reported without blocking
+  (`structural`). Give a change up on purpose with `--accept-drop <key>`,
+  spelled as the report prints it (for example `value name`). Reports are
+  text or JSON (`typebridge.migration-merge-report/v1`).
+- `type-bridge migration rebase --onto <head> --environment <env>...` moves
+  an unpublished branch onto another head with new identities, after
+  reading each named environment's ledger and refusing if the branch is
+  applied or held by an open plan there. A journal that recorded and then
+  rolled back the rebased-away migrations stays readable; `migration
+  verify` lists those records as retired.
+- `type-bridge migration unbundle --bundle <file>` recovers a migration
+  history from a generated package's history bundle.
+- `docs/reference/migrations.md` specifies the migration history format,
+  the history and merge rules, rebase and the journal, so another
+  implementation can read and write compatible histories.
+
 ### Changed
 
 - Typed reads over 100k rows run faster than 2.3.3 at every join width on
@@ -2132,6 +2157,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   every value type in each SDK. Rust recording accepts the checked
   `type_bridge::value` decimal, duration, date and datetime types.
 
+- While a history has two heads, `migration make`, `plan`, `apply` and
+  `verify` refuse with the heads and a hint naming `migration merge` and
+  `migration rebase`; `apply` and `verify` refuse before connecting.
+  History graphs and bundles require every edge to start at its parent's
+  target state.
+
 ### Fixed
 
 - Native writes count all their work against the call's limits, as the
@@ -2368,6 +2399,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - CI runs the four-SDK serialization suite on both TypeDB legs and the
   administration suite on the 3.13.6 leg; both ran only in the C release
   workflow before.
+
+- `migration rollback` works while a history has two heads; its offline
+  preview no longer assumes every committed migration is applied.
 
 ## [2.3.3] - 2026-10-27
 
