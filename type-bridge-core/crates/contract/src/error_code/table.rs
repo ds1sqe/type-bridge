@@ -303,6 +303,7 @@ codes! {
     DISTINCT_ON_SINGULAR_SELECTION = "distinct_on_singular_selection", InvalidPlan, "distinctness applies only to collection selections";
     // Several sites use this code with different texts.
     DISTINCT_REQUIRES_ORDERED_COLLECTION = "distinct_requires_ordered_collection", InvalidContract, "Distinct requires ordered collection";
+    DOCUMENT_MEMBER_LIMIT = "document_member_limit", ResourceLimit, "A provider document exceeds its member ceiling";
     DUPLICATE_BATCH_INPUT_IDENTITY = "duplicate_batch_input_identity", InvalidInput, "The same generated Python model object appears more than once in the batch";
     DUPLICATE_BATCH_KEY = "duplicate_batch_key", InvalidInput, "The same semantic effective key appears more than once in the batch";
     DUPLICATE_BATCH_TARGET = "duplicate_batch_target", InvalidInput, "The same exact IID appears more than once in the batch";
@@ -1519,6 +1520,7 @@ codes! {
     PROVIDER_OPERATION_FAILED = "provider_operation_failed", Provider, "The database provider could not complete the requested operation";
     // Several sites use this code with different texts.
     PROVIDER_SCALAR_INVALID = "provider_scalar_invalid", Integrity, "Provider scalar invalid";
+    PROVIDER_STATEMENT_COUNTER_OVERFLOW = "provider_statement_counter_overflow", ResourceLimit, "provider connection statement counter overflowed";
     PROVIDER_STATEMENT_FAILED = "provider_statement_failed", Provider, "provider statement failed before complete typed match evidence was produced";
     PROVIDER_STREAM_NOT_EXHAUSTED = "provider_stream_not_exhausted", ResultDecode, "provider stopped before the bounded typed statement reached its terminal frame";
     PROVIDER_TRANSACTION_CLOSE_FAILED = "provider_transaction_close_failed", Provider, "provider transaction could not be closed after typed match execution";
@@ -2029,6 +2031,7 @@ codes! {
     RESERVED_SCHEMA_TYPE_LABEL = "reserved_schema_type_label", InvalidContract, "Reserved schema type label";
     RESERVED_TYPESCRIPT_PROJECTION_IDENTIFIER = "reserved_typescript_projection_identifier", InvalidContract, "projected TypeScript name collides with generated runtime state";
     RESOURCE_IN_USE = "resource_in_use", ResourceLimit, "The connection is retained by an active transaction";
+    RESPONSE_BYTE_COUNTER_OVERFLOW = "response_byte_counter_overflow", ResourceLimit, "provider connection response byte counter overflowed";
     RESPONSE_BYTE_LIMIT = "response_byte_limit", ResourceLimit, "Response byte limit exceeded";
     // Several sites use this code with different texts.
     RESULT_OPERATION_MISMATCH = "result_operation_mismatch", ResultDecode, "Result operation mismatch";

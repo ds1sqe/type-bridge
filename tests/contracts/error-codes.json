@@ -1421,6 +1421,11 @@
       "message": "Distinct requires ordered collection"
     },
     {
+      "category": "resource_limit",
+      "code": "document_member_limit",
+      "message": "A provider document exceeds its member ceiling"
+    },
+    {
       "category": "invalid_input",
       "code": "duplicate_batch_input_identity",
       "message": "The same generated Python model object appears more than once in the batch"
@@ -6671,6 +6676,11 @@
       "message": "Provider scalar invalid"
     },
     {
+      "category": "resource_limit",
+      "code": "provider_statement_counter_overflow",
+      "message": "provider connection statement counter overflowed"
+    },
+    {
       "category": "provider",
       "code": "provider_statement_failed",
       "message": "provider statement failed before complete typed match evidence was produced"
@@ -8814,6 +8824,11 @@
       "category": "resource_limit",
       "code": "resource_in_use",
       "message": "The connection is retained by an active transaction"
+    },
+    {
+      "category": "resource_limit",
+      "code": "response_byte_counter_overflow",
+      "message": "provider connection response byte counter overflowed"
     },
     {
       "category": "resource_limit",
