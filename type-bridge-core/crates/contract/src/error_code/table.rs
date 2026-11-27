@@ -721,7 +721,7 @@ codes! {
     MIGRATION_APPLY_TARGET_SUPERSEDED = "migration_apply_target_superseded", Integrity, "the target builds on a migration an applied join superseded";
     MIGRATION_APPROVAL_INDEX_INVALID = "migration_approval_index_invalid", InvalidInput, "Migration approval index invalid";
     MIGRATION_APPROVAL_NOT_REQUIRED = "migration_approval_not_required", InvalidInput, "Migration approval not required";
-    MIGRATION_APPROVAL_PLAN_MISMATCH = "migration_approval_plan_mismatch", InvalidContract, "migration catalog rejected [migration_approval_plan_mismatch]";
+    MIGRATION_APPROVAL_PLAN_MISMATCH = "migration_approval_plan_mismatch", InvalidContract, "the approval was built for another migration plan";
     MIGRATION_APPROVAL_POLICY_REJECTED = "migration_approval_policy_rejected", InvalidInput, "Migration approval policy rejected";
     MIGRATION_ASSERTION_BINDING_ID_OUT_OF_RANGE = "migration_assertion_binding_id_out_of_range", ResourceLimit, "binding ID exceeds the supported structural ceiling";
     MIGRATION_ASSERTION_BINDING_LIMIT = "migration_assertion_binding_limit", ResourceLimit, "assertion binding count is empty or exceeds the structural ceiling";

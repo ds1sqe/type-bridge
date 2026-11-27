@@ -1389,10 +1389,9 @@ mod tests {
         let mismatch = foreign_preview
             .authorize(&approvals)
             .expect_err("approval owner mismatch rejects");
-        assert!(
-            mismatch
-                .message()
-                .contains("migration_approval_plan_mismatch")
+        assert_eq!(
+            mismatch.code(),
+            crate::ErrorCode::MIGRATION_APPROVAL_PLAN_MISMATCH
         );
 
         let mut tampered: Value = serde_json::from_slice(&bytes).unwrap();

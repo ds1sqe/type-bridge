@@ -1,6 +1,7 @@
 //! The public error vocabulary: one category set and one code table.
 //!
-//! Every SDK reports a failure with an [`ErrorCategory`], an [`ErrorCode`]
+//! Every SDK reports a failure with an [`ErrorCategory`](crate::error_code::ErrorCategory),
+//! an [`ErrorCode`](crate::error_code::ErrorCode)
 //! and the code's message. A code has exactly one category and one
 //! message; both come from the table in this module. Codes are stable
 //! identifiers; messages may change.

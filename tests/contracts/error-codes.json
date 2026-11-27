@@ -3173,7 +3173,7 @@
     {
       "category": "invalid_contract",
       "code": "migration_approval_plan_mismatch",
-      "message": "migration catalog rejected [migration_approval_plan_mismatch]"
+      "message": "the approval was built for another migration plan"
     },
     {
       "category": "invalid_input",
