@@ -2339,6 +2339,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Generated Python field-to-field comparison methods accept a field of a
   different attribute class in their type signatures.
 
+- The Node SDK keeps the sign of `-0.0` in double attributes.
+  `ValDouble.create(-0)` and decoded or hydrated `-0.0` values were encoded
+  as `+0.0` in canonical records and writes, unlike Python, Rust and C.
+- CI runs the four-SDK serialization suite on both TypeDB legs and the
+  administration suite on the 3.13.6 leg; both ran only in the C release
+  workflow before.
+
 ## [2.3.3] - 2026-10-27
 
 ### Fixed
