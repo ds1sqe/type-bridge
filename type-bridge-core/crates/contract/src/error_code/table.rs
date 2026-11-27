@@ -1256,7 +1256,7 @@ codes! {
     ORDER_ON_SINGULAR_SELECTION = "order_on_singular_selection", InvalidPlan, "collection-member ordering applies only to collection selections";
     ORDER_SCOPE_MISMATCH = "order_scope_mismatch", InvalidPlan, "order field is outside the operation's permitted binding scope";
     ORDER_VALUE_TYPE_MISMATCH = "order_value_type_mismatch", ResultDecode, "provider order values are not mutually comparable";
-    ORDERED_DISTINCT_DUPLICATE = "ordered_distinct_duplicate", Integrity, "The ordered-distinct projected collection contains a duplicate canonical member";
+    ORDERED_DISTINCT_DUPLICATE = "ordered_distinct_duplicate", InvalidInput, "The ordered-distinct projected collection contains a duplicate canonical member";
     ORDERED_PLAYING_PROJECTION = "ordered_playing_projection", InvalidContract, "playing multiplicity must remain unordered";
     OVERLAPPING_SCHEMA_SOURCE_PATTERNS = "overlapping_schema_source_patterns", InvalidContract, "schema source is selected by more than one pattern";
     OWNS_CONSTRAINT_NOT_NARROWING = "owns_constraint_not_narrowing", InvalidContract, "Owns constraint not narrowing";
@@ -2139,12 +2139,12 @@ codes! {
     TEST_FAILURE = "test_failure", Transaction, "Test failure";
     THING_DELETED = "thing_deleted", InvalidInput, "A deleted snapshot cannot be mutated";
     THING_NOT_FOUND = "thing_not_found", InvalidInput, "No exact projected thing exists for the supplied identity";
-    TLS_CLIENT_CONFIGURATION_INVALID = "tls_client_configuration_invalid", InvalidInput, "Tls client configuration invalid";
+    TLS_CLIENT_CONFIGURATION_INVALID = "tls_client_configuration_invalid", InvalidInput, "The TLS client configuration is invalid";
     TLS_CUSTOM_ROOT_CA_INVALID_PEM = "tls_custom_root_ca_invalid_pem", InvalidInput, "The captured custom-root PEM bundle is not valid UTF-8 PEM";
-    TLS_CUSTOM_ROOT_CA_NOT_FILE = "tls_custom_root_ca_not_file", InvalidInput, "Tls custom root ca not file";
-    TLS_CUSTOM_ROOT_CA_TOO_LARGE = "tls_custom_root_ca_too_large", ResourceLimit, "Tls custom root ca too large";
+    TLS_CUSTOM_ROOT_CA_NOT_FILE = "tls_custom_root_ca_not_file", InvalidInput, "The custom root CA path is not a regular file";
+    TLS_CUSTOM_ROOT_CA_TOO_LARGE = "tls_custom_root_ca_too_large", ResourceLimit, "The custom root CA exceeds its byte limit";
     TLS_CUSTOM_ROOT_CA_UNREADABLE = "tls_custom_root_ca_unreadable", InvalidInput, "The direct connection TLS policy is invalid";
-    TLS_NATIVE_ROOTS_UNAVAILABLE = "tls_native_roots_unavailable", UnsupportedCapability, "Tls native roots unavailable";
+    TLS_NATIVE_ROOTS_UNAVAILABLE = "tls_native_roots_unavailable", UnsupportedCapability, "The platform's native root certificates are unavailable";
     TOO_MANY_BINDINGS = "too_many_bindings", ResourceLimit, "binding ordinal exceeds the canonical ID range";
     TOO_MANY_FUNCTION_PARAMETERS = "too_many_function_parameters", ResourceLimit, "function parameter count exceeds the canonical collection limit";
     TOO_MANY_MANAGED_FACT_IDS = "too_many_managed_fact_ids", ResourceLimit, "managed fact selection exceeds the canonical collection limit";

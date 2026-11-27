@@ -5471,7 +5471,7 @@
       "message": "provider order values are not mutually comparable"
     },
     {
-      "category": "integrity",
+      "category": "invalid_input",
       "code": "ordered_distinct_duplicate",
       "message": "The ordered-distinct projected collection contains a duplicate canonical member"
     },
@@ -9283,7 +9283,7 @@
     {
       "category": "invalid_input",
       "code": "tls_client_configuration_invalid",
-      "message": "Tls client configuration invalid"
+      "message": "The TLS client configuration is invalid"
     },
     {
       "category": "invalid_input",
@@ -9293,12 +9293,12 @@
     {
       "category": "invalid_input",
       "code": "tls_custom_root_ca_not_file",
-      "message": "Tls custom root ca not file"
+      "message": "The custom root CA path is not a regular file"
     },
     {
       "category": "resource_limit",
       "code": "tls_custom_root_ca_too_large",
-      "message": "Tls custom root ca too large"
+      "message": "The custom root CA exceeds its byte limit"
     },
     {
       "category": "invalid_input",
@@ -9308,7 +9308,7 @@
     {
       "category": "unsupported_capability",
       "code": "tls_native_roots_unavailable",
-      "message": "Tls native roots unavailable"
+      "message": "The platform's native root certificates are unavailable"
     },
     {
       "category": "resource_limit",
