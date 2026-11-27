@@ -759,6 +759,15 @@ pub unsafe extern "C" fn type_bridge_plan_builder_build_step(
         if let Some(error) = &builder.error {
             return return_execution_error(error.clone(), out_diagnostics);
         }
+        // The step list's tokens name the package it captured, as for build.
+        if builder.package.as_ref().is_some_and(|captured| {
+            !crate::projected_value::same_package_brand(captured, package.state())
+        }) {
+            return return_execution_error(
+                SdkExecutionDiagnostic::generated_token_package_mismatch(),
+                out_diagnostics,
+            );
+        }
         let Some(Some(step)) = usize::try_from(step)
             .ok()
             .and_then(|index| builder.steps.steps.get(index))

@@ -2684,9 +2684,17 @@ type Database = c_void;
 type StagedTransaction = c_void;
 
 const STEP_COUNT: u32 = 3;
+const STEP_EXACT: u32 = 1;
 const LESS_OR_EQUAL: u32 = 4;
 
 unsafe extern "C" {
+    fn type_bridge_plan_step_thing(
+        b: *mut Builder,
+        mode: u32,
+        ty: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_of(b: *mut Builder, thing: u32, out: *mut u32) -> TypeBridgeStatus;
     fn type_bridge_plan_step_thing_key(
         b: *mut Builder,
         ty: u32,
@@ -3204,4 +3212,61 @@ relation purchase, relates buyer, relates item, owns order-id;",
         ]
     );
     assert_eq!(purchases, 1);
+}
+
+#[test]
+fn c_step_build_refuses_a_package_other_than_the_captured_one() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let foreign_source = purchase_package::SOURCE
+        .replace("attributes:\n", "attributes:\n  extra: {value: string}\n");
+    let foreign_fixture = purchase_package::package_from_source(&foreign_source, PREFIX);
+    let foreign = OpenPackage::new(&foreign_fixture);
+    let mut pointer = ptr::null_mut();
+    // SAFETY: a live package and a writable owner output.
+    unsafe {
+        assert_eq!(
+            type_bridge_plan_builder_new_with_package(package.handle, ptr::null(), &mut pointer),
+            TypeBridgeStatus::Ok
+        );
+    }
+    let p = B(pointer);
+    // SAFETY: a live builder, valid views and one writable output per id.
+    let step = unsafe {
+        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+        let thing = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, item, out));
+        let rows = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
+        p.id(|b, out| type_bridge_plan_step_result(b, rows, STEP_COUNT, out))
+    };
+    let mut program = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: live handles and two distinct output slots.
+    let status = unsafe {
+        type_bridge_plan_builder_build_step(
+            p.0,
+            step,
+            foreign.handle,
+            &mut program,
+            &mut diagnostics,
+        )
+    };
+    assert_ne!(status, TypeBridgeStatus::Ok);
+    assert!(program.is_null() && !diagnostics.is_null());
+    // SAFETY: the diagnostics handle is live; the view borrows it.
+    let code = unsafe {
+        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
+        assert_eq!(
+            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
+            TypeBridgeStatus::Ok
+        );
+        let item = item.assume_init();
+        let code = std::slice::from_raw_parts(item.code.data, item.code.length).to_vec();
+        type_bridge_execution_diagnostics_close(&mut diagnostics);
+        String::from_utf8(code).unwrap()
+    };
+    assert_eq!(code, "generated_token_package_mismatch");
+    // The captured package still builds it.
+    let mut program = build_step(&p, step, &package);
+    // SAFETY: the program handle is owned here.
+    unsafe { type_bridge_step_program_free(&mut program) };
 }
