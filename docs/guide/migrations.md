@@ -2,7 +2,9 @@
 
 TypeBridge migrations move a declared Split-YAML schema through an ordered,
 binding-neutral history. Generated Python, TypeScript, Rust, and C packages are
-projections of the resulting schema; they are not migration authority.
+projections of the resulting schema; they are not migration authority. The
+[migration reference](../reference/migrations.md) specifies the manifest
+formats, history rules, merge, rebase and journal precisely.
 
 ## Configure the workspace
 
@@ -62,8 +64,10 @@ type-bridge --manifest typebridge.yaml migration verify --environment developmen
 ```
 
 Review the committed migration and preview before applying. `migration plan`
-re-renders every committed `.typeql` preview from its verified manifest and
-refuses missing, stale, or edited previews, including already-applied entries.
+prints the committed path a fresh database would apply, with each migration's
+safety class; it does not read an environment's pending work. It re-renders
+every committed `.typeql` preview from its verified manifest and refuses
+missing, stale, or edited previews, including already-applied entries.
 A renderer upgrade can change these derived files even when their committed
 bytes were canonical under the older CLI. Inspect and regenerate them offline:
 
@@ -79,9 +83,11 @@ never change. Invalid manifests and linked output files are refused. For a
 profile-bridge preview, rerun `migration upgrade-profile` with the bridge's
 original environment and target profile instead.
 
-When the workspace
-requires approval for destructive changes, approve the exact compound migration
-identity:
+Destructive migrations, backfills (`backfill_required`) and data steps
+(`opaque`) need an approval for the exact compound migration identity, whatever
+`migrations.destructive` says; `migrations.destructive: reject` only turns
+destructive work into a refusal. Generated packages always apply this default
+policy and ignore the workspace setting. Approve with:
 
 ```bash
 type-bridge --manifest typebridge.yaml migration apply \
@@ -147,10 +153,25 @@ journal and the generated-package path to verify ownership. A standalone
 database with no journal retains ordinary idempotent deletion. C exposes the
 explicit pair deletion plan; execute that plan to remove the owned pair.
 
-The committed history, declared-schema fingerprint, journal head, and live
-managed schema form one state triad. Apply advances them under a lease and
+The committed history, the applied ledger in the journal, and the workspace's
+declared schema form the state triad; `migration verify` checks all three
+against the live managed schema. Apply advances them under a lease and
 execution journal so interruption can be diagnosed and retried without
 silently skipping a step.
+
+Roll back named applied migrations with an explicit removal set:
+
+```bash
+type-bridge migration rollback --environment development \
+  --remove application/0003_add-email --approve application/0003_add-email
+type-bridge migration rollback --environment development \
+  --remove application/0003_add-email --approve application/0003_add-email --execute
+```
+
+Without `--execute` the command only prints the offline preview (`--output
+json` for `typebridge.migration-rollback-preview/v1`). Removals run children
+first, and a rollback that destroys data needs its own approval; a forward
+approval never authorizes a rollback.
 
 ## Safety and replay
 
@@ -167,9 +188,96 @@ Use expand/backfill/contract as separate migrations when data must move:
 3. verify the backfill;
 4. contract the old schema in a separately approved migration.
 
+TypeDB refuses to remove an ownership that instances still hold (`SVL51`),
+even with an approval. On populated data, clear the old values with a data
+step before the contract migration, for example
+`match $p isa person, has name $n; delete has $n of $p;`.
+
 Do not place target-language callbacks or model declarations in new migration
 authority. Application data jobs use generated bindings for the exact
 intermediate schema and are coordinated explicitly around migration apply.
+
+## Merge two histories
+
+Two branches authored from one head leave two heads after they meet, and
+`make`, `plan`, `apply` and `verify` refuse with a hint. When both heads are
+applied somewhere, merge them. First make the Split-YAML the merged schema:
+keep both sides' changes and resolve every conflict there. Then:
+
+```bash
+type-bridge migration merge --name sync
+type-bridge migration plan
+```
+
+The merge writes one arm per head (`0007_sync-arm-1`, `0007_sync-arm-2`),
+each replaying the other branch onto its head (backfills and data steps
+included) and ending at the workspace schema, then the step-free join
+`0007_sync`. A database applies its own arm and the join with an ordinary
+`migration apply`; approve an arm by its own identity when it carries the
+other side's destructive, backfill or data steps. Give `--head app/name`
+twice when the history has more than two heads.
+
+The report lists every key a head changed, with the workspace's value:
+
+- `kept`, `overridden`, `workspace_only`: the workspace keeps, replaces or adds
+  the value;
+- `conflict add_add | modify_modify | modify_delete`: the heads disagree and
+  the workspace's value resolves it;
+- `structural`: the workspace keeps the base value because the change cannot
+  return beside the other side's changes (the validator code says why);
+- `dropped`: the workspace lost a change it could have kept. Any dropped entry
+  refuses the merge (`migration_merge_dropped_change`); restore the change in
+  the Split-YAML and rerun;
+- `opaque transplant`: a TypeQL or user program copied onto a schema it was
+  not written for. Review it.
+
+`--output json` prints `typebridge.migration-merge-report/v1`. If a merge is
+interrupted before the join is written, delete its arms and rerun.
+
+## Rebase an unpublished branch
+
+When your branch is applied nowhere that matters, move it onto the other head
+instead and keep a linear history:
+
+```bash
+type-bridge migration rollback --environment local \
+  --remove application/0005_team --remove application/0004_crew --execute
+type-bridge migration rebase --onto application/0004_company \
+  --environment local --environment staging
+type-bridge migration plan
+type-bridge migration apply --environment local
+```
+
+The rebase checks every named environment first and refuses while one holds a
+branch migration (`migration_rebase_branch_applied`). It writes each branch
+migration again on top of `--onto` with a new ordinal and the same base name,
+then deletes the old files; commit both. When the rebased head stops short of
+the Split-YAML schema, the report says so: author the rest with `migration
+make`. The local journal keeps reading its rolled-back records of the deleted
+migrations; `verify` lists them as `retired`.
+
+Two limits:
+
+- The environment check is a read, not a lease. Do not apply the branch
+  anywhere while you rebase.
+- An environment you did not name that applied the branch cannot read its
+  ledger afterwards (`migration_typedb_record_identity_mismatch`). Restore the
+  old migration files from version control, roll the branch back there with
+  `migration rollback`, delete the old files again, and apply.
+
+## Recover a history from a generated package
+
+A journal stores identities and checksums, not manifests, so a lost history
+cannot come back from a database. Every generated package embeds its verified
+history as `typebridge/migration-history.json`; recover it into an empty
+migration directory with:
+
+```bash
+type-bridge migration unbundle --bundle path/to/package/typebridge/migration-history.json
+```
+
+A history that starts at an adopted legacy database is refused: its adopted
+genesis is not in the bundle.
 
 ## Upgrade an archived history
 
@@ -267,6 +375,11 @@ copy-attribute:
   batch-rows: 128
   reverse: remove-equal-copied-destination
 ```
+
+Author it with
+`type-bridge migration make --name copy-name --backfill-intent copy-name.backfill.yaml`;
+the intent is a direct child of the migration directory and the workspace must
+equal the history head.
 
 Use `mode: isa!` to match only the exact concrete attribute types. `mode: isa`
 includes attribute subtypes and supports abstract source labels. Reverse

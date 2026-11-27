@@ -4040,6 +4040,53 @@ pub(crate) mod tests {
             .expect("declared fixture")
     }
 
+    /// The ledger record the migration reference shows: `applied` for its
+    /// v1 manifest example at fence 1.
+    fn reference_applied_record() -> Vec<u8> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let manifest = type_bridge_schema_migration::decode_verified_manifest(
+            &std::fs::read(root.join("tests/contracts/migration/manifest-v1.json")).unwrap(),
+            (
+                &declared(&[]),
+                &ManagedDeltaContext::new(
+                    ManagedScopeId::new("example-schema").unwrap(),
+                    SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                    type_bridge_schema_migration::migration_runtime_capability_vocabulary()
+                        .unwrap(),
+                ),
+            ),
+        )
+        .unwrap();
+        let lease = MigrationLease::new(
+            ExecutionScope::new(ManagedScopeId::new("example-schema").unwrap()),
+            LeaseHolderId::new("type-bridge-cli").unwrap(),
+            ExecutionFence::new(1).unwrap(),
+        );
+        encode_applied(&AppliedRecord::from_verified_manifest_contract(&lease, &manifest).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn the_referenced_ledger_record_is_re_derived() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let fixture =
+            std::fs::read(root.join("tests/contracts/migration/applied-record.json")).unwrap();
+        assert_eq!(fixture, reference_applied_record());
+        let inspected = inspect_ledger_record(&fixture, false, "example-schema").unwrap();
+        assert_eq!(inspected.migration_id.name().as_str(), "0001_person");
+    }
+
+    #[test]
+    #[ignore = "rewrites a committed fixture; run explicitly and review the diff"]
+    fn regenerate_the_referenced_ledger_record() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        std::fs::write(
+            root.join("tests/contracts/migration/applied-record.json"),
+            reference_applied_record(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn only_retired_pairs_of_absent_migrations_are_accepted_unmatched() {
         let context = supported_context(ManagedScopeId::new("retired-scope").unwrap());
