@@ -1871,6 +1871,7 @@ type ErrorCode = Literal[
     "stale_schema",
     "statement_count_limit",
     "statement_size_limit",
+    "stored_value_constraint_violation",
     "string_limit_exceeded",
     "structural_limit_exceeded",
     "test_failure",

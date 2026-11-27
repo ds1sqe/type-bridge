@@ -1200,6 +1200,12 @@ impl SdkDiagnosticProjection {
                         .map_err(|_| bad_diagnostic())?,
                 ),
                 "query_identity" => SdkDiagnosticDetailValue::QueryIdentity(identity(value)?),
+                "code" => SdkDiagnosticDetailValue::Code(
+                    crate::sdk_diagnostic::SdkDiagnosticCode::new(
+                        value.as_str().ok_or_else(bad_diagnostic)?,
+                    )
+                    .map_err(|_| bad_diagnostic())?,
+                ),
                 "query_identity_list" => SdkDiagnosticDetailValue::QueryIdentityList(
                     value
                         .as_array()
@@ -1431,6 +1437,9 @@ fn validate_sdk_detail(value: &serde_json::Value) -> Result<(), Diagnostic> {
             .as_str()
             .is_some_and(|s| s.parse::<i64>().is_ok_and(|v| v.to_string() == s)),
         "query_identity" => query_identity(payload).is_ok(),
+        "code" => payload
+            .as_str()
+            .is_some_and(|s| crate::sdk_diagnostic::SdkDiagnosticCode::new(s).is_ok()),
         "query_identity_list" => payload.as_array().is_some_and(|v| {
             v.len() <= crate::sdk_diagnostic::MAX_SDK_QUERY_DIAGNOSTIC_IDENTITY_LIST
                 && v.iter().all(|x| query_identity(x).is_ok())
@@ -2228,6 +2237,52 @@ mod execution_timeline_preflight_tests {
                 .code()
                 .as_str(),
             "query_remote_diagnostic_limit"
+        );
+    }
+}
+
+#[cfg(test)]
+mod stored_value_tests {
+    use super::*;
+    use crate::sdk_diagnostic::{
+        SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
+    };
+
+    #[test]
+    fn a_stored_value_refusal_crosses_the_remote_wire_with_its_rule() {
+        let input = SdkExecutionDiagnostic::invalid_input(
+            SdkDiagnosticCode::new("regex_constraint_violation").unwrap(),
+            SdkDiagnosticMessage::new(
+                "The canonical scalar violates a projected regular expression",
+            )
+            .unwrap(),
+        )
+        .try_with_detail(
+            SdkDiagnosticName::new("actual").unwrap(),
+            SdkDiagnosticDetailValue::Count(3),
+        )
+        .unwrap();
+        let stored = input.stored_value();
+        assert_eq!(stored.code().as_str(), "stored_value_constraint_violation");
+        let form = serde_json::to_value(stored.error_json()).unwrap();
+        assert_eq!(form["category"], "integrity");
+        assert_eq!(
+            form["details"]["rule"],
+            serde_json::json!({"kind": "code", "value": "regex_constraint_violation"})
+        );
+        assert_eq!(form["details"]["actual"]["value"], "3");
+
+        let remote = SdkDiagnosticProjection::from_diagnostic(&stored)
+            .unwrap()
+            .to_query_diagnostic()
+            .unwrap();
+        assert_eq!(
+            remote
+                .details()
+                .get(&SdkDiagnosticName::new("rule").unwrap()),
+            Some(&SdkDiagnosticDetailValue::Code(
+                SdkDiagnosticCode::new("regex_constraint_violation").unwrap()
+            ))
         );
     }
 }

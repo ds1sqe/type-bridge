@@ -13135,11 +13135,17 @@ class StructBase:
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "invalid_input"
+                "integrity"
             );
             assert_eq!(
                 scalar.getattr("code").unwrap().extract::<String>().unwrap(),
-                "ordered_distinct_duplicate"
+                "stored_value_constraint_violation"
+            );
+            let scalar_details: serde_json::Value =
+                depythonize(&scalar.getattr("details").unwrap()).unwrap();
+            assert_eq!(
+                scalar_details["rule"],
+                serde_json::json!({"kind": "code", "value": "ordered_distinct_duplicate"})
             );
             let scalar_path: serde_json::Value =
                 depythonize(&scalar.getattr("path").unwrap()).unwrap();
@@ -13176,11 +13182,17 @@ class StructBase:
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "invalid_input"
+                "integrity"
             );
             assert_eq!(
                 role.getattr("code").unwrap().extract::<String>().unwrap(),
-                "ordered_distinct_duplicate"
+                "stored_value_constraint_violation"
+            );
+            let role_details: serde_json::Value =
+                depythonize(&role.getattr("details").unwrap()).unwrap();
+            assert_eq!(
+                role_details["rule"],
+                serde_json::json!({"kind": "code", "value": "ordered_distinct_duplicate"})
             );
             let role_path: serde_json::Value = depythonize(&role.getattr("path").unwrap()).unwrap();
             assert_eq!(
@@ -13319,11 +13331,17 @@ class StructBase:
                     .unwrap()
                     .extract::<String>()
                     .unwrap(),
-                "invalid_input"
+                "integrity"
             );
             assert_eq!(
                 scalar.getattr("code").unwrap().extract::<String>().unwrap(),
-                "regex_constraint_violation"
+                "stored_value_constraint_violation"
+            );
+            let scalar_details: serde_json::Value =
+                depythonize(&scalar.getattr("details").unwrap()).unwrap();
+            assert_eq!(
+                scalar_details["rule"],
+                serde_json::json!({"kind": "code", "value": "regex_constraint_violation"})
             );
             let path: serde_json::Value = depythonize(&scalar.getattr("path").unwrap()).unwrap();
             assert_eq!(path, serde_json::json!([{"kind": "type", "value": tag_id}]));

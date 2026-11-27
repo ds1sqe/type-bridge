@@ -3087,6 +3087,8 @@ fn provider_integrity(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnos
         SdkDiagnosticCategory::Integrity | SdkDiagnosticCategory::ResourceLimit
     ) {
         diagnostic
+    } else if diagnostic.category() == SdkDiagnosticCategory::InvalidInput {
+        diagnostic.stored_value()
     } else {
         let mut lowered = SdkExecutionDiagnostic::integrity(
             code(diagnostic.code().as_str()),

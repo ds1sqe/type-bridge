@@ -33,7 +33,7 @@ export type ErrorDetail = Readonly<{
     kind: "execution_timeline";
     value: ExecutionTimeline;
 }> | Readonly<{
-    kind: "text" | "long" | "signed" | "unsigned" | "count" | "byte_count" | "query_identity";
+    kind: "text" | "long" | "signed" | "unsigned" | "count" | "byte_count" | "query_identity" | "code";
     value: string;
 }> | Readonly<{
     kind: "boolean";

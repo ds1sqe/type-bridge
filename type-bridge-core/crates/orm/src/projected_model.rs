@@ -13,8 +13,8 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::schema::{AnnotationKindId, OwnsFactId};
 use type_bridge_contract::schema_fingerprint::SemanticSchemaFingerprint;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
-    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
+    SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
 };
 use type_bridge_contract::value::CanonicalValue;
 
@@ -406,6 +406,7 @@ impl ProjectedReference {
         keys: Vec<(OwnsFactId, ProjectedAttributeValue)>,
         origin: Option<ProjectedReferenceOrigin>,
     ) -> Result<Self, SdkExecutionDiagnostic> {
+        refuse_deleted(origin.as_ref(), &type_id)?;
         Self::try_new_with_origin(installed, type_id, iid, keys, origin)
             .map_err(|diagnostic| diagnostic_for_origin(diagnostic, ValidationOrigin::Hydration))
     }
@@ -448,13 +449,7 @@ impl ProjectedReference {
         keys: Vec<(OwnsFactId, ProjectedAttributeValue)>,
         database_origin: Option<ProjectedReferenceOrigin>,
     ) -> Result<Self, SdkExecutionDiagnostic> {
-        if database_origin.as_ref().is_some_and(|origin| origin.0.1) {
-            return Err(invalid_input(
-                "thing_deleted",
-                "A deleted snapshot cannot be used as a live reference",
-                type_path(&type_id),
-            ));
-        }
+        refuse_deleted(database_origin.as_ref(), &type_id)?;
         let model = require_projected_thing_model(installed, &type_id)?;
         if model.reference_read().target_name().is_none() {
             return Err(invalid_input(
@@ -1198,7 +1193,8 @@ pub fn validate_projected_hydrated_member_count(
         })?;
         return enforce_role_cardinality(type_id, role_id, role.multiplicity(), count, origin);
     }
-    Err(integrity(
+    Err(origin_error(
+        origin,
         "projected_member_unknown",
         "The member is not a field or role of the projected model",
         type_path(type_id),
@@ -1556,6 +1552,7 @@ impl ProjectedThing {
         installed: &InstalledRuntimeProjection,
     ) -> Result<ProjectedReference, SdkExecutionDiagnostic> {
         self.validate_for(installed)?;
+        refuse_deleted(self.database_origin.as_ref(), &self.type_id)?;
         let model =
             require_concrete_thing_model(installed, &self.type_id, ValidationOrigin::Hydration)?;
         let mut keys = Vec::new();
@@ -2775,32 +2772,34 @@ fn origin_error(
 ) -> SdkExecutionDiagnostic {
     match origin {
         ValidationOrigin::Input => invalid_input(code, message, path),
-        ValidationOrigin::Hydration => integrity(code, message, path),
+        ValidationOrigin::Hydration => invalid_input(code, message, path).stored_value(),
     }
+}
+
+/// A deleted snapshot used as a live reference is the caller's mistake, not
+/// a stored value, so it is refused before any hydration relabelling.
+fn refuse_deleted(
+    origin: Option<&ProjectedReferenceOrigin>,
+    type_id: &TypeId,
+) -> Result<(), SdkExecutionDiagnostic> {
+    if origin.is_some_and(ProjectedReferenceOrigin::is_deleted) {
+        return Err(invalid_input(
+            "thing_deleted",
+            "A deleted snapshot cannot be used as a live reference",
+            type_path(type_id),
+        ));
+    }
+    Ok(())
 }
 
 fn diagnostic_for_origin(
     diagnostic: SdkExecutionDiagnostic,
     origin: ValidationOrigin,
 ) -> SdkExecutionDiagnostic {
-    if !matches!(origin, ValidationOrigin::Hydration)
-        || diagnostic.category() != SdkDiagnosticCategory::InvalidInput
-    {
-        return diagnostic;
+    match origin {
+        ValidationOrigin::Input => diagnostic,
+        ValidationOrigin::Hydration => diagnostic.stored_value(),
     }
-    let mut hydrated =
-        SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message());
-    for segment in diagnostic.path() {
-        hydrated = hydrated
-            .try_at(segment.clone())
-            .expect("validated SDK diagnostic paths remain bounded");
-    }
-    for (key, value) in diagnostic.details() {
-        hydrated = hydrated
-            .try_with_detail(key.clone(), value.clone())
-            .expect("validated SDK diagnostic details remain bounded and unique");
-    }
-    hydrated
 }
 
 fn invalid_input(
@@ -2956,6 +2955,7 @@ pub(crate) mod tests {
     use type_bridge_contract::id::AttributeId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
     use type_bridge_contract::schema::DocumentId;
+    use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
     use type_bridge_contract::value::{CanonicalDouble, CanonicalString};
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 

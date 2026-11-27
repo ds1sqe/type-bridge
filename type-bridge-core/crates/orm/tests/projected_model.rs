@@ -278,6 +278,27 @@ fn assert_code(
     assert_eq!(diagnostic.code().as_str(), code);
 }
 
+/// A stored value that breaks an input rule is an integrity refusal naming
+/// the rule.
+fn assert_stored(
+    diagnostic: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic,
+    rule: &str,
+) {
+    assert_code(
+        diagnostic,
+        SdkDiagnosticCategory::Integrity,
+        "stored_value_constraint_violation",
+    );
+    let rule_detail = diagnostic
+        .details()
+        .iter()
+        .find_map(|(name, value)| (name.as_str() == "rule").then_some(value));
+    assert!(
+        matches!(rule_detail, Some(type_bridge_contract::sdk_diagnostic::SdkDiagnosticDetailValue::Code(code)) if code.as_str() == rule),
+        "{rule_detail:?}"
+    );
+}
+
 fn assert_generated_token_package_mismatch(
     diagnostic: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic,
     path: &[SdkDiagnosticPathSegment],
@@ -337,7 +358,8 @@ fn assert_signed_range_details(
     bound_name: &str,
     bound: i64,
 ) {
-    assert_eq!(diagnostic.details().len(), 2);
+    let rule = usize::from(diagnostic.code().as_str() == "stored_value_constraint_violation");
+    assert_eq!(diagnostic.details().len(), 2 + rule);
     assert_eq!(
         diagnostic
             .details()
@@ -560,11 +582,7 @@ fn hydration_only_scalar_and_reference_constructors_classify_provider_evidence_a
         &AttributeValue::String("ada".into()),
     )
     .unwrap_err();
-    assert_code(
-        &scalar,
-        SdkDiagnosticCategory::Integrity,
-        "regex_constraint_violation",
-    );
+    assert_stored(&scalar, "regex_constraint_violation");
     assert_eq!(scalar.path(), [SdkDiagnosticPathSegment::Type(nickname)],);
 
     let person = type_id(TypeKind::Entity, "person");
@@ -575,11 +593,7 @@ fn hydration_only_scalar_and_reference_constructors_classify_provider_evidence_a
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &reference,
-        SdkDiagnosticCategory::Integrity,
-        "noncanonical_iid",
-    );
+    assert_stored(&reference, "noncanonical_iid");
     assert_eq!(
         reference.path(),
         [
@@ -668,11 +682,7 @@ fn owner_long_ranges_preserve_exact_create_and_hydration_diagnostics() {
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &hydration_lower,
-        SdkDiagnosticCategory::Integrity,
-        "range_constraint_violation",
-    );
+    assert_stored(&hydration_lower, "range_constraint_violation");
     assert_eq!(
         hydration_lower.path(),
         [
@@ -690,11 +700,7 @@ fn owner_long_ranges_preserve_exact_create_and_hydration_diagnostics() {
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &hydration_upper,
-        SdkDiagnosticCategory::Integrity,
-        "range_constraint_violation",
-    );
+    assert_stored(&hydration_upper, "range_constraint_violation");
     assert_eq!(
         hydration_upper.path(),
         [
@@ -868,17 +874,9 @@ fn abstract_nominal_references_work_but_materialized_values_stay_concrete() {
     let abstract_thing =
         ProjectedThing::try_new(&installed, actor.clone(), "0xa".into(), vec![], vec![])
             .unwrap_err();
-    assert_code(
-        &abstract_thing,
-        SdkDiagnosticCategory::Integrity,
-        "model_not_constructible",
-    );
+    assert_stored(&abstract_thing, "model_not_constructible");
     let abstract_player = ProjectedRolePlayer::try_new(&installed, actor_ref).unwrap_err();
-    assert_code(
-        &abstract_player,
-        SdkDiagnosticCategory::Integrity,
-        "model_not_constructible",
-    );
+    assert_stored(&abstract_player, "model_not_constructible");
 }
 
 #[test]
@@ -1137,11 +1135,7 @@ fn ordered_distinct_players_preserve_order_and_reject_projected_identity_duplica
         vec![(participant.clone(), vec![first, second])],
     )
     .unwrap_err();
-    assert_code(
-        &duplicate,
-        SdkDiagnosticCategory::Integrity,
-        "ordered_distinct_duplicate",
-    );
+    assert_stored(&duplicate, "ordered_distinct_duplicate");
     assert_duplicate_details(&duplicate, 0, 1);
 }
 
@@ -1196,11 +1190,7 @@ fn ordered_distinct_hydration_preserves_order_and_classifies_duplicates_as_integ
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &duplicate,
-        SdkDiagnosticCategory::Integrity,
-        "ordered_distinct_duplicate",
-    );
+    assert_stored(&duplicate, "ordered_distinct_duplicate");
     assert_eq!(
         duplicate.path(),
         [
@@ -1252,11 +1242,7 @@ fn hydrated_things_are_complete_nonrecursive_and_classify_result_failures_as_int
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &missing_field,
-        SdkDiagnosticCategory::Integrity,
-        "missing_required_field",
-    );
+    assert_stored(&missing_field, "missing_required_field");
 
     let duplicate_field_id = field(&person, "identifier");
     let duplicate_field = ProjectedThing::try_new(
@@ -1276,11 +1262,7 @@ fn hydrated_things_are_complete_nonrecursive_and_classify_result_failures_as_int
         vec![],
     )
     .unwrap_err();
-    assert_code(
-        &duplicate_field,
-        SdkDiagnosticCategory::Integrity,
-        "duplicate_field_token",
-    );
+    assert_stored(&duplicate_field, "duplicate_field_token");
 
     let key_only = ProjectedReference::try_new(
         &installed,
@@ -1328,11 +1310,7 @@ fn hydrated_things_are_complete_nonrecursive_and_classify_result_failures_as_int
         vec![(duplicate_role.clone(), vec![]), (duplicate_role, vec![])],
     )
     .unwrap_err();
-    assert_code(
-        &duplicate_role,
-        SdkDiagnosticCategory::Integrity,
-        "duplicate_role_token",
-    );
+    assert_stored(&duplicate_role, "duplicate_role_token");
 
     let account = type_id(TypeKind::Entity, "account");
     let nominal_account = iid_reference(&installed, account, "0x30");
@@ -1576,11 +1554,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
         )],
     )
     .unwrap_err();
-    assert_code(
-        &missing,
-        SdkDiagnosticCategory::Integrity,
-        "missing_required_field",
-    );
+    assert_stored(&missing, "missing_required_field");
 
     let wrong = ProjectedRolePlayer::try_new_complete_for_hydration(
         &installed,
@@ -1598,11 +1572,7 @@ fn role_player_forms_preserve_complete_entity_fields_and_fail_closed() {
         ],
     )
     .unwrap_err();
-    assert_code(
-        &wrong,
-        SdkDiagnosticCategory::Integrity,
-        "field_value_attribute_mismatch",
-    );
+    assert_stored(&wrong, "field_value_attribute_mismatch");
 
     let extra = ProjectedRolePlayer::try_new_complete_for_hydration(
         &installed,
@@ -1854,7 +1824,8 @@ fn eager_member_counts_refuse_exactly_as_encoding() {
 }
 
 // Python and Node hydrate provider rows member by member through this entry;
-// it applies the encoder's rule and codes as an integrity failure.
+// it applies the encoder's rule, naming the encoder's code as the stored
+// value's broken rule.
 #[test]
 fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
     use type_bridge_orm::{
@@ -1866,10 +1837,12 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
             .unwrap_err();
         let eager =
             validate_projected_create_member_count(installed, type_id, member, count).unwrap_err();
-        assert_code(&hydrated, SdkDiagnosticCategory::Integrity, code);
-        assert_eq!(hydrated.code(), eager.code());
+        assert_stored(&hydrated, code);
+        assert_eq!(eager.code().as_str(), code);
         assert_eq!(hydrated.path(), eager.path());
-        assert_eq!(hydrated.details(), eager.details());
+        let mut stored_details = hydrated.details().clone();
+        stored_details.retain(|name, _| name.as_str() != "rule");
+        assert_eq!(&stored_details, eager.details());
     };
 
     let projection = installed(BindingTarget::Python, SCHEMA);
@@ -1910,9 +1883,5 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
     let unknown =
         validate_projected_hydrated_member_count(&constrained, &person, "no_such_member", 1)
             .unwrap_err();
-    assert_code(
-        &unknown,
-        SdkDiagnosticCategory::Integrity,
-        "projected_member_unknown",
-    );
+    assert_stored(&unknown, "projected_member_unknown");
 }

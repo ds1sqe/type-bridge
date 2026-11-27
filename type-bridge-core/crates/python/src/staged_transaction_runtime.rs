@@ -127,7 +127,7 @@ impl PyStagedTransaction {
 
     fn with<T>(&self, operation: impl FnOnce(&mut Transaction) -> PyResult<T>) -> PyResult<T> {
         let mut guard = self.inner.lock().expect("transaction lock poisoned");
-        let transaction = guard.as_mut().ok_or_else(|| busy())?;
+        let transaction = guard.as_mut().ok_or_else(busy)?;
         operation(transaction)
     }
 
@@ -183,7 +183,7 @@ impl PyStagedTransaction {
             .lock()
             .expect("transaction lock poisoned")
             .take()
-            .ok_or_else(|| busy())?;
+            .ok_or_else(busy)?;
         let result = provider_block_on(
             py,
             self.runtime.as_ref(),

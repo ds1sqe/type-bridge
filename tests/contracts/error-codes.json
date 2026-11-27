@@ -9256,6 +9256,11 @@
       "message": "One indivisible input or plan cannot fit in a single statement"
     },
     {
+      "category": "integrity",
+      "code": "stored_value_constraint_violation",
+      "message": "A value read from the database violates its projected rule"
+    },
+    {
       "category": "invalid_input",
       "code": "string_limit_exceeded",
       "message": "String limit exceeded"

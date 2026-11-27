@@ -10864,8 +10864,12 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["category"], "invalid_input");
-        assert_eq!(diagnostic["code"], "regex_constraint_violation");
+        assert_eq!(diagnostic["category"], "integrity");
+        assert_eq!(diagnostic["code"], "stored_value_constraint_violation");
+        assert_eq!(
+            diagnostic["details"]["rule"]["value"],
+            "regex_constraint_violation"
+        );
         assert_eq!(diagnostic["path"][0]["kind"], "type");
 
         let identifier = attribute_wire(
@@ -10899,8 +10903,12 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["category"], "invalid_input");
-        assert_eq!(diagnostic["code"], "ordered_distinct_duplicate");
+        assert_eq!(diagnostic["category"], "integrity");
+        assert_eq!(diagnostic["code"], "stored_value_constraint_violation");
+        assert_eq!(
+            diagnostic["details"]["rule"]["value"],
+            "ordered_distinct_duplicate"
+        );
         assert_eq!(diagnostic["path"][0]["kind"], "type");
         assert_eq!(diagnostic["path"][1]["kind"], "field");
         assert_eq!(diagnostic["path"][2]["kind"], "index");
@@ -10919,8 +10927,12 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["category"], "invalid_input");
-        assert_eq!(diagnostic["code"], "range_constraint_violation");
+        assert_eq!(diagnostic["category"], "integrity");
+        assert_eq!(diagnostic["code"], "stored_value_constraint_violation");
+        assert_eq!(
+            diagnostic["details"]["rule"]["value"],
+            "range_constraint_violation"
+        );
         assert_eq!(diagnostic["path"][0]["kind"], "type");
         assert_eq!(diagnostic["path"][1]["kind"], "field");
 
@@ -10940,8 +10952,12 @@ plays:
             .validate_thing_json(membership_key, serde_json::to_string(&membership).unwrap())
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["category"], "invalid_input");
-        assert_eq!(diagnostic["code"], "ordered_distinct_duplicate");
+        assert_eq!(diagnostic["category"], "integrity");
+        assert_eq!(diagnostic["code"], "stored_value_constraint_violation");
+        assert_eq!(
+            diagnostic["details"]["rule"]["value"],
+            "ordered_distinct_duplicate"
+        );
         assert_eq!(diagnostic["path"][1]["kind"], "role");
         assert_eq!(diagnostic["path"][2]["kind"], "index");
     }

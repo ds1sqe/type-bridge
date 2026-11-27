@@ -2134,6 +2134,7 @@ codes! {
     STALE_SCHEMA = "stale_schema", StaleSchema, "The provider schema no longer matches the schema authority; regenerate or refresh it";
     STATEMENT_COUNT_LIMIT = "statement_count_limit", ResourceLimit, "Statement count limit exceeded";
     STATEMENT_SIZE_LIMIT = "statement_size_limit", ResourceLimit, "One indivisible input or plan cannot fit in a single statement";
+    STORED_VALUE_CONSTRAINT_VIOLATION = "stored_value_constraint_violation", Integrity, "A value read from the database violates its projected rule";
     STRING_LIMIT_EXCEEDED = "string_limit_exceeded", InvalidInput, "String limit exceeded";
     STRUCTURAL_LIMIT_EXCEEDED = "structural_limit_exceeded", ResourceLimit, "request structure exceeds a canonical protocol ceiling";
     TEST_FAILURE = "test_failure", Transaction, "Test failure";

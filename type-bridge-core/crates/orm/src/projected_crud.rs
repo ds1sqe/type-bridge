@@ -5210,7 +5210,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     ));
                 }
                 _ => {
-                    return Err(integrity_at_field(
+                    return Err(stored_value_at_field(
                         "duplicate_reference_key",
                         "The provider role player repeats one projected reference key",
                         player_type,
@@ -6367,22 +6367,7 @@ fn orm_at_type(
 }
 
 fn provider_integrity(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnostic {
-    if diagnostic.category() != SdkDiagnosticCategory::InvalidInput {
-        return diagnostic;
-    }
-    let mut converted =
-        SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message());
-    for segment in diagnostic.path() {
-        converted = converted
-            .try_at(segment.clone())
-            .expect("an existing SDK diagnostic path remains bounded");
-    }
-    for (name, value) in diagnostic.details() {
-        converted = converted
-            .try_with_detail(name.clone(), value.clone())
-            .expect("existing SDK diagnostic details remain bounded and unique");
-    }
-    converted
+    diagnostic.stored_value()
 }
 
 fn invalid_input_at_type(
@@ -6420,6 +6405,23 @@ fn integrity_at_type(
         SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message)),
         [SdkDiagnosticPathSegment::Type(type_id.clone())],
     )
+}
+
+/// A stored value breaking the input rule `code`.
+fn stored_value_at_field(
+    code: &'static str,
+    message: &'static str,
+    type_id: &TypeId,
+    field_id: &OwnsFactId,
+) -> SdkExecutionDiagnostic {
+    append_path(
+        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        [
+            SdkDiagnosticPathSegment::Type(type_id.clone()),
+            SdkDiagnosticPathSegment::Field(field_id.clone()),
+        ],
+    )
+    .stored_value()
 }
 
 fn integrity_at_field(

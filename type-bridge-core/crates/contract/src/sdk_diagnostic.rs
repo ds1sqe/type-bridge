@@ -544,6 +544,8 @@ pub enum SdkDiagnosticDetailValue {
     QueryIdentity(SdkQueryDiagnosticIdentity),
     /// A bounded ordered list of typed-query identities.
     QueryIdentityList(Vec<SdkQueryDiagnosticIdentity>),
+    /// An error code, such as the input rule a stored value broke.
+    Code(SdkDiagnosticCode),
 }
 
 /// Raw presence of one binding-supplied projection-evidence slot.
@@ -1000,6 +1002,27 @@ impl SdkExecutionDiagnostic {
         )
     }
 
+    /// The same refusal for a value read from the database. An input refusal
+    /// becomes `stored_value_constraint_violation` (`integrity`) with the
+    /// input code as detail `rule`, keeping its path and details: the
+    /// caller did not supply the value, so it is not their mistake.
+    #[must_use]
+    pub fn stored_value(self) -> Self {
+        if self.category != SdkDiagnosticCategory::InvalidInput {
+            return self;
+        }
+        let code = ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION;
+        let mut stored =
+            Self::integrity(static_code(code.as_str()), static_message(code.message()));
+        stored.path = self.path;
+        stored.details = self.details;
+        stored.details.insert(
+            static_name("rule"),
+            SdkDiagnosticDetailValue::Code(self.code),
+        );
+        stored
+    }
+
     /// Construct the fixed diagnostic for pre-dispatch cancellation.
     #[must_use]
     pub fn cancelled_before_dispatch() -> Self {
@@ -1293,6 +1316,21 @@ impl SdkExecutionDiagnostic {
         self.commit_failure_kind() != Some(CommitFailure::OutcomeUnknown)
     }
 
+    /// The details every SDK error reports: the released details without
+    /// the query category and commit outcome, which the category and
+    /// [`Self::commit_failure_kind`] already say.
+    pub fn error_details(
+        &self,
+    ) -> impl Iterator<Item = (&SdkDiagnosticName, &SdkDiagnosticDetailValue)> {
+        self.released_details().filter(|(_, value)| {
+            !matches!(
+                value,
+                SdkDiagnosticDetailValue::QueryCategory(_)
+                    | SdkDiagnosticDetailValue::CommitOutcome(_)
+            )
+        })
+    }
+
     /// Borrow the JSON form an SDK error is built from.
     #[must_use]
     pub const fn error_json(&self) -> SdkErrorJson<'_> {
@@ -1341,14 +1379,7 @@ impl Serialize for SdkErrorJson<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let diagnostic = self.0;
         let details: BTreeMap<_, _> = diagnostic
-            .released_details()
-            .filter(|(_, value)| {
-                !matches!(
-                    value,
-                    SdkDiagnosticDetailValue::QueryCategory(_)
-                        | SdkDiagnosticDetailValue::CommitOutcome(_)
-                )
-            })
+            .error_details()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         let failure = diagnostic.failure().map(|failure| {
@@ -1537,6 +1568,7 @@ impl Serialize for DetailJson<'_> {
                     .map(SdkQueryDiagnosticIdentity::as_str)
                     .collect::<Vec<_>>(),
             ),
+            SdkDiagnosticDetailValue::Code(value) => tagged(serializer, "code", value.as_str()),
             SdkDiagnosticDetailValue::Capability(value) => {
                 tagged(serializer, "text", value.as_str())
             }
