@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import sys
-import threading
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -32,14 +31,11 @@ from complex_models import (
 from queries import queries
 from type_bridge_core import MatchRequestError, QueryExecutionResourceLimits
 
-from type_bridge import Database
+from type_bridge import Database, debug
 from type_bridge.plan import Count, ExecutionProgramExplanation, Plan, PlanError
 
 programs: list[dict[str, Any]] = []
 provider_statements: list[str] = []
-# A window no other read in this program uses; it marks the barrier statement.
-TRACE_BARRIER_LIMIT = 912_873
-trace_barrier_seen = threading.Event()
 
 
 class Statements(logging.Handler):
@@ -48,9 +44,6 @@ class Statements(logging.Handler):
         if event.get("name") == "type_bridge.plan.program" and "program" in event["fields"]:
             programs.append(json.loads(event["fields"]["program"]))
         if event.get("name") == "type_bridge.io.provider.statement":
-            if f"limit {TRACE_BARRIER_LIMIT};" in event["fields"]["statement"]:
-                trace_barrier_seen.set()
-                return
             provider_statements.append(event["fields"]["statement"])
             with open(os.environ["TYPE_BRIDGE_COMPLEX_TRACE"], "a") as trace:
                 trace.write(json.dumps(event["fields"]) + "\n")
@@ -62,27 +55,6 @@ logger.addHandler(Statements(level=5))
 plan_logger = logging.getLogger("type_bridge.plan")
 plan_logger.setLevel(5)
 plan_logger.addHandler(Statements(level=5))
-
-
-async def settle_trace(db: Database) -> None:
-    """Wait until every debug record emitted so far has reached the handler.
-
-    Python receives debug records asynchronously, in emission order, so they
-    can arrive after the operation that emitted them has returned. An empty
-    read sends one statement, which is recorded after all of them.
-    """
-    session = open_query(db)
-    try:
-        party = session.subtypes(Party)
-        absent = session.select(party).where(party.identifier == "absent-trace-barrier")
-        trace_barrier_seen.clear()
-        assert await absent.rows(limit=TRACE_BARRIER_LIMIT) == []
-    finally:
-        session.close()
-    if not trace_barrier_seen.wait(timeout=20):
-        raise AssertionError("debug records did not reach the logging handler")
-    # The barrier read's own explanation precedes its statement.
-    programs.pop()
 
 
 def assert_tuple_read_trace(has_rows: bool) -> None:
@@ -378,13 +350,13 @@ async def main() -> None:
                 limited.close()
         session, p, e, query, root_query = queries(db, width)
         sort = (p.identifier.asc(), e.note.asc())
-        await settle_trace(db)
+        debug.flush()
         programs.clear()
         provider_statements.clear()
         explained = query.sort(*sort).explain.rows(limit=limit)
         rows = await query.sort(*sort).rows(limit=limit)
         if width in (2, 10):
-            await settle_trace(db)
+            debug.flush()
             assert_tuple_read_trace(bool(rows))
             assert program_json(explained) == programs[0]
             with open(
@@ -396,7 +368,7 @@ async def main() -> None:
             empty = query.where(p.identifier.eq(Identifier("absent-from-fixture")))
             explained = empty.sort(*sort).explain.rows(limit=limit)
             assert await empty.sort(*sort).rows(limit=limit) == []
-            await settle_trace(db)
+            debug.flush()
             assert_tuple_read_trace(False)
             assert program_json(explained) == programs[0]
         first = await query.sort(*sort).first()

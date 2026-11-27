@@ -1,5 +1,5 @@
 /** Typed shop walkthrough; the runner owns schema setup and database cleanup. */
-import { Database, Plan, setDebugListener } from "@type-bridge/node";
+import { Database, Plan, debug, setDebugListener } from "@type-bridge/node";
 import type { DebugEvent, ExecutionProgramExplanation } from "@type-bridge/node";
 import { Account, Document, Item, Memo, OrderLine, OrderId, Price, Quantity, Report, Sku, Stock } from "./index.js";
 import type { CompleteFacet } from "./index.js";
@@ -15,12 +15,7 @@ setDebugListener(event => {
 });
 
 async function finish(expected: number): Promise<DebugEvent["fields"][]> {
-  const deadline = Date.now() + 10_000;
-  while (captured.length < expected && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  // Let the host queue settle so a late duplicate fails this case.
-  if (captured.length === expected) await new Promise(resolve => setTimeout(resolve, 50));
+  await debug.flush();
   if (captured.length !== expected) throw new Error(`expected ${expected} provider statements, captured ${captured.length}`);
   const events = captured;
   captured = [];

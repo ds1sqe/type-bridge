@@ -4451,10 +4451,7 @@ test("debug listener delivers a manager statement after synchronous bulk hydrati
     const inserted = manager.insert(generated.Counter.create({ counterValue: generated.CounterValue.create(9000n) })).items;
     assert.equal(values.length, 2048);
     assert.equal(inserted.length, 1);
-    const deadline = Date.now() + 10_000;
-    while (statements.length < 2 && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    await runtime.debug.flush();
     assert.equal(statements.length, 2, "both the bulk and immediate manager insert must reach the listener");
     assert.ok(statements.every(statement => statement.includes("insert")));
   } finally {

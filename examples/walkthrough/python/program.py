@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
@@ -24,12 +23,12 @@ from walkthrough_models import (
     Stock,
 )
 
-from type_bridge import Database
+from type_bridge import Database, debug
 from type_bridge.plan import ExecutionProgramExplanation, Plan
 
 
 class Statements(logging.Handler):
-    """Collect the documented provider TRACE events, including asynchronous delivery."""
+    """Collect the documented provider TRACE events, which arrive asynchronously."""
 
     def __init__(self) -> None:
         super().__init__(level=5)
@@ -41,12 +40,7 @@ class Statements(logging.Handler):
             self.events.append(event["fields"])
 
     def finish(self, expected: int) -> list[dict[str, Any]]:
-        deadline = time.monotonic() + 10
-        while len(self.events) < expected and time.monotonic() < deadline:
-            time.sleep(0.01)
-        # Let the host queue settle so a late duplicate fails this case.
-        if len(self.events) == expected:
-            time.sleep(0.05)
+        debug.flush()
         if len(self.events) != expected:
             raise AssertionError(
                 f"expected {expected} provider statements, captured {len(self.events)}"
