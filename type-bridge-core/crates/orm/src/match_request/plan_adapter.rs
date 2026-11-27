@@ -73,12 +73,9 @@ impl<'a> Draft<'a> {
         Ok(draft)
     }
 
-    /// A request value; the builder transports it as a parameter.
-    fn input(&mut self, value: CanonicalValue) -> QueryOperand {
-        QueryOperand::Literal { value }
-    }
-
-    fn value(&mut self, value: &AttributeValue) -> Result<QueryOperand, Diagnostic> {
+    /// A request value as a literal; the builder transports it as a
+    /// parameter.
+    fn value(&self, value: &AttributeValue) -> Result<QueryOperand, Diagnostic> {
         let value = super::result_validation::canonicalize_provider_attribute_value(value.clone())
             .map_err(|_| {
                 integrity(
@@ -106,7 +103,7 @@ impl<'a> Draft<'a> {
                 )
             })?,
         };
-        Ok(self.input(canonical))
+        Ok(QueryOperand::Literal { value: canonical })
     }
 
     fn field(&mut self, field: &BoundFieldId) -> Result<BindingId, Diagnostic> {
@@ -134,7 +131,9 @@ impl<'a> Draft<'a> {
             MatchScalarOperand::Field { field } => QueryOperand::Binding {
                 binding: self.field(field)?,
             },
-            MatchScalarOperand::Value { value } => self.input(value.clone()),
+            MatchScalarOperand::Value { value } => QueryOperand::Literal {
+                value: value.clone(),
+            },
             MatchScalarOperand::Function { call } => QueryOperand::Binding {
                 binding: self.call(call)?,
             },
@@ -154,7 +153,9 @@ impl<'a> Draft<'a> {
                 MatchFunctionArgument::Binding { binding } => QueryOperand::Binding {
                     binding: BindingId::new(binding.get())?,
                 },
-                MatchFunctionArgument::Value { value } => self.input(value.clone()),
+                MatchFunctionArgument::Value { value } => QueryOperand::Literal {
+                    value: value.clone(),
+                },
                 MatchFunctionArgument::Call { call } => QueryOperand::Binding {
                     binding: self.call(call)?,
                 },
@@ -211,7 +212,9 @@ impl<'a> Draft<'a> {
             }
             MatchExpr::BindingIid { binding, iid } => {
                 let binding = self.iid(*binding)?;
-                let right = self.input(CanonicalValue::String(CanonicalString::new(iid)?));
+                let right = QueryOperand::Literal {
+                    value: CanonicalValue::String(CanonicalString::new(iid)?),
+                };
                 self.plan.compare(
                     QueryOperand::Binding { binding },
                     ValueComparator::Equal,
@@ -884,7 +887,7 @@ pub(crate) fn adapt_match_request_under_authority(
             }
             let root = BindingId::new(root.get())?;
             let anchor = plans.len();
-            plans.push(draft.reduction_plan(root, group.as_ref(), &[], false)?);
+            plans.push(draft.plan_of(|draft| draft.reduction(root, group.as_ref(), &[], false))?);
             let mut terms = vec![None; reducers.len()];
             let mut inputs = BTreeMap::<_, Vec<_>>::new();
             for (index, term) in reducers.iter().enumerate() {
@@ -941,17 +944,10 @@ pub(crate) fn adapt_match_request_under_authority(
                         sum_high: exact.then_some(count_column + 1),
                     });
                 }
-                plans.push(
-                    draft.reduction_plan(
-                        root,
-                        group.as_ref(),
-                        &input_terms
-                            .iter()
-                            .map(|(_, term)| *term)
-                            .collect::<Vec<_>>(),
-                        long_input,
-                    )?,
-                );
+                let input_terms: Vec<_> = input_terms.iter().map(|(_, term)| *term).collect();
+                plans.push(draft.plan_of(|draft| {
+                    draft.reduction(root, group.as_ref(), &input_terms, long_input)
+                })?);
             }
             let mut document_plans = Vec::new();
             if let Some(ModelReductionKey::Binding { binding }) = &group {
@@ -1002,16 +998,6 @@ pub(crate) fn adapt_match_request_under_authority(
 }
 
 impl Draft<'_> {
-    fn reduction_plan(
-        &mut self,
-        root: BindingId,
-        group: Option<&type_bridge_contract::query_plan::ModelReductionKey>,
-        terms: &[&super::ReduceTerm],
-        long_input: bool,
-    ) -> Result<QueryPlan, Diagnostic> {
-        self.plan_of(|draft| draft.reduction(root, group, terms, long_input))
-    }
-
     /// Record one reduction's input fields and stages; returns its columns.
     fn reduction(
         &mut self,

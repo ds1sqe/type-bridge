@@ -1782,42 +1782,16 @@ const COUNT_VARIABLE: &str = "PlanCount";
 /// This runs before the provider commit, so a malformed answer aborts the
 /// transaction instead of surfacing after the writes are durable.
 pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanAnswer, Diagnostic> {
-    if operation == Operation::Count {
-        let shape = || {
-            failure(
-                DiagnosticCategory::Integrity,
-                "query_plan_answer_shape",
-                "a count plan answered without one count row",
-            )
-        };
-        let QueryResult::Rows(items) = result else {
-            return Err(shape());
-        };
-        let [row] = items.as_slice() else {
-            return Err(shape());
-        };
-        return match remote_value(
-            row,
-            COUNT_VARIABLE,
-            type_bridge_contract::limits::CodecLimits::CANONICAL,
-        )? {
-            RemoteValue::Value {
-                value: type_bridge_contract::value::CanonicalValue::Long(count),
-            } => u64::try_from(count)
-                .map(PlanAnswer::Count)
-                .map_err(|_| shape()),
-            _ => Err(shape()),
-        };
-    }
+    let shape = |message| {
+        failure(
+            DiagnosticCategory::Integrity,
+            "query_plan_answer_shape",
+            message,
+        )
+    };
     let items = match result {
         QueryResult::Rows(items) | QueryResult::Documents(items) => items,
-        QueryResult::Ok => {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "query_plan_answer_shape",
-                "a plan pipeline answered without a row stream",
-            ));
-        }
+        QueryResult::Ok => return Err(shape("a plan pipeline answered without a row stream")),
     };
     let count = u64::try_from(items.len()).unwrap_or(u64::MAX);
     Ok(match operation {
@@ -1825,7 +1799,22 @@ pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanA
         | Operation::Write {
             returns: WriteReturns::Rows,
         } => PlanAnswer::Rows(items),
-        Operation::Count => PlanAnswer::Count(count),
+        Operation::Count => {
+            let one = || shape("a count plan answered without one count row");
+            let [row] = items.as_slice() else {
+                return Err(one());
+            };
+            match remote_value(
+                row,
+                COUNT_VARIABLE,
+                type_bridge_contract::limits::CodecLimits::CANONICAL,
+            )? {
+                RemoteValue::Value {
+                    value: type_bridge_contract::value::CanonicalValue::Long(count),
+                } => PlanAnswer::Count(u64::try_from(count).map_err(|_| one())?),
+                _ => return Err(one()),
+            }
+        }
         Operation::Exists => PlanAnswer::Exists(count != 0),
         Operation::Write {
             returns: WriteReturns::Matched,
