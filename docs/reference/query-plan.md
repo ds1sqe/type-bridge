@@ -556,11 +556,11 @@ value comparison connect the things whose fields, IIDs or lets they read; an
 `or` connects the pairs every branch connects, each branch joining
 transitively, through things of its own too; `not`, `optional` and a `let`
 alone connect nothing. `cross(left, right)` declares a cross join and
-is not part of the plan bytes. In a write, the players of an inserted or put
-thing, and a linked or unlinked relation and player, count as connected. A
-thing pinned by a key lookup (its `@key` attribute equal to a literal or an
-input) multiplies rows by at most one and needs no connection, in reads and
-writes.
+is not part of the plan bytes. Writes follow the same rule: what a write
+stage relates (an inserted thing's players, a linked or unlinked pair) does
+not connect two matches. A thing pinned by a key lookup (its `@key`
+attribute equal to a literal or an input) multiplies rows by at most one
+and needs no connection, in reads and writes.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it
 are optional columns, `null` in a row where the block does not match. They
@@ -646,12 +646,16 @@ plan like any other:
   is the result.
 
 `Step::record` declares every matched thing the statement mentions once,
-in the leading match, with all its conditions, in first-mention order;
-stages follow in step order; the canonical form then fixes the bytes, so
-the order values were made or mentioned in does not change them. A thing
+in the leading match, just before its own conditions, in the order the
+statement first mentions it: the results of earlier and parent steps
+first (a later step replaces a result, but its things still filter the
+rows), then the stages, then the result. Stages follow in step order. The
+canonical form keeps matched things' ids, so the bytes follow the steps,
+not the order their values were made in. A thing
 an `insert` or `put` creates is visible from that step on; using it
-earlier is `query_plan_builder_not_created`. A sorted, selected, grouped
-or reduced value must read a thing (`query_plan_builder_scope`).
+earlier is `query_plan_step_not_created`. A sorted, selected, grouped,
+reduced or computed value must read a thing
+(`query_plan_step_value_unbound`).
 
 A read keeps one row per distinct tuple of what it returns, sorts by and
 reduces, with the things those values read (`select ...; distinct` before
@@ -664,21 +668,39 @@ The last step decides what the statement answers (`StepResult`):
 
 | Last step | Recorded terminal | Result |
 |---|---|---|
-| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own, `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `Thing::get(..)` as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
-| `.count()` | a read count; after a write, the written rows (`Write { Matched }`) | `Count` |
+| `.count()` | a read count; after a write, the rows that reach the end of the pipeline (`Write { Matched }`): every written row, or only the window when a `sort` and `limit` follow the write | `Count` |
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
-| `insert`/`put` of literals only | the write and its fetch | `One` model |
-| `insert`/`put` reading a matched thing | the write and its fetch | `Rows` of its model |
+| `insert`/`put` of literals only, nothing matched | the write and its fetch | `One` model |
+| `insert`/`put` reading a matched thing, or after matched steps | the write and its fetch, once per matched row | `Rows` of its model |
 
-`first` and `one` narrow the models a write wrote as they narrow a read;
-a window after a write gets the IID tie-break. A column is a model, an
-optional model (TypeQL `try`, absent in rows where it does not match) or
-a value. A collected list is not a column yet.
+`first` and `one` narrow only the last step of a plan; before another
+step they are refused (`query_plan_step_narrowed_early`), and `limit`
+narrows before a write instead (`sort; limit 1; update`). On a `set`,
+`link`, `insert` or `put` they narrow the models it wrote: the row count
+is proved with the models, before the provider commits on a direct
+target, so a write answering another number of rows is rolled back
+(`query_model_exactly_one`). After a `delete` they are refused
+(`query_plan_fetch_not_last`), since its snapshot fetch comes first:
+narrow the match before the delete. A window after a write gets the IID
+tie-break.
+
+A column is a model, an optional model (TypeQL `try`, absent in rows
+where it does not match) or a value. An optional column's refinements of
+required things stay outside its `try`, and a thing the plan also
+requires is reported as required. A collected list is not a column yet.
+
+Each comparison reads its own field binding, as typed reads record a
+predicate, so two comparisons of a multi-valued attribute are about two
+of its values; `set`, `sort` and `select` of a field share one binding. A
+thing read only inside `not` or `any` is matched there, so "items with no
+purchase" needs no cross join. Overlapping refinements add each
+condition once.
 
 ### Programs
 
