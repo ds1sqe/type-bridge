@@ -224,7 +224,7 @@ fn run_cli(py: Python<'_>, arguments: Vec<String>) -> i32 {
 // Preserve the GIL-required module contract across the dependency migration.
 #[pymodule(gil_used = true)]
 fn type_bridge_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    debug::install();
+    debug::install(m)?;
     debug::register(m)?;
     m.add_class::<iid::PyIid>()?;
     m.add_class::<TypeSchema>()?;

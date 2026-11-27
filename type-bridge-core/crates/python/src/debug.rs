@@ -1,9 +1,12 @@
 //! Forward Rust debug records through Python logging without blocking the GIL.
 
 use pyo3::prelude::*;
-use pyo3::types::PyAnyMethods;
+use pyo3::types::{PyAnyMethods, PyDict};
 use std::cell::Cell;
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 use type_bridge_orm::debug::DebugEvent;
 
@@ -13,45 +16,79 @@ enum Message {
     Flush(mpsc::SyncSender<()>),
 }
 
-/// The record queue; `None` when the logging thread could not start.
-static QUEUE: OnceLock<Option<mpsc::SyncSender<Message>>> = OnceLock::new();
+/// This process's record queue; `None` before install, in perf-stages builds
+/// and when the logging thread could not start. Only taken with the GIL held,
+/// so a fork never copies it locked.
+static QUEUE: Mutex<Option<mpsc::SyncSender<Message>>> = Mutex::new(None);
+
+/// How long a flush waits with the GIL released before it checks for signals.
+const FLUSH_SLICE: Duration = Duration::from_millis(100);
 
 thread_local! {
     static LOGGING_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn install() {
+pub(crate) fn install(module: &Bound<'_, PyModule>) -> PyResult<()> {
     // Perf-stages builds keep subscriber ownership with their stage recorder.
     if cfg!(feature = "perf-stages") {
-        return;
+        return Ok(());
     }
-    QUEUE.get_or_init(|| {
-        // Logging must never hold up a transaction or await a GIL held by its caller.
-        let (send, receive) = mpsc::sync_channel::<Message>(1024);
-        std::thread::Builder::new()
-            .name("type-bridge-logging".into())
-            .spawn(move || {
-                LOGGING_THREAD.with(|flag| flag.set(true));
-                while let Ok(message) = receive.recv() {
-                    match message {
-                        Message::Flush(done) => {
-                            let _ = done.send(());
-                        }
-                        Message::Record(event) => {
-                            if !deliver(&event) {
-                                break;
-                            }
+    // Module init reruns on re-import; one logging thread serves the process.
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    start();
+    // The logging thread does not survive fork, so a child starts its own.
+    let hooks = PyDict::new(module.py());
+    hooks.set_item(
+        "after_in_child",
+        wrap_pyfunction!(_debug_restart_after_fork, module)?,
+    )?;
+    module
+        .py()
+        .import("os")?
+        .call_method("register_at_fork", (), Some(&hooks))?;
+    Ok(())
+}
+
+/// Start a logging thread and route records to it; called with the GIL held.
+fn start() {
+    // Logging must never hold up a transaction or await a GIL held by its caller.
+    let (send, receive) = mpsc::sync_channel::<Message>(1024);
+    let started = std::thread::Builder::new()
+        .name("type-bridge-logging".into())
+        .spawn(move || {
+            LOGGING_THREAD.with(|flag| flag.set(true));
+            while let Ok(message) = receive.recv() {
+                match message {
+                    Message::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                    Message::Record(event) => {
+                        if !deliver(&event) {
+                            break;
                         }
                     }
                 }
-            })
-            .ok()?;
-        let records = send.clone();
-        type_bridge_orm::debug::set_listener(Some(Arc::new(move |event| {
+            }
+        })
+        .is_ok();
+    let send = started.then_some(send);
+    type_bridge_orm::debug::set_listener(send.clone().map(|records| {
+        Arc::new(move |event: &DebugEvent| {
             let _ = records.try_send(Message::Record(event.clone()));
-        })));
-        Some(send)
-    });
+        }) as type_bridge_orm::debug::DebugListener
+    }));
+    *QUEUE.lock().unwrap_or_else(PoisonError::into_inner) = send;
+}
+
+/// `os.register_at_fork(after_in_child=...)`: the child has only the forking
+/// thread, so the queue copied from the parent has no consumer.
+#[pyfunction]
+fn _debug_restart_after_fork() {
+    LOGGING_THREAD.with(|flag| flag.set(false));
+    start();
 }
 
 /// Hand one record to `logging`; false once the interpreter is gone.
@@ -95,17 +132,48 @@ fn _debug_flush(py: Python<'_>) -> PyResult<()> {
             "type_bridge.debug.flush() cannot run in a handler of a TypeBridge debug record",
         ));
     }
-    let Some(Some(queue)) = QUEUE.get() else {
+    let Some(queue) = QUEUE.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
         return Ok(());
     };
     let (done, finished) = mpsc::sync_channel(1);
     py.detach(move || {
-        // A stopped logging thread drops the marker unanswered: nothing is left to deliver.
-        if queue.send(Message::Flush(done)).is_ok() {
-            let _ = finished.recv();
+        let mut marker = Some(Message::Flush(done));
+        // Wait in slices so a signal such as Ctrl-C interrupts between them.
+        while !flush_slice(&queue, &mut marker, &finished) {
+            Python::attach(|py| py.check_signals())?;
         }
-    });
-    Ok(())
+        Ok(())
+    })
+}
+
+/// Queue the marker unless already queued, then wait for its answer, for at
+/// most one slice; true once the flush is complete.
+fn flush_slice(
+    queue: &mpsc::SyncSender<Message>,
+    marker: &mut Option<Message>,
+    finished: &mpsc::Receiver<()>,
+) -> bool {
+    let deadline = Instant::now() + FLUSH_SLICE;
+    while let Some(message) = marker.take() {
+        match queue.try_send(message) {
+            Ok(()) => {}
+            // A stopped logging thread leaves nothing to deliver.
+            Err(TrySendError::Disconnected(_)) => return true,
+            // Never dropped: wait for room instead.
+            Err(TrySendError::Full(message)) => {
+                *marker = Some(message);
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    // Answered, or disconnected: the logging thread stopped with it unanswered.
+    !matches!(
+        finished.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+        Err(RecvTimeoutError::Timeout)
+    )
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

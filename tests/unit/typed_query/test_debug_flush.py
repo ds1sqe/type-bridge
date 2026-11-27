@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -21,6 +24,10 @@ FIXTURE = json.loads(
 )
 # Well under the 1024-record queue, so no record is dropped.
 BUILDS = 100
+# With a slow handler, these take at least a quarter second to deliver.
+SLOW_BUILDS = 50
+SLOW_DELIVERY = 0.005
+THIS_FILE = str(Path(__file__).resolve())
 
 
 class Item:
@@ -40,12 +47,14 @@ def build_plans(count: int) -> None:
 
 
 class Builds(logging.Handler):
-    def __init__(self) -> None:
+    def __init__(self, delay: float = 0) -> None:
         super().__init__(logging.DEBUG)
         self.count = 0
+        self.delay = delay
 
     def emit(self, record: logging.LogRecord) -> None:
         if json.loads(record.getMessage())["name"] == "type_bridge.plan.build":
+            time.sleep(self.delay)
             self.count += 1
 
 
@@ -65,19 +74,35 @@ def builds() -> Iterator[Builds]:
         logger.setLevel(level)
 
 
-def test_flush_delivers_every_record_emitted_before_it(builds: Builds) -> None:
-    build_plans(BUILDS)
+def test_flush_waits_for_records_another_thread_emitted(builds: Builds) -> None:
+    # The slow handler keeps the records queued, so the flush must wait for them.
+    builds.delay = SLOW_DELIVERY
+    emitter = threading.Thread(target=build_plans, args=(SLOW_BUILDS,))
+    emitter.start()
+    emitter.join()
+    assert builds.count < SLOW_BUILDS
     debug.flush()
-    assert builds.count == BUILDS
+    assert builds.count == SLOW_BUILDS
 
 
 def test_flush_from_a_coroutine_delivers_every_record(builds: Builds) -> None:
-    async def run() -> int:
-        build_plans(BUILDS)
-        debug.flush()
-        return builds.count
+    builds.delay = SLOW_DELIVERY
 
-    assert asyncio.run(run()) == BUILDS
+    async def run() -> tuple[int, int]:
+        build_plans(SLOW_BUILDS)
+        queued = builds.count
+        debug.flush()
+        return queued, builds.count
+
+    queued, delivered = asyncio.run(run())
+    assert queued < SLOW_BUILDS
+    assert delivered == SLOW_BUILDS
+
+
+def test_flush_delivers_every_record_of_a_burst(builds: Builds) -> None:
+    build_plans(BUILDS)
+    debug.flush()
+    assert builds.count == BUILDS
 
 
 def test_flush_inside_a_record_handler_refuses_instead_of_waiting() -> None:
@@ -110,7 +135,7 @@ def test_flush_without_a_handler_returns_promptly() -> None:
     # pytest attaches root handlers, so measure in a process without any.
     code = (
         "import runpy, time; from type_bridge import debug; "
-        f"ns = runpy.run_path({str(Path(__file__).resolve())!r}); "
+        f"ns = runpy.run_path({THIS_FILE!r}); "
         "start = time.monotonic(); debug.flush(); ns['build_plans'](10); debug.flush(); "
         "print(time.monotonic() - start)"
     )
@@ -118,3 +143,59 @@ def test_flush_without_a_handler_returns_promptly() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
     )
     assert float(result.stdout) < 5
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_flush_in_a_forked_child_delivers_the_childs_records() -> None:
+    # The parent's logging thread does not survive fork; the child starts its own.
+    code = f"""
+import logging, os, runpy, signal, time, warnings
+from type_bridge import debug
+warnings.simplefilter("ignore", DeprecationWarning)  # fork with threads running
+ns = runpy.run_path({THIS_FILE!r})
+ns["build_plans"](3)  # still queued in the parent when it forks
+pid = os.fork()
+if pid == 0:
+    handler = ns["Builds"]()
+    logger = logging.getLogger("type_bridge.plan")
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    debug.flush()
+    ns["build_plans"](5)
+    debug.flush()
+    os._exit(0 if handler.count == 5 else 1)
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        os._exit(os.waitstatus_to_exitcode(status))
+    time.sleep(0.05)
+os.kill(pid, signal.SIGKILL)  # a hung child must not outlive the test
+os._exit(1)
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT delivered by os.kill")
+def test_ctrl_c_interrupts_a_waiting_flush() -> None:
+    code = f"""
+import logging, os, runpy, signal, threading, time
+from type_bridge import debug
+ns = runpy.run_path({THIS_FILE!r})
+
+class Stuck(logging.Handler):
+    def emit(self, record):
+        time.sleep(60)
+
+logger = logging.getLogger("type_bridge.plan")
+logger.setLevel(logging.DEBUG)
+logger.addHandler(Stuck(logging.DEBUG))
+ns["build_plans"](1)
+threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT)).start()
+try:
+    debug.flush()
+except KeyboardInterrupt:
+    os._exit(0)
+os._exit(1)
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
