@@ -136,7 +136,10 @@ test("provider commit conflict retains typed data through the native Node transa
     assert.equal(diagnostic.failure.phase, "commit");
     assert.equal(diagnostic.failure.reason, "conflict");
     assert.equal(diagnostic.failure.lock_kind, "exclusive");
-    assert.equal(diagnostic.failure.retry_safe, true);
+    // Retry safety is the error's, not the failure record's.
+    assert.equal(diagnostic.commit_failure, "conflict");
+    assert.equal(diagnostic.retry_safe, true);
+    assert.equal("retry_safe" in diagnostic.failure, false);
     return true;
   });
   const counters = JSON.parse(fixture.countersJson());

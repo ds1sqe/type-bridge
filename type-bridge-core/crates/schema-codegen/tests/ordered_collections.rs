@@ -1851,10 +1851,12 @@ assert.throws(() => new Native.NodeProjectedValueEnvelope());
 
 const mismatchedWire = JSON.parse(rawMembershipWire);
 mismatchedWire.values.participant[0].iid = "0xaa";
+// The raw native manager throws the core's error form as JSON; only the
+// generated runtime lowers it to a TypeBridgeError.
 assert.throws(() => rawMembershipManager.insertProjected(
   JSON.stringify(mismatchedWire),
   [rawProof],
-), (error) => diagnostic(error).code === "malformed_projected_create");
+), (error) => JSON.parse(error.message).code === "malformed_projected_create");
 assert.deepEqual(counters(proofTarget), zeroCounters);
 
 const managerReceivers = [

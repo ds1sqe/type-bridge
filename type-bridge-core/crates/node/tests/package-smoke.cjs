@@ -8,7 +8,11 @@ const typeBridge = require("../");
 const retainedFunctions = [
   "Iid",
   "PlanAuthority",
-  "PlanError",
+  "TypeBridgeError",
+  "CommitRejected",
+  "CommitConflict",
+  "CommitOutcomeUnknown",
+  "RawQueryError",
   "Database",
   "TransactionContext",
   "boolean",
@@ -46,6 +50,7 @@ const removedAuthoringNames = [
   "TypedGroupByQuery",
   "TypedQuery",
   "TypedQueryError",
+  "PlanError",
   "agg",
   "queryV2ExecuteLocal",
   "queryV2PrepareRemote",
@@ -223,6 +228,7 @@ assert.deepEqual(Object.keys(runtimeProjection).sort(), [
   "installRuntimeProjection",
   "projectedBatchDeleted",
   "projectedManagerNativeCall",
+  "tableError",
   "writeResult",
 ]);
 // Query execution enters through one connection-bound executor per kind.

@@ -75,7 +75,7 @@ const CRATE_ROOT = path.resolve(__dirname, "..");
 const inspected = (relative, source) => inspectFile(path.join(CRATE_ROOT, relative), source);
 const forwardingTs = `export class RawTransaction {
   executeQuery(query: string): Promise<RawValue> {
-    return rawNativePromise(rawNativeCall(() => this.#native.executeQuery(query)));
+    return planNativePromise(planNativeCall(() => this.#native.executeQuery(query)));
   }
 }`;
 const forwardingRust = `impl NodeRawTransaction {
