@@ -42,6 +42,7 @@ codes! {
     AMBIGUOUS_PROJECTION_TYPE_REFERENCE = "ambiguous_projection_type_reference", InvalidContract, "function signature label resolves to more than one projected type";
     // Several sites use this code with different texts.
     AMBIGUOUS_PROVIDER_ATTRIBUTE = "ambiguous_provider_attribute", Integrity, "A provider attribute matches more than one projected field";
+    AMBIGUOUS_PROVIDER_ROLE = "ambiguous_provider_role", Integrity, "The provider role maps to more than one projected role";
     AMBIGUOUS_REFERENCE_KEYS = "ambiguous_reference_keys", InvalidInput, "Ambiguous reference keys";
     AMBIGUOUS_ROLE_SPECIALIZATION_PROJECTION = "ambiguous_role_specialization_projection", InvalidContract, "more than one replaced role is nearest to the specializing relation";
     AMBIGUOUS_TYPEQL_KIND = "ambiguous_typeql_kind", InvalidContract, "Ambiguous typeql kind";
@@ -308,7 +309,7 @@ codes! {
     DUPLICATE_BINDING = "duplicate_binding", InvalidPlan, "one binding handle cannot be declared more than once";
     DUPLICATE_CANONICAL_JSON_KEY = "duplicate_canonical_json_key", InvalidContract, "canonical JSON objects cannot contain duplicate keys";
     DUPLICATE_FIELD_GROUP = "duplicate_field_group", InvalidPlan, "tuple-field reductions require distinct group fields";
-    DUPLICATE_FIELD_TOKEN = "duplicate_field_token", Integrity, "The same projected ownership token appears more than once";
+    DUPLICATE_FIELD_TOKEN = "duplicate_field_token", InvalidInput, "The same projected ownership token appears more than once";
     // Several sites use this code with different texts.
     DUPLICATE_FUNCTION_PARAMETER = "duplicate_function_parameter", InvalidContract, "Duplicate function parameter";
     DUPLICATE_GENERATED_MIGRATION_HISTORY_RESOURCE = "duplicate_generated_migration_history_resource", InvalidContract, "an emitter attempted to replace the canonical migration-history resource";
@@ -329,7 +330,7 @@ codes! {
     DUPLICATE_REQUIRED_CAPABILITY = "duplicate_required_capability", InvalidContract, "Duplicate required capability";
     DUPLICATE_ROLE_EDGE_ID = "duplicate_role_edge_id", InvalidPlan, "role-edge IDs must be unique";
     DUPLICATE_ROLE_EVIDENCE = "duplicate_role_evidence", InvalidInput, "Duplicate role evidence";
-    DUPLICATE_ROLE_TOKEN = "duplicate_role_token", Integrity, "The same projected role token appears more than once";
+    DUPLICATE_ROLE_TOKEN = "duplicate_role_token", InvalidInput, "The same projected role token appears more than once";
     DUPLICATE_SCALAR_EVIDENCE = "duplicate_scalar_evidence", InvalidInput, "Duplicate scalar evidence";
     DUPLICATE_SCHEMA_DELTA_FACT_ID = "duplicate_schema_delta_fact_id", InvalidContract, "schema delta operations affect one fact identity more than once";
     DUPLICATE_SCHEMA_DOCUMENT = "duplicate_schema_document", InvalidContract, "schema document identifier is duplicated";
@@ -664,7 +665,7 @@ codes! {
     // Several sites use this code with different texts.
     MANAGER_FILTER_PREDICATE_LIMIT = "manager_filter_predicate_limit", ResourceLimit, "Manager filter predicate limit";
     // Several sites use this code with different texts.
-    MANAGER_FILTER_QUERY_SHAPE_INVALID = "manager_filter_query_shape_invalid", ResultDecode, "Manager filter query shape invalid";
+    MANAGER_FILTER_QUERY_SHAPE_INVALID = "manager_filter_query_shape_invalid", InvalidPlan, "Manager filter query shape invalid";
     MANAGER_FILTER_REQUIRES_FIELD_TOKEN = "manager_filter_requires_field_token", InvalidInput, "A manager predicate requires one generated field token";
     MANAGER_FILTER_WRITE_REQUIRES_EXACT_MODEL = "manager_filter_write_requires_exact_model", InvalidInput, "Filtered mutations require an exact model scope";
     MANAGER_FIRST_IDENTITY_NOT_UNIQUE = "manager_first_identity_not_unique", Integrity, "Identity-proven manager first matched multiple exact-model IIDs";
@@ -1447,6 +1448,7 @@ codes! {
     PROJECTED_MODEL_BYTE_LIMIT_EXCEEDED = "projected_model_byte_limit_exceeded", ResourceLimit, "The projected model value exceeds its total byte ceiling";
     PROJECTED_MODEL_MEMBER_LIMIT_EXCEEDED = "projected_model_member_limit_exceeded", ResourceLimit, "The projected model value exceeds its total member ceiling";
     PROJECTED_MULTIPLICITY_MISMATCH = "projected_multiplicity_mismatch", InvalidContract, "create, complete-read, and query-token facets require exact multiplicity equality";
+    PROJECTED_PLAYER_TYPE_AMBIGUOUS = "projected_player_type_ambiguous", Integrity, "The provider role player label does not select one projected type";
     PROJECTED_QUERY_ALLOCATION_EXHAUSTED = "projected_query_allocation_exhausted", ResourceLimit, "The projected query result could not reserve bounded materialization storage";
     PROJECTED_QUERY_ATTRIBUTE_LIMIT = "projected_query_attribute_limit", ResourceLimit, "The projected query result exceeds its materialization ceiling";
     PROJECTED_QUERY_BYTE_LIMIT = "projected_query_byte_limit", ResourceLimit, "The projected query result exceeds its materialization ceiling";
@@ -1527,6 +1529,7 @@ codes! {
     PROXY_ENDPOINT_INVALID = "proxy_endpoint_invalid", InvalidInput, "Proxy endpoint invalid";
     PROXY_EXCHANGE_CALLER_OWNED = "proxy_exchange_caller_owned", InvalidInput, "This proxy connection's exchange is performed by the caller";
     PROXY_HEADER_INVALID = "proxy_header_invalid", InvalidInput, "a header name is set by the client itself";
+    PROXY_HTTP_STATUS = "proxy_http_status", Provider, "The proxy route answered with an unexpected HTTP status";
     PROXY_RESPONSE_TOO_LARGE = "proxy_response_too_large", ResourceLimit, "Proxy response too large";
     PROXY_TRANSPORT_FAILED = "proxy_transport_failed", Provider, "Proxy transport failed";
     PROXY_TRANSPORT_FAILURE = "proxy_transport_failure", Provider, "The caller-owned proxy transport failed";
@@ -2224,6 +2227,7 @@ codes! {
     TLS_CUSTOM_ROOT_CA_NOT_FILE = "tls_custom_root_ca_not_file", InvalidInput, "The custom root CA path is not a regular file";
     TLS_CUSTOM_ROOT_CA_TOO_LARGE = "tls_custom_root_ca_too_large", ResourceLimit, "The custom root CA exceeds its byte limit";
     TLS_CUSTOM_ROOT_CA_UNREADABLE = "tls_custom_root_ca_unreadable", InvalidInput, "The direct connection TLS policy is invalid";
+    TLS_DRIVER_LOWERING_FAILED = "tls_driver_lowering_failed", InvalidInput, "The TLS policy could not be lowered to the provider driver";
     TLS_NATIVE_ROOTS_UNAVAILABLE = "tls_native_roots_unavailable", UnsupportedCapability, "The platform's native root certificates are unavailable";
     TOO_MANY_BINDINGS = "too_many_bindings", ResourceLimit, "binding ordinal exceeds the canonical ID range";
     TOO_MANY_FUNCTION_PARAMETERS = "too_many_function_parameters", ResourceLimit, "function parameter count exceeds the canonical collection limit";

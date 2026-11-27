@@ -186,6 +186,11 @@
       "message": "A provider attribute matches more than one projected field"
     },
     {
+      "category": "integrity",
+      "code": "ambiguous_provider_role",
+      "message": "The provider role maps to more than one projected role"
+    },
+    {
       "category": "invalid_input",
       "code": "ambiguous_reference_keys",
       "message": "Ambiguous reference keys"
@@ -1446,7 +1451,7 @@
       "message": "tuple-field reductions require distinct group fields"
     },
     {
-      "category": "integrity",
+      "category": "invalid_input",
       "code": "duplicate_field_token",
       "message": "The same projected ownership token appears more than once"
     },
@@ -1531,7 +1536,7 @@
       "message": "Duplicate role evidence"
     },
     {
-      "category": "integrity",
+      "category": "invalid_input",
       "code": "duplicate_role_token",
       "message": "The same projected role token appears more than once"
     },
@@ -2921,7 +2926,7 @@
       "message": "Manager filter predicate limit"
     },
     {
-      "category": "result_decode",
+      "category": "invalid_plan",
       "code": "manager_filter_query_shape_invalid",
       "message": "Manager filter query shape invalid"
     },
@@ -6356,6 +6361,11 @@
       "message": "create, complete-read, and query-token facets require exact multiplicity equality"
     },
     {
+      "category": "integrity",
+      "code": "projected_player_type_ambiguous",
+      "message": "The provider role player label does not select one projected type"
+    },
+    {
       "category": "resource_limit",
       "code": "projected_query_allocation_exhausted",
       "message": "The projected query result could not reserve bounded materialization storage"
@@ -6709,6 +6719,11 @@
       "category": "invalid_input",
       "code": "proxy_header_invalid",
       "message": "a header name is set by the client itself"
+    },
+    {
+      "category": "provider",
+      "code": "proxy_http_status",
+      "message": "The proxy route answered with an unexpected HTTP status"
     },
     {
       "category": "resource_limit",
@@ -9704,6 +9719,11 @@
       "category": "invalid_input",
       "code": "tls_custom_root_ca_unreadable",
       "message": "The direct connection TLS policy is invalid"
+    },
+    {
+      "category": "invalid_input",
+      "code": "tls_driver_lowering_failed",
+      "message": "The TLS policy could not be lowered to the provider driver"
     },
     {
       "category": "unsupported_capability",
