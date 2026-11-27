@@ -954,7 +954,8 @@ fn generated_link_attaches_instead_of_replacing_existing_players() {
     let account = plan.exact(entity("account"));
     let membership = plan.exact(relation());
     // The link alone does not connect the two matches.
-    plan.cross(membership, account).link(membership, role(), account);
+    plan.cross(membership, account)
+        .link(membership, role(), account);
     let built = plan.build(&schema(), semantics()).unwrap();
     assert!(matches!(
         &built.pipeline()[1],
