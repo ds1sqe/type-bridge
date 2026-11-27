@@ -589,42 +589,10 @@ fn run_migration_merge(
             }
             print_merge_report(report);
         }
-        ReportOutput::Json => {
-            let text = |id| format!("\"{}\"", migration_id_text(id));
-            let arms = merge.map_or_else(Vec::new, |merge| {
-                merge
-                    .arms()
-                    .iter()
-                    .map(|arm| {
-                        format!(
-                            "{{\"id\":{},\"parent\":{},\"reversible\":{},\"safety\":\"{}\"}}",
-                            text(arm.manifest().id()),
-                            text(&arm.manifest().parents()[0]),
-                            arm.manifest().reversible(),
-                            rollback_safety_wire(arm.manifest().safety()),
-                        )
-                    })
-                    .collect()
-            });
-            let opaque = merge.map_or_else(Vec::new, |merge| {
-                opaque_transplants_json(merge.opaque_transplants())
-            });
-            let entries = report.canonical_json().map_err(display)?;
-            println!(
-                "{{\"arms\":[{}],\"base\":{},\"entries\":{},\"format\":\"typebridge.migration-merge-report/v1\",\"heads\":[{},{}],\"join\":{},\"opaque_transplants\":[{}],\"status\":\"{}\"}}",
-                arms.join(","),
-                base.map_or_else(|| "null".to_owned(), text),
-                String::from_utf8_lossy(&entries),
-                text(&heads[0]),
-                text(&heads[1]),
-                merge.map_or_else(
-                    || "null".to_owned(),
-                    |merge| text(merge.join().manifest().id())
-                ),
-                opaque.join(","),
-                if merge.is_some() { "merged" } else { "refused" },
-            );
-        }
+        ReportOutput::Json => println!(
+            "{}",
+            merge_report_json(heads, base, report, merge.map(|merge| merge.as_ref()))?
+        ),
     }
     match outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
@@ -666,17 +634,109 @@ fn opaque_transplants_json(
         type_bridge_contract::migration::MigrationId,
         type_bridge_contract::migration::MigrationStepId,
     )],
-) -> Vec<String> {
+) -> serde_json::Value {
     steps
         .iter()
         .map(|(migration, step)| {
-            format!(
-                "{{\"arm\":\"{}\",\"step\":\"{}\"}}",
-                migration_id_text(migration),
-                step.as_str()
-            )
+            serde_json::json!({"arm": migration_id_text(migration), "step": step.as_str()})
         })
         .collect()
+}
+
+/// Encode a report value as canonical JSON text.
+fn canonical_report(value: &serde_json::Value) -> Result<String, String> {
+    type_bridge_contract::codec::to_canonical_json(value)
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(display)
+}
+
+fn report_entries(
+    report: &type_bridge_schema_migration::SchemaMergeReport,
+) -> Result<serde_json::Value, String> {
+    serde_json::from_slice(&report.canonical_json().map_err(display)?).map_err(display)
+}
+
+/// The `typebridge.migration-merge-report/v1` document of `migration merge`.
+fn merge_report_json(
+    heads: &[type_bridge_contract::migration::MigrationId; 2],
+    base: Option<&type_bridge_contract::migration::MigrationId>,
+    report: &type_bridge_schema_migration::SchemaMergeReport,
+    merge: Option<&type_bridge_schema_migration::GeneratedMerge>,
+) -> Result<String, String> {
+    let arms = merge.map_or_else(Vec::new, |merge| {
+        merge
+            .arms()
+            .iter()
+            .map(|arm| {
+                let manifest = arm.manifest();
+                serde_json::json!({
+                    "id": migration_id_text(manifest.id()),
+                    "parent": migration_id_text(&manifest.parents()[0]),
+                    "reversible": manifest.reversible(),
+                    "safety": rollback_safety_wire(manifest.safety()),
+                })
+            })
+            .collect()
+    });
+    canonical_report(&serde_json::json!({
+        "arms": arms,
+        "base": base.map(migration_id_text),
+        "entries": report_entries(report)?,
+        "format": "typebridge.migration-merge-report/v1",
+        "heads": [migration_id_text(&heads[0]), migration_id_text(&heads[1])],
+        "join": merge.map(|merge| migration_id_text(merge.join().manifest().id())),
+        "opaque_transplants": merge.map_or_else(
+            || serde_json::json!([]),
+            |merge| opaque_transplants_json(merge.opaque_transplants())
+        ),
+        "status": if merge.is_some() { "merged" } else { "refused" },
+    }))
+}
+
+/// The `typebridge.migration-rebase-report/v1` document of `migration rebase`.
+fn rebase_report_json(
+    heads: [&type_bridge_contract::migration::MigrationId; 2],
+    base: Option<&type_bridge_contract::migration::MigrationId>,
+    report: &type_bridge_schema_migration::SchemaMergeReport,
+    rebase: Option<&type_bridge_schema_migration::GeneratedRebase>,
+    environments: &[&str],
+) -> Result<String, String> {
+    let ids = |ids: &[type_bridge_contract::migration::MigrationId]| {
+        ids.iter().map(migration_id_text).collect::<Vec<_>>()
+    };
+    let migrations = rebase.map_or_else(Vec::new, |rebase| {
+        rebase
+            .migrations()
+            .iter()
+            .map(|rebased| {
+                let manifest = rebased.migration().manifest();
+                serde_json::json!({
+                    "id": migration_id_text(manifest.id()),
+                    "parent": migration_id_text(&manifest.parents()[0]),
+                    "replaces": migration_id_text(rebased.replaces()),
+                    "reversible": manifest.reversible(),
+                    "safety": rollback_safety_wire(manifest.safety()),
+                })
+            })
+            .collect()
+    });
+    canonical_report(&serde_json::json!({
+        "base": base.map(migration_id_text),
+        "branch": migration_id_text(heads[1]),
+        "entries": report_entries(report)?,
+        "environments": environments,
+        "format": "typebridge.migration-rebase-report/v1",
+        "migrations": migrations,
+        "onto": migration_id_text(heads[0]),
+        "opaque_transplants": rebase.map_or_else(
+            || serde_json::json!([]),
+            |rebase| opaque_transplants_json(rebase.opaque_transplants())
+        ),
+        "reaches_workspace": rebase.map(|rebase| rebase.reaches_workspace()),
+        "removed": rebase.map_or_else(Vec::new, |rebase| ids(rebase.removed())),
+        "skipped": rebase.map_or_else(Vec::new, |rebase| ids(rebase.skipped())),
+        "status": if rebase.is_some() { "rebased" } else { "refused" },
+    }))
 }
 
 fn run_migration_rebase(
@@ -800,61 +860,16 @@ fn run_migration_rebase(
                 );
             }
         }
-        ReportOutput::Json => {
-            let text = |id: &type_bridge_contract::migration::MigrationId| {
-                format!("\"{}\"", migration_id_text(id))
-            };
-            let list = |ids: &[type_bridge_contract::migration::MigrationId]| {
-                ids.iter().map(text).collect::<Vec<_>>().join(",")
-            };
-            let migrations = rebase.map_or_else(Vec::new, |rebase| {
-                rebase
-                    .migrations()
-                    .iter()
-                    .map(|rebased| {
-                        let manifest = rebased.migration().manifest();
-                        format!(
-                            "{{\"id\":{},\"parent\":{},\"replaces\":{},\"reversible\":{},\"safety\":\"{}\"}}",
-                            text(manifest.id()),
-                            text(&manifest.parents()[0]),
-                            text(rebased.replaces()),
-                            manifest.reversible(),
-                            rollback_safety_wire(manifest.safety()),
-                        )
-                    })
-                    .collect()
-            });
-            let entries = report.canonical_json().map_err(display)?;
-            println!(
-                "{{\"base\":{},\"branch\":{},\"entries\":{},\"environments\":[{}],\"format\":\"typebridge.migration-rebase-report/v1\",\"migrations\":[{}],\"onto\":{},\"opaque_transplants\":[{}],\"reaches_workspace\":{},\"removed\":[{}],\"skipped\":[{}],\"status\":\"{}\"}}",
-                base.map_or_else(|| "null".to_owned(), text),
-                text(heads[1]),
-                String::from_utf8_lossy(&entries),
-                names
-                    .iter()
-                    .map(|name| format!("\"{name}\""))
-                    .collect::<Vec<_>>()
-                    .join(","),
-                migrations.join(","),
-                text(heads[0]),
-                rebase
-                    .map_or_else(Vec::new, |rebase| opaque_transplants_json(
-                        rebase.opaque_transplants()
-                    ))
-                    .join(","),
-                rebase.map_or_else(
-                    || "null".to_owned(),
-                    |rebase| rebase.reaches_workspace().to_string()
-                ),
-                rebase.map_or_else(String::new, |rebase| list(rebase.removed())),
-                rebase.map_or_else(String::new, |rebase| list(rebase.skipped())),
-                if rebase.is_some() {
-                    "rebased"
-                } else {
-                    "refused"
-                },
-            );
-        }
+        ReportOutput::Json => println!(
+            "{}",
+            rebase_report_json(
+                heads,
+                base,
+                report,
+                rebase.map(|rebase| rebase.as_ref()),
+                &names
+            )?
+        ),
     }
     match outcome {
         MigrationRebaseOutcome::Rebased(_) => Ok(()),
@@ -3664,6 +3679,119 @@ mod migration_command_tests {
             error.contains("workspace_migration_unbundle_directory_not_empty"),
             "{error}"
         );
+    }
+
+    /// The merge and rebase reports the migration reference shows: branches
+    /// `0002_company` and `0002_team` of `0001_person` in app `example`.
+    fn reference_reports() -> (String, String) {
+        let branched = || {
+            let directory = tempfile::tempdir().expect("workspace directory");
+            let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+            let config = fs::read_to_string(&manifest)
+                .unwrap()
+                .replace(
+                    "managed-scope: command-test",
+                    "managed-scope: example-schema",
+                )
+                .replace("app-label: commandtest", "app-label: example");
+            fs::write(&manifest, config).unwrap();
+            let migrations = directory.path().join("migrations/v2");
+            let held = directory.path().join("held");
+            fs::create_dir(&held).unwrap();
+            let schema = |entities: &str| {
+                fs::write(
+                    directory.path().join("schema/fragments/model.yaml"),
+                    format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+                )
+                .unwrap();
+            };
+            let make = |name: &str| {
+                run(&Cli {
+                    manifest: manifest.clone(),
+                    command: Command::Migration {
+                        command: MigrationCommand::Make {
+                            name: name.to_owned(),
+                            backfill_intent: None,
+                            data_step: Vec::new(),
+                        },
+                    },
+                })
+                .unwrap();
+            };
+            schema("person: {}");
+            make("person");
+            schema("person: {}, company: {}");
+            make("company");
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(migrations.join(file), held.join(file)).unwrap();
+            }
+            schema("person: {}, team: {}");
+            make("team");
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(held.join(file), migrations.join(file)).unwrap();
+            }
+            schema("person: {}, company: {}, team: {}");
+            let workspace = load_workspace(&manifest).unwrap();
+            (directory, workspace)
+        };
+        let id = |text: &str| parse_migration_id(text, "reference").unwrap();
+        let base = id("example/0001_person");
+
+        let (_merged, workspace) = branched();
+        let authority = workspace.open_migration_directory().unwrap();
+        let type_bridge_workspace::MigrationMergeOutcome::Merged(merge) = workspace
+            .migration_merge_in(&authority, "sync", None)
+            .unwrap()
+        else {
+            panic!("the reference merge keeps both sides");
+        };
+        let merge_report =
+            merge_report_json(merge.heads(), Some(&base), merge.report(), Some(&merge)).unwrap();
+
+        let (_rebased, workspace) = branched();
+        let authority = workspace.open_migration_directory().unwrap();
+        let none = BTreeSet::new();
+        let onto = id("example/0002_company");
+        let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
+            .migration_rebase_in(&authority, &onto, None, &[("staging", &none)])
+            .unwrap()
+        else {
+            panic!("the reference rebase keeps both sides");
+        };
+        let rebase_report = rebase_report_json(
+            [rebase.onto(), rebase.branch()],
+            Some(&base),
+            rebase.report(),
+            Some(&rebase),
+            &["staging"],
+        )
+        .unwrap();
+        (merge_report, rebase_report)
+    }
+
+    fn reference_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../../tests/contracts/migration/{name}"))
+    }
+
+    #[test]
+    fn the_referenced_merge_and_rebase_reports_are_re_derived() {
+        let (merge, rebase) = reference_reports();
+        for (name, report) in [("merge-report.json", merge), ("rebase-report.json", rebase)] {
+            assert_eq!(
+                fs::read_to_string(reference_fixture(name)).unwrap(),
+                report,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "rewrites committed fixtures; run explicitly and review the diff"]
+    fn regenerate_the_referenced_reports() {
+        let (merge, rebase) = reference_reports();
+        fs::write(reference_fixture("merge-report.json"), merge).unwrap();
+        fs::write(reference_fixture("rebase-report.json"), rebase).unwrap();
     }
 
     #[test]
