@@ -11829,6 +11829,11 @@ mod tests {
                 assert_eq!(status, TypeBridgeStatus::InvalidArgument);
                 assert!(result.is_null());
                 assert_eq!(unsafe { diagnostic_code(diagnostics) }, code);
+                assert_eq!(
+                    unsafe { diagnostic_category(diagnostics) },
+                    TypeBridgeExecutionDiagnosticCategory::Cardinality,
+                    "{code}"
+                );
                 // SAFETY: diagnostics owner is unique.
                 unsafe { close_diagnostics(&mut diagnostics) };
             } else {
