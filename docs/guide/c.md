@@ -219,7 +219,10 @@ A raw commit has no typed failure, so it reports a lost race as
 `TYPE_BRIDGE_STATUS_COMMIT_REJECTED`, never `COMMIT_CONFLICT`. A rejection
 while a plan runs (failure phase `query`), a rollback-only commit, a
 lifecycle refusal and a pending answer read after a failed commit return
-`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`. One reader keeps its earlier status:
+after a commit whose outcome is unknown, `type_bridge_pending_query_result`
+returns `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN`, where the other pending
+readers return `EXECUTION_FAILED`.
 Commit diagnostics keep the `commit_definitely_aborted`,
 `commit_outcome_unknown` and `provider_operation_failed` codes, paths and
 details; the typed failure (`retry_safe`, `code`, `rejection`, `lock_kind`,
