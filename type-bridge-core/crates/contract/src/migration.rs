@@ -20,6 +20,8 @@ use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 
 /// Exact canonical migration format discriminator.
 pub const MIGRATION_FORMAT_V1: &str = "typebridge.migration/v1";
+/// Exact discriminator of the join manifest format.
+pub const MIGRATION_FORMAT_V2: &str = "typebridge.migration/v2";
 // Pre-release wire ledger: migration/v1 gained assertion steps and the manifest
 // lowering-profile binding while legacy schema-only canonical bytes stay unchanged.
 /// Fingerprint domain for compound migration ledger keys.
@@ -156,32 +158,46 @@ impl MigrationId {
     }
 }
 
-/// The closed canonical migration format admitted by this contract revision.
+/// The closed canonical migration formats admitted by this contract revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MigrationFormat;
+pub enum MigrationFormat {
+    /// Every manifest except a join: ordinary migrations and both bridges.
+    V1,
+    /// A step-free join of two or more parents that reach one state.
+    ///
+    /// The version exists so readers that do not know the join's
+    /// applied-set rule refuse a history containing one.
+    V2,
+}
 
 impl MigrationFormat {
-    /// The initial canonical migration format.
-    pub const V1: Self = Self;
-
     /// Validate an exact migration format discriminator.
     pub fn new(value: &str) -> Result<Self, Diagnostic> {
-        if value == MIGRATION_FORMAT_V1 {
-            Ok(Self::V1)
-        } else {
-            Err(Diagnostic::stable(
+        match value {
+            MIGRATION_FORMAT_V1 => Ok(Self::V1),
+            MIGRATION_FORMAT_V2 => Ok(Self::V2),
+            _ => Err(Diagnostic::stable(
                 DiagnosticCategory::InvalidContract,
                 "unsupported_migration_format",
                 "canonical migration format is not supported",
             )
             .with_detail("actual", value.to_owned())
-            .with_detail("supported", MIGRATION_FORMAT_V1))
+            .with_detail(
+                "supported",
+                vec![
+                    MIGRATION_FORMAT_V1.to_owned(),
+                    MIGRATION_FORMAT_V2.to_owned(),
+                ],
+            )),
         }
     }
 
     /// Return the exact wire discriminator.
     pub const fn as_str(self) -> &'static str {
-        MIGRATION_FORMAT_V1
+        match self {
+            Self::V1 => MIGRATION_FORMAT_V1,
+            Self::V2 => MIGRATION_FORMAT_V2,
+        }
     }
 }
 

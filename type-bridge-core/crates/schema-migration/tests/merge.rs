@@ -758,29 +758,37 @@ fn heads_without_a_common_ancestor_merge_from_genesis() {
 
 #[test]
 fn criss_cross_bases_must_reach_one_schema() {
-    // Both heads descend from both roots. The graph does not check that a
-    // merge's parents converge, so the roots may reach different schemas.
+    // Both heads merge one path from each root; a merge's parents converge,
+    // but the roots themselves may reach different schemas.
     let history = |second_root: &str| {
+        let (left, right) = (
+            "entity x; entity y; entity l;",
+            "entity x; entity y; entity r;",
+        );
         MigrationHistoryGraph::from_verified([
             manifest("0001_x", &[], "", "entity x;"),
             manifest("0001_y", &[], "", second_root),
+            manifest("0002_lx", &["0001_x"], "entity x;", left),
+            manifest("0002_ly", &["0001_y"], second_root, left),
+            manifest("0002_rx", &["0001_x"], "entity x;", right),
+            manifest("0002_ry", &["0001_y"], second_root, right),
             manifest(
-                "0002_left",
-                &["0001_x", "0001_y"],
-                "entity x;",
-                "entity x; entity l;",
+                "0003_left",
+                &["0002_lx", "0002_ly"],
+                left,
+                "entity x; entity y; entity l; entity m;",
             ),
             manifest(
-                "0002_right",
-                &["0001_x", "0001_y"],
-                "entity x;",
-                "entity x; entity r;",
+                "0003_right",
+                &["0002_rx", "0002_ry"],
+                right,
+                "entity x; entity y; entity r; entity s;",
             ),
         ])
         .unwrap()
     };
     let error = history("entity y;")
-        .merge_base(&id("0002_left"), &id("0002_right"))
+        .merge_base(&id("0003_left"), &id("0003_right"))
         .unwrap_err();
     assert_eq!(error.code().as_str(), "migration_merge_ambiguous_base");
     assert_eq!(
@@ -792,7 +800,7 @@ fn criss_cross_bases_must_reach_one_schema() {
     );
     assert_eq!(
         history("entity x;")
-            .merge_base(&id("0002_left"), &id("0002_right"))
+            .merge_base(&id("0003_left"), &id("0003_right"))
             .unwrap(),
         MigrationMergeBase::Migration(id("0001_x"))
     );

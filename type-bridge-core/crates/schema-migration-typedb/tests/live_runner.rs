@@ -646,6 +646,187 @@ async fn runner_rolls_back_the_applied_head_and_reapplies() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head() {
+    let context = context();
+    let genesis = declared_facts(Vec::new());
+    let base_target = declared_facts(vec![type_fact("person")]);
+    let company = declared_facts(vec![type_fact("company"), type_fact("person")]);
+    let team = declared_facts(vec![type_fact("person"), type_fact("team")]);
+    let merged = declared_facts(vec![
+        type_fact("company"),
+        type_fact("person"),
+        type_fact("team"),
+    ]);
+    let manifest = |name: &str, parent: &VerifiedSchemaMigrationManifest, source, target| {
+        manifest_with_derived_assertions(name, vec![parent.id().clone()], source, target, &context)
+    };
+    let base = manifest_with_derived_assertions(
+        "0001_person",
+        Vec::new(),
+        &genesis,
+        &base_target,
+        &context,
+    );
+    let head_a = manifest("0002_company", &base, &base_target, &company);
+    let head_b = manifest("0002_team", &base, &base_target, &team);
+    // Each arm brings one head to the merged schema; the join names both.
+    let arm_a = manifest("0003_sync-arm-1", &head_a, &company, &merged);
+    let arm_b = manifest("0003_sync-arm-2", &head_b, &team, &merged);
+    let join = build_verified_manifest(
+        SchemaMigrationDraft::join(
+            migration_id("0003_sync"),
+            vec![arm_a.id().clone(), arm_b.id().clone()],
+        )
+        .expect("join draft"),
+        (arm_a.target_schema(), &context),
+    )
+    .expect("verified join");
+
+    let directory = TempDirectory::new();
+    for manifest in [&base, &head_a, &head_b] {
+        write_manifest(directory.path(), manifest);
+    }
+    let holder = LeaseHolderId::new("live-join").expect("holder");
+    let mut environments = Vec::new();
+    for (head, arm, other_arm, absent) in [
+        (&head_a, &arm_a, &arm_b, "entity team"),
+        (&head_b, &arm_b, &arm_a, "entity company"),
+    ] {
+        let (managed, journal) = databases().await;
+        let runner = TypeDbMigrationRunner::new(
+            Arc::clone(&managed),
+            Arc::clone(&journal),
+            genesis.clone(),
+            context.clone(),
+            SchemaLoweringBinding::for_context(&context).expect("lowering binding"),
+            MigrationSafetyPolicy::default_policy(),
+        );
+        let outcome = runner
+            .apply(
+                directory.path(),
+                &MigrationApplyTarget::Explicit(BTreeSet::from([head.id().clone()])),
+                &holder,
+                &[],
+            )
+            .await
+            .expect("apply one branch head");
+        assert!(matches!(
+            outcome,
+            MigrationDirectoryApplyOutcome::Executed(MigrationExecutionOutcome::Applied { .. })
+        ));
+        environments.push((managed, journal, runner, head, arm, other_arm, absent));
+    }
+    let two_heads = environments[0]
+        .2
+        .apply(
+            directory.path(),
+            &MigrationApplyTarget::DefaultHead,
+            &holder,
+            &[],
+        )
+        .await
+        .expect_err("two heads have no default head");
+    assert!(
+        two_heads
+            .to_string()
+            .contains("migration_history_ambiguous_default_head"),
+        "{two_heads}"
+    );
+
+    for manifest in [&arm_a, &arm_b, &join] {
+        write_manifest(directory.path(), manifest);
+    }
+    for (managed, _, runner, _, _, _, _) in &environments {
+        let outcome = runner
+            .apply(
+                directory.path(),
+                &MigrationApplyTarget::DefaultHead,
+                &holder,
+                &[],
+            )
+            .await
+            .expect("each head applies its own arm and the join");
+        assert!(matches!(
+            outcome,
+            MigrationDirectoryApplyOutcome::Executed(MigrationExecutionOutcome::Applied { .. })
+        ));
+        let export = managed.schema_text().await.expect("joined export");
+        for entity in ["entity company", "entity person", "entity team"] {
+            assert!(export.contains(entity), "{export}");
+        }
+        let report = runner
+            .verify(directory.path(), Some(&merged))
+            .await
+            .expect("joined verification");
+        assert!(report.is_clean(), "findings: {:?}", report.findings());
+        assert_eq!(report.applied_frontier(), &[join.id().clone()]);
+    }
+
+    for (managed, journal, runner, head, arm, other_arm, absent) in environments {
+        // The ledger records which arm ran: the other arm is not applied.
+        let foreign = runner
+            .rollback(
+                directory.path(),
+                &BTreeSet::from([join.id().clone(), other_arm.id().clone()]),
+                &holder,
+                &[],
+            )
+            .await
+            .expect_err("the other arm never ran here");
+        assert!(
+            foreign
+                .to_string()
+                .contains("migration_history_rollback_not_applied"),
+            "{foreign}"
+        );
+        let approval = MigrationApplyApproval::for_rollback(arm, SafetyClass::Destructive)
+            .expect("arm rollback approval");
+        let outcome = runner
+            .rollback(
+                directory.path(),
+                &BTreeSet::from([join.id().clone(), arm.id().clone()]),
+                &holder,
+                std::slice::from_ref(&approval),
+            )
+            .await
+            .expect("roll back the join and this database's arm");
+        assert!(matches!(
+            outcome,
+            MigrationDirectoryRollbackOutcome::Executed(
+                MigrationRollbackOutcome::RolledBack { .. }
+            )
+        ));
+        let export = managed.schema_text().await.expect("rolled-back export");
+        assert!(!export.contains(absent), "{export}");
+        let report = runner
+            .verify(directory.path(), None)
+            .await
+            .expect("rolled-back verification");
+        assert_eq!(report.applied_frontier(), &[head.id().clone()]);
+        assert_eq!(
+            report.observed_semantics(),
+            Some(head.target_state().managed_semantic_schema())
+        );
+        assert_eq!(
+            report.findings(),
+            [MigrationDriftFinding::PendingMigrations {
+                pending: vec![arm.id().clone(), join.id().clone()]
+            }]
+        );
+
+        journal
+            .delete_database()
+            .await
+            .expect("delete isolated journal database");
+        managed
+            .delete_database()
+            .await
+            .expect("delete isolated managed database");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
 async fn runner_verifies_the_migration_state_triad() {
     let (managed, journal) = databases().await;
     let context = context();

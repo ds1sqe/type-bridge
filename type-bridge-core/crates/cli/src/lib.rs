@@ -473,10 +473,7 @@ fn run_migration_rollback(
         .map_err(display_workspace)?;
     let removals = parse_migration_ids(&graph, removals, "rollback removal")?;
     let _ = bind_rollback_approvals(&graph, approvals)?;
-    let applied = graph
-        .manifests()
-        .map(|(id, _)| id.clone())
-        .collect::<BTreeSet<_>>();
+    let applied = graph.rollback_preview_basis(&removals).map_err(display)?;
     let lowering =
         type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
             .map_err(display)?;
@@ -2839,6 +2836,57 @@ mod migration_command_tests {
                 .join("migrations/v2/0002_copy-name.tbmigration.json")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn rollback_preview_runs_while_the_history_has_two_heads() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let make = |entities: &str, name: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Make {
+                        name: name.to_owned(),
+                        backfill_intent: None,
+                        data_step: Vec::new(),
+                    },
+                },
+            })
+            .expect("migration make");
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        // Two branches authored from one head, as two developers would.
+        make("person: {}", "initial");
+        make("person: {}, company: {}", "company");
+        move_company(&migrations, &held);
+        make("person: {}, team: {}", "team");
+        move_company(&held, &migrations);
+
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        for head in ["commandtest/0002_team", "commandtest/0002_company"] {
+            run_migration_rollback(
+                &workspace,
+                "dev",
+                &[head.to_owned()],
+                &[],
+                false,
+                RollbackOutput::Text,
+            )
+            .expect("the preview assumes the database is at the removed head");
+        }
     }
 
     #[test]

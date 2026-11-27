@@ -6,8 +6,8 @@ use type_bridge_contract::managed_scope::{
     ManagedScopeBinding, ManagedScopeId, SemanticProfileBinding,
 };
 use type_bridge_contract::migration::{
-    CONDITIONAL_RESOLUTION_CAPABILITY, MIGRATION_FORMAT_V1, MigrationFormat, MigrationId,
-    MigrationManifestDigest, MigrationPlanFingerprint, MigrationStep, MigrationStepId,
+    CONDITIONAL_RESOLUTION_CAPABILITY, MIGRATION_FORMAT_V1, MIGRATION_FORMAT_V2, MigrationFormat,
+    MigrationId, MigrationManifestDigest, MigrationPlanFingerprint, MigrationStep, MigrationStepId,
     RecoveryPolicy, RetryPolicy, SchemaDeltaFingerprint, SchemaDeltaStep,
 };
 use type_bridge_contract::migration_assertion::{
@@ -142,7 +142,15 @@ fn identity_and_format_constructors_fail_closed() {
         br#""typebridge.migration/v1""#,
     );
     assert_eq!(
-        MigrationFormat::new("typebridge.migration/v2")
+        MigrationFormat::new(MIGRATION_FORMAT_V2).unwrap(),
+        MigrationFormat::V2
+    );
+    assert_eq!(
+        to_canonical_json(&MigrationFormat::V2).unwrap(),
+        br#""typebridge.migration/v2""#,
+    );
+    assert_eq!(
+        MigrationFormat::new("typebridge.migration/v3")
             .unwrap_err()
             .code()
             .as_str(),

@@ -8,7 +8,7 @@ use serde_json::Value;
 use type_bridge_contract::codec::from_canonical_json;
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::fingerprint::SemanticProfileId;
-use type_bridge_contract::migration::{MIGRATION_FORMAT_V1, MigrationId, MigrationManifestDigest};
+use type_bridge_contract::migration::{MigrationFormat, MigrationId, MigrationManifestDigest};
 use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_schema::ManagedDeltaContext;
 
@@ -227,6 +227,26 @@ impl MigrationHistoryGraph {
 
         let topological = topological_order(&parents, &children)?;
         validate_profile_lineage(&by_id, &parents, &children)?;
+        // Directory discovery replays each manifest from its first parent's
+        // target, but a history bundle carries its own source schemas, so the
+        // graph itself requires every edge to continue its parent exactly.
+        // The profile bridge's edge crosses profiles; the lineage rules above
+        // check it.
+        for (id, manifest) in &by_id {
+            if manifest.is_profile_bridge() {
+                continue;
+            }
+            for parent in &parents[id] {
+                if by_id[parent].target_state() != manifest.source_state() {
+                    return Err(graph_failure(
+                        "migration_history_parent_state_mismatch",
+                        "a migration does not start at its parent's verified target state",
+                    )
+                    .with_detail("migration_id", display_id(id))
+                    .with_detail("parent", display_id(parent)));
+                }
+            }
+        }
         let heads = children
             .iter()
             .filter(|(_, children)| children.is_empty())
@@ -299,7 +319,11 @@ impl MigrationHistoryGraph {
         }
     }
 
-    /// Require an applied set to contain every ancestor of every applied node.
+    /// Require an applied set to be valid for this history.
+    ///
+    /// Every parent of an applied manifest must be applied, except that an
+    /// applied join needs only one applied parent: a database reaches a join
+    /// through one of its arms. Without joins this is downward closure.
     pub fn validate_applied(&self, applied: &BTreeSet<MigrationId>) -> Result<(), Diagnostic> {
         for id in applied {
             let direct = self.parents.get(id).ok_or_else(|| {
@@ -308,7 +332,15 @@ impl MigrationHistoryGraph {
                     "applied set contains an identity outside verified history",
                 )
             })?;
-            if direct.iter().any(|parent| !applied.contains(parent)) {
+            if self.manifests[id].is_join() {
+                if !direct.iter().any(|parent| applied.contains(parent)) {
+                    return Err(graph_failure(
+                        "migration_history_join_without_applied_parent",
+                        "an applied join has no applied parent",
+                    )
+                    .with_detail("migration_id", display_id(id)));
+                }
+            } else if direct.iter().any(|parent| !applied.contains(parent)) {
                 return Err(graph_failure(
                     "migration_history_applied_not_downward_closed",
                     "applied set omits an ancestor of an applied migration",
@@ -318,13 +350,34 @@ impl MigrationHistoryGraph {
         Ok(())
     }
 
+    /// Return the covered set: `applied` plus every ancestor of it.
+    ///
+    /// A covered manifest that is not applied lies on a branch an applied
+    /// join superseded, and is never planned. Without joins the covered set
+    /// equals `applied`.
+    pub fn covered(
+        &self,
+        applied: &BTreeSet<MigrationId>,
+    ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+        self.validate_applied(applied)?;
+        let mut covered = applied.clone();
+        for id in applied {
+            covered.extend(reachable(id, &self.parents));
+        }
+        Ok(covered)
+    }
+
     /// Return maximal applied nodes, which form the applied reachability frontier.
     pub fn applied_frontier(
         &self,
         applied: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
         self.validate_applied(applied)?;
-        Ok(applied
+        Ok(self.maximal(applied))
+    }
+
+    fn maximal(&self, applied: &BTreeSet<MigrationId>) -> Vec<MigrationId> {
+        applied
             .iter()
             .filter(|id| {
                 self.children[*id]
@@ -332,17 +385,43 @@ impl MigrationHistoryGraph {
                     .all(|child| !applied.contains(child))
             })
             .cloned()
-            .collect())
+            .collect()
     }
 
-    /// Plan the missing ancestor closure for explicit target nodes.
+    /// Plan the unapplied manifests that bring `applied` to `targets`.
+    ///
+    /// The walk goes down from each target and stops at applied manifests.
+    /// At an unapplied join it continues through one parent only: an applied
+    /// parent when there is one, else the smallest parent above the whole
+    /// applied frontier (every frontier member is that parent, one of its
+    /// ancestors, or another parent of the join); with none the join is
+    /// `migration_apply_join_unreachable`. Every other manifest continues
+    /// through all its parents. Reaching a manifest an applied join
+    /// superseded (covered but not applied) is
+    /// `migration_apply_target_superseded`. The result is in deterministic
+    /// topological order. Without joins this is the missing ancestor closure.
     pub fn plan_apply(
         &self,
         applied: &BTreeSet<MigrationId>,
         targets: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
-        self.validate_applied(applied)?;
-        let mut closure = BTreeSet::new();
+        let covered = self.covered(applied)?;
+        let frontier = self.maximal(applied);
+        let required = self.walk_apply(targets, applied, &covered, |join| {
+            self.reachable_join_parent(join, applied, &frontier)
+        })?;
+        order_apply_subset(&required, applied, &self.parents, &self.children)
+    }
+
+    /// Walk down from `targets`, returning the visited unapplied manifests.
+    fn walk_apply(
+        &self,
+        targets: &BTreeSet<MigrationId>,
+        applied: &BTreeSet<MigrationId>,
+        covered: &BTreeSet<MigrationId>,
+        join_parent: impl Fn(&MigrationId) -> Result<MigrationId, Diagnostic>,
+    ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+        let mut visited = BTreeSet::new();
         let mut pending = targets.iter().cloned().collect::<Vec<_>>();
         while let Some(id) = pending.pop() {
             let direct = self.parents.get(&id).ok_or_else(|| {
@@ -351,15 +430,102 @@ impl MigrationHistoryGraph {
                     "apply target is outside verified history",
                 )
             })?;
-            if closure.insert(id) {
+            if applied.contains(&id) {
+                continue;
+            }
+            if covered.contains(&id) {
+                return Err(graph_failure(
+                    "migration_apply_target_superseded",
+                    "the target builds on a migration an applied join superseded",
+                )
+                .with_detail("migration_id", display_id(&id)));
+            }
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            if self.manifests[&id].is_join() {
+                pending.push(join_parent(&id)?);
+            } else {
                 pending.extend(direct.iter().cloned());
             }
         }
-        let required = closure
-            .difference(applied)
+        Ok(visited)
+    }
+
+    fn reachable_join_parent(
+        &self,
+        join: &MigrationId,
+        applied: &BTreeSet<MigrationId>,
+        frontier: &[MigrationId],
+    ) -> Result<MigrationId, Diagnostic> {
+        let parents = &self.parents[join];
+        let candidates = parents
+            .iter()
+            .filter(|parent| {
+                let lineage = self.lineage(parent);
+                frontier
+                    .iter()
+                    .all(|member| lineage.contains(member) || parents.contains(member))
+            })
+            .collect::<Vec<_>>();
+        // An applied candidate needs no further work on its side.
+        candidates
+            .iter()
+            .find(|parent| applied.contains(**parent))
+            .or(candidates.first())
+            .map(|parent| (*parent).clone())
+            .ok_or_else(|| {
+                graph_failure(
+                    "migration_apply_join_unreachable",
+                    "no parent of the join continues the applied frontier",
+                )
+                .with_detail("migration_id", display_id(join))
+            })
+    }
+
+    /// Return `id` and every ancestor of it.
+    fn lineage(&self, id: &MigrationId) -> BTreeSet<MigrationId> {
+        let mut lineage = reachable(id, &self.parents);
+        lineage.insert(id.clone());
+        lineage
+    }
+
+    /// Return the applied set an offline rollback preview of `removals`
+    /// assumes, without reading any ledger.
+    ///
+    /// It is the apply path from an empty database of every head that is,
+    /// or descends from, a removal. At a join the path takes the smallest
+    /// parent that is, or descends from, a removal, else the smallest
+    /// parent. For a history with one head and no joins this is the whole
+    /// history. An identity outside history is
+    /// `migration_history_unknown_rollback_target`.
+    pub fn rollback_preview_basis(
+        &self,
+        removals: &BTreeSet<MigrationId>,
+    ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+        if removals.iter().any(|id| !self.manifests.contains_key(id)) {
+            return Err(graph_failure(
+                "migration_history_unknown_rollback_target",
+                "rollback target is outside verified history",
+            ));
+        }
+        let leads_to_removal = |id: &MigrationId| !self.lineage(id).is_disjoint(removals);
+        let heads = self
+            .heads
+            .iter()
+            .filter(|head| leads_to_removal(head))
             .cloned()
-            .collect::<BTreeSet<_>>();
-        order_apply_subset(&required, applied, &self.parents, &self.children)
+            .collect();
+        let none = BTreeSet::new();
+        self.walk_apply(&heads, &none, &none, |join| {
+            let parents = &self.parents[join];
+            Ok(parents
+                .iter()
+                .find(|parent| leads_to_removal(parent))
+                .or(parents.first())
+                .expect("a join has parents")
+                .clone())
+        })
     }
 
     /// Plan application to the sole implicit head.
@@ -493,7 +659,7 @@ pub fn canonical_history_declared_legacy_bridge_count_in(
 ) -> Result<usize, Diagnostic> {
     let mut count = 0usize;
     for candidate in collect_canonical_candidates(directory)? {
-        sniff_v1_format(&candidate.bytes)?;
+        sniff_format(&candidate.bytes)?;
         if peek_manifest_declares_legacy_bridge(&candidate.bytes)? {
             count = count.saturating_add(1);
         }
@@ -566,7 +732,7 @@ where
 {
     let mut verified = Vec::new();
     for candidate in collect_canonical_candidates(directory)? {
-        sniff_v1_format(&candidate.bytes)?;
+        sniff_format(&candidate.bytes)?;
         let manifest = verify(&candidate.path, &candidate.bytes)?;
         if encode_verified_manifest(&manifest)? != candidate.bytes {
             return Err(discovery_failure(
@@ -585,10 +751,11 @@ where
 /// Each manifest verifies against its authoring source schema: `genesis_source`
 /// for parentless manifests, otherwise its parents' verified target. Decoding
 /// therefore runs in dependency order regardless of filename order. A manifest
-/// with several parents is accepted only when every parent reached the same
-/// verified target state; divergent-branch merge sources are rejected until the
-/// merge-generation contract defines their recorded source. Every candidate
-/// must re-encode byte-identically through `decode_verified_manifest`.
+/// with several parents (a v1 merge or a v2 join) is accepted only when every
+/// parent reached the same verified target state
+/// (`migration_discovery_divergent_merge_sources`); divergent branches are
+/// joined through one arm per branch instead. Every candidate must re-encode
+/// byte-identically through `decode_verified_manifest`.
 pub fn discover_verified_migration_chain(
     directory: &Path,
     genesis_source: &DeclaredSchema,
@@ -746,7 +913,7 @@ fn discover_any_profile_history_in(
     let mut headers = Vec::with_capacity(candidates.len());
     let mut index_by_id = BTreeMap::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        sniff_v1_format(&candidate.bytes)?;
+        sniff_format(&candidate.bytes)?;
         let (id, parents) = peek_manifest_identity(&candidate.bytes)?;
         if index_by_id.insert(id.clone(), index).is_some() {
             return Err(discovery_failure(
@@ -1137,13 +1304,13 @@ fn open_directory(path: &Path) -> Result<MigrationDirectory, Diagnostic> {
     })
 }
 
-fn sniff_v1_format(bytes: &[u8]) -> Result<(), Diagnostic> {
+fn sniff_format(bytes: &[u8]) -> Result<(), Diagnostic> {
     let value = from_canonical_json::<Value>(bytes)?;
     let format = value
         .as_object()
         .and_then(|object| object.get("format"))
         .and_then(Value::as_str);
-    if format != Some(MIGRATION_FORMAT_V1) {
+    if format.is_none_or(|format| MigrationFormat::new(format).is_err()) {
         return Err(discovery_failure(
             "migration_discovery_unknown_format",
             "canonical migration format is absent or unsupported",
@@ -1255,6 +1422,10 @@ fn order_rollback_subset(
         ));
     }
     Ok(order)
+}
+
+fn display_id(id: &MigrationId) -> String {
+    format!("{}/{}", id.app_label().as_str(), id.name().as_str())
 }
 
 fn graph_failure(code: &'static str, message: &'static str) -> Diagnostic {

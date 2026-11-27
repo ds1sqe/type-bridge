@@ -1012,16 +1012,17 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
         block = live_3_13_6 if test == documented else rust_integration
         assert f"          {test}\n          --manifest-path" in block
     assert documented not in rust_integration
-    # The same live job gates two recovery probes, two bridged-history probes,
-    # generated Rust, generated C, and C runtime; the retired-server live
-    # probe was removed with its lane.
+    # The same live job gates two recovery probes, the joined-history probe,
+    # two bridged-history probes, generated Rust, generated C, and C runtime;
+    # the retired-server live probe was removed with its lane.
     assert (
-        rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 10
+        rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 11
     )
     assert "unsupported_server_apply_creates_neither_database_live" not in rust_integration
     for test in (
         "runner_rolls_back_the_applied_head_and_reapplies",
         "control_schema_and_fenced_lease_round_trip",
+        "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
         "a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server",
         "a_moved_environment_at_the_bridge_parent_records_the_bridge_once",
     ):

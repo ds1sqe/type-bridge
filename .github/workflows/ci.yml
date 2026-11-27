@@ -785,6 +785,18 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_runner
 
+      - name: Run joined-history apply and rollback from both heads
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
       - name: Run interrupted-plan fenced recovery lifecycle
         if: matrix.typedb-server == 'typedb/typedb:3.13.6'
         env:

@@ -106,6 +106,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     migration_recovery_tests = {
         "runner_rolls_back_the_applied_head_and_reapplies",
         "control_schema_and_fenced_lease_round_trip",
+        "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
     }
     # A 2.3.x-bridged 3.12 history replays and records its bridge on one server.
     profile_upgrade_tests = {
@@ -131,7 +132,12 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     # format-2 administration workspace their connected smoke applies.
     format2_writer = "write_format2_administration_workspace"
     assert workflow.count(gate_call) == (
-        len(positive_tests) + 9 + len(profile_upgrade_tests) + len(lane_3_13_6_tests) + 2
+        len(positive_tests)
+        + len(migration_recovery_tests)
+        + 7
+        + len(profile_upgrade_tests)
+        + len(lane_3_13_6_tests)
+        + 2
     )
     assert workflow.count(f"          {format2_writer}\n") == 2
     for selector in (
@@ -140,7 +146,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     ):
         assert workflow.count(selector) == 1
     # The retired-server migration probe left with its local server branch.
-    assert local.count(gate_call) == 18
+    assert local.count(gate_call) == 19
     assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
     for selector in lane_3_13_6_tests:
         assert _name_count(workflow, selector) == 1, selector
@@ -230,6 +236,9 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
         "Run interrupted-plan fenced recovery lifecycle": (
             "control_schema_and_fenced_lease_round_trip"
         ),
+        "Run joined-history apply and rollback from both heads": (
+            "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head"
+        ),
     }.items():
         step = steps[name]
         assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
@@ -248,6 +257,11 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
     assert recovery["env"]["TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE"] == (
         "type_bridge_ci_recovery"
     )
+
+    join = steps["Run joined-history apply and rollback from both heads"]
+    assert "--locked" in join["run"]
+    assert "--test live_runner" in join["run"]
+    assert join["env"]["TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE"] == "type_bridge_ci_join"
 
 
 def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
@@ -361,6 +375,10 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
         (
             "type-bridge-core/crates/schema-migration-typedb/tests/live_store.rs",
             "control_schema_and_fenced_lease_round_trip",
+        ),
+        (
+            "type-bridge-core/crates/schema-migration-typedb/tests/live_runner.rs",
+            "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
         ),
     ),
 )

@@ -658,6 +658,15 @@ run_live_migration_steps() {
             runner_rolls_back_the_applied_head_and_reapplies \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_runner
+    run_step "joined history applies and rolls back from both heads" \
+        run_with_timeout 10m \
+        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_join_${$}" \
+            "${migration_profile_env[@]}" \
+        bash scripts/ci/run_exact_ignored_rust_test.sh \
+            databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head \
+            --manifest-path type-bridge-core/Cargo.toml --locked \
+            -p type-bridge-schema-migration-typedb --test live_runner
     run_step "interrupted-plan fenced recovery lifecycle" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \

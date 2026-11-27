@@ -26,8 +26,9 @@ use crate::manifest::delta_diagnostic;
 /// proposed repair.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MigrationDriftFinding {
-    /// The applied ledger is not a valid downward-closed prefix/DAG frontier
-    /// of verified history, or its frontier identifies no single state.
+    /// The applied ledger is not a valid applied set of verified history,
+    /// its frontier identifies no single state, or the head cannot be
+    /// reached from it.
     AppliedLedger {
         /// The exact ledger validation failure.
         diagnostic: Diagnostic,
@@ -172,9 +173,14 @@ pub fn verify_migration_state(
     }
 
     if graph.applied_frontier(applied).is_ok() {
-        let pending = graph.plan_apply_to_default_head(applied)?;
-        if !pending.is_empty() {
-            findings.push(MigrationDriftFinding::PendingMigrations { pending });
+        match graph.plan_apply_to_default_head(applied) {
+            Ok(pending) if !pending.is_empty() => {
+                findings.push(MigrationDriftFinding::PendingMigrations { pending });
+            }
+            Ok(_) => {}
+            // The ledger sits on a branch the head no longer reaches: an
+            // applied join superseded it, or no join parent continues it.
+            Err(diagnostic) => findings.push(MigrationDriftFinding::AppliedLedger { diagnostic }),
         }
     }
 

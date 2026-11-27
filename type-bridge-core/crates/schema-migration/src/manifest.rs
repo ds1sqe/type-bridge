@@ -61,6 +61,7 @@ pub struct SchemaMigrationDraft {
     legacy_parents: Vec<LegacyMigrationReference>,
     legacy_applied_set: Option<LegacyAppliedSetDigest>,
     profile_bridge: Option<MigrationProfile>,
+    join: bool,
 }
 
 impl SchemaMigrationDraft {
@@ -114,7 +115,23 @@ impl SchemaMigrationDraft {
             legacy_parents: Vec::new(),
             legacy_applied_set: None,
             profile_bridge: None,
+            join: false,
         })
+    }
+
+    /// Construct the step-free join of two or more parents (format v2).
+    ///
+    /// Build it against the first (smallest) parent's verified target schema.
+    /// Its source and target are that one state; history graph validation
+    /// requires every parent to reach it exactly. A database applies the join
+    /// after one of its parents, so the join records which parent path ran.
+    pub fn join(id: MigrationId, parents: Vec<MigrationId>) -> Result<Self, Diagnostic> {
+        if parents.len() < 2 {
+            return Err(join_shape_failure());
+        }
+        let mut draft = Self::new(id, parents, Vec::<MigrationStep>::new())?;
+        draft.join = true;
+        Ok(draft)
     }
 
     /// Construct the zero-operation profile-upgrade bridge draft.
@@ -144,6 +161,7 @@ impl SchemaMigrationDraft {
             legacy_parents: Vec::new(),
             legacy_applied_set: None,
             profile_bridge: Some(from),
+            join: false,
         })
     }
 
@@ -189,6 +207,7 @@ impl SchemaMigrationDraft {
             legacy_parents,
             legacy_applied_set: Some(legacy_applied_set),
             profile_bridge: None,
+            join: false,
         })
     }
 
@@ -318,6 +337,11 @@ impl VerifiedSchemaMigrationManifest {
         self.profile_bridge.is_some()
     }
 
+    /// Return whether this manifest is a step-free join (format v2).
+    pub const fn is_join(&self) -> bool {
+        matches!(self.format, MigrationFormat::V2)
+    }
+
     /// Return the older profile a profile-upgrade bridge moves from (bridge only).
     pub const fn profile_bridge(&self) -> Option<&MigrationProfileBridge> {
         self.profile_bridge.as_ref()
@@ -433,6 +457,7 @@ fn rebuild_verified_manifest(
         legacy_parents,
         legacy_applied_set,
         profile_bridge,
+        join,
     } = draft;
     let profile_bridge = profile_bridge
         .map(|from| {
@@ -447,11 +472,11 @@ fn rebuild_verified_manifest(
                 "an ordinary migration cannot carry a legacy applied-set digest",
             ));
         }
-        if steps.is_empty() && profile_bridge.is_none() {
+        if steps.is_empty() && profile_bridge.is_none() && !join {
             return Err(failure(
                 DiagnosticCategory::InvalidContract,
                 "migration_manifest_empty_program",
-                "a migration without schema steps is valid only as a legacy-frontier or profile bridge",
+                "a migration without schema steps is valid only as a join, a legacy-frontier or a profile bridge",
             ));
         }
     } else {
@@ -667,7 +692,11 @@ fn rebuild_verified_manifest(
     };
     let plan_fingerprint = MigrationPlanFingerprint::compute(&steps)?;
     Ok(VerifiedSchemaMigrationManifest {
-        format: MigrationFormat::V1,
+        format: if join {
+            MigrationFormat::V2
+        } else {
+            MigrationFormat::V1
+        },
         id,
         legacy_parents,
         legacy_applied_set,
@@ -720,6 +749,14 @@ fn validate_profile_bridge_draft(
         .with_detail("to_profile", to.semantic_profile_id().as_str().to_owned()));
     }
     MigrationProfileBridge::resolve(from)
+}
+
+fn join_shape_failure() -> Diagnostic {
+    failure(
+        DiagnosticCategory::InvalidContract,
+        "migration_manifest_join_shape",
+        "a join carries at least two parents, no steps and no bridge members",
+    )
 }
 
 fn profile_bridge_shape_failure() -> Diagnostic {
@@ -1338,6 +1375,22 @@ impl ManifestCandidate {
         &self,
         context: (&DeclaredSchema, &ManagedDeltaContext),
     ) -> Result<SchemaMigrationDraft, Diagnostic> {
+        if MigrationFormat::new(&self.format)? == MigrationFormat::V2 {
+            if self.profile_bridge.is_some()
+                || !self.legacy_parents.is_empty()
+                || self.legacy_applied_set.is_some()
+                || !self.steps.is_empty()
+            {
+                return Err(join_shape_failure());
+            }
+            return SchemaMigrationDraft::join(
+                self.id.rebuild()?,
+                self.parents
+                    .iter()
+                    .map(MigrationIdCandidate::rebuild)
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
         if let Some(bridge) = &self.profile_bridge {
             if !self.legacy_parents.is_empty()
                 || self.legacy_applied_set.is_some()
