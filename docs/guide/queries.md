@@ -189,4 +189,6 @@ Raw byte-limit errors expose optional `details` with snake_case keys. `scope` id
 A provider refusal keeps TypeDB's text as `message`, verbatim; its `details`
 hold `status` and TypeDB's code as `provider_code`. A failed raw commit raises
 `CommitRejected` or `CommitOutcomeUnknown`; `CommitOutcomeUnknown` means
-durability must be checked.
+durability must be checked. Raw errors carry no typed failure, so a raw commit that loses a race
+(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
+`provider_code` detail is `STC2`.

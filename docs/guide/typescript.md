@@ -376,6 +376,9 @@ A failed raw query throws `RawQueryError`, a `TypeBridgeError` whose
 provider refusal, TypeDB's code as `provider_code`. A failed raw commit throws
 `CommitRejected` or `CommitOutcomeUnknown` instead. `CommitOutcomeUnknown`
 means a write may have committed; it does not authorize an automatic retry.
+Raw errors carry no typed failure, so a raw commit that loses a race
+(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
+`provider_code` detail is `STC2`.
 
 Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
 

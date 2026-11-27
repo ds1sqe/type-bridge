@@ -1012,6 +1012,9 @@ A failed raw query raises `RawQueryError`, a `TypeBridgeError` whose
 `message` is TypeDB's text, verbatim; `details` hold `status` and, for a
 provider refusal, TypeDB's code as `provider_code`, under code
 `provider_operation_failed`. A failed raw commit raises the commit classes.
+Raw errors carry no typed failure, so a raw commit that loses a race
+(`STC2`) raises `CommitRejected`, not `CommitConflict`; its
+`provider_code` detail is `STC2`.
 
 ```python
 # before
@@ -1059,6 +1062,12 @@ else if (error instanceof TypeBridgeError) console.log(error.category, error.cod
 | TypeScript `ProviderFailure` (`lock_kind`, `op_index`) | `Failure` (`lockKind`, `opIndex`) |
 | `error.failure.retry_safe` | `error.retry_safe` (`error.retrySafe`) |
 | `RawQueryError.status`, `provider_code`, `commit_outcome` (TypeScript `providerCode`, `commitOutcome`) | `details["status"]`, `details["provider_code"]`; the commit classes |
+
+A value read from the database that breaks an input rule, such as a
+stored string outside its regular expression, reports
+`stored_value_constraint_violation` (`integrity`) with the rule's code in
+the `rule` detail and the path and details the input refusal has. The same
+rule broken by a caller's value stays `invalid_input` under its own code.
 
 A query refusal's `message` is now its code's own text, so code that
 matched the per-category texts, such as "The typed query plan does not
