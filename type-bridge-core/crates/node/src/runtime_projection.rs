@@ -6393,6 +6393,11 @@ fn write_projected_scalar(output: &mut FallibleJsonWriter, value: &CanonicalValu
             write!(output, "{value}")?;
             output.write_char('"')?;
         }
+        // Signed zero travels as the string "-0": `JSON.stringify(-0)` is "0",
+        // so a numeric -0 loses its sign once JavaScript re-serializes it.
+        CanonicalValue::Double(value) if value.get() == 0.0 && value.get().is_sign_negative() => {
+            output.write_str("\"-0\"")?;
+        }
         CanonicalValue::Double(value) => {
             // Canonical doubles are finite. Rust's direct finite-f64 formatter
             // uses the shortest round-trippable representation without an
@@ -9317,6 +9322,10 @@ entities:
             (
                 CanonicalValue::Double(CanonicalDouble::new(1.5).unwrap()),
                 serde_json::json!({"valueType":"double","value":1.5}),
+            ),
+            (
+                CanonicalValue::Double(CanonicalDouble::new(-0.0).unwrap()),
+                serde_json::json!({"valueType":"double","value":"-0"}),
             ),
             (
                 CanonicalValue::Boolean(true),
