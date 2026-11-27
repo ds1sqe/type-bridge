@@ -953,9 +953,7 @@ fn generated_link_attaches_instead_of_replacing_existing_players() {
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     let membership = plan.exact(relation());
-    // The link alone does not connect the two matches.
-    plan.cross(membership, account)
-        .link(membership, role(), account);
+    plan.link(membership, role(), account);
     let built = plan.build(&schema(), semantics()).unwrap();
     assert!(matches!(
         &built.pipeline()[1],
@@ -2050,9 +2048,9 @@ fn read_plans_refuse_unconnected_bindings_unless_cross_joined() {
     };
     assert_eq!(code(&either(true)), None);
     assert_eq!(code(&either(false)), disconnected);
-    // A write is checked the same way: only a pattern, a declared cross
-    // join or a key lookup (`get`, at most one row) connects things, so a
-    // relation it inserts between two unrelated matches does not.
+    // A write is checked the same way; a relation it inserts between the
+    // two, a declared cross join, or a key lookup (`get`, at most one row)
+    // connects them.
     let write = |relate: &dyn Fn(
         &mut PlanBuilder,
         type_bridge_contract::migration_assertion::BindingId,
@@ -2080,7 +2078,7 @@ fn read_plans_refuse_unconnected_bindings_unless_cross_joined() {
             plan.thing_player(member, role(), left)
                 .thing_player(member, role(), right);
         })),
-        disconnected
+        None
     );
     assert_eq!(
         code(&write(&|plan, left, _| {

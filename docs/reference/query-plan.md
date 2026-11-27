@@ -556,11 +556,11 @@ value comparison connect the things whose fields, IIDs or lets they read; an
 `or` connects the pairs every branch connects, each branch joining
 transitively, through things of its own too; `not`, `optional` and a `let`
 alone connect nothing. `cross(left, right)` declares a cross join and
-is not part of the plan bytes. Writes follow the same rule: what a write
-stage relates (an inserted thing's players, a linked or unlinked pair) does
-not connect two matches. A thing pinned by a key lookup (its `@key`
-attribute equal to a literal or an input) multiplies rows by at most one
-and needs no connection, in reads and writes.
+is not part of the plan bytes. In a write, the players of an inserted or put
+thing, and a linked or unlinked relation and player, count as connected. A
+thing pinned by a key lookup (its `@key` attribute equal to a literal or an
+input) multiplies rows by at most one and needs no connection, in reads and
+writes.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it
 are optional columns, `null` in a row where the block does not match. They

@@ -307,6 +307,59 @@ fn stage_operands(stage: &mut Stage, f: &mut dyn FnMut(&mut QueryOperand, String
     }
 }
 
+/// The created bindings a write stage relates: the players of an inserted
+/// or put thing, and a relation with a player it links or unlinks.
+fn write_groups(
+    stage: &Stage,
+    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
+) -> Vec<BTreeSet<BindingId>> {
+    let pair = |relation: BindingId, player: BindingId| {
+        let mut group = anchors(relation);
+        group.extend(anchors(player));
+        group
+    };
+    match stage {
+        Stage::Insert { things } | Stage::Put { things, .. } => things
+            .iter()
+            .map(|thing| {
+                thing
+                    .players
+                    .iter()
+                    .flat_map(|(_, player)| anchors(*player))
+                    .collect()
+            })
+            .collect(),
+        Stage::Update { sets } => sets
+            .iter()
+            .filter_map(|set| match set {
+                Set::Link {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                Set::Field { .. } => None,
+            })
+            .collect(),
+        Stage::Attach { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                AttachItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                AttachItem::Has { .. } => None,
+            })
+            .collect(),
+        Stage::Delete { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                DeleteItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
 fn document_bindings(document: &mut ThingDocument, f: &mut dyn FnMut(&mut BindingId)) {
     f(&mut document.thing);
     for scalar in &mut document.scalars {
@@ -853,6 +906,11 @@ impl ReadPlan {
                 for group in positive_groups(read, &anchors) {
                     join(&mut parent, group);
                 }
+            }
+        }
+        for stage in &self.stages {
+            for group in write_groups(stage, &anchors) {
+                join(&mut parent, group);
             }
         }
         for (left, right) in crosses {
