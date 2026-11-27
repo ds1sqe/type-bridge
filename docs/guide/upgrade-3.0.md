@@ -987,7 +987,8 @@ no longer causes a coverage refusal.
 
 ## One error type
 
-Python and TypeScript raise every refusal as one `TypeBridgeError`, with
+Python and TypeScript raise every refusal as one `TypeBridgeError`, and Rust
+returns one `type_bridge::Error` (see [Rust](#rust) below), with
 one category set and one code table shared by every SDK. Each error has
 `category`, `code`, `message`, `path`, `details`, `failure` and
 `retry_safe` (`retrySafe` in TypeScript); `str(error)` is
@@ -1062,6 +1063,56 @@ else if (error instanceof TypeBridgeError) console.log(error.category, error.cod
 | TypeScript `ProviderFailure` (`lock_kind`, `op_index`) | `Failure` (`lockKind`, `opIndex`) |
 | `error.failure.retry_safe` | `error.retry_safe` (`error.retrySafe`) |
 | `RawQueryError.status`, `provider_code`, `commit_outcome` (TypeScript `providerCode`, `commitOutcome`) | `details["status"]`, `details["provider_code"]`; the commit classes |
+
+### Rust
+
+`type_bridge::Error` is one struct. `category()` returns the 13-value
+`ErrorCategory` and `code()` an `ErrorCode`; `message()`, `path()` (typed),
+`details()`, `failure()`, `commit_failure()` and `retry_safe()` complete it,
+and `Display` prints `code: message`.
+
+```rust
+// before
+match tx.commit().await {
+    Err(e) if e.failure.as_deref().is_some_and(|f| matches!(f,
+        Failure::Rejected { reason: Reason::Conflict { .. }, .. })) => retry(),
+    Err(e) if e.diagnostic().code().as_str() == "commit_outcome_unknown" => reconcile(),
+    Err(e) => return Err(e.into()),
+    Ok(()) => {}
+}
+match error.category() { ErrorCategory::QueryAuthoring => .., ErrorCategory::ModelValidation => .., _ => .. }
+error.code() == Some("query_plan_duration_range");
+
+// after
+use type_bridge::{CommitFailure, ErrorCategory, ErrorCode};
+if let Err(e) = tx.commit().await {
+    match e.commit_failure() {
+        Some(CommitFailure::Conflict) => retry(),
+        Some(CommitFailure::OutcomeUnknown) => reconcile(),
+        _ => return Err(e),
+    }
+}
+match error.category() { ErrorCategory::InvalidPlan => .., ErrorCategory::InvalidInput => .., _ => .. }
+error.code() == ErrorCode::QUERY_PLAN_DURATION_RANGE;
+```
+
+| Removed | Use |
+| --- | --- |
+| `Error` variants (`ModelValidation`, `Classified`, `SchemaVerification`, `Connection`, `QueryExecution`, `Transaction`, `NotFound`, `Database`, `Other`) | the accessors; match on `code()` or `category()` |
+| `ErrorCategory` values `connection`, `schema`, `model_validation`, `query_authoring`, `query_execution`, `remote`, `capability`, `not_found`, `lifecycle`, `database`, `other` | the 13 categories, by code: query authoring is `invalid_plan`, query execution and database `provider`, capability `unsupported_capability` |
+| `sdk_category()`, `model_validation_phase()`, `ModelValidationPhase`, `diagnostic_path()`, `ErrorDiagnostic`, `QueryDiagnosticCategory`, `ErrorDetail::QueryCategory` | `category()`, `path()`, `details()` |
+| `code() -> Option<&str>`, `path() -> Option<&[String]>`, `details() -> Option<&BTreeMap<..>>`, `failure() -> Option<Failure>` | `code() -> ErrorCode`, `path() -> &[ErrorPathSegment]`, `details() -> &BTreeMap<..>`, `failure() -> Option<&Failure>` |
+| `staged::CommitError`, `staged::PendingError` from `Transaction::{stage, commit, rollback, close}` and `Pending::get` | `Error`; the lifecycle codes `transaction_not_committed`, `transaction_closed`, `transaction_rolled_back`, `transaction_read_only` |
+| `RawQueryError` from `RawTransaction` and `execute_query`, `raw::CommitFailureCertainty` | `Error`: TypeDB's text in `message()`, `status` and `provider_code` in `details()`, the outcome in `commit_failure()` |
+| `ProxyExchange::exchange_raw` returning `RawQueryError` | return `Error`; build it with `Error::remote(code, message, source)` |
+
+Rust now reports the core codes instead of its 2.x renames, for example
+`mutation_rehydration_missing` for `missing_post_write_row`,
+`hydrated_type_mismatch` for `wrong_concrete_type`, `hydrated_iid_missing` for
+`missing_iid` and `hydrated_iid_mismatch` for `noncanonical_iid` on a provider
+row. A code an application transport passes to `Error::remote` that the table
+does not know is reported as `remote_code_unknown`, with the given code in the
+`remote_code` detail.
 
 A value read from the database that breaks an input rule, such as a
 stored string outside its regular expression, reports

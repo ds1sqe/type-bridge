@@ -519,50 +519,51 @@ A staged transaction sends its complete plan stack in one exchange at commit.
 
 ## Classified errors
 
-Handle failures through the stable category, code, path, and detail accessors.
-Human messages are diagnostic text and are not a machine-readable contract:
+Every fallible call returns `type_bridge::Error`. Handle it through the stable
+category and code; the message is diagnostic text, not a machine-readable
+contract. Each code has one category, from the same code table every SDK
+reports:
 
 ```rust
-use type_bridge::{Error, ErrorCategory, ModelValidationPhase};
+use type_bridge::{CommitFailure, Error, ErrorCategory, ErrorCode};
 
 fn inspect(error: &Error) {
+    if error.code() == ErrorCode::QUERY_PLAN_DURATION_RANGE {
+        eprintln!("compare a derived number or use equality");
+    }
     match error.category() {
-        ErrorCategory::QueryAuthoring => {
-            eprintln!("invalid query {} at {:?}", error.code().unwrap(), error.path());
+        ErrorCategory::InvalidPlan | ErrorCategory::InvalidInput => {
+            eprintln!("refused {} at {:?}", error.code(), error.path());
         }
-        ErrorCategory::ModelValidation => {
-            assert!(matches!(
-                error.model_validation_phase(),
-                Some(ModelValidationPhase::Input | ModelValidationPhase::Hydration)
-            ));
-        }
-        ErrorCategory::Capability | ErrorCategory::ResourceLimit => {
-            eprintln!("executor rejected {}: {}", error.code().unwrap(), error.message());
+        ErrorCategory::UnsupportedCapability | ErrorCategory::ResourceLimit => {
+            eprintln!("executor rejected {}: {}", error.code(), error.message());
         }
         _ => eprintln!("{error}"),
+    }
+    match error.commit_failure() {
+        Some(CommitFailure::Conflict) => eprintln!("run the whole transaction again"),
+        Some(CommitFailure::OutcomeUnknown) => eprintln!("reconcile before repeating it"),
+        _ => {}
     }
 }
 ```
 
-Direct and remote query paths map canonical failures to the same
-`ErrorCategory` and preserve stable codes and structured paths when supplied
-by the engine or remote diagnostic. Authenticated remote failures also expose
-their exact typed path through `diagnostic_path()` and deterministic detail map
-through `details()`. Generated manager and projected-batch failures additionally
-retain the binding-neutral category through `sdk_category()`; for example,
-`wrong_scalar_domain` reports `Some("invalid_input")` even though the released
-Rust compatibility category remains `ErrorCategory::ModelValidation`.
-Implementations of `ProxyExchange` should wrap
-application-owned transport failures with
-`Error::remote("stable_snake_case_code", message, source)`.
+Direct and remote query paths report the same code, typed `path()` and
+deterministic `details()`. `Display` prints `code: message`. A value read from
+the database that breaks an input rule is `stored_value_constraint_violation`
+(`integrity`) with the rule's code in the `rule` detail. Implementations of
+`ProxyExchange` wrap application-owned transport failures with
+`Error::remote("stable_snake_case_code", message, source)`; a code the table
+does not know is reported as `remote_code_unknown`, with the given code in the
+`remote_code` detail.
 
 Provider rejections expose `error.failure()` with the shared
-`type_bridge::failure::Failure` vocabulary. A rejected commit carries a reason,
-reported lock kind where applicable, and `retry_safe = true`; rerun the entire
-transaction on a fresh snapshot. An indeterminate outcome requires
-reconciliation before retry. Rejection diagnostics keep their released codes
-and add a `rejection` detail naming the reason. Staged errors additionally
-retain operation indexes and schema identities supplied by plan metadata.
+`type_bridge::failure::Failure` vocabulary. A failed commit names its outcome
+in `error.commit_failure()`: `Rejected`, `Conflict` or `OutcomeUnknown`.
+`error.retry_safe()` is false only for an unknown outcome: rerun the entire
+transaction on a fresh snapshot after a rejection, and reconcile before retry
+after an unknown outcome. Staged errors keep the failing plan's index in
+`path()` and the schema identities supplied by plan metadata.
 
 ## Raw TypeQL
 
@@ -614,8 +615,12 @@ request as its own transaction. A second query returns
 `raw_transaction_single_query` before I/O. After a proxy write or schema call,
 `commit()` succeeds without another request; `rollback()` returns
 `raw_transaction_already_committed`. A disabled endpoint returns `raw_disabled`.
-`RawQueryError` retains provider details and commit certainty; an uncertain
-commit has code `commit_outcome_unknown` and requires checking database state.
+A failed raw query keeps TypeDB's text as `message()`, verbatim, with
+`status` and TypeDB's code as `provider_code` in `details()`. A failed raw
+commit names its outcome in `commit_failure()`; raw errors carry no typed
+failure, so a raw commit that loses a race (`STC2`) is `Rejected`, not
+`Conflict`. An uncertain commit has code `commit_outcome_unknown` and requires
+checking database state.
 
 ## Value ranges
 

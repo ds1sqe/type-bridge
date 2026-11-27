@@ -443,10 +443,10 @@ many transactions run at once, is the application's policy.
 | Proxy transaction | `proxy.transaction("write")`, `proxy` from the generated package's `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
 | Stage, commit | `tx.stage(plan)`, `tx.commit()` | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
 | Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_pending_answer` |
-| Typed failure | `error.failure` | `error.failure` (`Failure`) | `CommitError.failure` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
-| Conflict | `CommitConflict` | `CommitConflict` | `Failure::Rejected { reason: Reason::Conflict { .. }, .. }` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
-| Retry safe | `error.retry_safe` | `error.retrySafe` | `failure.retry_safe()` | `failure.retry_safe` |
-| Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.diagnostic().code().as_str() == "commit_outcome_unknown"` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
+| Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
+| Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
+| Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |
+| Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.commit_failure() == Some(CommitFailure::OutcomeUnknown)` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
 | Discard, keep the transaction | `tx.rollback()` | `tx.rollback()` | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
 | Release | `tx.close()` | `tx.close()` | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
 
