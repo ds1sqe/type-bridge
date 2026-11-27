@@ -1773,6 +1773,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   The new generated names are reserved, so a schema
   whose names collide with them is refused at generation.
 
+- `type_bridge.debug.flush()` (Python) and `await debug.flush()`
+  (TypeScript) wait until every debug record emitted before the call has
+  reached `logging` or the Node listener, in emission order. Python blocks
+  with the GIL released, so the same call works in coroutines, and Ctrl-C
+  interrupts it; a forked child gets its own delivery thread. The Node
+  promise keeps the process alive until it settles and settles even when
+  the listener's worker has exited. Both return at once with nothing
+  queued. Rust and C deliver records synchronously and need no flush. See
+  [Debugging plans](docs/guide/debugging.md#wait-for-queued-records).
+
 ### Changed
 
 - Typed reads over 100k rows run faster than 2.3.3 at every join width on
