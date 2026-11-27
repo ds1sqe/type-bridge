@@ -137,31 +137,45 @@ fn built_purchase() -> QueryPlan {
     plan.build(&schema(), semantics()).unwrap()
 }
 
-/// The same purchase built by hand: bindings in creation order, the match
-/// in call order, the two updates sharing one stage.
+/// The same purchase built by hand in the canonical form: created things
+/// keep their ids, the match is sorted, derived bindings take the rest in
+/// first-occurrence order, the two updates share one stage, and the
+/// literals become parameters after the explicit columns.
 fn hand_built_purchase() -> QueryPlan {
+    let long = |n: u16, name: &str| {
+        InputColumn::new(
+            InputColumnId::new(n),
+            QueryVariable::new(name).unwrap(),
+            ValueTypeTag::Long,
+            false,
+        )
+    };
     let spec = PlanSpec {
         bindings: bindings(&[
             "item",
             "account",
             "item_item_id",
-            "account_id",
-            "item_stock",
             "item_price",
+            "item_stock",
             "account_balance",
-            "next_stock",
+            "account_id",
             "next_balance",
+            "next_stock",
             "purchase",
         ]),
         inputs: vec![
             column(0, "purchase_id"),
             column(1, "item_id"),
             column(2, "buyer_id"),
+            long(3, "stock"),
+            long(4, "stock_2"),
         ],
         given_rows: Some(vec![InputRow::new(vec![
             text("purchase-1"),
             text("item-1"),
             text("buyer-1"),
+            Some(CanonicalValue::Long(1)),
+            Some(CanonicalValue::Long(0)),
         ])]),
         operation: Operation::Write {
             returns: WriteReturns::Matched,
@@ -172,26 +186,30 @@ fn hand_built_purchase() -> QueryPlan {
                     pat(0, entity("item")),
                     pat(1, entity("account")),
                     has(0, 2, "item-id"),
-                    has(1, 3, "id"),
+                    has(0, 3, "price"),
                     has(0, 4, "stock"),
-                    has(0, 5, "price"),
-                    has(1, 6, "balance"),
-                    compare(ValueComparator::Equal, binding_operand(2), input_operand(1)),
-                    compare(ValueComparator::Equal, binding_operand(3), input_operand(2)),
-                    compare(ValueComparator::Greater, binding_operand(4), literal(0)),
-                    compare(
-                        ValueComparator::GreaterOrEqual,
-                        binding_operand(6),
-                        binding_operand(5),
-                    ),
+                    has(1, 5, "balance"),
+                    has(1, 6, "id"),
                     Pattern::Let {
                         binding: id(7),
-                        expr: sub(binding_operand(4), literal(1)),
+                        expr: sub(binding_operand(5), binding_operand(3)),
                     },
                     Pattern::Let {
                         binding: id(8),
-                        expr: sub(binding_operand(6), binding_operand(5)),
+                        expr: sub(binding_operand(4), input_operand(3)),
                     },
+                    compare(ValueComparator::Equal, binding_operand(2), input_operand(1)),
+                    compare(ValueComparator::Equal, binding_operand(6), input_operand(2)),
+                    compare(
+                        ValueComparator::Greater,
+                        binding_operand(4),
+                        input_operand(4),
+                    ),
+                    compare(
+                        ValueComparator::GreaterOrEqual,
+                        binding_operand(5),
+                        binding_operand(3),
+                    ),
                 ],
             },
             Stage::Update {
@@ -199,12 +217,12 @@ fn hand_built_purchase() -> QueryPlan {
                     Set::Field {
                         owner: id(0),
                         field: owns(entity("item"), "stock"),
-                        operand: binding_operand(7),
+                        operand: binding_operand(8),
                     },
                     Set::Field {
                         owner: id(1),
                         field: owns(entity("account"), "balance"),
-                        operand: binding_operand(8),
+                        operand: binding_operand(7),
                     },
                 ],
             },
@@ -239,7 +257,7 @@ fn builder_purchase_bytes_equal_the_hand_built_plan() {
 }
 
 #[test]
-fn implicit_purchase_equals_explicit_inputs_with_derived_names() {
+fn implicit_values_are_parameters_and_explicit_columns_keep_their_names() {
     fn purchase(implicit: bool) -> QueryPlan {
         let mut plan = PlanBuilder::new();
         let item = plan.exact(entity("item"));
@@ -327,21 +345,41 @@ fn implicit_purchase_equals_explicit_inputs_with_derived_names() {
         }
         plan.build(&schema(), semantics()).unwrap()
     }
+    let names = |plan: &QueryPlan| {
+        plan.inputs()
+            .iter()
+            .map(|input| input.public_name().as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // A `bind_value` cell is a literal, so it becomes a parameter named
+    // after what it compares or writes, like every literal.
     let implicit = purchase(true);
+    assert_eq!(
+        names(&implicit),
+        ["stock", "item_id", "id", "stock_2", "purchase_id"]
+    );
+    // Explicit columns keep the caller's names and ids; the literals follow.
     let explicit = purchase(false);
     assert_eq!(
+        names(&explicit),
+        [
+            "item_item_id_2",
+            "account_id_2",
+            "purchase_purchase_id",
+            "stock",
+            "stock_2"
+        ]
+    );
+    // The two forms are separate and give different bytes.
+    assert_ne!(
         implicit.canonical_bytes().unwrap(),
         explicit.canonical_bytes().unwrap()
-    );
-    assert_eq!(
-        implicit.fingerprint().unwrap(),
-        explicit.fingerprint().unwrap()
     );
 }
 
 #[test]
 fn implicit_names_share_the_binding_namespace_and_use_collision_suffixes() {
-    // Writes name implicit inputs after their site, avoiding binding names.
+    // A write names its values after the attribute it writes.
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     plan.field(account, attribute("score"));
@@ -350,8 +388,8 @@ fn implicit_names_share_the_binding_namespace_and_use_collision_suffixes() {
     plan.update(account, field("score"), first)
         .update(account, field("balance"), second);
     let built = plan.build(&schema(), semantics()).unwrap();
-    assert_eq!(built.inputs()[0].public_name().as_str(), "account_score_2");
-    assert_eq!(built.inputs()[1].public_name().as_str(), "account_balance");
+    assert_eq!(built.inputs()[0].public_name().as_str(), "score");
+    assert_eq!(built.inputs()[1].public_name().as_str(), "balance");
     assert_eq!(
         built.given_rows().unwrap()[0].values(),
         &[Some(CanonicalValue::Long(1)), Some(CanonicalValue::Long(2))]
@@ -641,7 +679,9 @@ fn builder_write_returning_rows_and_coalesced_stages() {
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     let peer = plan.exact(entity("account"));
-    plan.delete_field(account, field("score"))
+    // Nothing relates the two; the write declares its cross join.
+    plan.cross(account, peer)
+        .delete_field(account, field("score"))
         .delete_field(peer, field("score"))
         .returning(vec![account, peer]);
     let built = plan.build(&schema(), semantics()).unwrap();
@@ -961,10 +1001,15 @@ fn builder_fetch_matches_validated_document_plans() {
         };
         plan.fetch(account, vec![]);
         let built = plan.build(&schema(), semantics()).unwrap();
+        // An inserted value is a parameter, like every literal of a write.
         let mut spec = PlanSpec {
             bindings: bindings(&["account"]),
-            inputs: vec![],
-            given_rows: None,
+            inputs: if inserted {
+                vec![column(0, "id")]
+            } else {
+                vec![]
+            },
+            given_rows: inserted.then(|| vec![InputRow::new(vec![text("account-a")])]),
             operation: if inserted {
                 Operation::Write {
                     returns: WriteReturns::Rows,
@@ -977,7 +1022,7 @@ fn builder_fetch_matches_validated_document_plans() {
                     things: vec![InsertThing {
                         binding: account,
                         type_id: entity("account"),
-                        fields: vec![(field("id"), string("account-a"))],
+                        fields: vec![(field("id"), input_operand(0))],
                         players: vec![],
                     }],
                 }]
@@ -1101,7 +1146,8 @@ fn builder_fetch_remains_terminal_when_configured_before_a_write() {
         let account = plan.exact(entity("account"));
         if prior_write {
             let peer = plan.exact(entity("account"));
-            plan.update(peer, field("score"), literal(3));
+            plan.cross(account, peer)
+                .update(peer, field("score"), literal(3));
         }
         plan.fetch(account, vec![])
             .update(account, field("score"), literal(7));
@@ -2002,14 +2048,61 @@ fn read_plans_refuse_unconnected_bindings_unless_cross_joined() {
     };
     assert_eq!(code(&either(true)), None);
     assert_eq!(code(&either(false)), disconnected);
-    // Writes keep their rules; 12.2 decides theirs.
-    let mut write = PlanBuilder::new();
-    let left = write.exact(entity("account"));
-    let right = write.exact(entity("account"));
-    write
-        .update(left, field("score"), literal(1))
-        .update(right, field("score"), literal(2));
-    assert_eq!(code(&write), None);
+    // A write is checked the same way; a relation it inserts between the
+    // two, a declared cross join, or a key lookup (`get`, at most one row)
+    // connects them.
+    let write = |relate: &dyn Fn(
+        &mut PlanBuilder,
+        type_bridge_contract::migration_assertion::BindingId,
+        type_bridge_contract::migration_assertion::BindingId,
+    )| {
+        let mut write = PlanBuilder::new();
+        let left = write.exact(entity("account"));
+        let right = write.exact(entity("account"));
+        relate(&mut write, left, right);
+        write
+            .update(left, field("score"), literal(1))
+            .update(right, field("score"), literal(2));
+        write
+    };
+    assert_eq!(code(&write(&|_, _, _| {})), disconnected);
+    assert_eq!(
+        code(&write(&|plan, left, right| {
+            plan.cross(left, right);
+        })),
+        None
+    );
+    assert_eq!(
+        code(&write(&|plan, left, right| {
+            let member = plan.insert(relation());
+            plan.thing_player(member, role(), left)
+                .thing_player(member, role(), right);
+        })),
+        None
+    );
+    assert_eq!(
+        code(&write(&|plan, left, _| {
+            let key = plan.field(left, attribute("id"));
+            plan.compare(
+                binding_operand(key.get()),
+                ValueComparator::Equal,
+                string("a"),
+            );
+        })),
+        None
+    );
+    // A non-key equality pins nothing.
+    assert_eq!(
+        code(&write(&|plan, left, _| {
+            let score = plan.field(left, attribute("score"));
+            plan.compare(
+                binding_operand(score.get()),
+                ValueComparator::Equal,
+                literal(3),
+            );
+        })),
+        disconnected
+    );
 }
 
 #[test]
@@ -2247,4 +2340,77 @@ fn a_window_breaks_ties_by_its_visible_values_after_iids() {
         })
         .collect();
     assert_eq!(names, ["account_iid", "account_score"]);
+}
+
+#[test]
+fn write_plans_take_the_canonical_form() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+    // The order of a write's conditions cannot change its bytes.
+    let build = |swap: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let score = plan.field(account, attribute("score"));
+        let id = plan.field(account, attribute("id"));
+        let conditions = [
+            (
+                binding_operand(score.get()),
+                ValueComparator::Greater,
+                literal(0),
+            ),
+            (
+                binding_operand(id.get()),
+                ValueComparator::Equal,
+                string("a"),
+            ),
+        ];
+        for index in if swap { [1, 0] } else { [0, 1] } {
+            let (left, comparator, right) = conditions[index].clone();
+            plan.compare(left, comparator, right);
+        }
+        plan.update(account, field("score"), literal(9));
+        plan.build(&schema(), semantics())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+    assert_eq!(build(false), build(true));
+    // A window after a write is ordered by the IIDs of what it returns.
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    plan.update(account, field("score"), literal(1))
+        .limit(1)
+        .returning(vec![account]);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let iid = built
+        .bindings()
+        .iter()
+        .find(|binding| binding.variable().as_str() == "account_iid")
+        .expect("the tie-break")
+        .id();
+    assert!(
+        matches!(&built.pipeline()[1..], [
+            Stage::Update { .. },
+            Stage::Sort { terms },
+            Stage::Limit { rows: 1 },
+        ] if *terms == vec![OrderTerm::new(iid, OrderDirection::Ascending)]),
+        "{:?}",
+        built.pipeline()
+    );
+    // So is a window before one (`where.limit.set`).
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    plan.limit(1).update(account, field("score"), literal(1));
+    let built = plan.build(&schema(), semantics()).unwrap();
+    assert!(
+        matches!(
+            &built.pipeline()[1..],
+            [
+                Stage::Sort { .. },
+                Stage::Limit { rows: 1 },
+                Stage::Update { .. },
+            ]
+        ),
+        "{:?}",
+        built.pipeline()
+    );
 }

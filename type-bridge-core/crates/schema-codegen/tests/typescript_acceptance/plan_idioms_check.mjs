@@ -49,8 +49,14 @@ created.field(Purchase.orderId, orderId).player(Purchase.buyer, buyer).player(Pu
 p.fetch(created.thing(), [[Purchase.buyer, false], [Purchase.item, false]]);
 p.row([itemId.value("I1"), minimum.value(0n), accountId.value("A1"), decrement.value(1n), orderId.value("O1")]);
 const explicit = p.build(schemaAuthority());
-assert.deepEqual(order.canonicalBytes(), explicit.canonicalBytes());
-assert.equal(order.fingerprint(), explicit.fingerprint());
+// Generated code binds every value in place, so each becomes a parameter
+// named after what it compares or writes; explicit input columns keep the
+// caller's names, so the two spellings are separate forms.
+const inputNames = (plan) =>
+  JSON.parse(new TextDecoder().decode(plan.canonicalBytes())).inputs.map((column) => column.public_name);
+assert.deepEqual(inputNames(order), ["stock", "item_id", "id", "stock_2", "order_id"]);
+assert.deepEqual(inputNames(explicit), ["item_key", "item_stock_2", "account_key", "item_stock_3", "purchase_order_id"]);
+assert.notDeepEqual(order.canonicalBytes(), explicit.canonicalBytes());
 assert.ok(Plan.build(() => ManyItem.match("I4").set({ price: 2n })).canonicalBytes().length);
 assert.throws(() => Item.match("I1"), /plan_context_missing/);
 

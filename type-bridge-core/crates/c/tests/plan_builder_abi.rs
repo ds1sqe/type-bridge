@@ -1116,9 +1116,9 @@ fn typed_fields_key_and_expression_match_explicit_core_bytes() {
     use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
     use type_bridge_contract::migration_assertion::ValueComparator;
     use type_bridge_contract::query_plan::{ArithOp, Expr, PlanBuilder as CoreBuilder};
-    use type_bridge_contract::query_plan::{InputColumnId, QueryOperand};
+    use type_bridge_contract::query_plan::{QueryOperand, Site};
     use type_bridge_contract::schema::OwnsFactId;
-    use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
     let fixture = purchase_package();
     let package = OpenPackage::new(&fixture);
     let p = B::new();
@@ -1147,36 +1147,30 @@ fn typed_fields_key_and_expression_match_explicit_core_bytes() {
             )
         });
     }
+    // Typed calls bind their values in place; every value is a parameter
+    // in the canonical form, so the core oracle states them as literals.
+    let literal = |value| QueryOperand::Literal { value };
     let mut core = CoreBuilder::new();
     let model = TypeId::new(TypeKind::Entity, "item").unwrap();
     let item = core.exact(model.clone());
     let key = core.field(item, AttributeId::new("item-id").unwrap());
-    core.input("item_key", ValueTypeTag::String, false);
     core.compare(
         QueryOperand::Binding { binding: key },
         ValueComparator::Equal,
-        QueryOperand::Input {
-            column: InputColumnId::new(0),
-        },
+        literal(CanonicalValue::String(CanonicalString::new("I1").unwrap())),
     );
     let stock = core.field(item, AttributeId::new("stock").unwrap());
-    core.input("item_stock_2", ValueTypeTag::Long, false);
     core.compare(
         QueryOperand::Binding { binding: stock },
         ValueComparator::Greater,
-        QueryOperand::Input {
-            column: InputColumnId::new(1),
-        },
+        literal(CanonicalValue::Long(0)),
     );
-    core.input("item_stock_3", ValueTypeTag::Long, false);
-    let next = core.let_(
-        "item_stock_4",
+    let next = core.let_value(
+        Site::new(item, "stock"),
         Expr::Arith {
             op: ArithOp::Sub,
             lhs: Box::new(Expr::Operand(QueryOperand::Binding { binding: stock })),
-            rhs: Box::new(Expr::Operand(QueryOperand::Input {
-                column: InputColumnId::new(2),
-            })),
+            rhs: Box::new(Expr::Operand(literal(CanonicalValue::Long(1)))),
         },
     );
     core.update(
@@ -1184,11 +1178,6 @@ fn typed_fields_key_and_expression_match_explicit_core_bytes() {
         OwnsFactId::new(model, AttributeId::new("stock").unwrap()).unwrap(),
         QueryOperand::Binding { binding: next },
     );
-    core.row(vec![
-        Some(CanonicalValue::String(CanonicalString::new("I1").unwrap())),
-        Some(CanonicalValue::Long(0)),
-        Some(CanonicalValue::Long(1)),
-    ]);
     let expected = core
         .build(
             fixture.authority.declared_schema(),

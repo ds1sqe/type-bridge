@@ -1258,7 +1258,8 @@ impl PlanBuilder {
         } else {
             columns.to_vec()
         };
-        let spec = if self.writes() {
+        let spec = if self.writes() && (self.bulk_inputs || self.bulk_model.is_some()) {
+            // A bulk table keeps its rows as given and its stages as recorded.
             let mut pipeline = Vec::with_capacity(self.stages.len() + 2);
             if !self.patterns.is_empty() {
                 pipeline.push(Stage::Match {
@@ -1289,12 +1290,32 @@ impl PlanBuilder {
                 functions: vec![],
             }
         } else {
+            // A write's fetch sits in its stages: before the delete of the
+            // fetched thing (a snapshot), else after the last write.
+            let (stages, fetch) = if self.writes() {
+                let mut stages = self.stages.clone();
+                if let Some((after, document)) = fetch {
+                    let deletion = self.stages[after..].iter().position(|stage| {
+                        matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
+                            matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
+                        }))
+                    });
+                    let position = deletion.map_or(stages.len(), |offset| after + offset);
+                    stages.insert(position, Stage::Fetch(document.clone()));
+                }
+                (stages, None)
+            } else {
+                (
+                    self.stages.clone(),
+                    fetch.map(|(_, document)| document.clone()),
+                )
+            };
             let read = ReadPlan {
                 bindings: self.bindings.clone(),
                 origins: self.origins.clone(),
                 patterns: self.patterns.clone(),
-                stages: self.stages.clone(),
-                fetch: fetch.map(|(_, document)| document.clone()),
+                stages,
+                fetch,
                 output: columns,
                 operation,
                 inputs: self.inputs.clone(),

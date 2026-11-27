@@ -158,11 +158,11 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
       },
       {
         "id": 1,
-        "variable": "item_sku"
+        "variable": "item_price"
       },
       {
         "id": 2,
-        "variable": "item_stock"
+        "variable": "item_sku"
       },
       {
         "id": 3,
@@ -170,23 +170,23 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
       },
       {
         "id": 4,
-        "variable": "account_account_id"
+        "variable": "item_stock"
       },
       {
         "id": 5,
-        "variable": "account_balance"
+        "variable": "account_account_id"
       },
       {
         "id": 6,
-        "variable": "item_price"
+        "variable": "account_balance"
       },
       {
         "id": 7,
-        "variable": "item_stock_4"
+        "variable": "account_balance_2"
       },
       {
         "id": 8,
-        "variable": "account_balance_2"
+        "variable": "item_stock_2"
       },
       {
         "id": 9,
@@ -199,37 +199,37 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
       {
         "id": 0,
         "optional": false,
-        "public_name": "item_key",
-        "value_type": "string"
+        "public_name": "stock",
+        "value_type": "long"
       },
       {
         "id": 1,
         "optional": false,
-        "public_name": "item_stock_2",
-        "value_type": "long"
+        "public_name": "sku",
+        "value_type": "string"
       },
       {
         "id": 2,
         "optional": false,
-        "public_name": "account_key",
+        "public_name": "account_id",
         "value_type": "string"
       },
       {
         "id": 3,
         "optional": false,
-        "public_name": "item_stock_3",
+        "public_name": "stock_2",
         "value_type": "long"
       },
       {
         "id": 4,
         "optional": false,
-        "public_name": "order_line_order_id",
+        "public_name": "order_id",
         "value_type": "string"
       },
       {
         "id": 5,
         "optional": false,
-        "public_name": "order_line_quantity",
+        "public_name": "quantity",
         "value_type": "long"
       }
     ],
@@ -262,42 +262,6 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             }
           },
           {
-            "attribute": 1,
-            "attribute_id": "sku",
-            "kind": "has",
-            "owner": 0
-          },
-          {
-            "comparator": "equal",
-            "kind": "value",
-            "left": {
-              "binding": 1,
-              "kind": "binding"
-            },
-            "right": {
-              "column": 0,
-              "kind": "input"
-            }
-          },
-          {
-            "attribute": 2,
-            "attribute_id": "stock",
-            "kind": "has",
-            "owner": 0
-          },
-          {
-            "comparator": "greater",
-            "kind": "value",
-            "left": {
-              "binding": 2,
-              "kind": "binding"
-            },
-            "right": {
-              "column": 1,
-              "kind": "input"
-            }
-          },
-          {
             "binding": 3,
             "include_subtypes": false,
             "kind": "isa",
@@ -307,46 +271,34 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             }
           },
           {
-            "attribute": 4,
-            "attribute_id": "account-id",
-            "kind": "has",
-            "owner": 3
-          },
-          {
-            "comparator": "equal",
-            "kind": "value",
-            "left": {
-              "binding": 4,
-              "kind": "binding"
-            },
-            "right": {
-              "column": 2,
-              "kind": "input"
-            }
-          },
-          {
-            "attribute": 5,
-            "attribute_id": "balance",
-            "kind": "has",
-            "owner": 3
-          },
-          {
-            "attribute": 6,
+            "attribute": 1,
             "attribute_id": "price",
             "kind": "has",
             "owner": 0
           },
           {
-            "comparator": "greater_or_equal",
-            "kind": "value",
-            "left": {
-              "binding": 5,
-              "kind": "binding"
-            },
-            "right": {
-              "binding": 6,
-              "kind": "binding"
-            }
+            "attribute": 2,
+            "attribute_id": "sku",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "attribute": 4,
+            "attribute_id": "stock",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "attribute": 5,
+            "attribute_id": "account-id",
+            "kind": "has",
+            "owner": 3
+          },
+          {
+            "attribute": 6,
+            "attribute_id": "balance",
+            "kind": "has",
+            "owner": 3
           },
           {
             "binding": 7,
@@ -356,7 +308,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                 "lhs": {
                   "kind": "operand",
                   "value": {
-                    "binding": 2,
+                    "binding": 6,
                     "kind": "binding"
                   }
                 },
@@ -364,8 +316,8 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                 "rhs": {
                   "kind": "operand",
                   "value": {
-                    "column": 3,
-                    "kind": "input"
+                    "binding": 1,
+                    "kind": "binding"
                   }
                 }
               }
@@ -380,7 +332,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                 "lhs": {
                   "kind": "operand",
                   "value": {
-                    "binding": 5,
+                    "binding": 4,
                     "kind": "binding"
                   }
                 },
@@ -388,13 +340,61 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                 "rhs": {
                   "kind": "operand",
                   "value": {
-                    "binding": 6,
-                    "kind": "binding"
+                    "column": 0,
+                    "kind": "input"
                   }
                 }
               }
             },
             "kind": "let"
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 2,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 1,
+              "kind": "input"
+            }
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 5,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 2,
+              "kind": "input"
+            }
+          },
+          {
+            "comparator": "greater",
+            "kind": "value",
+            "left": {
+              "binding": 4,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 3,
+              "kind": "input"
+            }
+          },
+          {
+            "comparator": "greater_or_equal",
+            "kind": "value",
+            "left": {
+              "binding": 6,
+              "kind": "binding"
+            },
+            "right": {
+              "binding": 1,
+              "kind": "binding"
+            }
           }
         ]
       },
@@ -411,7 +411,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             },
             "kind": "field",
             "operand": {
-              "binding": 7,
+              "binding": 8,
               "kind": "binding"
             },
             "owner": 0
@@ -426,7 +426,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             },
             "kind": "field",
             "operand": {
-              "binding": 8,
+              "binding": 7,
               "kind": "binding"
             },
             "owner": 3
@@ -534,7 +534,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
 
 <!-- walkthrough:purchase:typeql -->
 ```typeql
-given $item_key: string, $item_stock_2: integer, $account_key: string, $item_stock_3: integer, $order_line_order_id: string, $order_line_quantity: integer; match $item isa! item; $item has sku $item_sku; $item_sku == $item_key; $item has stock $item_stock; $item_stock > $item_stock_2; $account isa! account; $account has account-id $account_account_id; $account_account_id == $account_key; $account has balance $account_balance; $item has price $item_price; $account_balance >= $item_price; let $item_stock_4 = ($item_stock - $item_stock_3); let $account_balance_2 = ($account_balance - $item_price); update $item has stock == $item_stock_4; $account has balance == $account_balance_2; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $order_id: string, $quantity: integer; match $item isa! item; $account isa! account; $item has price $item_price; $item has sku $item_sku; $item has stock $item_stock; $account has account-id $account_account_id; $account has balance $account_balance; $item_sku == $sku; $account_account_id == $account_id; $item_stock > $stock_2; $account_balance >= $item_price; let $account_balance_2 = ($account_balance - $item_price); let $item_stock_2 = ($item_stock - $stock); update $item has stock == $item_stock_2; $account has balance == $account_balance_2; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
 }; try { $order_line links (item: $PlanFetchRole1); 
  $PlanFetchRole1 isa! $PlanFetchRole1Type; 
@@ -554,32 +554,32 @@ given $item_key: string, $item_stock_2: integer, $account_key: string, $item_sto
     "inputs": [
       {
         "optional": false,
-        "public_name": "item_key",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "item_stock_2",
+        "public_name": "stock",
         "value_type": "integer"
       },
       {
         "optional": false,
-        "public_name": "account_key",
+        "public_name": "sku",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "item_stock_3",
+        "public_name": "account_id",
+        "value_type": "string"
+      },
+      {
+        "optional": false,
+        "public_name": "stock_2",
         "value_type": "integer"
       },
       {
         "optional": false,
-        "public_name": "order_line_order_id",
+        "public_name": "order_id",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "order_line_quantity",
+        "public_name": "quantity",
         "value_type": "integer"
       }
     ]
@@ -704,7 +704,7 @@ OK(tb_walkthrough_document_delete_returning(p, document, &selected));
       {
         "id": 0,
         "optional": false,
-        "public_name": "document_status_2",
+        "public_name": "status",
         "value_type": "string"
       }
     ],
@@ -794,9 +794,9 @@ OK(tb_walkthrough_document_delete_returning(p, document, &selected));
 
 <!-- walkthrough:delete_subtypes:typeql -->
 ```typeql
-given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status == $document_status_2; match $document isa! $PlanFetchType; fetch { "_iid": iid($document), "_type": label($PlanFetchType), "attributes": {  $document.*}};
+given $status: string; match $document isa document; $document has status $document_status; $document_status == $status; match $document isa! $PlanFetchType; fetch { "_iid": iid($document), "_type": label($PlanFetchType), "attributes": {  $document.*}};
 
-given $document_status_2: string; match $document isa document; $document has status $document_status; $document_status == $document_status_2; delete $document;
+given $status: string; match $document isa document; $document has status $document_status; $document_status == $status; delete $document;
 ```
 
 ### Input counts and columns
@@ -812,7 +812,7 @@ given $document_status_2: string; match $document isa document; $document has st
     "inputs": [
       {
         "optional": false,
-        "public_name": "document_status_2",
+        "public_name": "status",
         "value_type": "string"
       }
     ]
@@ -1922,13 +1922,13 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
         {
           "id": 0,
           "optional": false,
-          "public_name": "account_account_id",
+          "public_name": "account_id",
           "value_type": "string"
         },
         {
           "id": 1,
           "optional": false,
-          "public_name": "account_balance",
+          "public_name": "balance",
           "value_type": "long"
         }
       ],
@@ -2018,19 +2018,19 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
         {
           "id": 0,
           "optional": false,
-          "public_name": "item_price",
+          "public_name": "price",
           "value_type": "long"
         },
         {
           "id": 1,
           "optional": false,
-          "public_name": "item_sku",
+          "public_name": "sku",
           "value_type": "string"
         },
         {
           "id": 2,
           "optional": false,
-          "public_name": "item_stock",
+          "public_name": "stock",
           "value_type": "long"
         }
       ],
@@ -2149,25 +2149,25 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
         {
           "id": 0,
           "optional": false,
-          "public_name": "account_key",
+          "public_name": "account_id",
           "value_type": "string"
         },
         {
           "id": 1,
           "optional": false,
-          "public_name": "item_key",
+          "public_name": "sku",
           "value_type": "string"
         },
         {
           "id": 2,
           "optional": false,
-          "public_name": "order_line_order_id",
+          "public_name": "order_id",
           "value_type": "string"
         },
         {
           "id": 3,
           "optional": false,
-          "public_name": "order_line_quantity",
+          "public_name": "quantity",
           "value_type": "long"
         }
       ],
@@ -2200,10 +2200,25 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
               }
             },
             {
+              "binding": 2,
+              "include_subtypes": false,
+              "kind": "isa",
+              "type_id": {
+                "kind": "entity",
+                "label": "item"
+              }
+            },
+            {
               "attribute": 1,
               "attribute_id": "account-id",
               "kind": "has",
               "owner": 0
+            },
+            {
+              "attribute": 3,
+              "attribute_id": "sku",
+              "kind": "has",
+              "owner": 2
             },
             {
               "comparator": "equal",
@@ -2216,21 +2231,6 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
                 "column": 0,
                 "kind": "input"
               }
-            },
-            {
-              "binding": 2,
-              "include_subtypes": false,
-              "kind": "isa",
-              "type_id": {
-                "kind": "entity",
-                "label": "item"
-              }
-            },
-            {
-              "attribute": 3,
-              "attribute_id": "sku",
-              "kind": "has",
-              "owner": 2
             },
             {
               "comparator": "equal",
@@ -2345,11 +2345,11 @@ OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
 
 <!-- walkthrough:staged_transaction:typeql -->
 ```typeql
-given $account_account_id: string, $account_balance: integer; insert $account isa account, has account-id == $account_account_id, has balance == $account_balance; match $account isa! $PlanFetchType; fetch { "_iid": iid($account), "_type": label($PlanFetchType), "attributes": {  $account.*}};
+given $account_id: string, $balance: integer; insert $account isa account, has account-id == $account_id, has balance == $balance; match $account isa! $PlanFetchType; fetch { "_iid": iid($account), "_type": label($PlanFetchType), "attributes": {  $account.*}};
 
-given $item_price: integer, $item_sku: string, $item_stock: integer; insert $item isa item, has price == $item_price, has sku == $item_sku, has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
+given $price: integer, $sku: string, $stock: integer; insert $item isa item, has price == $price, has sku == $sku, has stock == $stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
-given $account_key: string, $item_key: string, $order_line_order_id: string, $order_line_quantity: integer; match $account isa! account; $account has account-id $account_account_id; $account_account_id == $account_key; $item isa! item; $item has sku $item_sku; $item_sku == $item_key; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_line_order_id, has quantity == $order_line_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $account_id: string, $sku: string, $order_id: string, $quantity: integer; match $account isa! account; $item isa! item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
 }; try { $order_line links (item: $PlanFetchRole1); 
  $PlanFetchRole1 isa! $PlanFetchRole1Type; 
@@ -2369,12 +2369,12 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
     "inputs": [
       {
         "optional": false,
-        "public_name": "account_account_id",
+        "public_name": "account_id",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "account_balance",
+        "public_name": "balance",
         "value_type": "integer"
       }
     ]
@@ -2387,17 +2387,17 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
     "inputs": [
       {
         "optional": false,
-        "public_name": "item_price",
+        "public_name": "price",
         "value_type": "integer"
       },
       {
         "optional": false,
-        "public_name": "item_sku",
+        "public_name": "sku",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "item_stock",
+        "public_name": "stock",
         "value_type": "integer"
       }
     ]
@@ -2410,22 +2410,22 @@ given $account_key: string, $item_key: string, $order_line_order_id: string, $or
     "inputs": [
       {
         "optional": false,
-        "public_name": "account_key",
+        "public_name": "account_id",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "item_key",
+        "public_name": "sku",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "order_line_order_id",
+        "public_name": "order_id",
         "value_type": "string"
       },
       {
         "optional": false,
-        "public_name": "order_line_quantity",
+        "public_name": "quantity",
         "value_type": "integer"
       }
     ]

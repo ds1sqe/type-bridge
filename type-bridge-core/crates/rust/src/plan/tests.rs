@@ -69,9 +69,30 @@ fn typed_recording_operators_and_class_tokens_equal_the_raw_builder() {
     let next = raw.let_("item_stock_4", stock - quantity);
     raw.update(item, ItemType::stock, next);
     raw.row([minimum.value(0), quantity.value(1)]);
+    let raw = raw.build(&package()).unwrap();
+    let names = |bytes: Vec<u8>| {
+        let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        wire["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|input| input["public_name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The recording's values are parameters named after what they write
+    // and compare; explicit columns keep the caller's names, so the two
+    // forms are separate and give different bytes.
     assert_eq!(
+        names(built.canonical_bytes().unwrap()),
+        ["stock", "stock_2"]
+    );
+    assert_eq!(
+        names(raw.canonical_bytes().unwrap()),
+        ["item_stock_2", "item_stock_3"]
+    );
+    assert_ne!(
         built.canonical_bytes().unwrap(),
-        raw.build(&package()).unwrap().canonical_bytes().unwrap()
+        raw.canonical_bytes().unwrap()
     );
 }
 
@@ -257,25 +278,32 @@ fn foreign_players_are_rejected_by_link_unlink_and_create() {
 
 #[test]
 fn nested_handle_writes_belong_to_the_originating_plan() {
+    // Each outer plan matches only what its write relates, so nothing is
+    // a cross join.
     for operation in ["set", "unset", "delete", "link", "unlink"] {
         let outer: Plan<super::Matched, Shop> = Plan::build(|p| {
-            let item = p.matching::<Item>(false, None);
-            let buyer = p.matching::<Account>(false, None);
-            let purchase = p.matching::<Purchase>(false, None);
-            let nested: Plan<i64, Shop> = Plan::build(|nested| {
-                nested.matching::<Item>(false, None);
-                match operation {
-                    "set" => item.set(ItemType::stock.owns_id_json(), 2_i64),
-                    "unset" => item.unset(ItemType::stock.owns_id_json()),
-                    "delete" => {
-                        item.delete();
+            let nested: Plan<i64, Shop> = if matches!(operation, "link" | "unlink") {
+                let buyer = p.matching::<Account>(false, None);
+                let purchase = p.matching::<Purchase>(false, None);
+                Plan::build(|nested| {
+                    nested.matching::<Item>(false, None);
+                    purchase.link(PurchaseType::buyer, &buyer, operation == "unlink");
+                    nested.count()
+                })
+            } else {
+                let item = p.matching::<Item>(false, None);
+                Plan::build(|nested| {
+                    nested.matching::<Item>(false, None);
+                    match operation {
+                        "set" => item.set(ItemType::stock.owns_id_json(), 2_i64),
+                        "unset" => item.unset(ItemType::stock.owns_id_json()),
+                        _ => {
+                            item.delete();
+                        }
                     }
-                    "link" => purchase.link(PurchaseType::buyer, &buyer, false),
-                    "unlink" => purchase.link(PurchaseType::buyer, &buyer, true),
-                    _ => unreachable!(),
-                }
-                nested.count()
-            })
+                    nested.count()
+                })
+            }
             .unwrap();
             assert!(!nested.writes(), "{operation} wrote to nested recorder");
             p.matched()
@@ -456,9 +484,26 @@ impl DriverBackend for Backend {
     fn is_open(&self) -> bool {
         true
     }
+    // A write's values travel as parameters.
+    fn supports_given_rows(&self) -> bool {
+        true
+    }
+    fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
+        "3.13.6".parse().ok()
+    }
 }
 
 impl TransactionOps for Tx {
+    fn supports_given_rows(&self) -> bool {
+        true
+    }
+    fn query_with_rows(
+        &mut self,
+        q: &str,
+        _: type_bridge_orm::session::backend::GivenRowsSpec,
+    ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+        self.query(q)
+    }
     fn query(&mut self, q: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
         self.0.lock().unwrap().0.push(format!("query {q}"));
         let documents = if q.contains("fetch") {

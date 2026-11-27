@@ -109,13 +109,23 @@ def recovery() -> ModuleType:
     return _load(PURCHASE / "python/recovery.py", "docs_purchase_recovery")
 
 
-def test_the_guide_purchase_matches_the_explicit_core_schedule(program: ModuleType) -> None:
+def test_the_guide_purchase_is_the_recorded_writes_purchase(program: ModuleType) -> None:
+    import json
+
     args = golden.FIXTURE["purchase"]
     assert (args["order"], args["item_id"], args["account_id"]) == ("O1", "I1", "A1")
     built = program.purchase(golden._authority())
-    explicit = _load(PURCHASE / "python/program_explicit.py", "docs_purchase_explicit")
-    oracle = explicit.purchase(program.models, golden._authority())
-    assert built.canonical_bytes() == oracle.canonical_bytes()
+    # Bound values are parameters named after their attributes, so the
+    # guide's purchase is the one the writes suite records, not an explicit
+    # column schedule. The suite records it under its own managed scope.
+    expected = json.loads(
+        (PURCHASE.parents[1] / "tests/contracts/sdk_conformance/writes/purchase/expected.json")
+        .read_text()
+    )
+    recorded = json.loads(bytes.fromhex(expected["plans"]["purchase"]))
+    guide = json.loads(built.canonical_bytes())
+    assert recorded.pop("managed_semantics") != guide.pop("managed_semantics")
+    assert guide == recorded
 
 
 def _failure(reason: Literal["conflict", "cardinality"] | None, code: str) -> Failure:

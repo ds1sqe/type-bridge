@@ -1,4 +1,11 @@
-"""Generated purchase authoring must equal the explicit shared-builder form."""
+"""Generated purchase authoring records its values as parameters.
+
+Generated code binds every value in place, so each becomes a parameter
+named after what it compares or writes; explicit input columns keep the
+caller's names, so the two spellings are separate forms.
+"""
+
+import json
 
 from generated_idioms import Account, Item, ManyItem, Purchase, schema_authority
 
@@ -38,9 +45,25 @@ created.field(Purchase.order_id, ov).player(Purchase.buyer, a).player(Purchase.i
 p.fetch(created.thing(), [(Purchase.buyer, False), (Purchase.item, False)])
 p.row([iv.value("I1"), minimum.value(0), av.value("A1"), decrement.value(1), ov.value("O1")])
 explicit = p.build(schema_authority())
-assert order.canonical_bytes() == explicit.canonical_bytes()
-assert order.fingerprint() == explicit.fingerprint()
-print("generated purchase bytes equal the core-builder form")
+
+
+def input_names(plan: object) -> list[str]:
+    wire = json.loads(plan.canonical_bytes())  # type: ignore[attr-defined]
+    return [column["public_name"] for column in wire["inputs"]]
+
+
+generated_names = input_names(order)
+assert generated_names == ["stock", "item_id", "id", "stock_2", "order_id"], generated_names
+explicit_names = input_names(explicit)
+assert explicit_names == [
+    "item_key",
+    "item_stock_2",
+    "account_key",
+    "item_stock_3",
+    "purchase_order_id",
+], explicit_names
+assert order.canonical_bytes() != explicit.canonical_bytes()
+print("generated purchase values are parameters; explicit columns keep their names")
 
 with Plan():
     changed = ManyItem.match("I4").set(price=2)

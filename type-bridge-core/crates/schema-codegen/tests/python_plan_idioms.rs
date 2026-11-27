@@ -10,7 +10,7 @@ mod support;
 
 #[test]
 #[ignore = "requires the installed Python facade and Pyright"]
-fn generated_plan_idioms_are_typed_and_equal_the_core_builder() {
+fn generated_plan_idioms_are_typed_and_record_parameters() {
     let source = include_str!("acceptance/schema-plan-idioms.yaml");
     let authority = support::authority(source);
     let schema = authority.resolved_schema();

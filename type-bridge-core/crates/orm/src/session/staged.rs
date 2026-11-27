@@ -4489,6 +4489,8 @@ mod tests {
                 );
                 assert_eq!(source.plans().len(), 1);
                 let (mut tx, state) = fixture(Default::default());
+                // The write's values travel as parameters.
+                state.lock().unwrap().given = true;
                 let mut document = serde_json::json!({
                     "_iid":"0x20", "_type":"employment", "attributes":{"status":2},
                     "_role_0_iid":"0x01", "_role_0_type":"person", "_role_0_attributes":{"person-name":"Alice"},

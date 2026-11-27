@@ -378,8 +378,11 @@ def main() -> int:
         "seed_doctor": program_explicit.doctor(models, authority, True),
         "duplicate_doctor": program_explicit.doctor(models, authority, False),
     }
+    # Only a plan without caller values has one spelling: an explicit column
+    # keeps the caller's name, while a bound value is a parameter named after
+    # its attribute. The other explicit oracles only build.
     for name, oracle in explicit.items():
-        if name in plans:
+        if name == "touch" and name in plans:
             assert plans[name].canonical_bytes() == oracle.canonical_bytes(), name
 
     report: dict[str, Any] = {

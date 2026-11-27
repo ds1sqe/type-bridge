@@ -3544,13 +3544,10 @@ mod tests {
             "private-buyer",
         ));
         let given = given.unwrap();
+        // Every value is a parameter named after what it compares or writes.
         assert_eq!(
             given.variables,
-            [
-                "item_item_id_2",
-                "account_account_id_2",
-                "purchase_order_id"
-            ]
+            ["stock", "item_id", "account_id", "stock_2", "order_id"]
         );
         assert_eq!(given.rows.len(), 1);
         for value in ["private-order", "private-item", "private-buyer"] {

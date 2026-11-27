@@ -568,12 +568,14 @@ namespace.
 The [generated authoring guide](../guide/typed-queries.md#generated-plan-authoring)
 uses this naming rule for caller values.
 
-`bind_value(Site::new(binding, field), value)` derives an input name from
-`{binding variable}_{attribute stem}` (`key` for a positional key match),
-using the same collision suffixes. It declares a required column typed from
-the canonical value and appends that value to the single bound row. These
-implicit inputs produce the same bytes as explicit columns and rows with
-the same names, types and order. Caller values stay in given rows, outside
+`bind_value(Site::new(binding, field), value)` binds a caller value in
+place. The canonical form reads it as a literal, so, like every literal of
+a comparison, a function call or a write, it becomes a required parameter
+named after the attribute it compares or writes (`$stock`, `$order_id`),
+with the collision suffixes above. Explicit `input`/`row` columns keep the
+caller's names and ids, so the two spellings are separate forms and give
+different bytes; explicit columns are for templates, staged result
+references and bulk tables. Caller values stay in given rows, outside
 TypeQL text.
 
 `bind_rows(columns, rows)` binds a bulk table: each column is a `(Site,

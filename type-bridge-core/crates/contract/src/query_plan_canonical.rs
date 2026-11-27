@@ -49,7 +49,9 @@ pub(super) enum Origin {
     Given(String),
 }
 
-/// The pieces of a read plan before and after canonicalization.
+/// The pieces of a plan before and after canonicalization: every read
+/// plan, and every write plan without a bulk table. A write plan's stages
+/// carry its fetch in place; a read plan's fetch is its terminal.
 pub(super) struct ReadPlan {
     pub(super) bindings: Vec<AssertionBinding>,
     pub(super) origins: Vec<Origin>,
@@ -207,7 +209,154 @@ fn stage_bindings(stage: &mut Stage, f: &mut dyn FnMut(&mut BindingId)) {
             }
         }
         Stage::Fetch(document) => document_bindings(document, f),
+        Stage::Insert { things } | Stage::Put { things, .. } => {
+            for thing in things {
+                f(&mut thing.binding);
+                for (_, operand) in &mut thing.fields {
+                    operand_bindings(operand, f);
+                }
+                for (_, player) in &mut thing.players {
+                    f(player);
+                }
+            }
+        }
+        Stage::Update { sets } => {
+            for set in sets {
+                match set {
+                    Set::Field { owner, operand, .. } => {
+                        f(owner);
+                        operand_bindings(operand, f);
+                    }
+                    Set::Link {
+                        relation, player, ..
+                    } => {
+                        f(relation);
+                        f(player);
+                    }
+                }
+            }
+        }
+        Stage::Delete { items } => {
+            for item in items {
+                match item {
+                    DeleteItem::Thing { binding } => f(binding),
+                    DeleteItem::Has { owner, .. }
+                    | DeleteItem::Players {
+                        relation: owner, ..
+                    } => f(owner),
+                    DeleteItem::HasValue { owner, value, .. } => {
+                        f(owner);
+                        f(value);
+                    }
+                    DeleteItem::Links {
+                        relation, player, ..
+                    } => {
+                        f(relation);
+                        f(player);
+                    }
+                }
+            }
+        }
+        Stage::Attach { items } => {
+            for item in items {
+                match item {
+                    AttachItem::Has { owner, operand, .. } => {
+                        f(owner);
+                        operand_bindings(operand, f);
+                    }
+                    AttachItem::Links {
+                        relation, player, ..
+                    } => {
+                        f(relation);
+                        f(player);
+                    }
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// Visit every value a write stage writes, with the stem of the attribute
+/// it writes.
+fn stage_operands(stage: &mut Stage, f: &mut dyn FnMut(&mut QueryOperand, String)) {
+    let stem = |field: &OwnsFactId| variable_stem(field.attribute().label().as_str());
+    match stage {
+        Stage::Insert { things } | Stage::Put { things, .. } => {
+            for thing in things {
+                for (field, operand) in &mut thing.fields {
+                    f(operand, stem(field));
+                }
+            }
+        }
+        Stage::Update { sets } => {
+            for set in sets {
+                if let Set::Field { field, operand, .. } = set {
+                    f(operand, stem(field));
+                }
+            }
+        }
+        Stage::Attach { items } => {
+            for item in items {
+                if let AttachItem::Has { field, operand, .. } = item {
+                    f(operand, stem(field));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The created bindings a write stage relates: the players of an inserted
+/// or put thing, and a relation with a player it links or unlinks.
+fn write_groups(
+    stage: &Stage,
+    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
+) -> Vec<BTreeSet<BindingId>> {
+    let pair = |relation: BindingId, player: BindingId| {
+        let mut group = anchors(relation);
+        group.extend(anchors(player));
+        group
+    };
+    match stage {
+        Stage::Insert { things } | Stage::Put { things, .. } => things
+            .iter()
+            .map(|thing| {
+                thing
+                    .players
+                    .iter()
+                    .flat_map(|(_, player)| anchors(*player))
+                    .collect()
+            })
+            .collect(),
+        Stage::Update { sets } => sets
+            .iter()
+            .filter_map(|set| match set {
+                Set::Link {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                Set::Field { .. } => None,
+            })
+            .collect(),
+        Stage::Attach { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                AttachItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                AttachItem::Has { .. } => None,
+            })
+            .collect(),
+        Stage::Delete { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                DeleteItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
     }
 }
 
@@ -618,9 +767,65 @@ impl ReadPlan {
     }
 
     /// Refuse created bindings of the leading match that no positive
-    /// pattern connects, unless the caller declared their cross join.
-    fn connected(&self, crosses: &BTreeSet<(BindingId, BindingId)>) -> Result<(), Diagnostic> {
-        let things = self.root_things();
+    /// pattern or write link connects, unless the caller declared their
+    /// cross join. A thing pinned by a key lookup (`get`) matches at most
+    /// one row, so pairing it with anything multiplies no rows.
+    fn connected(
+        &self,
+        crosses: &BTreeSet<(BindingId, BindingId)>,
+        schema: &DeclaredSchema,
+    ) -> Result<(), Diagnostic> {
+        let index = SchemaIndex::new(schema);
+        let keyed = |thing: &BindingId| {
+            let Some(type_id) = self.patterns.iter().find_map(|pattern| match pattern {
+                Pattern::Read(QueryPattern::Isa {
+                    binding, type_id, ..
+                }) if binding == thing => Some(type_id),
+                _ => None,
+            }) else {
+                return false;
+            };
+            self.patterns.iter().any(|pattern| {
+                let Pattern::Read(QueryPattern::Has {
+                    owner,
+                    attribute,
+                    attribute_id,
+                }) = pattern
+                else {
+                    return false;
+                };
+                owner == thing
+                    && index.ancestors(type_id).iter().any(|ancestor| {
+                        OwnsFactId::new(ancestor.clone(), attribute_id.clone())
+                            .ok()
+                            .is_some_and(|owns| {
+                                index.annotation(AnnotationSubjectId::Owns(owns), AnnotationKindId::Key)
+                            })
+                    })
+                    && self.patterns.iter().any(|pattern| {
+                        let Pattern::Read(QueryPattern::Value {
+                            comparator: crate::migration_assertion::ValueComparator::Equal,
+                            left,
+                            right,
+                        }) = pattern
+                        else {
+                            return false;
+                        };
+                        let value = |operand: &QueryOperand| {
+                            matches!(operand, QueryOperand::Literal { .. } | QueryOperand::Input { .. })
+                        };
+                        let key = |operand: &QueryOperand| {
+                            matches!(operand, QueryOperand::Binding { binding } if binding == attribute)
+                        };
+                        (key(left) && value(right)) || (value(left) && key(right))
+                    })
+            })
+        };
+        let things: Vec<BindingId> = self
+            .root_things()
+            .into_iter()
+            .filter(|thing| !keyed(thing))
+            .collect();
         if things.len() < 2 {
             return Ok(());
         }
@@ -701,6 +906,11 @@ impl ReadPlan {
                 for group in positive_groups(read, &anchors) {
                     join(&mut parent, group);
                 }
+            }
+        }
+        for stage in &self.stages {
+            for group in write_groups(stage, &anchors) {
+                join(&mut parent, group);
             }
         }
         for (left, right) in crosses {
@@ -797,32 +1007,57 @@ impl ReadPlan {
         forwards
     }
 
-    /// Order a window without a sort by the IIDs of its selected things,
-    /// then by the visible value columns of ordered types: a thing that
-    /// owns several values gives rows that differ only there.
+    /// Order every window without a sort: each run of read stages
+    /// between writes is a window of its own. A window is ordered by the
+    /// IIDs of its selected things, then by the visible value columns of
+    /// ordered types: a thing that owns several values gives rows that
+    /// differ only there. A read plan has one run.
     fn order_window(&mut self, schema: &DeclaredSchema) {
-        let Some(window) = self
-            .stages
+        let mut runs = Vec::new();
+        let mut start = 0;
+        for (index, stage) in self.stages.iter().enumerate() {
+            if stage.read_stage().is_none() {
+                if start < index {
+                    runs.push((start, index));
+                }
+                start = index + 1;
+            }
+        }
+        if start < self.stages.len() {
+            runs.push((start, self.stages.len()));
+        }
+        let end = self.stages.len();
+        // Later runs first, so inserting a sort leaves earlier indices.
+        for (start, stop) in runs.into_iter().rev() {
+            self.order_run(start, stop, stop == end, schema);
+        }
+    }
+
+    fn order_run(&mut self, start: usize, stop: usize, last: bool, schema: &DeclaredSchema) {
+        let Some(window) = self.stages[start..stop]
             .iter()
             .position(|stage| matches!(stage, Stage::Offset { .. } | Stage::Limit { .. }))
+            .map(|offset| start + offset)
         else {
             return;
         };
-        if self
-            .stages
+        if self.stages[start..stop]
             .iter()
             .any(|stage| matches!(stage, Stage::Sort { .. } | Stage::Reduce { .. }))
         {
             return;
         }
         let things = self.root_things();
-        let select = self.stages[..window]
+        let select = self.stages[start..window]
             .iter()
-            .rposition(|stage| matches!(stage, Stage::Select { .. }));
+            .rposition(|stage| matches!(stage, Stage::Select { .. }))
+            .map(|offset| start + offset);
+        // Only the final run reads the plan's output columns.
+        let output = if last { self.output.clone() } else { vec![] };
         let values = {
             let visible = match select.map(|index| &self.stages[index]) {
                 Some(Stage::Select { bindings }) => bindings.clone(),
-                _ => self.output.clone(),
+                _ => output.clone(),
             };
             let index = SchemaIndex::new(schema);
             let mut keys = Keys::new(self);
@@ -861,8 +1096,7 @@ impl ReadPlan {
                 .filter(|binding| things.contains(binding))
                 .copied()
                 .collect(),
-            _ if self.output.iter().any(|binding| things.contains(binding)) => self
-                .output
+            _ if output.iter().any(|binding| things.contains(binding)) => output
                 .iter()
                 .filter(|binding| things.contains(binding))
                 .copied()
@@ -933,6 +1167,9 @@ impl ReadPlan {
         };
         for pattern in &mut self.patterns {
             operands(pattern, &mut |operand, _| literal(operand));
+        }
+        for stage in &mut self.stages {
+            stage_operands(stage, &mut |operand, _| literal(operand));
         }
         self.inputs.clear();
         self.rows.clear();
@@ -1189,7 +1426,10 @@ impl ReadPlan {
         self.bindings = bindings.into_iter().map(Option::unwrap).collect();
     }
 
-    /// Turn comparison and function-argument literals into parameters.
+    /// Turn comparison and function-argument literals into parameters,
+    /// and in a write plan every other literal too: `let` expressions and
+    /// the values its stages write. A read plan's `let` literals stay in
+    /// the text: read plan bytes keep their earlier form.
     fn parameters(&mut self) -> Vec<String> {
         let mut stems = Vec::new();
         if !self.inputs.is_empty() && self.rows.is_empty() {
@@ -1211,24 +1451,38 @@ impl ReadPlan {
                 _ => "value".into(),
             }
         };
-        for pattern in &mut self.patterns {
-            let Pattern::Read(pattern) = pattern else {
-                continue;
+        let writes = self.stages.iter().any(Stage::is_write);
+        let mut parameter = |operand: &mut QueryOperand, stem: String| {
+            let QueryOperand::Literal { value } = operand else {
+                return;
             };
-            parameterize(
-                pattern,
-                &mut |operand, stem| {
-                    let QueryOperand::Literal { value } = operand else {
-                        return;
+            let column =
+                InputColumnId::new(u16::try_from(first + values.len()).unwrap_or(u16::MAX));
+            stems.push(stem);
+            values.push(value.clone());
+            *operand = QueryOperand::Input { column };
+        };
+        for pattern in &mut self.patterns {
+            match pattern {
+                Pattern::Read(pattern) => parameterize(pattern, &mut parameter, &stem_of),
+                Pattern::Let { binding, expr } if writes => {
+                    let stem = match origins.get(usize::from(binding.get())) {
+                        Some(Origin::Site { field, .. }) => variable_stem(field),
+                        Some(Origin::Named) => self.bindings[usize::from(binding.get())]
+                            .variable()
+                            .as_str()
+                            .to_owned(),
+                        _ => "value".into(),
                     };
-                    let column =
-                        InputColumnId::new(u16::try_from(first + values.len()).unwrap_or(u16::MAX));
-                    stems.push(stem);
-                    values.push(value.clone());
-                    *operand = QueryOperand::Input { column };
-                },
-                &stem_of,
-            );
+                    let_parameters(expr, &stem, &stem_of, &mut parameter);
+                }
+                _ => {}
+            }
+        }
+        if writes {
+            for stage in &mut self.stages {
+                stage_operands(stage, &mut parameter);
+            }
         }
         if values.is_empty() {
             return stems;
@@ -1300,7 +1554,7 @@ impl ReadPlan {
         crosses: &BTreeSet<(BindingId, BindingId)>,
         schema: &DeclaredSchema,
     ) -> Result<Self, Diagnostic> {
-        self.connected(crosses)?;
+        self.connected(crosses, schema)?;
         self.select_terminal();
         self.order_window(schema);
         self.implicit_literals();
@@ -1388,6 +1642,35 @@ fn positive_groups(
                 .collect()
         }
         _ => vec![],
+    }
+}
+
+/// Parameterize a `let` expression's literals. A literal beside a
+/// binding in arithmetic is named after that binding (`stock - 1` gives
+/// `$stock`); any other is named after the `let` itself.
+fn let_parameters(
+    expr: &mut Expr,
+    stem: &str,
+    stem_of: &dyn Fn(&QueryOperand) -> String,
+    f: &mut dyn FnMut(&mut QueryOperand, String),
+) {
+    match expr {
+        Expr::Operand(operand) => f(operand, stem.to_owned()),
+        Expr::Arith { lhs, rhs, .. } => {
+            let beside = |other: &Expr| match other {
+                Expr::Operand(operand @ QueryOperand::Binding { .. }) => stem_of(operand),
+                _ => stem.to_owned(),
+            };
+            let (left_stem, right_stem) = (beside(rhs), beside(lhs));
+            let_parameters(lhs, &left_stem, stem_of, f);
+            let_parameters(rhs, &right_stem, stem_of, f);
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                let_parameters(arg, stem, stem_of, f);
+            }
+        }
+        Expr::Iid { .. } => {}
     }
 }
 

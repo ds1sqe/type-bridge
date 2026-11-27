@@ -37,8 +37,10 @@ plays:
 pub const SCOPE: &str = "rust-plan-purchase";
 pub const PROFILE: &str = "typedb-3.13.6/v1";
 
-/// The same purchase built by hand from contract types: bindings in
-/// creation order, the match in call order, both updates in one stage.
+/// The same purchase built by hand from contract types, in the canonical
+/// form: created things keep their ids, the match is sorted, derived
+/// bindings take the rest in first-occurrence order, both updates share
+/// one stage, and the literals are parameters after the explicit columns.
 pub fn hand_built_purchase(
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
@@ -69,9 +71,6 @@ pub fn hand_built_purchase(
     let binding = |n: u16| QueryOperand::Binding { binding: id(n) };
     let input = |n: u16| QueryOperand::Input {
         column: InputColumnId::new(n),
-    };
-    let long = |n: i64| QueryOperand::Literal {
-        value: CanonicalValue::Long(n),
     };
     let text = |s: &str| Some(CanonicalValue::String(CanonicalString::new(s).unwrap()));
     let isa = |n: u16, type_id: TypeId| -> Pattern {
@@ -107,12 +106,12 @@ pub fn hand_built_purchase(
         "item",
         "account",
         "item_item_id",
-        "account_account_id",
-        "item_stock",
         "item_price",
+        "item_stock",
+        "account_account_id",
         "account_balance",
-        "next_stock",
         "next_balance",
+        "next_stock",
         "purchase",
     ];
     let spec = PlanSpec {
@@ -123,22 +122,30 @@ pub fn hand_built_purchase(
                 AssertionBinding::new(id(n as u16), QueryVariable::new(*name).unwrap())
             })
             .collect(),
-        inputs: ["order_id", "item_id", "account_id"]
-            .iter()
-            .enumerate()
-            .map(|(n, name)| {
-                InputColumn::new(
-                    InputColumnId::new(n as u16),
-                    QueryVariable::new(*name).unwrap(),
-                    ValueTypeTag::String,
-                    false,
-                )
-            })
-            .collect(),
+        inputs: [
+            ("order_id", ValueTypeTag::String),
+            ("item_id", ValueTypeTag::String),
+            ("account_id", ValueTypeTag::String),
+            ("stock", ValueTypeTag::Long),
+            ("stock_2", ValueTypeTag::Long),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, (name, value_type))| {
+            InputColumn::new(
+                InputColumnId::new(n as u16),
+                QueryVariable::new(*name).unwrap(),
+                *value_type,
+                false,
+            )
+        })
+        .collect(),
         given_rows: Some(vec![InputRow::new(vec![
             text(order),
             text(item_id),
             text(account_id),
+            Some(CanonicalValue::Long(1)),
+            Some(CanonicalValue::Long(0)),
         ])]),
         operation: Operation::Write {
             returns: WriteReturns::Matched,
@@ -149,22 +156,22 @@ pub fn hand_built_purchase(
                     isa(0, entity("item")),
                     isa(1, entity("account")),
                     has(0, 2, "item-id"),
-                    has(1, 3, "account-id"),
+                    has(0, 3, "price"),
                     has(0, 4, "stock"),
-                    has(0, 5, "price"),
+                    has(1, 5, "account-id"),
                     has(1, 6, "balance"),
-                    compare(ValueComparator::Equal, binding(2), input(1)),
-                    compare(ValueComparator::Equal, binding(3), input(2)),
-                    compare(ValueComparator::Greater, binding(4), long(0)),
-                    compare(ValueComparator::GreaterOrEqual, binding(6), binding(5)),
                     Pattern::Let {
                         binding: id(7),
-                        expr: sub(binding(4), long(1)),
+                        expr: sub(binding(6), binding(3)),
                     },
                     Pattern::Let {
                         binding: id(8),
-                        expr: sub(binding(6), binding(5)),
+                        expr: sub(binding(4), input(3)),
                     },
+                    compare(ValueComparator::Equal, binding(2), input(1)),
+                    compare(ValueComparator::Equal, binding(5), input(2)),
+                    compare(ValueComparator::Greater, binding(4), input(4)),
+                    compare(ValueComparator::GreaterOrEqual, binding(6), binding(3)),
                 ],
             },
             Stage::Update {
@@ -172,12 +179,12 @@ pub fn hand_built_purchase(
                     Set::Field {
                         owner: id(0),
                         field: owns(entity("item"), "stock"),
-                        operand: binding(7),
+                        operand: binding(8),
                     },
                     Set::Field {
                         owner: id(1),
                         field: owns(entity("account"), "balance"),
-                        operand: binding(8),
+                        operand: binding(7),
                     },
                 ],
             },
@@ -233,7 +240,8 @@ pub fn read_back(
     plan.build(declared, semantics).unwrap()
 }
 
-/// Explicit Core oracle for the generated authoring program's binding schedule.
+/// Core oracle for the generated authoring program: the same calls, with
+/// every value bound in place (`bind_value`), as generated code does.
 pub fn authored_purchase(
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
@@ -244,36 +252,31 @@ pub fn authored_purchase(
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::migration_assertion::ValueComparator;
     use type_bridge_contract::query_plan::QueryOperand;
-    use type_bridge_contract::query_plan::{ArithOp, Expr, PlanBuilder};
+    use type_bridge_contract::query_plan::{ArithOp, Expr, PlanBuilder, Site};
     use type_bridge_contract::schema::OwnsFactId;
-    use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
     let entity = |label| TypeId::new(TypeKind::Entity, label).unwrap();
     let attribute = |label| AttributeId::new(label).unwrap();
     let field = |owner, label| OwnsFactId::new(owner, attribute(label)).unwrap();
     let binding = |binding| QueryOperand::Binding { binding };
-    let input = |column| QueryOperand::Input { column };
     let sub = |left, right| Expr::Arith {
         op: ArithOp::Sub,
         lhs: Box::new(Expr::Operand(left)),
         rhs: Box::new(Expr::Operand(right)),
     };
-    let text = |value| Some(CanonicalValue::String(CanonicalString::new(value).unwrap()));
+    let text = |value| CanonicalValue::String(CanonicalString::new(value).unwrap());
     let mut p = PlanBuilder::new();
     let item = p.exact(entity("item"));
     let key = p.field(item, attribute("item-id"));
-    let item_input = p.input("item_item_id_2", ValueTypeTag::String, false);
-    p.compare(binding(key), ValueComparator::Equal, input(item_input));
+    let item_input = p.bind_value(Site::new(item, "item-id"), text(item_id));
+    p.compare(binding(key), ValueComparator::Equal, item_input);
     let stock = p.field(item, attribute("stock"));
-    let minimum = p.input("item_stock_2", ValueTypeTag::Long, false);
-    p.compare(binding(stock), ValueComparator::Greater, input(minimum));
+    let minimum = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
+    p.compare(binding(stock), ValueComparator::Greater, minimum);
     let buyer = p.exact(entity("account"));
     let account = p.field(buyer, attribute("account-id"));
-    let account_input = p.input("account_account_id_2", ValueTypeTag::String, false);
-    p.compare(
-        binding(account),
-        ValueComparator::Equal,
-        input(account_input),
-    );
+    let account_input = p.bind_value(Site::new(buyer, "account-id"), text(account_id));
+    p.compare(binding(account), ValueComparator::Equal, account_input);
     let price = p.field(item, attribute("price"));
     let balance = p.field(buyer, attribute("balance"));
     p.compare(
@@ -281,10 +284,13 @@ pub fn authored_purchase(
         ValueComparator::LessOrEqual,
         binding(balance),
     );
-    let decrement = p.input("item_stock_3", ValueTypeTag::Long, false);
-    let next_stock = p.let_("item_stock_4", sub(binding(stock), input(decrement)));
+    let decrement = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
+    let next_stock = p.let_value(Site::new(item, "stock"), sub(binding(stock), decrement));
     p.update(item, field(entity("item"), "stock"), binding(next_stock));
-    let next_balance = p.let_("account_balance_2", sub(binding(balance), binding(price)));
+    let next_balance = p.let_value(
+        Site::new(buyer, "balance"),
+        sub(binding(balance), binding(price)),
+    );
     p.update(
         buyer,
         field(entity("account"), "balance"),
@@ -292,16 +298,9 @@ pub fn authored_purchase(
     );
     let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
     let created = p.insert(purchase.clone());
-    let order_input = p.input("purchase_order_id", ValueTypeTag::String, false);
-    p.thing_field(created, field(purchase, "order-id"), input(order_input));
+    let order_input = p.bind_value(Site::new(created, "order-id"), text(order));
+    p.thing_field(created, field(purchase, "order-id"), order_input);
     p.thing_player(created, RoleId::new("purchase", "buyer").unwrap(), buyer);
     p.thing_player(created, RoleId::new("purchase", "item").unwrap(), item);
-    p.row(vec![
-        text(item_id),
-        Some(CanonicalValue::Long(0)),
-        text(account_id),
-        Some(CanonicalValue::Long(1)),
-        text(order),
-    ]);
     p.build(declared, semantics).unwrap()
 }

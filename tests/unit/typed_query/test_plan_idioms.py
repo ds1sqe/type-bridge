@@ -63,7 +63,7 @@ def item(authority: PlanAuthority, key: str = "I1") -> ItemHandle:
     return _match(Item, ItemHandle, authority, "item_id", key, {})
 
 
-def test_context_and_implicit_update_equal_the_explicit_core_form(
+def test_context_values_are_parameters_and_explicit_columns_keep_their_names(
     authority: PlanAuthority,
 ) -> None:
     with Plan():
@@ -81,7 +81,14 @@ def test_context_and_implicit_update_equal_the_explicit_core_form(
     next_stock = explicit.let("item_stock_4", stock - decrement)
     explicit.update(root, Item.stock, next_stock).fetch(root)
     explicit.row([key_input.value("I1"), minimum.value(0), decrement.value(1)])
-    assert updated.canonical_bytes() == explicit.build(authority).canonical_bytes()
+
+    def names(plan: Any) -> list[str]:
+        return [column["public_name"] for column in json.loads(plan.canonical_bytes())["inputs"]]
+
+    # Bound values are parameters named after their attributes; explicit
+    # columns keep the caller's names, so the two forms differ.
+    assert names(updated) == ["stock", "item_id", "stock_2"]
+    assert names(explicit.build(authority)) == ["item_key", "item_stock_2", "item_stock_3"]
     assert len(json.loads(updated.canonical_bytes())["bindings"]) == 4
 
 
@@ -91,8 +98,8 @@ def test_held_delete_snapshot_equals_fetch_before_delete(authority: PlanAuthorit
     explicit = Plan.builder()
     root = explicit.exact(Item)
     key = explicit.field(root, Item.item_id)
-    value = explicit.input("item_key", "string")
-    explicit.where(key.eq(value)).fetch(root).delete(root).row([value.value("I1")])
+    # A literal and a bound value are both parameters named after the key.
+    explicit.where(key.eq("I1")).fetch(root).delete(root)
     assert deleted.canonical_bytes() == explicit.build(authority).canonical_bytes()
 
 

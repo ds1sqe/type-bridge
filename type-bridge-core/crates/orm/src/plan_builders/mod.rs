@@ -1399,9 +1399,11 @@ mod tests {
         let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
         let field = OwnsFactId::new(doctor.clone(), AttributeId::new("name").unwrap()).unwrap();
         let value = CanonicalValue::String(CanonicalString::new("Ada").unwrap());
+        // A builder write carries its literal as a parameter, as the helper's
+        // given transport does.
         let helper = super::write::entity_insert(
             &authority,
-            ValueTransport::Literal,
+            ValueTransport::Given,
             &doctor,
             &[(field.clone(), value.clone())],
         )
@@ -1418,6 +1420,8 @@ mod tests {
             serde_json::from_slice(&helper.local().canonical_bytes().unwrap()).unwrap();
         // ORM helpers call their root thing0; public builders derive its type label.
         helper_json["bindings"][0]["variable"] = built.bindings()[0].variable().as_str().into();
+        // ...and names its parameter after the attribute, not the thing.
+        helper_json["inputs"][0]["public_name"] = built.inputs()[0].public_name().as_str().into();
         assert_eq!(
             built.canonical_bytes().unwrap(),
             to_canonical_json(&helper_json).unwrap()
