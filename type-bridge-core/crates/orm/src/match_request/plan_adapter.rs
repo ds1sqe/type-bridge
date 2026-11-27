@@ -238,7 +238,10 @@ impl<'a> Draft<'a> {
                 let role = descriptor_role_id(role.owner.as_str(), &role.name)?;
                 let player = BindingId::new(player.get())?;
                 if concrete.is_empty() {
+                    // Nothing matches; the edge still relates the two, as
+                    // typed validation counts it.
                     self.plan.not().isa(relation, declared, true).end();
+                    self.plan.cross(relation, player);
                 } else {
                     let branches = concrete.len() > 1;
                     if branches {

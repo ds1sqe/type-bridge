@@ -1984,3 +1984,70 @@ fn global_statistics_reduce_without_a_group() {
         "{text}"
     );
 }
+
+#[test]
+fn a_role_edge_to_a_relation_with_no_concrete_type_still_connects() {
+    let registry = registry();
+    registry
+        .register_relation(RelationDescriptor {
+            type_name: "affiliation".into(),
+            is_abstract: true,
+            parent_type: None,
+            owned_attributes: Vec::new(),
+            roles: vec![RoleDescriptor {
+                role_name: "affiliate".into(),
+                player_type_names: vec!["person".into()],
+                ..Default::default()
+            }],
+            doc: None,
+            meta: Default::default(),
+        })
+        .unwrap();
+    let request = validate_match_request(
+        &registry,
+        MatchRequest::v1(
+            MatchPlan {
+                bindings: vec![
+                    MatchBinding {
+                        id: V1BindingId::new(0),
+                        descriptor: DescriptorId::new("entity:person"),
+                        thing_kind: ThingKind::Entity,
+                        match_mode: MatchMode::Exact,
+                    },
+                    MatchBinding {
+                        id: V1BindingId::new(1),
+                        descriptor: DescriptorId::new("relation:affiliation"),
+                        thing_kind: ThingKind::Relation,
+                        match_mode: MatchMode::Subtypes,
+                    },
+                ],
+                predicate: Some(MatchExpr::RoleEdge {
+                    id: RoleEdgeId::new(0),
+                    relation: V1BindingId::new(1),
+                    role: V1RoleId::new(DescriptorId::new("relation:affiliation"), "affiliate"),
+                    player: V1BindingId::new(0),
+                }),
+                allowed_cross_joins: BTreeSet::new(),
+            },
+            MatchOperation::FetchRows {
+                output: FetchShape::Positional {
+                    slots: vec![FetchSlot::One {
+                        binding: V1BindingId::new(0),
+                    }],
+                },
+                order: vec![],
+                window: Window {
+                    offset: 0,
+                    limit: 10,
+                },
+                cardinality: RowCardinality::BoundedMany,
+            },
+        ),
+    )
+    .unwrap();
+    // Nothing can match, but typed validation counts the edge, so the
+    // plan must not refuse the pair as disconnected.
+    let stack =
+        crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
+    assert!(!stack.plans.is_empty());
+}
