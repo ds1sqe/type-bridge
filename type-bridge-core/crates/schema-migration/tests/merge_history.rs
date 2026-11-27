@@ -578,3 +578,71 @@ fn person_plan(schema: &DeclaredSchema) -> (QueryPlan, BindingId) {
     .unwrap();
     (plan, binding)
 }
+
+#[test]
+fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
+    // base -> a (email) and b (company) -> seed (TypeQL); the first merge
+    // joins a and seed; then c follows the join and d follows seed.
+    const JOINED: &str = "entity person, owns email; attribute email, value string; \
+                          entity company;";
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    history.make(
+        Some(&base),
+        "a",
+        "entity person, owns email; attribute email, value string;",
+    );
+    let b = history.make(Some(&base), "b", "entity person; entity company;");
+    let seed = generate_data_migration(
+        &history.branch(Some(&b)),
+        &MigrationGenerationRequest {
+            app_label: "example",
+            base_name: "seed",
+            genesis_source: &schema(""),
+            desired: &schema("entity person; entity company;"),
+            context: &context(),
+        },
+        &[DataStep::new(
+            MigrationStepId::new("raw").unwrap(),
+            DataProgram::Typeql {
+                text: "insert $c isa company;".to_owned(),
+            },
+            None,
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    let seed = history.push(seed.manifest().clone());
+    let first = history.merge(JOINED).unwrap();
+    for arm in first.arms() {
+        history.push(arm.manifest().clone());
+    }
+    let join = history.push(first.join().manifest().clone());
+    assert_eq!(join, "0004_sync");
+    history.make(Some(&join), "c", &format!("{JOINED} entity x;"));
+    history.make(Some(&seed), "d", "entity person; entity company; entity y;");
+
+    let second = history
+        .merge(&format!("{JOINED} entity x; entity y;"))
+        .expect("the second merge keeps both sides");
+    assert_eq!(second.heads(), &[id("0004_d"), id("0005_c")]);
+    assert_eq!(
+        second.base(),
+        &MigrationMergeBase::Migration(id("0003_seed"))
+    );
+    let [arm_d, arm_c] = second.arms() else {
+        panic!("both heads need an arm");
+    };
+    // Head d already holds b's company and seed: its arm replays only the
+    // first join's arm for seed (email), the join and c (x).
+    let arm_d = arm_d.manifest();
+    assert_eq!(arm_d.parents(), [id("0004_d")]);
+    assert_eq!(step_ids(arm_d), ["t0-t0-schema-delta", "t2-schema-delta"]);
+    assert!(arm_d.steps().iter().all(|step| step.as_data().is_none()));
+    let preview =
+        type_bridge_schema_migration::render_migration_preview(arm_d, &context()).unwrap();
+    assert!(!preview.contains("undefine"), "{preview}");
+    assert!(!preview.contains("insert"), "{preview}");
+    assert_eq!(step_ids(arm_c.manifest()), ["t0-schema-delta"]);
+    assert!(second.opaque_transplants().is_empty());
+}

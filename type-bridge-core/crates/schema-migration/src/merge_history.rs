@@ -155,8 +155,8 @@ pub fn select_merge_heads(
 /// The base is [`MigrationHistoryGraph::merge_base`]; the workspace schema is
 /// checked with [`merge_declared_schemas`] and a dropped change refuses with
 /// [`MigrationMergeError::Refused`]. For each head (in identity order) the
-/// other head's exclusive path (its apply path from an empty database, less
-/// this head and its ancestors) is transplanted step by step:
+/// other head's exclusive path (its apply path from a database holding the
+/// common ancestors of both heads) is transplanted step by step:
 ///
 /// - a schema step moves the arm to the per-key merge of the base, this
 ///   head's target and the other side after that step, where a conflicting
@@ -244,16 +244,16 @@ pub fn generate_merge_migration(
     let mut arms = Vec::new();
     let mut parents = Vec::new();
     let mut opaque_transplants = Vec::new();
+    // The common ancestors are parent-closed and end at the base, so the
+    // walk from there passes an earlier join through the parent above the
+    // base, never through a branch this head already holds.
+    let common = graph
+        .lineage(&heads[0])
+        .intersection(&graph.lineage(&heads[1]))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     for (index, head) in heads.iter().enumerate() {
-        let lineage = graph.lineage(head);
-        let path = graph
-            .plan_apply(
-                &BTreeSet::new(),
-                &BTreeSet::from([heads[1 - index].clone()]),
-            )?
-            .into_iter()
-            .filter(|id| !lineage.contains(id))
-            .collect::<Vec<_>>();
+        let path = graph.plan_apply(&common, &BTreeSet::from([heads[1 - index].clone()]))?;
         let (steps, opaque) = transplant.onto(head, targets[index], &path)?;
         if steps.is_empty() {
             parents.push(head.clone());
