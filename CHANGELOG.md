@@ -1808,6 +1808,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   the history and merge rules, rebase and the journal, so another
   implementation can read and write compatible histories.
 
+- The Rust `PlanBuilder` (`type-bridge-contract`) builds read plans with
+  read stages (`select`, `require`, `distinct`, `reduce`, `sort`, `offset`,
+  `limit`) and nested patterns (`not`, `optional` for TypeQL `try`,
+  `or`/`or_branch`, closed by `end`), plus `isa` on a binding, `links_as`,
+  `reachable` and `function_call`. `cross(a, b)` declares an intended cross
+  join. Typed reads are built by the same builder, so a typed read and a
+  recorded read of the same query produce identical plans.
+
 ### Changed
 
 - Typed reads over 100k rows run faster than 2.3.3 at every join width on
@@ -2169,6 +2177,26 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   the Python and TypeScript acceptance stages follow `CARGO_TARGET_DIR`.
   The SDK conformance runners refuse an inherited `ACCEPTANCE_TARGET_DIR`
   and say to set `CARGO_TARGET_DIR` instead.
+
+- Read plans have one canonical form: the same query gives the same plan
+  bytes whatever order its conditions were added in. Plan variables are
+  named from labels (`$item`, `$item_sku`), and comparison and function
+  literals become parameters named after what they compare (`$sku`). A
+  count lowers to `select ...; distinct; reduce $PlanCount = count;` and
+  is computed on the server; over several input rows it counts once per
+  input row and match, as streamed rows did, and two identical input rows
+  count once. A window without a sort is ordered by the things' IIDs and
+  then by ordered root-ownership values. Statement text and plan
+  fingerprints of reads change accordingly; answers do not.
+- A read whose matched things no condition connects is refused with
+  `query_plan_disconnected` unless it declares the cross join
+  (`PlanBuilder::cross`, typed `allow_cross_join`). The SDK plan builders
+  gain `cross` with the step-values surface later in 3.0.
+- Global `max`, `min`, `mean`, `median` and `std` no longer need a group
+  and are absent over zero rows; `query_plan_reduce_requires_groups` is
+  removed. `optional` bindings are optional columns, `null` when the block
+  does not match. A negative count answer is refused with
+  `query_plan_answer_shape`.
 
 ### Fixed
 
