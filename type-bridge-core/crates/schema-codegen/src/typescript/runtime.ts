@@ -379,7 +379,7 @@ export class FunctionCall<out Domain> {
       "schema function field",
     );
     return new PredicateValue(
-      own.handle.compareField(operator, other.handle),
+      coreCall(() => own.handle.compareField(operator, other.handle)),
       own.projection,
     );
   }
@@ -396,7 +396,7 @@ export class FunctionCall<out Domain> {
       "schema function value",
     );
     return new PredicateValue(
-      own.handle.compareValue(operator, other.handle),
+      coreCall(() => own.handle.compareValue(operator, other.handle)),
       own.projection,
     );
   }
@@ -413,7 +413,7 @@ export class FunctionCall<out Domain> {
       "schema function call",
     );
     return new PredicateValue(
-      own.handle.compareCall(operator, right.handle),
+      coreCall(() => own.handle.compareCall(operator, right.handle)),
       own.projection,
     );
   }
@@ -2510,7 +2510,7 @@ class PredicateValue implements Predicate {
       right.projection,
       "generated predicate",
     );
-    return new PredicateValue(own.handle.and(right.handle), own.projection);
+    return new PredicateValue(coreCall(() => own.handle.and(right.handle)), own.projection);
   }
 
   or(other: Predicate): Predicate {
@@ -2521,12 +2521,12 @@ class PredicateValue implements Predicate {
       right.projection,
       "generated predicate",
     );
-    return new PredicateValue(own.handle.or(right.handle), own.projection);
+    return new PredicateValue(coreCall(() => own.handle.or(right.handle)), own.projection);
   }
 
   not(): Predicate {
     const own = predicateState(this);
-    return new PredicateValue(own.handle.not(), own.projection);
+    return new PredicateValue(coreCall(() => own.handle.not()), own.projection);
   }
 }
 
@@ -2653,7 +2653,7 @@ class BoundFieldValue<Value, Owner = unknown> implements BoundField<Value, Owner
         );
       }
       return new PredicateValue(
-        own.handle.compareField(operator, other.handle),
+        coreCall(() => own.handle.compareField(operator, other.handle)),
         own.projection,
       );
     }
@@ -2684,7 +2684,7 @@ class BoundFieldValue<Value, Owner = unknown> implements BoundField<Value, Owner
       value: wire.value.value,
     });
     return new PredicateValue(
-      own.handle.compareValueJson(operator, dynamic),
+      coreCall(() => own.handle.compareValueJson(operator, dynamic)),
       own.projection,
     );
   }
@@ -2703,7 +2703,7 @@ class BoundFieldValue<Value, Owner = unknown> implements BoundField<Value, Owner
     const other = boundFieldState(field);
     requireSameProjection(own.projection, other.projection, "generated field");
     return new PredicateValue(
-      own.handle.compareField(operator, other.handle),
+      coreCall(() => own.handle.compareField(operator, other.handle)),
       own.projection,
     );
   }
@@ -2720,7 +2720,7 @@ class BoundFieldValue<Value, Owner = unknown> implements BoundField<Value, Owner
 
   #presence(present: boolean): Predicate {
     const own = boundFieldState(this);
-    return new PredicateValue(own.handle.presence(present), own.projection);
+    return new PredicateValue(coreCall(() => own.handle.presence(present)), own.projection);
   }
 }
 
@@ -2755,7 +2755,7 @@ class BoundRoleValue<
       );
     }
     return new PredicateValue(
-      own.handle.connects(target.binding),
+      coreCall(() => own.handle.connects(target.binding)),
       own.projection,
     );
   }
@@ -2871,7 +2871,7 @@ class CollectedValue<Model extends object> implements Collected<Model> {
     const own = selectionState(this);
     return new CollectedValue({
       ...own,
-      handle: own.handle.distinct(distinct),
+      handle: coreCall(() => own.handle.distinct(distinct)),
     });
   }
 
@@ -2881,7 +2881,7 @@ class CollectedValue<Model extends object> implements Collected<Model> {
     requireSameProjection(own.projection, term.projection, "generated order");
     return new CollectedValue({
       ...own,
-      handle: own.handle.orderBy(term.handle),
+      handle: coreCall(() => own.handle.orderBy(term.handle)),
     });
   }
 }
@@ -3042,7 +3042,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
 
   /** Close only this query value. Ancestors, descendants, and siblings remain usable. */
   close(): void {
-    queryStateUnchecked(this).handle.close();
+    coreCall(() => queryStateUnchecked(this).handle.close());
   }
 
   /** Whether this query or its owning session has been closed. */
@@ -3053,7 +3053,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
   /** Create an independently closable value-equivalent query. */
   clone(): Query<Output, Connection> {
     const state = queryState(this);
-    return createQuery<Output, Connection>({ ...state, handle: state.handle.fork() });
+    return createQuery<Output, Connection>({ ...state, handle: coreCall(() => state.handle.fork()) });
   }
 
   match<const Models extends readonly [object, ...object[]]>(
@@ -3113,7 +3113,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     // does, and refuses a closed parent.
     return createQuery<Selected, Connection>({
       ...state,
-      handle: state.handle.fork(),
+      handle: coreCall(() => state.handle.fork()),
       orders: Object.freeze([
         ...state.orders,
         ...nativeOrders(orders, state.projection),
@@ -3140,10 +3140,10 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
     );
     return createQuery<Output, Connection>({
       ...state,
-      handle: state.handle.allowCrossJoin(
+      handle: coreCall(() => state.handle.allowCrossJoin(
         leftState.binding,
         rightState.binding,
-      ),
+      )),
     });
   }
 
@@ -3259,7 +3259,7 @@ export class Query<out Output, Connection extends QueryConnection = DirectQueryC
       coreCall(() => state.handle.checkGroupFields(fields));
     }
     return createGroupedQuery<object, Connection>(
-      createQuery<unknown, Connection>({ ...state, handle: state.handle.fork() }),
+      createQuery<unknown, Connection>({ ...state, handle: coreCall(() => state.handle.fork()) }),
       root,
       group,
     );
@@ -3825,7 +3825,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
             input.projection,
             "schema function input",
           );
-          return input.handle.functionArgument();
+          return coreCall(() => input.handle.functionArgument());
         }
         const call = functionCallStates.get(argument as object);
         if (call !== undefined) {
@@ -3834,7 +3834,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
             call.projection,
             "schema function call",
           );
-          return call.handle.functionArgument();
+          return coreCall(() => call.handle.functionArgument());
         }
         throw new TypeError("invalid generated schema-function argument");
       });

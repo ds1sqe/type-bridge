@@ -157,14 +157,43 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 187_661);
+        assert_eq!(RUNTIME_SOURCE.len(), 187_981);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "9c296ebb86c1baf942501b4e6dee634be7267ff862d7510628071ed332005b05"
+            "11175a53e78a92beab6c08f5f9fde762acc0164e7db2f24a2ee255ccd03683cd"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "e6eb253328ffabd473eff321fc7b5f38c065b3a0dafc310355c00b9e342a636b"
+            "569d7e600d58e9b98270235406447a01293adfd1ae4be76b77c09b282833d9f6"
+        );
+    }
+
+    /// A native handle refuses by throwing an `Error` whose message is the
+    /// core's error JSON; only `coreCall` (or the manager wrapper) turns it
+    /// into a `TypeBridgeError`, so every handle call goes through one.
+    #[test]
+    fn native_handle_calls_raise_type_bridge_errors() {
+        let source = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
+        let mut unwrapped = Vec::new();
+        for (index, _) in source.match_indices(".handle.") {
+            let rest = &source[index + ".handle.".len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            if name.is_empty() || !rest[name.len()..].starts_with('(') {
+                continue;
+            }
+            let line_start = source[..index].rfind('\n').map_or(0, |start| start + 1);
+            let line = &source[line_start..index];
+            if !line.contains("coreCall(") && !line.contains("projectedManagerNativeCall(") {
+                let number = source[..index].matches('\n').count() + 1;
+                unwrapped.push(format!("{number}: .handle.{name}("));
+            }
+        }
+        assert!(
+            unwrapped.is_empty(),
+            "native calls outside coreCall: {unwrapped:?}"
         );
     }
 

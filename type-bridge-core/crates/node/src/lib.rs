@@ -616,7 +616,11 @@ impl NodeRustTransactionContext {
                 .map_err(crate::raw_runtime::raw_error)?;
             serde_json::from_slice(&bytes)
                 .map(crate::raw_runtime::RawJson)
-                .map_err(|_| napi::Error::from_reason("raw_answer_encoding"))
+                .map_err(|_| {
+                    crate::plan_runtime::table_error(
+                        type_bridge_contract::error_code::ErrorCode::RAW_ANSWER_ENCODING,
+                    )
+                })
         })
     }
 

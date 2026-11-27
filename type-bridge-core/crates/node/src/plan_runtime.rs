@@ -37,17 +37,26 @@ pub fn error_json(code: String, message: Option<String>) -> napi::Result<String>
     let known = ErrorCode::find(&code).ok_or_else(|| {
         napi::Error::from_reason(format!("{code} is not a TypeBridge error code"))
     })?;
-    Ok(serde_json::json!({
-        "category": known.category().as_str(),
-        "code": known.as_str(),
-        "message": message.as_deref().unwrap_or(known.message()),
+    Ok(table_json(known, message.as_deref()))
+}
+
+/// The native error for a table code, with its table text.
+pub(crate) fn table_error(code: type_bridge_contract::error_code::ErrorCode) -> napi::Error {
+    napi::Error::from_reason(table_json(code, None))
+}
+
+fn table_json(code: type_bridge_contract::error_code::ErrorCode, message: Option<&str>) -> String {
+    serde_json::json!({
+        "category": code.category().as_str(),
+        "code": code.as_str(),
+        "message": message.unwrap_or(code.message()),
         "path": [],
         "details": {},
         "failure": null,
         "commit_failure": null,
         "retry_safe": true,
     })
-    .to_string())
+    .to_string()
 }
 
 fn binding_diagnostic(
