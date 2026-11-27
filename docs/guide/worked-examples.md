@@ -1273,7 +1273,7 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
   "fingerprint": {
     "algorithm": "sha256",
     "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "79ebbdbd25cbd44f242cc0c650daa8cde7fbcba213feddfe377a5ef414fa2023",
+    "digest": "d651736a7a9bc0ab6a6799567401759aacbea950c5ba6417c93a9a09c909fb0d",
     "domain": "typebridge.execution-program-shape"
   },
   "source": "explain"
@@ -1284,7 +1284,7 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
 
 <!-- walkthrough:typed_iid:typeql -->
 ```typeql
-given $input0: string; match $b0 isa! item; $b1 == $input0; let $b1 = iid($b0); select $b0, $b1; distinct; sort $b1 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
+given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = iid($item); select $item, $item_iid; distinct; sort $item_iid asc; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Input counts and columns
@@ -1300,7 +1300,7 @@ given $input0: string; match $b0 isa! item; $b1 == $input0; let $b1 = iid($b0); 
     "inputs": [
       {
         "optional": false,
-        "public_name": "input0",
+        "public_name": "iid",
         "value_type": "string"
       }
     ]
@@ -1372,7 +1372,7 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
   "fingerprint": {
     "algorithm": "sha256",
     "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "2040c605d2a63f10e035eb3d2652f436a1cfef709ed59f0adbd24c4258f5eca4",
+    "digest": "679cd2e6f9dcb9a862c99b674bf0eb8e7890d26e75359b973b4ac34532b570d0",
     "domain": "typebridge.execution-program-shape"
   },
   "source": "explain"
@@ -1383,7 +1383,7 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
 
 <!-- walkthrough:filtered_fetch:typeql -->
 ```typeql
-given $input0: string; match $b0 isa! item; $b0 has sku $b1; $b1 == $input0; let $b2 = iid($b0); select $b0, $b2; distinct; sort $b2 asc; limit 100001; match $b0 isa! $PlanFetchType; fetch { "_iid": iid($b0), "_type": label($PlanFetchType), "attributes": {  $b0.*}};
+given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku == $sku; let $item_iid = iid($item); select $item, $item_iid; distinct; sort $item_iid asc; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Input counts and columns
@@ -1399,7 +1399,7 @@ given $input0: string; match $b0 isa! item; $b0 has sku $b1; $b1 == $input0; let
     "inputs": [
       {
         "optional": false,
-        "public_name": "input0",
+        "public_name": "sku",
         "value_type": "string"
       }
     ]
