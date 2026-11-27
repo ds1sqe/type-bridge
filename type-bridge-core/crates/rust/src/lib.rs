@@ -10,6 +10,8 @@
 extern crate self as type_bridge;
 
 pub mod __codegen;
+#[doc(hidden)]
+pub mod __steps;
 pub mod aggregate;
 mod canonical_codec;
 mod connection;

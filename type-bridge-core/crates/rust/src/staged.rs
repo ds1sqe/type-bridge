@@ -60,6 +60,11 @@ impl<S: Schema> Transaction<S> {
         self
     }
 
+    /// The ORM transaction the native step layer stages on.
+    pub(crate) fn inner_mut(&mut self) -> &mut type_bridge_orm::session::staged::Transaction {
+        &mut self.inner
+    }
+
     pub(crate) fn with_query_schema(
         mut self,
         installed: Option<std::sync::Arc<type_bridge_orm::InstalledRuntimeProjection>>,

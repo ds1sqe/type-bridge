@@ -248,3 +248,150 @@ async fn sdk_plan_builder_purchase_race_never_oversells() {
     );
     drop_database(raw).await;
 }
+
+/// The design's purchase as three native steps under the purchase models:
+/// take the item, charge the buyer, record the purchase.
+fn step_purchase(order: &str) -> type_bridge::__steps::Step {
+    use type_bridge::__steps::{Thing, Value, insert, plan};
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::ArithOp;
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+    let attribute = |name| AttributeId::new(name).unwrap();
+    let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let owns = |owner: &TypeId, name| OwnsFactId::new(owner.clone(), attribute(name)).unwrap();
+    let text =
+        |value: &str| Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()));
+    let long = |value| Value::literal(CanonicalValue::Long(value));
+    let item = Thing::get(entity("item"), attribute("item-id"), text("I1"));
+    let item = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let buyer = Thing::get(entity("account"), attribute("account-id"), text("A1"));
+    let buyer = buyer.and(item.field(attribute("price")).compare(
+        ValueComparator::LessOrEqual,
+        &buyer.field(attribute("balance")),
+    ));
+    let take = item.set(vec![(
+        owns(&entity("item"), "stock"),
+        Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
+    )]);
+    let charge = buyer.set(vec![(
+        owns(&entity("account"), "balance"),
+        Value::arith(
+            ArithOp::Sub,
+            buyer.field(attribute("balance")),
+            item.field(attribute("price")),
+        ),
+    )]);
+    let (record, _) = insert(
+        purchase.clone(),
+        vec![(owns(&purchase, "order-id"), text(order))],
+        vec![
+            (RoleId::new("purchase", "buyer").unwrap(), buyer),
+            (RoleId::new("purchase", "item").unwrap(), item),
+        ],
+    );
+    plan(&[take, charge, record])
+}
+
+/// The purchase written as three native steps builds the bytes of the
+/// generated authoring program, explains without a connection, and stages
+/// and fires with the walkthrough's answer directly and over the proxy;
+/// read back as models it answers the purchase it recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_step_purchase_builds_explains_stages_and_fires_directly_and_over_the_proxy() {
+    if !staged_live::given_rows_supported(
+        "sdk_step_purchase_builds_explains_stages_and_fires_directly_and_over_the_proxy",
+    )
+    .await
+    {
+        return;
+    }
+    use type_bridge::__steps::{self, StepOutcome};
+    use type_bridge::staged::TransactionOptions;
+    let package = purchase_models::package();
+    let counted =
+        __steps::program::<purchase_models::Shop>(&step_purchase("O1").count()).expect("built");
+    let (declared, _) = purchase_models::authority();
+    assert_eq!(
+        counted.plans()[0].canonical_bytes().expect("bytes"),
+        purchase_models::authored_purchase("O1", "I1", "A1")
+            .canonical_bytes()
+            .expect("bytes"),
+        "the steps record the generated authoring program"
+    );
+    let explanation: serde_json::Value = serde_json::from_slice(
+        &counted
+            .explain()
+            .expect("explained without a connection")
+            .canonical_bytes()
+            .expect("explanation bytes"),
+    )
+    .expect("explanation json");
+    assert_eq!(explanation["steps"].as_array().expect("steps").len(), 1);
+    let modelled = __steps::program::<purchase_models::Shop>(&step_purchase("O2")).expect("built");
+    let models = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models.row_count(),
+        other => panic!("the purchase answers models, not {other:?}"),
+    };
+
+    let (direct_name, direct) = seeded("sdk-steps-direct").await;
+    let (proxy_name, proxied) = seeded("sdk-steps-proxy").await;
+    let options = type_bridge::ConnectionOptions::new(
+        std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into()),
+        direct_name,
+    )
+    .http_port(connect_options().http_port);
+    let db = type_bridge::Database::connect(options)
+        .await
+        .expect("sdk connect")
+        .with_schema(package)
+        .expect("schema bound");
+    // Direct: the walkthrough's answer, then nothing left to buy.
+    match __steps::write(&db, &counted)
+        .await
+        .expect("direct purchase")
+    {
+        StepOutcome::Count(count) => assert_eq!(count, 1),
+        other => panic!("a counted purchase answers its count, not {other:?}"),
+    }
+    assert_eq!(
+        models(__steps::write(&db, &modelled).await.expect("again")),
+        0
+    );
+
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = proxy_with(&proxy_name, policy, false, declared, purchase_models::SCOPE).await;
+    let remote = type_bridge::ProxyDatabase::connect(
+        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
+    )
+    .await
+    .expect("proxy connect")
+    .with_schema(package)
+    .expect("proxy schema bound");
+    let mut tx = remote
+        .transaction(TransactionOptions::default())
+        .await
+        .expect("proxy transaction");
+    let bought = __steps::stage(&modelled, &mut tx).expect("staged");
+    let unsold = __steps::stage(&counted, &mut tx).expect("staged");
+    tx.commit().await.expect("proxy commit");
+    assert_eq!(models(bought.outcome().expect("answer")), 1);
+    match unsold.outcome().expect("answer") {
+        StepOutcome::Count(count) => assert_eq!(count, 0),
+        other => panic!("a counted purchase answers its count, not {other:?}"),
+    }
+    assert_eq!(state(&direct).await, (1, 1, 1, 1));
+    assert_eq!(state(&direct).await, state(&proxied).await);
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(proxied).await;
+}
