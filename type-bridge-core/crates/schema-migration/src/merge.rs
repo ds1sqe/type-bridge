@@ -25,18 +25,19 @@ use crate::manifest::delta_diagnostic;
 
 /// The unit a three-way schema merge compares.
 ///
-/// Types are keyed by label, so one label added with two kinds is one key;
+/// Types and structs share one label namespace and are keyed by label, so one
+/// label declared twice (two type kinds, or a type and a struct) is one key;
 /// subtype edges are keyed by subtype, so one type given two supertypes is one
 /// key. Every other fact is keyed by its identity and every required
 /// capability by its id. Keys order by kind in this order, then by identity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SchemaMergeKey {
-    /// A type declaration; its value is the type kind.
-    Type(Label),
+    /// A type or struct declaration; its value is that declaration.
+    Declaration(Label),
     /// The direct subtype edge of a type; its value is the supertype.
     Sub(TypeId),
-    /// A value, owns, relates, plays, annotation, function or struct fact,
-    /// keyed by its fact identity (never a type or sub identity).
+    /// A value, owns, relates, plays, annotation or function fact, keyed by
+    /// its fact identity.
     Fact(SchemaFactId),
     /// A required schema capability; its value is presence.
     Capability(CapabilityId),
@@ -92,13 +93,15 @@ pub enum SchemaConflictKind {
 pub enum SchemaMergeOutcome {
     /// The workspace holds the changed value.
     Kept(SchemaMergeSide),
-    /// The workspace holds the base value although applying the change (with
-    /// the same side's dropped changes it needs) keeps the workspace valid.
-    /// Any dropped entry refuses the merge.
+    /// The workspace holds the base value although applying the change,
+    /// together with some of the same side's other dropped changes, keeps the
+    /// workspace valid. Any dropped entry refuses the merge.
     Dropped(SchemaMergeSide),
-    /// The workspace holds the base value and cannot take the change: applying
-    /// it, with the same side's dropped changes it needs, is refused by schema
-    /// validation with `cause`, because it collides with another change.
+    /// The workspace holds the base value and no searched set of the same
+    /// side's dropped changes lets it take the change: the workspace's other
+    /// content (the other head's changes or its own resolutions) rejects it.
+    /// `cause` is the validator code for the change and the dropped changes
+    /// it is connected to.
     Structural {
         /// The head, or heads, that made the change.
         side: SchemaMergeSide,
@@ -169,6 +172,13 @@ impl SchemaMergeReport {
     pub fn entries(&self) -> &[SchemaMergeEntry] {
         &self.entries
     }
+
+    fn dropped(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.outcome, SchemaMergeOutcome::Dropped(_)))
+            .count()
+    }
 }
 
 /// Why a merge of divergent histories cannot proceed.
@@ -182,21 +192,34 @@ pub enum MigrationMergeError {
     Contract(Diagnostic),
 }
 
+impl MigrationMergeError {
+    /// Return the error as a diagnostic: a refusal is
+    /// `migration_merge_dropped_change` with the `dropped` entry count.
+    pub fn diagnostic(&self) -> Diagnostic {
+        match self {
+            Self::Refused(report) => Diagnostic::new(
+                DiagnosticCategory::InvalidContract,
+                DiagnosticCode::new("migration_merge_dropped_change").expect("static merge code"),
+                "the workspace schema drops non-conflicting changes of the merged heads",
+            )
+            .with_detail(
+                "dropped",
+                i64::try_from(report.dropped()).unwrap_or(i64::MAX),
+            ),
+            Self::Contract(diagnostic) => diagnostic.clone(),
+        }
+    }
+}
+
 impl fmt::Display for MigrationMergeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(report) => {
-                let dropped = report
-                    .entries()
-                    .iter()
-                    .filter(|entry| matches!(entry.outcome(), SchemaMergeOutcome::Dropped(_)))
-                    .count();
-                write!(
-                    formatter,
-                    "migration_merge_dropped_change: the workspace schema drops {dropped} \
-                     non-conflicting change(s) of the merged heads"
-                )
-            }
+            Self::Refused(report) => write!(
+                formatter,
+                "migration_merge_dropped_change: the workspace schema drops {} \
+                 non-conflicting change(s) of the merged heads",
+                report.dropped()
+            ),
             Self::Contract(diagnostic) => diagnostic.fmt(formatter),
         }
     }
@@ -219,11 +242,13 @@ impl From<Diagnostic> for MigrationMergeError {
 /// same side's other such keys it is connected to (the prerequisites of an
 /// added or redefined fact in that side's head, the dependents of a removed or
 /// redefined fact in the base) and validated with the fact assembler, the
-/// declared-schema checks, the resolver and dependency completeness. A valid
-/// result means the change was dropped, which refuses the merge with
-/// [`MigrationMergeError::Refused`]; an invalid one is a structural conflict
-/// reported with the validator code. Nothing else blocks: the workspace is the
-/// resolution of every conflict.
+/// declared-schema checks, the resolver and dependency completeness. When
+/// that fails, sets of the same side's other reverted keys are searched as
+/// well, since a head's changes may be valid only together without a
+/// dependency edge. A valid set means the change was dropped, which refuses
+/// the merge with [`MigrationMergeError::Refused`]; otherwise it is a
+/// structural conflict reported with the validator code. Nothing else
+/// blocks: the workspace is the resolution of every conflict.
 ///
 /// All four schemas are read under `context`; the workspace must validate
 /// under it. Pure: no history, file or provider access.
@@ -275,24 +300,30 @@ pub fn merge_declared_schemas(
             ours: FactEdges::of(ours)?,
             theirs: FactEdges::of(theirs)?,
         };
-        // ponytail: one full schema validation per dropped key; validate per
-        // connected component if merges with many drops get slow.
+        let mut probe = Probe {
+            workspace: &w,
+            drops: &drops,
+            format: workspace.format(),
+            context,
+            results: BTreeMap::new(),
+        };
+        let connected = drops
+            .iter()
+            .map(|(key, (side, _))| {
+                (
+                    key.clone(),
+                    connected_drops(key, *side, &drops, &b, &graphs),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
         for entry in &mut entries {
             let SchemaMergeOutcome::Dropped(side) = entry.outcome else {
                 continue;
             };
-            let mut candidate = w.clone();
-            for key in connected_drops(&entry.key, side, &drops, &b, &graphs) {
-                match &drops[&key].1 {
-                    Some(item) => candidate.insert(key, item.clone()),
-                    None => candidate.remove(&key),
-                };
-            }
-            if let Err(error) = validate(&candidate, workspace.format(), context) {
-                entry.outcome = SchemaMergeOutcome::Structural {
-                    side,
-                    cause: delta_diagnostic(error).code().clone(),
-                };
+            if let Err(cause) = probe.check(&connected[&entry.key])
+                && !re_addable(&entry.key, side, &connected, &mut probe)
+            {
+                entry.outcome = SchemaMergeOutcome::Structural { side, cause };
             }
         }
     }
@@ -346,7 +377,8 @@ fn classify<'a>(
 
 fn fact_key(id: SchemaFactId) -> SchemaMergeKey {
     match id {
-        SchemaFactId::Type(id) => SchemaMergeKey::Type(id.label().clone()),
+        SchemaFactId::Type(id) => SchemaMergeKey::Declaration(id.label().clone()),
+        SchemaFactId::Struct(id) => SchemaMergeKey::Declaration(id.label().clone()),
         SchemaFactId::Sub(id) => SchemaMergeKey::Sub(id.subtype().clone()),
         id => SchemaMergeKey::Fact(id),
     }
@@ -365,7 +397,7 @@ fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
             return Err(Diagnostic::new(
                 DiagnosticCategory::InvalidContract,
                 DiagnosticCode::new("migration_merge_ambiguous_key").expect("static merge code"),
-                "a merged schema declares one label with two type kinds or one type with two supertypes",
+                "a merged schema declares one label twice or one type with two supertypes",
             ));
         }
     }
@@ -442,6 +474,101 @@ struct Graphs {
     theirs: FactEdges,
 }
 
+/// Validation of the workspace with some drop candidates re-applied, cached
+/// by candidate set.
+struct Probe<'a> {
+    workspace: &'a Items,
+    drops: &'a Drops,
+    format: FormatVersion,
+    context: &'a ManagedDeltaContext,
+    results: BTreeMap<BTreeSet<SchemaMergeKey>, Result<(), DiagnosticCode>>,
+}
+
+impl Probe<'_> {
+    fn check(&mut self, keys: &BTreeSet<SchemaMergeKey>) -> Result<(), DiagnosticCode> {
+        if let Some(result) = self.results.get(keys) {
+            return result.clone();
+        }
+        let mut candidate = self.workspace.clone();
+        for key in keys {
+            match &self.drops[key].1 {
+                Some(item) => candidate.insert(key.clone(), item.clone()),
+                None => candidate.remove(key),
+            };
+        }
+        let result = validate(&candidate, self.format, self.context)
+            .map_err(|error| delta_diagnostic(error).code().clone());
+        self.results.insert(keys.clone(), result.clone());
+        result
+    }
+}
+
+/// Whether a drop candidate of `side` may be re-applied together with one
+/// of `other`: candidates of the other head never are, unless both heads
+/// made the root change.
+fn compatible(side: SchemaMergeSide, other: SchemaMergeSide) -> bool {
+    side == SchemaMergeSide::Both || other == side || other == SchemaMergeSide::Both
+}
+
+/// Search for a valid workspace that re-applies `root`, after `root` with its
+/// connected drops failed.
+///
+/// A head's changes are valid together (they form that head), so a failure
+/// comes from either a change the root needs without a dependency edge (two
+/// annotations on related subjects, say) or a compatible drop that collides
+/// with the workspace's other content. The candidates are every compatible
+/// drop; every drop that validates on its own plus one or two that do not;
+/// and every compatible drop but one or two of those that do not.
+fn re_addable(
+    root: &SchemaMergeKey,
+    side: SchemaMergeSide,
+    connected: &BTreeMap<SchemaMergeKey, BTreeSet<SchemaMergeKey>>,
+    probe: &mut Probe<'_>,
+) -> bool {
+    let drops = probe.drops;
+    let all = drops
+        .iter()
+        .filter(|(_, (other, _))| compatible(side, *other))
+        .map(|(key, _)| key.clone())
+        .collect::<BTreeSet<_>>();
+    let closure = |keys: &[&SchemaMergeKey]| {
+        keys.iter()
+            .flat_map(|key| &connected[*key])
+            .filter(|key| all.contains(*key))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    let (passing, failing): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|key| *key != root)
+        .partition(|key| connected[*key].is_subset(&all) && probe.check(&connected[*key]).is_ok());
+    let mut groups = vec![Vec::new()];
+    for (index, first) in failing.iter().enumerate() {
+        groups.push(vec![*first]);
+        groups.extend(
+            failing[index + 1..]
+                .iter()
+                .map(|second| vec![*first, *second]),
+        );
+    }
+    // ponytail: only groups of one or two failing drops are searched, so a
+    // root needing three or more unlinked failing drops beside three or more
+    // colliding ones reads as structural; a full subset search is exponential.
+    let base = closure(&[root])
+        .union(&closure(&passing))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    groups.iter().any(|group| {
+        let with = base.union(&closure(group)).cloned().collect();
+        let without = all
+            .iter()
+            .filter(|key| !group.contains(key))
+            .cloned()
+            .collect();
+        probe.check(&with).is_ok() || probe.check(&without).is_ok()
+    })
+}
+
 /// Return `root` and the drop candidates it needs, transitively: the
 /// prerequisites of a changed value in the changing side's head and the
 /// dependents of a replaced base value in the base, restricted to candidates
@@ -454,9 +581,6 @@ fn connected_drops(
     base: &Items,
     graphs: &Graphs,
 ) -> BTreeSet<SchemaMergeKey> {
-    let compatible = |side: SchemaMergeSide| {
-        root_side == SchemaMergeSide::Both || side == root_side || side == SchemaMergeSide::Both
-    };
     let mut included = BTreeSet::from([root.clone()]);
     let mut pending = vec![root.clone()];
     while let Some(key) = pending.pop() {
@@ -477,7 +601,9 @@ fn connected_drops(
         }
         for id in related {
             let key = fact_key(id.clone());
-            if drops.get(&key).is_some_and(|(side, _)| compatible(*side))
+            if drops
+                .get(&key)
+                .is_some_and(|(side, _)| compatible(root_side, *side))
                 && included.insert(key.clone())
             {
                 pending.push(key);

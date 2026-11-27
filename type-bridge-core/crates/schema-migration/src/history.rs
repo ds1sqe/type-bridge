@@ -562,9 +562,7 @@ impl MigrationHistoryGraph {
                     "merge head is outside verified history",
                 ));
             }
-            let mut lineage = reachable(id, &self.parents);
-            lineage.insert(id.clone());
-            Ok(lineage)
+            Ok(self.lineage(id))
         };
         let (left, right) = (lineage(left)?, lineage(right)?);
         let common = left.intersection(&right).collect::<BTreeSet<_>>();
@@ -594,10 +592,7 @@ impl MigrationHistoryGraph {
             )
             .with_detail(
                 "candidates",
-                maximal
-                    .iter()
-                    .map(|id| format!("{}/{}", id.app_label().as_str(), id.name().as_str()))
-                    .collect::<Vec<_>>(),
+                maximal.iter().map(|id| display_id(id)).collect::<Vec<_>>(),
             ));
         }
         Ok(MigrationMergeBase::Migration((*first).clone()))

@@ -106,7 +106,7 @@ fn entry(key: &str, outcome: SchemaMergeOutcome) -> (String, SchemaMergeOutcome)
 
 fn render(key: &SchemaMergeKey) -> String {
     match key {
-        SchemaMergeKey::Type(label) => format!("type {label}"),
+        SchemaMergeKey::Declaration(label) => format!("type {label}"),
         SchemaMergeKey::Sub(subtype) => format!("sub {}", subtype.label()),
         SchemaMergeKey::Fact(id) => render_fact(id),
         SchemaMergeKey::Capability(id) => format!("capability {}", id.as_str()),
@@ -247,6 +247,14 @@ fn conflicts_are_reported_by_kind_and_resolved_by_the_workspace() {
         [entry("sub a", Conflict(AddAdd))]
     );
 
+    // Types and structs share one label namespace.
+    let ours = "entity person; entity point;";
+    let theirs = "entity person; struct point: x value integer;";
+    assert_eq!(
+        clean(merge("entity person;", ours, theirs, ours)),
+        [entry("type point", Conflict(AddAdd))]
+    );
+
     let card =
         |card: &str| format!("attribute name, value string; entity person, owns name{card};");
     assert_eq!(
@@ -279,10 +287,17 @@ fn a_workspace_that_kept_one_head_is_refused_with_the_other_heads_changes() {
     let ours = "entity person; entity company;";
     let theirs = "entity person, owns name; attribute name, value string;";
     let result = merge(base, ours, theirs, ours);
-    let message = result.as_ref().unwrap_err().to_string();
+    let error = result.as_ref().unwrap_err();
+    let message = error.to_string();
     assert!(
         message.starts_with("migration_merge_dropped_change"),
         "{message}"
+    );
+    let diagnostic = error.diagnostic();
+    assert_eq!(diagnostic.code().as_str(), "migration_merge_dropped_change");
+    assert_eq!(
+        diagnostic.details().get("dropped"),
+        Some(&DiagnosticDetailValue::Long(3))
     );
     assert_eq!(
         refused(result),
@@ -570,10 +585,11 @@ fn a_value_type_change_under_the_other_heads_regex_is_structural() {
 }
 
 #[test]
-fn a_restructured_value_type_dropped_under_the_other_heads_regex_is_structural() {
+fn a_value_type_moved_to_a_new_supertype_is_dropped_beside_the_other_heads_regex() {
     // Ours moves the value type to a new abstract supertype; the workspace
     // kept only theirs. Removing the direct value type alone would leave the
-    // regex without a domain; the supertype additions are plain drops.
+    // regex without a domain, but with the supertype it inherits one, so
+    // every change of ours could have been kept.
     let base = "attribute name, value string; entity person, owns name;";
     let ours = "attribute label @abstract, value string; attribute name sub label; \
                 entity person, owns name;";
@@ -584,12 +600,81 @@ fn a_restructured_value_type_dropped_under_the_other_heads_regex_is_structural()
             entry("type label", Dropped(Ours)),
             entry("sub name", Dropped(Ours)),
             entry("value label", Dropped(Ours)),
-            entry(
-                "value name",
-                structural(Ours, "unknown_annotation_value_domain")
-            ),
+            entry("value name", Dropped(Ours)),
             entry("type label @abstract", Dropped(Ours)),
             entry("owns person name @regex", Kept(Theirs)),
+        ]
+    );
+}
+
+/// Pairs of changes one head made that are valid only together, with no
+/// dependency edge between them, and one swap of annotations.
+const LINKED_CHANGES: [(&str, &str); 4] = [
+    (
+        "attribute age, value integer @range(0..10); entity person, owns age @range(0..5);",
+        "attribute age, value integer @range(100..200); entity person, owns age @range(150..160);",
+    ),
+    (
+        "relation employment, relates member @card(0..10); \
+         relation contract sub employment, relates signer as member @card(0..5); \
+         entity person, plays employment:member, plays contract:signer;",
+        "relation employment, relates member @card(20..30); \
+         relation contract sub employment, relates signer as member @card(21..25); \
+         entity person, plays employment:member, plays contract:signer;",
+    ),
+    (
+        "attribute tag, value string; entity person, owns tag; entity employee sub person, owns tag;",
+        "attribute tag, value string; entity person, owns tag[]; \
+         entity employee sub person, owns tag[];",
+    ),
+    (
+        "attribute name, value string; entity person, owns name @card(0..1);",
+        "attribute name, value string; entity person, owns name @key;",
+    ),
+];
+
+#[test]
+fn a_workspace_at_the_base_drops_every_change_of_a_head_and_none_is_structural() {
+    // The workspace equals the base and one head, so the other head's
+    // schema is the workspace with every dropped change re-applied: each
+    // change could have been kept.
+    for (base, head) in LINKED_CHANGES {
+        for report in [
+            refused(merge(base, head, base, base)),
+            refused(merge(base, base, head, base)),
+        ] {
+            assert!(!report.is_empty(), "{head}");
+            for (key, outcome) in report {
+                assert!(
+                    matches!(outcome, Dropped(Ours | Theirs)),
+                    "{key}: {outcome:?} in {head}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn changes_valid_only_together_are_dropped_beside_a_structural_one() {
+    // Ours narrows both ranges together and adds an ownership on the
+    // company that theirs removed. The ownership cannot return; the two
+    // ranges could, without it.
+    let base = "attribute age, value integer @range(0..10); \
+                entity person, owns age @range(0..5); entity company;";
+    let ours = "attribute age, value integer @range(100..200); \
+                entity person, owns age @range(150..160); entity company, owns age;";
+    let theirs =
+        "attribute age, value integer @range(0..10); entity person, owns age @range(0..5);";
+    assert_eq!(
+        refused(merge(base, ours, theirs, theirs)),
+        [
+            entry("type company", Kept(Theirs)),
+            entry(
+                "owns company age",
+                structural(Ours, "unknown_schema_fact_reference")
+            ),
+            entry("value age @range", Dropped(Ours)),
+            entry("owns person age @range", Dropped(Ours)),
         ]
     );
 }
