@@ -4,6 +4,7 @@ import {
   installGeneratedSchemaAuthority,
   installRuntimeProjection,
   projectedManagerNativeCall,
+  tableError,
   type InstalledRuntimeProjection,
   type CanonicalCodecOptions,
   type NativeProjectedManager,
@@ -1474,7 +1475,7 @@ function retainDeletedSnapshot<Complete>(value: Complete, envelope: NativeProjec
 
 function requireLiveSnapshot(value: unknown): void {
   if (value !== null && typeof value === "object" && snapshotDeleted(value)) {
-    throw new TypeError("thing_deleted: a deleted snapshot cannot be mutated");
+    throw tableError("thing_deleted");
   }
 }
 
@@ -3963,7 +3964,7 @@ export class QuerySession<Connection extends QueryConnection = DirectQueryConnec
   }
 }
 
-/** Run a native composition call; a core refusal surfaces as `PlanError`. */
+/** Run a native composition call; a core refusal surfaces as `TypeBridgeError`. */
 function coreCall<Result>(operation: () => Result): Result {
   return projectedManagerNativeCall(operation);
 }

@@ -9,20 +9,10 @@ use napi::{
 use napi_derive::napi;
 use std::sync::Arc;
 use type_bridge_orm::session::raw::{RawQueryError, RawTransaction};
-use type_bridge_orm::{CommitFailureCertainty, ProviderRuntimeOwner, TxType};
+use type_bridge_orm::{ProviderRuntimeOwner, TxType};
 
 pub(crate) fn raw_error(error: RawQueryError) -> napi::Error {
-    let outcome = error.commit_outcome.map(|outcome| match outcome {
-        CommitFailureCertainty::DefinitelyAborted => "definitely_aborted",
-        CommitFailureCertainty::Unknown => "unknown",
-    });
-    napi::Error::from_reason(format!(
-        "typebridge.raw:{}",
-        serde_json::json!({
-            "code":error.code, "message":error.message, "status":error.status,
-            "details":error.details, "providerCode":error.provider_code, "commitOutcome":outcome,
-        })
-    ))
+    napi::Error::from_reason(format!("typebridge.raw:{}", error.error_json()))
 }
 
 pub(crate) struct RawJson(pub(crate) serde_json::Value);

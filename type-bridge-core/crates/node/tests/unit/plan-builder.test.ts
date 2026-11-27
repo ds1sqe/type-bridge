@@ -15,7 +15,7 @@ import {
   PlanBuilder,
   PlanExpr,
   PlanAuthority,
-  PlanError,
+  TypeBridgeError,
   decimal,
   type PlanFieldToken,
   type PlanModelToken,
@@ -113,11 +113,11 @@ function purchase(order: string, itemId: string, accountId: string, under: PlanA
   return plan.build(under);
 }
 
-function buildError(build: () => unknown): PlanError {
+function buildError(build: () => unknown): TypeBridgeError {
   try {
     build();
   } catch (error) {
-    assert.ok(error instanceof PlanError, `expected PlanError, got ${String(error)}`);
+    assert.ok(error instanceof TypeBridgeError, `expected TypeBridgeError, got ${String(error)}`);
     return error;
   }
   assert.fail("build unexpectedly succeeded");
@@ -384,7 +384,7 @@ test("staged builder keeps typed IID references and rejects authored reference v
   assert.deepEqual(JSON.parse(staged.nativeHandle().resultRefsJson()), [
     { input: 0, source_plan: 0, source_column: 0, expected_types: [{ kind: "entity", label: "item" }] },
   ]);
-  assert.throws(() => builder.buildStaged(authority(), [[iid.value(new Iid("0x10"))]], [reference]), (error: unknown) => error instanceof PlanError && error.code === "query_stage_result_ref_template");
+  assert.throws(() => builder.buildStaged(authority(), [[iid.value(new Iid("0x10"))]], [reference]), (error: unknown) => error instanceof TypeBridgeError && error.code === "query_stage_result_ref_template");
   const foreign = new PlanBuilder().input("foreign", "string");
   assert.throws(() => builder.buildStaged(authority(), [[foreign.absent()]], [reference]), /does not belong|plan handle does not belong/);
 });

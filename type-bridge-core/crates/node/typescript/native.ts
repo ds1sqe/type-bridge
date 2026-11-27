@@ -511,6 +511,8 @@ export interface NativePlanBuilder {
 
 interface NativePlanBuilderModule {
   planAnswerValue(json: string): unknown;
+  /** The error form of a table code (`TypeBridgeError` JSON). */
+  errorJson(code: string, message: string | null): string;
   setDebugListener(callback: ((json: string | null) => void) | null): void;
   flushDebug(): Promise<void>;
   NodePlanBuilder: new (queryLimits?: NativeQueryLimits) => NativePlanBuilder;

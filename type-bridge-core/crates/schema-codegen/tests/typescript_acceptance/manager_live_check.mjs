@@ -594,16 +594,16 @@ function diagnostic(operation, kind, category, code) {
   try {
     operation();
   } catch (error) {
-    if (error?.sdkCategory !== category || error?.code !== code) {
+    if (error?.category !== category || error?.code !== code) {
       throw new ProducerError(
         "diagnostic_mismatch",
-        `${kind} returned ${String(error?.sdkCategory)}/${String(error?.code)}`,
+        `${kind} returned ${String(error?.category)}/${String(error?.code)}`,
         { cause: error },
       );
     }
     return {
       kind,
-      category: error.sdkCategory,
+      category: error.category,
       code: error.code,
       rejected_before_provider_io: true,
     };
@@ -795,7 +795,7 @@ function preIoRejections(local, foreign, database) {
           local.ValBool.create(true),
         ),
       "boolean_ordering",
-      "invalid_input",
+      "invalid_plan",
       "invalid_operator_for_type",
     ),
   ];

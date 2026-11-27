@@ -64,16 +64,8 @@ pub(crate) fn napi_sdk_diagnostic(diagnostic: SdkExecutionDiagnostic) -> napi::E
         SdkDiagnosticCategory::Cancelled => Status::Cancelled,
         _ => Status::GenericFailure,
     };
-    let reason = if let Some(failure) = diagnostic.failure() {
-        let mut host =
-            serde_json::to_value(diagnostic.host_json()).expect("canonical diagnostic encodes");
-        host["failure"] = failure.host_json();
-        serde_json::to_string(&host)
-    } else {
-        // Preserve the released host form, including its serialization order.
-        serde_json::to_string(&diagnostic.host_json())
-    }
-    .expect("the canonical SDK diagnostic form always encodes");
+    let reason =
+        serde_json::to_string(&diagnostic.error_json()).expect("the SDK error form always encodes");
     Error::new(status, reason)
 }
 
@@ -4179,7 +4171,7 @@ plays:
                     message: "SECRET_SENTINEL".into(),
                 },
             );
-            let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
+            let expected = serde_json::to_value(diagnostic.error_json()).unwrap();
             let error = crate::napi_orm_error(OrmError::ExecutionDiagnostic(Box::new(diagnostic)));
             let actual: Value = serde_json::from_str(&error.reason).unwrap();
             assert_eq!(actual, expected);
@@ -4845,13 +4837,13 @@ plays:
             serde_json::from_str(&crate::napi_orm_error(in_flight_error).reason).unwrap();
         let observation = json!({
             "in_flight": {
-                "category": in_flight_payload["sdk_category"],
+                "category": in_flight_payload["category"],
                 "code": in_flight_payload["code"],
                 "partial_result": false,
                 "provider_await_woken": true,
             },
             "pre_dispatch": {
-                "category": pre_dispatch_payload["sdk_category"],
+                "category": pre_dispatch_payload["category"],
                 "code": pre_dispatch_payload["code"],
                 "partial_result": false,
                 "provider_calls": pre_dispatch_opens.load(Ordering::SeqCst),

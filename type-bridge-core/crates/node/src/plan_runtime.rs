@@ -23,11 +23,31 @@ use type_bridge_schema::{
     decode_schema_authority, schema_authority_capability_vocabulary,
 };
 
+/// The native error for a contract diagnostic: its error form, which
+/// TypeScript raises as a `TypeBridgeError`.
 pub(crate) fn napi_error(diagnostic: &Diagnostic) -> napi::Error {
-    napi::Error::from_reason(serde_json::to_string(diagnostic).unwrap_or_else(|_| {
-        r#"{"category":"invalid_contract","code":"query_diagnostic_unencodable","message":"the structured query diagnostic could not be encoded","path":[],"details":{}}"#
-            .to_owned()
-    }))
+    napi::Error::from_reason(diagnostic.error_json().to_string())
+}
+
+/// The error form of a table code, for TypeScript host code to throw;
+/// `message` replaces the table text when the site has a more specific one.
+#[napi]
+pub fn error_json(code: String, message: Option<String>) -> napi::Result<String> {
+    use type_bridge_contract::error_code::ErrorCode;
+    let known = ErrorCode::find(&code).ok_or_else(|| {
+        napi::Error::from_reason(format!("{code} is not a TypeBridge error code"))
+    })?;
+    Ok(serde_json::json!({
+        "category": known.category().as_str(),
+        "code": known.as_str(),
+        "message": message.as_deref().unwrap_or(known.message()),
+        "path": [],
+        "details": {},
+        "failure": null,
+        "commit_failure": null,
+        "retry_safe": true,
+    })
+    .to_string())
 }
 
 fn binding_diagnostic(

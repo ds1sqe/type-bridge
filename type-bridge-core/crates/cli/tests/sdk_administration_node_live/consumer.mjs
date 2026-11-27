@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   MigrationCancellation,
   MigrationExecutionResources,
-  PlanError,
+  TypeBridgeError,
   openMigrationCatalog as openBundle,
 } from "@type-bridge/node";
 import { SCHEMA_AUTHORITY_JSON } from "./dist/authority.js";
@@ -13,7 +13,7 @@ import {
 } from "./dist/index.js";
 
 function errorCode(error) {
-  if (!(error instanceof PlanError)) throw new Error(`structured migration code absent: ${error}`);
+  if (!(error instanceof TypeBridgeError)) throw new Error(`structured migration code absent: ${error}`);
   return error.code;
 }
 

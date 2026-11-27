@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   createRustDatabaseFromNative,
-  PlanError,
+  TypeBridgeError,
   type NativeDatabase,
   type NativeTransactionContext,
   type Database,
@@ -40,14 +40,14 @@ test("package-owned native databases are registered and retain idempotent close"
 });
 
 const nativeDiagnostic = Object.freeze({
-  version: 1,
   category: "cardinality",
-  sdk_category: "invalid_input",
-  query_category: "cardinality",
-  code: "query_expected_one",
+  code: "not_unique",
   message: "the query returned more than one row",
   path: [{ kind: "operation" }],
   details: { actual: { kind: "count", value: "2" } },
+  failure: null,
+  commit_failure: null,
+  retry_safe: true,
 });
 
 function throwNativeDiagnostic(): never {
@@ -56,12 +56,10 @@ function throwNativeDiagnostic(): never {
 
 test("generated manager calls preserve structured SDK diagnostics", () => {
   assert.throws(() => projectedManagerNativeCall(throwNativeDiagnostic), (error: unknown) => {
-    assert.ok(error instanceof PlanError);
+    assert.ok(error instanceof TypeBridgeError);
     assert.equal(error.category, nativeDiagnostic.category);
-    assert.equal(error.sdkCategory, nativeDiagnostic.sdk_category);
-    assert.equal(error.queryCategory, nativeDiagnostic.query_category);
     assert.equal(error.code, nativeDiagnostic.code);
-    assert.equal(error.diagnosticMessage, nativeDiagnostic.message);
+    assert.equal(error.message, nativeDiagnostic.message);
     assert.deepEqual(error.path, nativeDiagnostic.path);
     assert.deepEqual(error.details, nativeDiagnostic.details);
     return true;
@@ -153,12 +151,11 @@ test("direct generated terminals project native diagnostics for both ownership p
   ] as const) {
     for (const [terminal, invoke] of calls) {
       await assert.rejects(invoke(connection), (error: unknown) => {
-        assert.ok(error instanceof PlanError, `${ownership} ${terminal}`);
+        assert.ok(error instanceof TypeBridgeError, `${ownership} ${terminal}`);
         assert.equal(error.category, nativeDiagnostic.category);
-        assert.equal(error.sdkCategory, nativeDiagnostic.sdk_category);
-        assert.equal(error.queryCategory, nativeDiagnostic.query_category);
+
         assert.equal(error.code, nativeDiagnostic.code);
-        assert.equal(error.diagnosticMessage, nativeDiagnostic.message);
+        assert.equal(error.message, nativeDiagnostic.message);
         assert.deepEqual(error.path, nativeDiagnostic.path);
         assert.deepEqual(error.details, nativeDiagnostic.details);
         return true;

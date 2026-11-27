@@ -2,33 +2,6 @@
 export type RawValue = null | boolean | string | number | bigint | RawValue[] | {
     [key: string]: RawValue;
 };
-interface RawErrorFields {
-    details: {
-        scope: "http_request" | "raw_reply";
-        actual: number;
-        maximum: number;
-        actual_is_lower_bound: boolean;
-    } | null;
-    code: string;
-    message: string;
-    status: number;
-    providerCode: string | null;
-    commitOutcome: "definitely_aborted" | "unknown" | null;
-}
-/** Provider error or raw lifecycle refusal, including commit certainty. */
-export declare class RawQueryError extends Error {
-    readonly code: string;
-    readonly status: number;
-    readonly details: RawErrorFields["details"];
-    readonly providerCode: string | null;
-    readonly commitOutcome: "definitely_aborted" | "unknown" | null;
-    /** @internal */
-    constructor(fields: RawErrorFields);
-}
-/** @internal */
-export declare function rawNativeCall<T>(operation: () => T): T;
-/** @internal */
-export declare function rawNativePromise<T>(promise: Promise<T>): Promise<T>;
 /** @internal */
 export interface NativeRawTransaction {
     executeQuery(query: string): Promise<RawValue>;
@@ -68,4 +41,3 @@ export declare class RawTransaction {
     /** Release the context without committing pending direct writes. */
     close(): Promise<void>;
 }
-export {};

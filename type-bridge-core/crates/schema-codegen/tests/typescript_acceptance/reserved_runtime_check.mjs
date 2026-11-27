@@ -1,7 +1,7 @@
 // Escaped binding members read the schema member their label names.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { PlanError } from "@type-bridge/node";
+import { TypeBridgeError } from "@type-bridge/node";
 
 import { ExchangeConnection, QuerySession, Sample, Shared } from "./generated_reserved/dist/index.js";
 
@@ -79,7 +79,7 @@ const sample = session.exact(Sample);
 // Dispatches one read and returns the match patterns of the plan it sent.
 async function sentPatterns(query) {
   const before = requests.length;
-  await assert.rejects(query.rows({ limit: 1n }), (error) => error instanceof PlanError);
+  await assert.rejects(query.rows({ limit: 1n }), (error) => error instanceof TypeBridgeError);
   assert.equal(requests.length, before + 1);
   const [plan] = requests.at(-1).plans;
   const decoded = JSON.parse(Buffer.from(plan.plan_bytes, "hex").toString("utf8"));

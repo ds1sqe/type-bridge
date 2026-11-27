@@ -12,7 +12,7 @@ import type {
 // Load the built package like the shared helpers do, so classes are shared.
 const packageRoot = process.env["TYPE_BRIDGE_NODE_PACKAGE_ROOT"] ?? process.cwd();
 const requirePackage = createRequire(import.meta.url);
-const { Plan, PlanAuthority, PlanError, Database } = requirePackage(packageRoot) as typeof import(
+const { Plan, PlanAuthority, TypeBridgeError, Database } = requirePackage(packageRoot) as typeof import(
   "../../typescript/public.js"
 );
 const { ProxyConnection } = requirePackage(
@@ -120,7 +120,7 @@ test("the TypeScript purchase commits directly and over the proxy with the same 
   const connection = await ProxyConnection.connect(authority, live.proxies.purchase.endpoint);
   const remote = await connection.transaction();
   const remoteAnswers = plans.map((plan) => remote.stage(plan));
-  assert.throws(() => remoteAnswers[0]?.result(), /not committed/i);
+  assert.throws(() => remoteAnswers[0]?.result(), /transaction_not_committed/);
   await remote.commit();
 
   const expected = [{ kind: "matched", value: 1 }, { kind: "matched", value: 0 }];
@@ -142,7 +142,7 @@ test("await using closes without committing", { skip }, async () => {
   {
     await using tx = db.stagedTransaction();
     const answer = tx.stage(plan);
-    assert.throws(() => answer.result(), /not committed/i);
+    assert.throws(() => answer.result(), /transaction_not_committed/);
   }
   // Nothing was bought: the next purchase still finds the stock.
   const tx = db.stagedTransaction("write");
@@ -158,7 +158,7 @@ test("a read transaction refuses a write plan", { skip }, () => {
   const db = connect(live.direct_database);
   const tx = db.stagedTransaction("read");
   // Lifecycle refusals are plain errors, as in the Rust SDK.
-  assert.throws(() => tx.stage(purchase(authorityFor(live), "O-read")), /Read transaction cannot stage a write/);
+  assert.throws(() => tx.stage(purchase(authorityFor(live), "O-read")), /transaction_read_only/);
   tx.close();
   db.close();
 });
@@ -187,7 +187,7 @@ test("two TypeScript transactions race for the last item and never oversell", { 
   assert.equal(bought.length, 1, `exactly one racer buys: ${JSON.stringify(outcomes)}`);
   for (const outcome of outcomes) {
     if (outcome instanceof Error) {
-      assert.ok(outcome instanceof PlanError, String(outcome));
+      assert.ok(outcome instanceof TypeBridgeError, String(outcome));
       assert.ok(outcome.failure, `the loser carries a typed failure: ${outcome.code}`);
     } else {
       assert.equal((outcome as { kind: string }).kind, "matched");

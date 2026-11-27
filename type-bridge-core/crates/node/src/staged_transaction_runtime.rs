@@ -58,31 +58,12 @@ fn lifecycle_error(code: &'static str, message: &'static str) -> napi::Error {
 }
 
 fn pending_error(error: &PendingError) -> napi::Error {
-    match error {
-        PendingError::Failed { diagnostic, .. } => {
-            crate::match_runtime::napi_sdk_diagnostic(diagnostic.as_ref().clone())
-        }
-        PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
+    match (error, error.sdk_diagnostic()) {
+        (PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic), _) => {
             crate::plan_runtime::napi_error(diagnostic)
         }
-        // The server's refusal keeps its stable code.
-        PendingError::Refused { diagnostic, .. } => {
-            crate::match_runtime::napi_sdk_diagnostic(diagnostic.as_ref().clone())
-        }
-        PendingError::NotCommitted => lifecycle_error(
-            "transaction_not_committed",
-            "The transaction has not committed",
-        ),
-        PendingError::Closed => lifecycle_error("transaction_closed", "The transaction is closed"),
-        PendingError::RolledBack => lifecycle_error(
-            "transaction_rolled_back",
-            "The staged query was rolled back",
-        ),
-        PendingError::ReadOnly => lifecycle_error(
-            "transaction_read_only",
-            "A read transaction cannot stage writes",
-        ),
-        _ => lifecycle_error(
+        (_, Some(diagnostic)) => crate::match_runtime::napi_sdk_diagnostic(diagnostic),
+        (_, None) => lifecycle_error(
             "transaction_invalid_state",
             "The transaction lifecycle operation is invalid",
         ),

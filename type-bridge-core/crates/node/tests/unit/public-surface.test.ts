@@ -13,12 +13,13 @@ import type { RuntimeAttributeValue } from "../../typescript/public.js";
 
 test("the Node package root has an exact generated-only runtime surface", () => {
   assert.deepEqual(Object.keys(sdk).filter(key => key !== "default").sort(), [
+    "CommitConflict", "CommitOutcomeUnknown", "CommitRejected",
     "Condition", "Database", "Expr", "Handle", "Iid", "Matched", "MigrationApprovalBuilder",
     "MigrationApprovalSet", "MigrationCancellation", "MigrationCatalog", "MigrationExecutionResources",
     "MigrationPlan", "MigrationPreview", "MigrationTransaction", "Pending", "Plan", "PlanAuthority",
-    "PlanBuilder", "PlanCondition", "PlanError", "PlanExpr", "PlanInput", "PlanInputValue", "PlanNewThing",
+    "PlanBuilder", "PlanCondition", "PlanExpr", "PlanInput", "PlanInputValue", "PlanNewThing",
     "PlanRecording", "PlanTemplate", "PlanThing", "PlanValue", "RawQueryError", "RawTransaction",
-    "StagedTransaction", "TransactionContext", "Value", "boolean", "date", "datetime", "datetimetz",
+    "StagedTransaction", "TransactionContext", "TypeBridgeError", "Value", "boolean", "date", "datetime", "datetimetz",
     "debug", "decimal", "double64", "duration", "ensureDatabase", "integer64", "integer64FromNumberUnsafe", "openMigrationCatalog",
     "planFieldToken", "planInsert", "planInsertMany", "planMatch", "setDebugListener", "string",
   ]);

@@ -17,7 +17,7 @@
  * generated package (`./index.js`); see
  * tests/contracts/sdk_conformance/writes/shop.
  */
-import { Plan, PlanError, Database } from "@type-bridge/node";
+import { Plan, TypeBridgeError, Database } from "@type-bridge/node";
 import type { Pending, PlanAuthority, StagedTransaction } from "@type-bridge/node";
 import { ProxyConnection } from "@type-bridge/node/runtime-projection";
 import { Account, Item, OrderLine, schemaAuthority } from "./index.js";
@@ -225,10 +225,9 @@ async function run(
 /** A typed commit conflict that a fresh transaction may retry. */
 function retrySafeConflict(error: unknown): boolean {
   return (
-    error instanceof PlanError &&
-    error.failure !== undefined &&
-    error.failure.reason === "conflict" &&
-    error.failure.retry_safe
+    error instanceof TypeBridgeError &&
+    error.failure?.reason === "conflict" &&
+    error.retrySafe
   );
 }
 

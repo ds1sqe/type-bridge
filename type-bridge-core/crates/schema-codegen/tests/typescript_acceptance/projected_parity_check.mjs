@@ -843,38 +843,13 @@ function tokenObservation(token, bindingName) {
 }
 
 function diagnosticFrom(error) {
-  if (
-    error !== null &&
-    typeof error === "object" &&
-    typeof error.sdkCategory === "string" &&
-    typeof error.code === "string"
-  ) {
+  if (error?.name !== undefined && typeof error.category === "string" && typeof error.code === "string") {
     return {
-      category: error.sdkCategory,
+      category: error.category,
       code: error.code,
       details: error.details ?? {},
       path: error.path ?? [],
     };
-  }
-  if (error instanceof Error) {
-    try {
-      const value = JSON.parse(error.message);
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        typeof value.sdk_category === "string" &&
-        typeof value.code === "string"
-      ) {
-        return {
-          category: value.sdk_category,
-          code: value.code,
-          details: value.details ?? {},
-          path: value.path ?? [],
-        };
-      }
-    } catch {
-      return null;
-    }
   }
   return null;
 }

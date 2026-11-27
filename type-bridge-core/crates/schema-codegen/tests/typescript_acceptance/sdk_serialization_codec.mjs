@@ -54,15 +54,8 @@ function canonicalJson(value) {
 }
 
 function diagnosticFrom(error) {
-  if (error instanceof Error) {
-    try {
-      const value = JSON.parse(error.message);
-      if (value !== null && typeof value === "object" && typeof value.code === "string") {
-        return value;
-      }
-    } catch {
-      // The assertion below reports the original non-diagnostic error.
-    }
+  if (error instanceof Error && typeof error.category === "string" && typeof error.code === "string") {
+    return error;
   }
   throw new Error("controlled canonical operation returned no structured diagnostic", {
     cause: error,
@@ -228,7 +221,7 @@ const foreignError = expectCode(
   "projected_record_schema_mismatch",
 );
 if (
-  foreignError.sdk_category !== "invalid_input" ||
+  foreignError.category !== "invalid_input" ||
   JSON.stringify(foreignError.path) !==
     JSON.stringify([{ kind: "contract_field", value: "declared_schema_identity" }]) ||
   JSON.stringify(foreignError.details) !== "{}"
@@ -254,7 +247,7 @@ const operationalPayload = canonicalJson({
   cancellation: { code: cancellationError.code, partial_output: false },
   deadline: { code: deadlineError.code, partial_output: false },
   diagnostic: {
-    category: foreignError.sdk_category,
+    category: foreignError.category,
     code: foreignError.code,
     path: ["declared_schema_identity"],
     payload_absent: true,

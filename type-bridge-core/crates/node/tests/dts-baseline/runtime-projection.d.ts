@@ -257,6 +257,8 @@ export interface NativeProjectedManagerFilter {
     explainDelete(): string;
     explainUpdateProjected(instanceJson: string, proofs: (NativeProjectedInputProof | null)[]): string;
 }
+/** @internal The error for a table code, for generated packages to throw. */
+export { tableError } from "./errors.js";
 /** @internal Preserve structured SDK diagnostics from generated-manager N-API calls. */
 export declare function projectedManagerNativeCall<Result>(operation: () => Result): Result;
 export interface NativeProjectionHandle {

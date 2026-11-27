@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { Database, INTG_DATABASE, RawQueryError } from "./common/index.js";
+import { CommitOutcomeUnknown, CommitRejected, Database, INTG_DATABASE, RawQueryError } from "./common/index.js";
 import type { RawTransaction } from "../../typescript/raw-query.js";
 
 const fixture = JSON.parse(fs.readFileSync("../../../tests/contracts/typed-failure-scenarios.json", "utf8")) as Record<"schema" | "seed" | "purchase" | "cnt5" | "cnt9" | "paused" | "stock_read", string>;
@@ -61,12 +61,20 @@ async function rawFailure(scenario: "stc2" | "cnt5" | "cnt9" | "paused", address
         operation = async () => { try { await tx.commit(); } finally { execFileSync("docker", ["unpause", container]); } };
       }
       await assert.rejects(operation, (error: unknown) => {
-        assert.ok(error instanceof RawQueryError);
-        assert.equal(error.code, { stc2: "STC2", cnt5: "CNT5", cnt9: "CNT9", paused: "commit_outcome_unknown" }[scenario]);
-        assert.equal(error.commitOutcome, scenario === "paused" ? "unknown" : scenario === "cnt9" ? null : "definitely_aborted");
-        if (scenario === "paused") assert.ok(error.providerCode);
-        else assert.equal(error.providerCode, null);
-        console.log(scenario, error.code, error.providerCode, error.commitOutcome);
+        // A raw commit failure is a typed commit outcome; a refused query is
+        // a RawQueryError. TypeDB's own code is the provider_code detail.
+        const expected = { stc2: CommitRejected, cnt5: CommitRejected, cnt9: RawQueryError, paused: CommitOutcomeUnknown }[scenario];
+        assert.ok(error instanceof expected, String(error));
+        const provider = error.details["provider_code"]?.value;
+        if (scenario === "paused") {
+          assert.equal(error.code, "commit_outcome_unknown");
+          assert.ok(provider);
+        } else {
+          assert.equal(error.code, "provider_operation_failed");
+          assert.equal(provider, { stc2: "STC2", cnt5: "CNT5", cnt9: "CNT9" }[scenario]);
+        }
+        assert.equal(error.retrySafe, scenario !== "paused");
+        console.log(scenario, error.name, error.code, provider);
         return true;
       });
     } finally {
@@ -89,9 +97,9 @@ test("caught raw query failure aborts earlier writes and refuses commit", {
     await transaction.executeQuery("insert $x isa raw-failure-test;");
     await assert.rejects(transaction.executeQuery("insert $x isa no-such-type;"), RawQueryError);
     await assert.rejects(transaction.commit(), (error: unknown) => {
-      assert.ok(error instanceof RawQueryError);
+      assert.ok(error instanceof CommitRejected, String(error));
       assert.equal(error.code, "raw_transaction_failed");
-      assert.equal(error.commitOutcome, "definitely_aborted");
+      assert.equal(error.retrySafe, true);
       return true;
     });
     assert.deepEqual((await db.executeQuery("match $x isa raw-failure-test; fetch { 'iid': iid($x) };") as { answers: unknown }).answers, []);

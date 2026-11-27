@@ -113,14 +113,11 @@ function rejectAuthority(name, authority) {
 }
 
 const PROJECTION_EVIDENCE_MISMATCH = {
-  version: 1,
+  name: "TypeBridgeError",
   category: "integrity",
-  sdk_category: "integrity",
-  query_category: null,
   code: "projection_evidence_mismatch",
   message: "Generated projection evidence does not match the verified schema package",
   path: [{ kind: "argument", value: "projection_evidence" }],
-  details: {},
 };
 
 function rejectSuccessor(name, tamper, packageSource = ORDERED) {
@@ -134,7 +131,7 @@ function rejectSuccessor(name, tamper, packageSource = ORDERED) {
     [
       "--input-type=module",
       "-e",
-      `import('./${packageName}/dist/index.js').then(() => process.exit(0), (error) => { process.stdout.write(error instanceof Error ? error.message : String(error)); process.exit(1); })`,
+      `import('./${packageName}/dist/index.js').then(() => process.exit(0), (error) => { process.stdout.write(JSON.stringify({ name: error.name, category: error.category, code: error.code, message: error.message, path: error.path })); process.exit(1); })`,
     ],
     { cwd: STAGE, encoding: "utf8" },
   );

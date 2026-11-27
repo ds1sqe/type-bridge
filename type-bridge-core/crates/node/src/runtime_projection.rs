@@ -7901,14 +7901,14 @@ entities:
         assert_eq!(
             diagnostic,
             serde_json::json!({
-                "version": 1,
                 "category": "integrity",
-                "sdk_category": "integrity",
-                "query_category": null,
                 "code": "projection_evidence_mismatch",
                 "message": "Generated projection evidence does not match the verified schema package",
                 "path": [{"kind": "argument", "value": "projection_evidence"}],
                 "details": {},
+                "failure": null,
+                "commit_failure": null,
+                "retry_safe": true,
             })
         );
     }
@@ -7918,10 +7918,7 @@ entities:
         assert_eq!(
             diagnostic,
             serde_json::json!({
-                "version": 1,
                 "category": "integrity",
-                "sdk_category": "integrity",
-                "query_category": null,
                 "code": "projection_evidence_mismatch",
                 "message": "Generated projection evidence does not match the verified schema package",
                 "path": [
@@ -7937,6 +7934,9 @@ entities:
                     "expected_occurrence_count": {"kind": "count", "value": "1"},
                     "foreign_package": {"kind": "boolean", "value": false},
                 },
+                "failure": null,
+                "commit_failure": null,
+                "retry_safe": true,
             })
         );
     }
@@ -9492,7 +9492,7 @@ entities:
             .validate_attribute_value_json(score, overflow)
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "invalid_input");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "wrong_scalar_domain");
 
         let double = type_key(TypeKind::Attribute, "val-double");
@@ -10196,7 +10196,7 @@ entities:
             .unwrap_err(),
         ] {
             let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-            assert_eq!(diagnostic["sdk_category"], "invalid_input");
+            assert_eq!(diagnostic["category"], "invalid_input");
             assert_eq!(diagnostic["code"], "ordered_distinct_duplicate");
             assert_eq!(diagnostic["details"]["first_index"]["value"], "0");
             assert_eq!(diagnostic["details"]["duplicate_index"]["value"], "1");
@@ -10228,7 +10228,7 @@ entities:
             .unwrap_err(),
         ] {
             let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-            assert_eq!(diagnostic["sdk_category"], "unsupported_capability");
+            assert_eq!(diagnostic["category"], "unsupported_capability");
             assert_eq!(
                 diagnostic["code"],
                 "query_plan_ordered_collection_unsupported"
@@ -10293,10 +10293,7 @@ plays:
         [actual, minimum, maximum]: [&str; 3],
     ) -> Value {
         json!({
-            "version": 1,
             "category": "invalid_input",
-            "sdk_category": "invalid_input",
-            "query_category": null,
             "code": code,
             "message": message,
             "path": [{"kind": "type", "value": owner}, member],
@@ -10305,6 +10302,9 @@ plays:
                 "minimum_count": {"kind": "count", "value": minimum},
                 "maximum_count": {"kind": "count", "value": maximum},
             },
+            "failure": null,
+            "commit_failure": null,
+            "retry_safe": true,
         })
     }
 
@@ -10864,7 +10864,7 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "integrity");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "regex_constraint_violation");
         assert_eq!(diagnostic["path"][0]["kind"], "type");
 
@@ -10899,7 +10899,7 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "integrity");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "ordered_distinct_duplicate");
         assert_eq!(diagnostic["path"][0]["kind"], "type");
         assert_eq!(diagnostic["path"][1]["kind"], "field");
@@ -10919,7 +10919,7 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "integrity");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "range_constraint_violation");
         assert_eq!(diagnostic["path"][0]["kind"], "type");
         assert_eq!(diagnostic["path"][1]["kind"], "field");
@@ -10940,7 +10940,7 @@ plays:
             .validate_thing_json(membership_key, serde_json::to_string(&membership).unwrap())
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "integrity");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "ordered_distinct_duplicate");
         assert_eq!(diagnostic["path"][1]["kind"], "role");
         assert_eq!(diagnostic["path"][2]["kind"], "index");
@@ -11006,7 +11006,7 @@ plays:
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
-        assert_eq!(diagnostic["sdk_category"], "integrity");
+        assert_eq!(diagnostic["category"], "integrity");
         assert_eq!(diagnostic["code"], "noncanonical_hydrated_iid");
         assert_eq!(diagnostic["path"][1]["kind"], "argument");
     }
@@ -11027,7 +11027,6 @@ plays:
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
         assert_eq!(diagnostic["category"], "integrity");
-        assert_eq!(diagnostic["sdk_category"], "integrity");
         assert_eq!(diagnostic["code"], "generated_token_package_mismatch");
         assert_eq!(
             diagnostic["message"],

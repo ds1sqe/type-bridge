@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("connection, administration and transaction failures use PlanError", async (context) => {
+test("connection, administration and transaction failures use TypeBridgeError", async (context) => {
   const path = process.env["TYPE_BRIDGE_NODE_NATIVE_PATH"];
   assert.ok(path);
   const raw = require(path) as Record<string, (...args: unknown[]) => unknown>;
-  const diagnostic = { version: 1, category: "transaction", sdk_category: "transaction", code: "resource_in_use", message: "an active transaction retains the connection", path: [], details: {} };
+  const diagnostic = { category: "resource_limit", code: "resource_in_use", message: "an active transaction retains the connection", path: [], details: {}, failure: null, commit_failure: null, retry_safe: true };
   const fail = () => { throw Object.assign(new Error(JSON.stringify(diagnostic)), { code: "InvalidArg" }); };
   const originalConnect = raw["connectRustDatabase"];
   const originalEnsure = raw["ensureRustDatabase"];
@@ -15,7 +15,7 @@ test("connection, administration and transaction failures use PlanError", async 
     raw["connectRustDatabase"] = originalConnect;
     raw["ensureRustDatabase"] = originalEnsure;
   });
-  const { Database, PlanError, ensureDatabase, createRustDatabaseFromNative } = await import("../../typescript/index.js");
+  const { Database, TypeBridgeError, ensureDatabase, createRustDatabaseFromNative } = await import("../../typescript/index.js");
   let rejecting = false;
   const native = new Proxy({}, { get: () => () => rejecting ? fail() : native });
   const db = createRustDatabaseFromNative(native as Parameters<typeof createRustDatabaseFromNative>[0]);
@@ -39,20 +39,20 @@ test("connection, administration and transaction failures use PlanError", async 
   ];
   for (const invoke of calls) {
     assert.throws(invoke, (error: unknown) => {
-      assert.ok(error instanceof PlanError);
+      assert.ok(error instanceof TypeBridgeError);
       assert.equal(error.code, "resource_in_use");
-      assert.equal(error.category, "transaction");
-      assert.equal(error.diagnosticMessage, diagnostic.message);
+      assert.equal(error.category, "resource_limit");
+      assert.equal(error.message, diagnostic.message);
       return true;
     });
   }
-  await assert.rejects(db.rawTransaction(), (error: unknown) => error instanceof PlanError && error.code === "resource_in_use");
+  await assert.rejects(db.rawTransaction(), (error: unknown) => error instanceof TypeBridgeError && error.code === "resource_in_use");
 });
 
 
 test("migration facade failures preserve canonical diagnostic fields", async () => {
-  const { MigrationCatalog, MigrationPlan, MigrationPreview, MigrationApprovalBuilder, MigrationApprovalSet, openMigrationCatalog, PlanError, createRustDatabaseFromNative } = await import("../../typescript/index.js");
-  const diagnostic = { version: 1, category: "invalid_input", code: "migration_catalog_invalid", message: "invalid migration catalog", path: [], details: {} };
+  const { MigrationCatalog, MigrationPlan, MigrationPreview, MigrationApprovalBuilder, MigrationApprovalSet, openMigrationCatalog, TypeBridgeError, createRustDatabaseFromNative } = await import("../../typescript/index.js");
+  const diagnostic = { category: "invalid_contract", code: "migration_catalog_invalid", message: "invalid migration catalog", path: [], details: {}, failure: null, commit_failure: null, retry_safe: true };
   const fail = () => { throw Object.assign(new Error(JSON.stringify(diagnostic)), { code: "GenericFailure" }); };
   const native = new Proxy({}, { get: fail });
   const catalog = new MigrationCatalog(native as ConstructorParameters<typeof MigrationCatalog>[0]);
@@ -62,8 +62,8 @@ test("migration facade failures preserve canonical diagnostic fields", async () 
   const approvals = new MigrationApprovalBuilder(native as ConstructorParameters<typeof MigrationApprovalBuilder>[0]);
   const db = createRustDatabaseFromNative(native as Parameters<typeof createRustDatabaseFromNative>[0]);
   assert.throws(() => openMigrationCatalog(new Uint8Array(), new Uint8Array()),
-    (error: unknown) => error instanceof PlanError && error.code === "generated_schema_authority_invalid");
-  const check = (error: unknown) => error instanceof PlanError && error.code === diagnostic.code && error.diagnosticMessage === diagnostic.message;
+    (error: unknown) => error instanceof TypeBridgeError && error.code === "generated_schema_authority_invalid");
+  const check = (error: unknown) => error instanceof TypeBridgeError && error.code === diagnostic.code && error.message === diagnostic.message;
   for (const invoke of [
     () => catalog.register("step", async () => {}), () => catalog.length,
     () => catalog.fingerprintJson(), () => catalog.isEmpty(), () => catalog.heads(),

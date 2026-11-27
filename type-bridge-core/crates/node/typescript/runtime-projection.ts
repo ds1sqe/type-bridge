@@ -1,7 +1,7 @@
 /// <reference types="node" preserve="true" />
 export type { TimeoutMilliseconds } from "./timeouts.js";
 import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeouts.js";
-import { RawTransaction, rawNativeCall, rawNativePromise, type RawValue } from "./raw-query.js";
+import { RawTransaction, type RawValue } from "./raw-query.js";
 import {
   createRustDatabaseFromNative,
   PlanAuthority,
@@ -126,7 +126,7 @@ export class QueryExecutionResourceLimits {
 
   constructor(options: QueryExecutionResourceLimitOptions = {}) {
     const native = loadNative();
-    this.#native = new native.NodeQueryExecutionResources(
+    this.#native = planNativeCall(() => new native.NodeQueryExecutionResources(
       normalizeTimeoutMilliseconds(options.timeoutMilliseconds),
       options.items,
       options.bytes,
@@ -136,7 +136,7 @@ export class QueryExecutionResourceLimits {
       options.rolePlayers,
       options.statements,
       options.collectPhaseTimestamps,
-    );
+    ));
     Object.freeze(this);
   }
 
@@ -200,7 +200,7 @@ export class QueryLimits {
   names(): readonly string[] { return this.#native.names(); }
 
   /** Effective value of one named limit. */
-  get(name: QueryLimitName): bigint { return this.#native.get(name); }
+  get(name: QueryLimitName): bigint { return planNativeCall(() => this.#native.get(name)); }
 
   /** @internal Exact native limits owner. */
   nativeHandle(): NativeQueryLimits { return this.#native; }
@@ -590,6 +590,9 @@ export interface NativeProjectedManagerFilter {
   ): string;
 }
 
+/** @internal The error for a table code, for generated packages to throw. */
+export { tableError } from "./errors.js";
+
 /** @internal Preserve structured SDK diagnostics from generated-manager N-API calls. */
 export function projectedManagerNativeCall<Result>(operation: () => Result): Result {
   return planNativeCall(operation);
@@ -725,7 +728,7 @@ export class InstalledRuntimeProjection {
     cancellation?: QueryCancellation;
     queryLimits?: QueryLimits;
   }): Database {
-    return createRustDatabaseFromNative(this.#native.connectDirect(
+    return createRustDatabaseFromNative(planNativeCall(() => this.#native.connectDirect(
       input.endpoint,
       input.database,
       input.username,
@@ -737,25 +740,25 @@ export class InstalledRuntimeProjection {
       input.answerLimits?.nativeHandle(),
       input.cancellation?.nativeHandle(),
       input.queryLimits?.nativeHandle(),
-    ));
+    )));
   }
 
   /** @internal Bind one generated token without exposing its native handle. */
   manager(typeKey: string, connection: RuntimeProjectionConnection): NativeProjectedManager {
     const proxy = proxyConnectionHandles.get(connection as ProxyConnection);
     if (proxy !== undefined) {
-      return this.#native.managerForProxy(typeKey, proxy);
+      return planNativeCall(() => this.#native.managerForProxy(typeKey, proxy));
     }
     if (!isRegisteredConnection(connection)) {
       throw new TypeError("projected manager requires a registered Database or TransactionContext");
     }
     const database = rustDatabaseHandle(connection);
     if (database !== undefined) {
-      return this.#native.managerForDatabase(typeKey, database);
+      return planNativeCall(() => this.#native.managerForDatabase(typeKey, database));
     }
     const transaction = rustTransactionHandle(connection);
     if (transaction !== undefined) {
-      return this.#native.managerForTransaction(typeKey, transaction);
+      return planNativeCall(() => this.#native.managerForTransaction(typeKey, transaction));
     }
     throw new TypeError("projected manager has no registered native execution handle");
   }
@@ -768,106 +771,106 @@ export class InstalledRuntimeProjection {
   ): RuntimeProjectionMatchSession {
     resources ??= new QueryExecutionResourceLimits();
     cancellation ??= new QueryCancellation();
-    return this.#native.matchSessionWithResources(
+    return planNativeCall(() => this.#native.matchSessionWithResources(
       resources.nativeHandle(),
       cancellation.nativeHandle(),
       queryLimits?.nativeHandle() ?? null,
-    );
+    ));
   }
 
   /** @internal Resolve one exact generated model token to its provider label. */
   matchModelType(typeKey: string): string {
-    return this.#native.matchModelType(typeKey);
+    return planNativeCall(() => this.#native.matchModelType(typeKey));
   }
 
   /** @internal Validate one generated attribute scalar against projected constraints. */
   validateAttributeValueJson(typeKey: string, valueJson: string): string {
-    return this.#native.validateAttributeValueJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.validateAttributeValueJson(typeKey, valueJson));
   }
 
   /** @internal Validate one provider-hydrated attribute scalar. */
   validateHydratedAttributeValueJson(typeKey: string, valueJson: string): void {
-    this.#native.validateHydratedAttributeValueJson(typeKey, valueJson);
+    planNativeCall(() => this.#native.validateHydratedAttributeValueJson(typeKey, valueJson));
   }
 
   /** @internal Validate one generated owned-field scalar against projected constraints. */
   validateFieldValueJson(typeKey: string, fieldName: string, valueJson: string): void {
-    this.#native.validateFieldValueJson(typeKey, fieldName, valueJson);
+    planNativeCall(() => this.#native.validateFieldValueJson(typeKey, fieldName, valueJson));
   }
 
   /** @internal Check one generated create member's value count against its projected cardinality. */
   validateMemberCardinality(typeKey: string, memberName: string, count: number): void {
-    this.#native.validateMemberCardinality(typeKey, memberName, count);
+    planNativeCall(() => this.#native.validateMemberCardinality(typeKey, memberName, count));
   }
 
   /** @internal Validate one complete generated create payload. */
   validateCreateJson(typeKey: string, valueJson: string): void {
-    this.#native.validateCreateJson(typeKey, valueJson);
+    planNativeCall(() => this.#native.validateCreateJson(typeKey, valueJson));
   }
 
   /** @internal Encode one exact generated attribute value to canonical bytes. */
   encodeAttributeJson(typeKey: string, valueJson: string): Uint8Array {
-    return this.#native.encodeAttributeJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.encodeAttributeJson(typeKey, valueJson));
   }
 
   /** @internal Decode canonical attribute bytes through exact package authority. */
   decodeAttributeJson(typeKey: string, bytes: Uint8Array): string {
-    return this.#native.decodeAttributeJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES));
+    return planNativeCall(() => this.#native.decodeAttributeJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
   }
 
   /** @internal Encode one exact generated create value to canonical bytes. */
   encodeCreateJson(typeKey: string, valueJson: string): Uint8Array {
-    return this.#native.encodeCreateJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.encodeCreateJson(typeKey, valueJson));
   }
 
   /** @internal Decode canonical bytes through this package's exact authority. */
   decodeCreateJson(typeKey: string, bytes: Uint8Array): string {
-    return this.#native.decodeCreateJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES));
+    return planNativeCall(() => this.#native.decodeCreateJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
   }
 
   /** @internal Encode one exact generated detached reference. */
   encodeReferenceJson(typeKey: string, valueJson: string): Uint8Array {
-    return this.#native.encodeReferenceJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.encodeReferenceJson(typeKey, valueJson));
   }
 
   /** @internal Decode one exact generated detached reference. */
   decodeReferenceJson(typeKey: string, bytes: Uint8Array): string {
-    return this.#native.decodeReferenceJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES));
+    return planNativeCall(() => this.#native.decodeReferenceJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
   }
 
   /** @internal Encode one exact generated detached snapshot. */
   encodeSnapshotJson(typeKey: string, valueJson: string): Uint8Array {
-    return this.#native.encodeSnapshotJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.encodeSnapshotJson(typeKey, valueJson));
   }
 
   /** @internal Decode one exact generated detached snapshot. */
   decodeSnapshotJson(typeKey: string, bytes: Uint8Array): string {
-    return this.#native.decodeSnapshotJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES));
+    return planNativeCall(() => this.#native.decodeSnapshotJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
   }
 
   /** @internal Return an opaque mutation fence for one decoded snapshot facade. */
   detachedSnapshotProof(): NativeProjectedFacadeProof {
-    return this.#native.detachedSnapshotProof();
+    return planNativeCall(() => this.#native.detachedSnapshotProof());
   }
 
   /** @internal Encode one exact generated struct. */
   encodeStructJson(typeKey: string, valueJson: string): Uint8Array {
-    return this.#native.encodeStructJson(typeKey, valueJson);
+    return planNativeCall(() => this.#native.encodeStructJson(typeKey, valueJson));
   }
 
   /** @internal Decode one exact generated struct. */
   decodeStructJson(typeKey: string, bytes: Uint8Array): string {
-    return this.#native.decodeStructJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES));
+    return planNativeCall(() => this.#native.decodeStructJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
   }
 
   /** @internal Compose verified canonical records into one archive. */
   encodeArchive(records: readonly Uint8Array[]): Uint8Array {
-    return this.#native.encodeArchive(records.map(bytes => ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
+    return planNativeCall(() => this.#native.encodeArchive(records.map(bytes => ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES))));
   }
 
   /** @internal Split and verify one canonical archive. */
   decodeArchive(bytes: Uint8Array): readonly Uint8Array[] {
-    return Object.freeze(this.#native.decodeArchive(ownedByteSnapshot(bytes, loadNative().MAX_REMOTE_ENVELOPE_BYTES)));
+    return Object.freeze(planNativeCall(() => this.#native.decodeArchive(ownedByteSnapshot(bytes, loadNative().MAX_REMOTE_ENVELOPE_BYTES))));
   }
 
   /** @internal Compose records with cancellation, deadline, and resource limits. */
@@ -875,25 +878,8 @@ export class InstalledRuntimeProjection {
     records: readonly Uint8Array[],
     options: CanonicalCodecOptions = {},
   ): Uint8Array {
-    return this.#native.encodeArchiveControlled(
+    return planNativeCall(() => this.#native.encodeArchiveControlled(
       records.map(bytes => ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)),
-      options.cancellation?.nativeHandle(),
-      normalizeTimeoutMilliseconds(options.timeoutMilliseconds),
-      options.maxInputBytes,
-      options.maxOutputBytes,
-      options.maxDepth,
-      options.maxRecords,
-      options.maxMembers,
-    );
-  }
-
-  /** @internal Split records with cancellation, deadline, and resource limits. */
-  decodeArchiveControlled(
-    bytes: Uint8Array,
-    options: CanonicalCodecOptions = {},
-  ): readonly Uint8Array[] {
-    return Object.freeze(this.#native.decodeArchiveControlled(
-      ownedByteSnapshot(bytes, loadNative().MAX_REMOTE_ENVELOPE_BYTES),
       options.cancellation?.nativeHandle(),
       normalizeTimeoutMilliseconds(options.timeoutMilliseconds),
       options.maxInputBytes,
@@ -904,6 +890,23 @@ export class InstalledRuntimeProjection {
     ));
   }
 
+  /** @internal Split records with cancellation, deadline, and resource limits. */
+  decodeArchiveControlled(
+    bytes: Uint8Array,
+    options: CanonicalCodecOptions = {},
+  ): readonly Uint8Array[] {
+    return Object.freeze(planNativeCall(() => this.#native.decodeArchiveControlled(
+      ownedByteSnapshot(bytes, loadNative().MAX_REMOTE_ENVELOPE_BYTES),
+      options.cancellation?.nativeHandle(),
+      normalizeTimeoutMilliseconds(options.timeoutMilliseconds),
+      options.maxInputBytes,
+      options.maxOutputBytes,
+      options.maxDepth,
+      options.maxRecords,
+      options.maxMembers,
+    )));
+  }
+
   /** @internal Encode one exact nominal record under managed controls. */
   encodeRecordJsonControlled(
     recordKind: "attribute" | "create" | "reference" | "snapshot" | "struct",
@@ -911,7 +914,7 @@ export class InstalledRuntimeProjection {
     valueJson: string,
     options: CanonicalCodecOptions = {},
   ): Uint8Array {
-    return this.#native.encodeRecordJsonControlled(
+    return planNativeCall(() => this.#native.encodeRecordJsonControlled(
       recordKind,
       typeKey,
       valueJson,
@@ -921,7 +924,7 @@ export class InstalledRuntimeProjection {
       options.maxOutputBytes,
       options.maxDepth,
       options.maxMembers,
-    );
+    ));
   }
 
   /** @internal Decode one exact nominal record under managed controls. */
@@ -931,7 +934,7 @@ export class InstalledRuntimeProjection {
     bytes: Uint8Array,
     options: CanonicalCodecOptions = {},
   ): string {
-    return this.#native.decodeRecordJsonControlled(
+    return planNativeCall(() => this.#native.decodeRecordJsonControlled(
       recordKind,
       typeKey,
       ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES),
@@ -941,17 +944,17 @@ export class InstalledRuntimeProjection {
       options.maxOutputBytes,
       options.maxDepth,
       options.maxMembers,
-    );
+    ));
   }
 
   /** @internal Validate one complete generated provider result. */
   validateThingJson(typeKey: string, valueJson: string): void {
-    this.#native.validateThingJson(typeKey, valueJson);
+    planNativeCall(() => this.#native.validateThingJson(typeKey, valueJson));
   }
 
   /** @internal Surface one exact foreign generated-member package boundary. */
   rejectGeneratedTokenPackageMismatch(pathJson: string): void {
-    this.#native.rejectGeneratedTokenPackageMismatch(pathJson);
+    planNativeCall(() => this.#native.rejectGeneratedTokenPackageMismatch(pathJson));
   }
 
   /** @internal Reject structural or foreign connection lookalikes. */
@@ -964,7 +967,7 @@ export class InstalledRuntimeProjection {
 
   /** @internal Materialize one native-validated thing as projected private JSON. */
   materializeMatchThingJson(thing: RuntimeProjectionMatchThing): string {
-    return this.#native.materializeMatchThingJson(thing);
+    return planNativeCall(() => this.#native.materializeMatchThingJson(thing));
   }
 
   /** @internal Project validated plan documents through the installed model registry. */
@@ -976,7 +979,7 @@ export class InstalledRuntimeProjection {
   materializeMatchThingProjected(
     thing: RuntimeProjectionMatchThing,
   ): NativeProjectedValueEnvelope {
-    return this.#native.materializeMatchThingProjected(thing);
+    return planNativeCall(() => this.#native.materializeMatchThingProjected(thing));
   }
 
   /**
@@ -1059,7 +1062,7 @@ class InstalledRuntimeProjectionStaged implements RuntimeProjectionRemote<Native
 
   explainer(): RuntimeProjectionExplainer {
     const native = loadNative();
-    return new RuntimeProjectionExplainer(native, native.matchExplainStaged());
+    return new RuntimeProjectionExplainer(native, planNativeCall(() => native.matchExplainStaged()));
   }
 
   async rows(
@@ -1137,9 +1140,11 @@ class InstalledRuntimeProjectionDirect implements RuntimeProjectionRemote {
     const target = this.#target;
     return new RuntimeProjectionExplainer(
       native,
-      target.kind === "owned"
-        ? native.matchExplainOwned(target.database)
-        : native.matchExplainBorrowed(target.transaction),
+      planNativeCall(() =>
+        target.kind === "owned"
+          ? native.matchExplainOwned(target.database)
+          : native.matchExplainBorrowed(target.transaction)
+      ),
     );
   }
 
@@ -1279,7 +1284,10 @@ class InstalledRuntimeProjectionRemote implements RuntimeProjectionRemote {
   }
 
   explainer(): RuntimeProjectionExplainer {
-    return new RuntimeProjectionExplainer(this.#native, this.#native.matchExplainRemote(this.#context));
+    return new RuntimeProjectionExplainer(
+      this.#native,
+      planNativeCall(() => this.#native.matchExplainRemote(this.#context)),
+    );
   }
 
   rows(
@@ -1469,7 +1477,7 @@ export interface ProxyConnectionOptions {
 export class ProxyConnection implements RuntimeProjectionRemote {
   /** Open a raw context that accepts one query, committed on the proxy host. */
   async rawTransaction(kind: import("./index.js").TransactionType = "read"): Promise<RawTransaction> {
-    return new RawTransaction(rawNativeCall(() => this.#native.rawTransaction(kind)));
+    return new RawTransaction(planNativeCall(() => this.#native.rawTransaction(kind)));
   }
 
   /**
@@ -1486,7 +1494,7 @@ export class ProxyConnection implements RuntimeProjectionRemote {
    * Integer tokens outside the JavaScript safe range become bigint; safe integers and doubles stay number.
    */
   executeQuery(query: string, kind: import("./index.js").TransactionType = "read"): Promise<RawValue> {
-    return rawNativePromise(rawNativeCall(() => this.#native.executeQuery(query, kind)));
+    return planNativePromise(planNativeCall(() => this.#native.executeQuery(query, kind)));
   }
 
   readonly #native: NativeProxyConnection;
@@ -1500,7 +1508,7 @@ export class ProxyConnection implements RuntimeProjectionRemote {
   /** @internal Explain terminals on this connection from its cached policy. */
   explainer(): RuntimeProjectionExplainer {
     const native = loadNative();
-    return new RuntimeProjectionExplainer(native, native.matchExplainProxy(this.#native));
+    return new RuntimeProjectionExplainer(native, planNativeCall(() => native.matchExplainProxy(this.#native)));
   }
 
   /** Configured delivery window, before the server ceiling is applied. */
@@ -1715,14 +1723,14 @@ export function installRuntimeProjection(input: RuntimeProjectionInstall): Insta
       JSON.stringify(input.bindings), input.schemaAuthorityJson!, input.projectedBatchMaterializer!,
     )));
   }
-  return new InstalledRuntimeProjection(new native.NodeRuntimeProjection(
+  return new InstalledRuntimeProjection(planNativeCall(() => new native.NodeRuntimeProjection(
     input.projectionJson,
     input.semanticFingerprintJson,
     input.projectionFingerprintJson,
     JSON.stringify(input.bindings),
     input.schemaAuthorityJson,
     input.projectedBatchMaterializer,
-  ));
+  )));
 }
 
 /** @internal Verify an embedded authority before a generated package installs. */

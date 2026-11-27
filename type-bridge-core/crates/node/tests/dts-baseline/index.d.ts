@@ -1,13 +1,13 @@
 export type { TimeoutMilliseconds } from "./timeouts.js";
 import { type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
-export { RawQueryError, RawTransaction, type RawValue } from "./raw-query.js";
+export { RawTransaction, type RawValue } from "./raw-query.js";
 import type { QueryLimits } from "./runtime-projection.js";
 import type { NativeStagedTransaction, NativeQueryLimits } from "./native.js";
 import { StagedTransaction, type StagedTransactionKind } from "./staged-transaction.js";
 import { type NativePlanAuthority } from "./plan-internals.js";
-export { PlanError } from "./plan-internals.js";
-export type { ProviderFailure, PlanErrorCategory, PlanErrorDetail, PlanErrorPathSegment, } from "./plan-internals.js";
+export { CommitConflict, CommitOutcomeUnknown, CommitRejected, RawQueryError, TypeBridgeError, } from "./errors.js";
+export type { ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment, Failure, } from "./errors.js";
 export type ValueType = "string" | "long" | "double" | "boolean" | "date" | "datetime" | "datetime-tz" | "decimal" | "duration";
 export type TransactionType = "read" | "write" | "schema";
 export type AttributeValue = {
@@ -301,7 +301,7 @@ export declare class PlanAuthority {
      * a generated package. Plans built under it carry exactly the managed
      * semantics of plans built under the package embedding the same bytes.
      *
-     * Throws `PlanError` with `schema_authority_fingerprint_invalid`,
+     * Throws `TypeBridgeError` with `schema_authority_fingerprint_invalid`,
      * `schema_authority_fingerprint_mismatch` or the authority decode code.
      */
     static fromSchemaAuthority(schemaAuthority: Uint8Array, fingerprint: string): PlanAuthority;

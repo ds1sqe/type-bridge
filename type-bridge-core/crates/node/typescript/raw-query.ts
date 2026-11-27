@@ -1,54 +1,7 @@
-import { structuredPlanError } from "./plan-internals.js";
+import { planNativeCall, planNativePromise } from "./plan-internals.js";
 
 /** Provider JSON in native JavaScript types, preserving large integer tokens. */
 export type RawValue = null | boolean | string | number | bigint | RawValue[] | { [key: string]: RawValue };
-
-interface RawErrorFields {
-  details: { scope: "http_request" | "raw_reply"; actual: number; maximum: number; actual_is_lower_bound: boolean } | null;
-  code: string;
-  message: string;
-  status: number;
-  providerCode: string | null;
-  commitOutcome: "definitely_aborted" | "unknown" | null;
-}
-
-/** Provider error or raw lifecycle refusal, including commit certainty. */
-export class RawQueryError extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly details: RawErrorFields["details"];
-  readonly providerCode: string | null;
-  readonly commitOutcome: "definitely_aborted" | "unknown" | null;
-  /** @internal */
-  constructor(fields: RawErrorFields) {
-    super(fields.message);
-    this.name = "RawQueryError";
-    this.code = fields.code;
-    this.status = fields.status;
-    this.details = fields.details ?? null;
-    this.providerCode = fields.providerCode;
-    this.commitOutcome = fields.commitOutcome;
-  }
-}
-
-function rawError(error: unknown): unknown {
-  if (!(error instanceof Error) || !error.message.startsWith("typebridge.raw:")) return structuredPlanError(error);
-  try {
-    const fields = JSON.parse(error.message.slice("typebridge.raw:".length)) as RawErrorFields;
-    return new RawQueryError(fields);
-  } catch {
-    return error;
-  }
-}
-
-/** @internal */
-export function rawNativeCall<T>(operation: () => T): T {
-  try { return operation(); } catch (error) { throw rawError(error); }
-}
-/** @internal */
-export function rawNativePromise<T>(promise: Promise<T>): Promise<T> {
-  return promise.catch((error: unknown) => { throw rawError(error); });
-}
 
 /** @internal */
 export interface NativeRawTransaction {
@@ -84,12 +37,12 @@ export class RawTransaction {
    * On a proxy connection a raw transaction holds one query, because `/v3/raw` runs each request as its own transaction.
    */
   executeQuery(query: string): Promise<RawValue> {
-    return rawNativePromise(rawNativeCall(() => this.#native.executeQuery(query)));
+    return planNativePromise(planNativeCall(() => this.#native.executeQuery(query)));
   }
   /** Commit direct writes; after a successful proxy write this is a no-op. */
-  commit(): Promise<void> { return rawNativePromise(rawNativeCall(() => this.#native.commit())); }
+  commit(): Promise<void> { return planNativePromise(planNativeCall(() => this.#native.commit())); }
   /** Roll back direct writes; a committed proxy write raises raw_transaction_already_committed. */
-  rollback(): Promise<void> { return rawNativePromise(rawNativeCall(() => this.#native.rollback())); }
+  rollback(): Promise<void> { return planNativePromise(planNativeCall(() => this.#native.rollback())); }
   /** Release the context without committing pending direct writes. */
-  close(): Promise<void> { return rawNativePromise(rawNativeCall(() => this.#native.close())); }
+  close(): Promise<void> { return planNativePromise(planNativeCall(() => this.#native.close())); }
 }

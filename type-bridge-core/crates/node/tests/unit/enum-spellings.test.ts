@@ -4,7 +4,8 @@ import path = require("node:path");
 import test = require("node:test");
 
 import { loadNative } from "../../typescript/native.js";
-import { PlanError, planNativeCall } from "../../typescript/plan-internals.js";
+import { TypeBridgeError } from "../../typescript/errors.js";
+import { planNativeCall } from "../../typescript/plan-internals.js";
 
 // Node half of the enum-spelling parity corpus: the same cases, codes, and
 // details as Python and Rust, from the core's one parser per enum.
@@ -30,7 +31,7 @@ for (const entry of corpus.cases) {
     assert.throws(
       () => planNativeCall(() => native.canonicalEnumSpelling(entry.kind, entry.value)),
       (error: unknown) => {
-        assert.ok(error instanceof PlanError);
+        assert.ok(error instanceof TypeBridgeError);
         assert.deepEqual(
           {
             category: error.category,

@@ -10,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDecoder } from "node:util";
 
-import type { Iid as IidValue, PlanError } from "../../typescript/index.js";
+import type { Iid as IidValue, TypeBridgeError } from "../../typescript/index.js";
 
 import {
   connectIntegration,
@@ -678,8 +678,8 @@ function sdkQueriesHydratedResult(
 function assertUnknownEnumValue(operation: () => unknown, kind: string): void {
   assert.throws(operation, (error: unknown) => {
     assert.ok(error instanceof Error);
-    assert.equal(error.name, "PlanError");
-    const diagnostic = error as PlanError;
+    assert.equal(error.name, "TypeBridgeError");
+    const diagnostic = error as TypeBridgeError;
     assert.equal(diagnostic.category, "invalid_input");
     assert.equal(diagnostic.code, "unknown_enum_value");
     assert.deepEqual(diagnostic.details.kind, { kind: "query_identity", value: kind });
@@ -689,26 +689,21 @@ function assertUnknownEnumValue(operation: () => unknown, kind: string): void {
 
 function sdkQueriesCardinalityDiagnostic(error: any): Record<string, unknown> {
   assert.ok(error instanceof Error);
-  assert.equal(error.name, "PlanError");
-  const diagnostic = error as PlanError;
-  assert.equal(typeof diagnostic.sdkCategory, "string");
-  assert.equal(typeof diagnostic.queryCategory, "string");
-  assert.equal(typeof diagnostic.code, "string");
-  assert.equal(typeof diagnostic.diagnosticMessage, "string");
+  assert.equal(error.name, "TypeBridgeError");
+  const diagnostic = error as TypeBridgeError;
   assert.ok(Array.isArray(diagnostic.path));
   assert.equal(typeof diagnostic.details, "object");
   assert.equal(diagnostic.details.actual.kind, "count");
   assert.match(diagnostic.details.actual.value as string, /^(?:0|[1-9][0-9]*)$/);
   const serialized = JSON.stringify({
-    message: diagnostic.diagnosticMessage,
+    message: diagnostic.message,
     path: diagnostic.path,
     details: diagnostic.details,
   });
   return {
-    category: diagnostic.sdkCategory,
-    query_category: diagnostic.queryCategory,
+    category: diagnostic.category,
     code: diagnostic.code,
-    message: diagnostic.diagnosticMessage,
+    message: diagnostic.message,
     path: diagnostic.path,
     details: { actual: diagnostic.details.actual },
     redacted: ["query-ada", "query-dana", "localhost", "password"].every(
@@ -807,7 +802,7 @@ async function sdkQueriesResourceLimits(
         await query.one();
       } catch (error) {
         const diagnostic = error as any;
-        return [diagnostic.sdkCategory, diagnostic.code] as const;
+        return [diagnostic.category, diagnostic.code] as const;
       } finally {
         session.close();
       }
@@ -838,7 +833,7 @@ async function sdkQueriesResourceLimits(
       const relation = session.exact(generated.Membership);
       await assert.rejects(
         session.select(relation).where(relation.iid(membershipIid)).one(),
-        (error: any) => error.sdkCategory === errors[0][0] && error.code === errors[0][1],
+        (error: any) => error.category === errors[0][0] && error.code === errors[0][1],
         "a session must not exceed its connection's answer ceiling",
       );
       session.close();
@@ -1004,7 +999,7 @@ async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Pro
   const session = new generated.QuerySession(transaction);
   const root = session.exact(generated.Counter);
   const pending = await session.select(root).countBy(root);
-  assert.throws(() => pending.result(), { name: "PlanError", code: "transaction_not_committed" });
+  assert.throws(() => pending.result(), { name: "TypeBridgeError", code: "transaction_not_committed" });
   session.close();
   modelPlanMark("borrowed_transaction_lifecycle.staged_count");
   await transaction.commit();
@@ -1099,10 +1094,10 @@ function sdkModelsEmptyOrderedLifecycle(g: any, database: any): void {
     modelPlanMark("ordered_distinct_collections.refused_nonempty");
     assert.throws(() => oneWritten(manager.insert(value)), (error: unknown) => {
       assert.ok(error instanceof Error);
-      assert.equal(error.name, "PlanError");
-      const diagnostic = error as PlanError;
+      assert.equal(error.name, "TypeBridgeError");
+      const diagnostic = error as TypeBridgeError;
       assert.equal(diagnostic.code, "query_plan_ordered_collection_unsupported");
-      assert.equal(diagnostic.sdkCategory, "unsupported_capability");
+      assert.equal(diagnostic.category, "unsupported_capability");
       return true;
     });
     modelPlanMark();
@@ -1242,8 +1237,8 @@ async function sdkQueriesQueryLane(
     () => Person.create({ identifier: Identifier.create("query-cardinality") }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
-      assert.equal(error.name, "PlanError");
-      const diagnostic = error as PlanError;
+      assert.equal(error.name, "TypeBridgeError");
+      const diagnostic = error as TypeBridgeError;
       assert.equal(diagnostic.category, "invalid_input");
       assert.equal(diagnostic.code, "missing_required_field");
       return true;
@@ -3360,7 +3355,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         const reduced = await query.reduce(count(root));
         const grouped = await query.groupBy(root.field(Robot.robotId)).reduce(count(root));
         assert.ok(one instanceof Pending);
-        assert.throws(() => one.result(), { name: "PlanError", code: "transaction_not_committed" });
+        assert.throws(() => one.result(), { name: "TypeBridgeError", code: "transaction_not_committed" });
         session.close();
         await transaction.commit();
         const robot = one.result();
@@ -3391,8 +3386,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
           await session.select(membership).where(membership.iid(insertedMembership.iid)).one();
         } catch (error: any) {
           return {
-            category: error.sdkCategory,
-            queryCategory: error.queryCategory,
+            category: error.category,
             code: error.code,
             path: error.path,
             details: error.details,
@@ -4208,8 +4202,8 @@ test(
         oneWritten(employmentManager.insert(Employment.create({ employee: detached })));
       } catch (error) {
         assert.ok(error instanceof Error);
-        assert.equal(error.name, "PlanError");
-        detachedCode = (error as PlanError).code;
+        assert.equal(error.name, "TypeBridgeError");
+        detachedCode = (error as TypeBridgeError).code;
       }
       assert.equal(detachedCode, "projected_snapshot_detached");
       const rebound = personManager

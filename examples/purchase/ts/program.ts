@@ -10,11 +10,12 @@
  * report. It compiles as part of the generated package (`./index.js`); see
  * tests/contracts/sdk_conformance/writes/purchase.
  */
-import { Matched, Plan, PlanError, Database } from "@type-bridge/node";
+import { Matched, Plan, TypeBridgeError, Database } from "@type-bridge/node";
 import type {
   Pending,
   PlanAnswer,
-  ProviderFailure,   PlanAuthority,
+  Failure,
+  PlanAuthority,
   StagedTransaction,
 } from "@type-bridge/node";
 import { ProxyConnection } from "@type-bridge/node/runtime-projection";
@@ -297,7 +298,7 @@ const SUITE = SUITES[process.env["TYPE_BRIDGE_SDK_WRITES_SUITE"] ?? "purchase"] 
 
 type Answer =
   | readonly [string, number]
-  | readonly ["failure", Pick<ProviderFailure, "phase" | "reason" | "code" | "retry_safe">];
+  | readonly ["failure", Pick<Failure, "phase" | "reason" | "code"> & { readonly retry_safe: boolean }];
 
 /** One answer as [kind, value]; rows report their count, exists 0 or 1. */
 function answer(pending: Pending<PlanAnswer | Matched>): Answer {
@@ -339,11 +340,11 @@ async function run(
       await tx.commit();
     } catch (error) {
       // A rejected commit answers every plan with its typed failure.
-      if (!(error instanceof PlanError) || error.failure === undefined) {
+      if (!(error instanceof TypeBridgeError) || error.failure === null) {
         throw error;
       }
-      const { phase, reason, code, retry_safe } = error.failure;
-      const failed: Answer = ["failure", { phase, reason, code, retry_safe }];
+      const { phase, reason, code } = error.failure;
+      const failed: Answer = ["failure", { phase, reason, code, retry_safe: error.retrySafe }];
       return Object.fromEntries(names.map((name) => [name, failed]));
     }
     const fetched = pending.find(([name]) => name === "read_back")?.[1].result();

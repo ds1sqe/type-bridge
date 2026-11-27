@@ -903,36 +903,12 @@ fn napi_secure_connect_error(error: type_bridge_orm::SecureConnectError) -> napi
 }
 
 pub(crate) fn napi_orm_error(error: OrmError) -> napi::Error {
-    if error.failure().is_some() {
-        return match_runtime::napi_sdk_diagnostic(type_bridge_orm::lower_execution_error(
-            error,
-            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-        ));
-    }
-    match error {
-        OrmError::ExecutionDiagnostic(diagnostic) => {
-            match_runtime::napi_sdk_diagnostic(*diagnostic)
-        }
-        OrmError::Match(error) => match_runtime::napi_match_error(error),
-        OrmError::DescriptorValidation { .. }
-        | OrmError::DescriptorConflict { .. }
-        | OrmError::InvalidFilter(_)
-        | OrmError::Compilation(_) => Error::new(Status::InvalidArg, error.to_string()),
-        OrmError::DescriptorNotFound(_) | OrmError::NotFound(_) => {
-            Error::new(Status::GenericFailure, error.to_string())
-        }
-        OrmError::Connection(_) | OrmError::QueryExecution(_) | OrmError::Transaction(_) => {
-            let operation = if matches!(error, OrmError::Connection(_)) {
-                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Connect
-            } else {
-                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write
-            };
-            match_runtime::napi_sdk_diagnostic(type_bridge_orm::lower_execution_error(
-                error, operation,
-            ))
-        }
-        _ => Error::new(Status::GenericFailure, error.to_string()),
-    }
+    let operation = if matches!(error, OrmError::Connection(_)) {
+        type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Connect
+    } else {
+        type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write
+    };
+    match_runtime::napi_sdk_diagnostic(type_bridge_orm::lower_execution_error(error, operation))
 }
 
 #[cfg(test)]

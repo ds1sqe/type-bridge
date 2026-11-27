@@ -22,7 +22,7 @@
  *
  * Content errors (an invalid literal, a duplicate name, a field the thing
  * does not own) never throw from a builder call: the first one is thrown by
- * `build` as a `PlanError`. Handles belong to the builder that created
+ * `build` as a `TypeBridgeError`. Handles belong to the builder that created
  * them; passing one to another builder throws a `TypeError` at once.
  *
  * @module
@@ -293,7 +293,7 @@ export declare class PlanBuilder {
      *
      * A plan with writes answers its matched row count, or the
      * {@link returning} rows. A read answers rows, or {@link count} /
-     * {@link exists}. Throws a `PlanError` for the first invalid call, a
+     * {@link exists}. Throws a `TypeBridgeError` for the first invalid call, a
      * write plan that also asked for count or exists, or a plan the schema
      * rejects (for example a field the thing does not own, or a key update).
      */

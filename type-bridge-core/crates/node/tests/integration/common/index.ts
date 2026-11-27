@@ -8,7 +8,15 @@ const packageFacade = requirePackage(packageRoot) as typeof import(
   "../../../typescript/public.js"
 );
 
-export const { PlanAuthority, PlanError, RawQueryError, Database, ensureDatabase } = packageFacade;
+export const {
+  PlanAuthority,
+  TypeBridgeError,
+  RawQueryError,
+  CommitRejected,
+  CommitOutcomeUnknown,
+  Database,
+  ensureDatabase,
+} = packageFacade;
 
 export const TYPEDB_ADDRESS =
   process.env.TYPEDB_ADDRESS ?? "localhost:1730";

@@ -22,7 +22,7 @@
  *
  * Content errors (an invalid literal, a duplicate name, a field the thing
  * does not own) never throw from a builder call: the first one is thrown by
- * `build` as a `PlanError`. Handles belong to the builder that created
+ * `build` as a `TypeBridgeError`. Handles belong to the builder that created
  * them; passing one to another builder throws a `TypeError` at once.
  *
  * @module
@@ -32,6 +32,7 @@ import type { AttributeValue, PlanAuthority } from "./index.js";
 import { Iid } from "./index.js";
 import { loadNative } from "./native.js";
 import { decodePlanAnswer } from "./plan-internals.js";
+import { tableError, type ErrorCode, type TypeBridgeError } from "./errors.js";
 import type {
   NativePlan,
   NativeStagedPlan,
@@ -461,10 +462,10 @@ export class PlanBuilder {
     newThingOps.set(this, {
       thingField: (thing, token, value) => {
         const index = this.#index(thing);
-        this.#native.thingField(index, fieldIdentity(token), this.#operand(value));
+        planNativeCall(() => this.#native.thingField(index, fieldIdentity(token), this.#operand(value)));
       },
       thingPlayer: (thing, role, player) => {
-        this.#native.thingPlayer(this.#index(thing), role.role, this.#index(player));
+        planNativeCall(() => this.#native.thingPlayer(this.#index(thing), role.role, this.#index(player)));
       },
     });
     Object.freeze(this);
@@ -490,17 +491,17 @@ export class PlanBuilder {
 
   #literal(value: PlanLiteral, valueType?: PlanValueType): number {
     const [type, scalar] = literalParts(value, valueType);
-    return this.#native.literal(type, scalar);
+    return planNativeCall(() => this.#native.literal(type, scalar));
   }
 
   #expr(tree: ExprNode): number {
     switch (tree.kind) {
       case "operand":
-        return this.#native.exprOperand(this.#operand(tree.operand));
+        return planNativeCall(() => this.#native.exprOperand(this.#operand(tree.operand)));
       case "arith":
-        return this.#native.exprArith(tree.op, this.#expr(tree.lhs), this.#expr(tree.rhs));
+        return planNativeCall(() => this.#native.exprArith(tree.op, this.#expr(tree.lhs), this.#expr(tree.rhs)));
       case "call":
-        return this.#native.exprCall(tree.func, tree.args.map((arg) => this.#expr(arg)));
+        return planNativeCall(() => this.#native.exprCall(tree.func, tree.args.map((arg) => this.#expr(arg))));
     }
   }
 
@@ -510,54 +511,54 @@ export class PlanBuilder {
 
   /** Match things of exactly `model`. */
   exact<Id extends string>(model: PlanModelToken<Id>): PlanThing<Id> {
-    return this.#thing(this.#native.exact(model.typeKey));
+    return this.#thing(planNativeCall(() => this.#native.exact(model.typeKey)));
   }
 
   /** Match things of `model` or any of its subtypes. */
   subtypes<Id extends string>(model: PlanModelToken<Id>): PlanThing<Id> {
-    return this.#thing(this.#native.subtypes(model.typeKey));
+    return this.#thing(planNativeCall(() => this.#native.subtypes(model.typeKey)));
   }
 
   /** Bind the value of `thing`'s field. Things without the field do not match. */
   field<Id extends string>(thing: PlanThing<Id>, token: PlanFieldToken<Owned<Id>>): PlanValue {
     const owner = this.#index(thing);
-    return register(new PlanValue(), this, this.#native.field(owner, fieldIdentity(token)));
+    return register(new PlanValue(), this, planNativeCall(() => this.#native.field(owner, fieldIdentity(token))));
   }
 
   /** @internal Generated field access uses the shared binding cache. */
   fieldValue(thing: PlanThing, token: PlanFieldToken): PlanValue {
-    return register(new PlanValue(), this, this.#native.fieldValue(this.#index(thing), fieldIdentity(token)));
+    return register(new PlanValue(), this, planNativeCall(() => this.#native.fieldValue(this.#index(thing), fieldIdentity(token))));
   }
 
   /** @internal Generated IID lookup. */
   byIid(thing: PlanThing, iid: Iid): void {
     if (!(iid instanceof Iid)) throw new TypeError("byIid requires an Iid value");
-    this.#native.byIid(this.#index(thing), iid.toString());
+    planNativeCall(() => this.#native.byIid(this.#index(thing), iid.toString()));
   }
   /** Restrict a matched thing to an invocation IID column. */
   byIidInput(thing: PlanThing, column: PlanInput<Iid>): this {
     if (inputTypes.get(column) !== "iid") throw new TypeError("byIidInput requires an IID input column");
-    this.#native.byIidInput(this.#index(thing), this.#index(column));
+    planNativeCall(() => this.#native.byIidInput(this.#index(thing), this.#index(column)));
     return this;
   }
 
   /** @internal Add a player without replacing existing role players. */
   link(relation: PlanThing, role: PlanRoleToken, player: PlanThing): void {
-    this.#native.link(this.#index(relation), role.role, this.#index(player));
+    planNativeCall(() => this.#native.link(this.#index(relation), role.role, this.#index(player)));
   }
 
   /** @internal Lift a generated helper's caller value into given. */
   bindValue(thing: PlanThing, field: string, kind: PlanValueType, value: unknown): PlanInput {
     const input = new PlanInput();
     inputTypes.set(input, kind);
-    return register(input, this, this.#native.bindValue(this.#index(thing), field, kind, value));
+    return register(input, this, planNativeCall(() => this.#native.bindValue(this.#index(thing), field, kind, value)));
   }
 
   /** @internal Name a generated assignment through the shared core. */
   letValue(thing: PlanThing, field: string, value: PlanExpr): PlanValue {
     const tree = exprNodes.get(value);
     if (tree === undefined) throw new TypeError("expression was not recorded by this SDK");
-    return register(new PlanValue(), this, this.#native.letValue(this.#index(thing), field, this.#expr(tree)));
+    return register(new PlanValue(), this, planNativeCall(() => this.#native.letValue(this.#index(thing), field, this.#expr(tree))));
   }
 
   /** Declare an input column named `name`; each {@link row} supplies a value. */
@@ -584,7 +585,7 @@ export class PlanBuilder {
   #input<T = LegacyInputValue>(name: string, valueType: PlanValueType, optional: boolean): PlanInput<T> {
     const input = new PlanInput<T>();
     inputTypes.set(input, valueType);
-    return register(input, this, this.#native.input(name, valueType === "iid" ? "string" : valueType, optional));
+    return register(input, this, planNativeCall(() => this.#native.input(name, valueType === "iid" ? "string" : valueType, optional)));
   }
 
   /** Require `condition` of every matched row. */
@@ -594,38 +595,38 @@ export class PlanBuilder {
       throw new TypeError("where requires a PlanCondition from a value comparison");
     }
     const [left, comparator, right] = parts;
-    this.#native.compare(this.#operand(left), comparator, this.#operand(right));
+    planNativeCall(() => this.#native.compare(this.#operand(left), comparator, this.#operand(right)));
     return this;
   }
 
   /** Require `relation` to link `player` in `role`. */
   links<Id extends string>(relation: PlanThing<Id>, role: PlanRoleToken<Owned<Id>>, player: PlanThing): this {
-    this.#native.links(this.#index(relation), role.role, this.#index(player));
+    planNativeCall(() => this.#native.links(this.#index(relation), role.role, this.#index(player)));
     return this;
   }
 
   /** Bind `name` to `value`, evaluated for each matched row. */
   let(name: string, value: PlanExpr | PlanOperand): PlanValue {
-    const index = this.#native.let(name, this.#expr(node(value)));
+    const index = planNativeCall(() => this.#native.let(name, this.#expr(node(value))));
     return register(new PlanValue(), this, index);
   }
 
   /** Replace `thing`'s field value with `value`. */
   update<Id extends string>(thing: PlanThing<Id>, token: PlanFieldToken<Owned<Id>>, value: PlanOperand): this {
     const owner = this.#index(thing);
-    this.#native.update(owner, fieldIdentity(token), this.#operand(value));
+    planNativeCall(() => this.#native.update(owner, fieldIdentity(token), this.#operand(value)));
     return this;
   }
 
   /** Make `player` the `role` player of `relation`. */
   updatePlayer<Id extends string>(relation: PlanThing<Id>, role: PlanRoleToken<Owned<Id>>, player: PlanThing): this {
-    this.#native.updatePlayer(this.#index(relation), role.role, this.#index(player));
+    planNativeCall(() => this.#native.updatePlayer(this.#index(relation), role.role, this.#index(player)));
     return this;
   }
 
   /** Create a thing of `model`; give it fields and players on the result. */
   insert<Id extends string>(model: PlanModelToken<Id>): PlanNewThing<Id> {
-    return new PlanNewThing(this.#thing<Id>(this.#native.insert(model.typeKey)));
+    return new PlanNewThing(this.#thing<Id>(planNativeCall(() => this.#native.insert(model.typeKey))));
   }
 
   /**
@@ -633,24 +634,24 @@ export class PlanBuilder {
    * result, or create it.
    */
   put<Id extends string>(model: PlanModelToken<Id>): PlanNewThing<Id> {
-    return new PlanNewThing(this.#thing<Id>(this.#native.put(model.typeKey)));
+    return new PlanNewThing(this.#thing<Id>(planNativeCall(() => this.#native.put(model.typeKey))));
   }
 
   /** Delete `thing`. */
   delete(thing: PlanThing): this {
-    this.#native.delete(this.#index(thing));
+    planNativeCall(() => this.#native.delete(this.#index(thing)));
     return this;
   }
 
   /** Delete `thing`'s field, keeping the thing. */
   deleteField<Id extends string>(thing: PlanThing<Id>, token: PlanFieldToken<Owned<Id>>): this {
-    this.#native.deleteField(this.#index(thing), fieldIdentity(token));
+    planNativeCall(() => this.#native.deleteField(this.#index(thing), fieldIdentity(token)));
     return this;
   }
 
   /** Remove `player` from `relation`'s `role`. */
   deletePlayer<Id extends string>(relation: PlanThing<Id>, role: PlanRoleToken<Owned<Id>>, player: PlanThing): this {
-    this.#native.deletePlayer(this.#index(relation), role.role, this.#index(player));
+    planNativeCall(() => this.#native.deletePlayer(this.#index(relation), role.role, this.#index(player)));
     return this;
   }
 
@@ -670,7 +671,7 @@ export class PlanBuilder {
       columns.push(this.#index(input));
       literals.push(literal === null ? null : this.#literal(literal as PlanLiteral, inputTypes.get(input)));
     }
-    this.#native.row(columns, literals);
+    planNativeCall(() => this.#native.row(columns, literals));
     return this;
   }
 
@@ -679,7 +680,7 @@ export class PlanBuilder {
    * the same pipeline instead of its matched count.
    */
   returning(columns: readonly (PlanThing | PlanValue)[]): this {
-    this.#native.returning(columns.map((column) => this.#index(column)));
+    planNativeCall(() => this.#native.returning(columns.map((column) => this.#index(column))));
     return this;
   }
 
@@ -687,19 +688,19 @@ export class PlanBuilder {
   fetch<Id extends string>(thing: PlanThing<Id>, roles: ReadonlyArray<PlanRoleToken<Owned<Id>> | readonly [PlanRoleToken<Owned<Id>>, boolean]> = []): this {
     const lowered = roles.map((entry): readonly [PlanRoleToken<Owned<Id>>, boolean] =>
       "kind" in entry ? [entry, true] : entry);
-    this.#native.fetch(this.#index(thing), lowered.map(([role]) => role.role), lowered.map(([, required]) => required));
+    planNativeCall(() => this.#native.fetch(this.#index(thing), lowered.map(([role]) => role.role), lowered.map(([, required]) => required)));
     return this;
   }
 
   /** Answer the number of rows a read plan matches. */
   count(): this {
-    this.#native.count();
+    planNativeCall(() => this.#native.count());
     return this;
   }
 
   /** Answer whether a read plan matches any row. */
   exists(): this {
-    this.#native.exists();
+    planNativeCall(() => this.#native.exists());
     return this;
   }
 
@@ -709,7 +710,7 @@ export class PlanBuilder {
    *
    * A plan with writes answers its matched row count, or the
    * {@link returning} rows. A read answers rows, or {@link count} /
-   * {@link exists}. Throws a `PlanError` for the first invalid call, a
+   * {@link exists}. Throws a `TypeBridgeError` for the first invalid call, a
    * write plan that also asked for count or exists, or a plan the schema
    * rejects (for example a field the thing does not own, or a key update).
    */
@@ -961,8 +962,8 @@ export class Matched {
   constructor(readonly count: bigint) { Object.freeze(this); }
 }
 
-function contextError(code: string, message: string): Error {
-  return Object.assign(new Error(`${code}: ${message}`), { code, category: "invalid_contract", path: [] });
+function contextError(code: ErrorCode, message: string): TypeBridgeError {
+  return tableError(code, message);
 }
 
 type ResultSelection = {
@@ -1334,7 +1335,7 @@ export function planInsertMany<M>(definition: PlanModelAuthoring<M>, rows: Itera
       return value === undefined ? undefined : field.encode(value);
     });
   });
-  native.modelRows(handles.get(thing)!.index, columns, lowered);
+  planNativeCall(() => native.modelRows(handles.get(thing)!.index, columns, lowered));
   return new Handle(recording, thing, definition).models();
 }
 

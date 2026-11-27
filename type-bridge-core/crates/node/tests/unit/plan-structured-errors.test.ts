@@ -3,12 +3,9 @@ import test = require("node:test");
 
 type NativeCall = (...args: unknown[]) => unknown;
 
-const validDiagnostic = Object.freeze({
-  version: 1,
-  category: "invalid_contract",
-  sdk_category: "invalid_input",
-  query_category: "invalid_contract",
-  code: "query_fixture",
+const validError = Object.freeze({
+  category: "invalid_plan",
+  code: "query_plan_stage_order",
   message: "fixture diagnostic",
   path: [
     { kind: "field", value: "patterns" },
@@ -21,9 +18,12 @@ const validDiagnostic = Object.freeze({
     text: { kind: "text", value: "context" },
     text_list: { kind: "text_list", value: ["a", "b"] },
   },
+  failure: null,
+  commit_failure: null,
+  retry_safe: true,
 });
 
-test("PlanError takes the Rust diagnostic JSON forms as given", async (context) => {
+test("TypeBridgeError takes the core's error form as given", async (context) => {
   const nativePath = process.env["TYPE_BRIDGE_NODE_NATIVE_PATH"];
   assert.ok(nativePath, "native test path");
 
@@ -33,55 +33,37 @@ test("PlanError takes the Rust diagnostic JSON forms as given", async (context) 
   const raw = require(nativePath) as Record<string, NativeCall>;
   const original = raw["planAuthority"];
   assert.ok(original, "raw planAuthority");
-  let diagnostic: unknown = validDiagnostic;
+  let payload: unknown = validError;
   raw["planAuthority"] = (): never => {
-    throw new Error(JSON.stringify(diagnostic));
+    throw new Error(JSON.stringify(payload));
   };
   context.after(() => {
     raw["planAuthority"] = original;
   });
 
-  const { PlanAuthority, PlanError } =
-    await import("../../typescript/index.js");
-  const invoke = () =>
-    new PlanAuthority(Buffer.from([0]), "scope", "profile");
+  const { PlanAuthority, TypeBridgeError } = await import("../../typescript/index.js");
+  const invoke = () => new PlanAuthority(Buffer.from([0]), "scope", "profile");
 
   assert.throws(invoke, (error: unknown) => {
-    assert.ok(error instanceof PlanError);
-    assert.equal(error.category, validDiagnostic.category);
-    assert.equal(error.sdkCategory, validDiagnostic.sdk_category);
-    assert.equal(error.queryCategory, validDiagnostic.query_category);
-    assert.equal(error.code, validDiagnostic.code);
-    assert.equal(error.diagnosticMessage, validDiagnostic.message);
-    assert.deepEqual(error.path, validDiagnostic.path);
-    assert.deepEqual(error.details, validDiagnostic.details);
+    assert.ok(error instanceof TypeBridgeError);
+    assert.equal(error.name, "TypeBridgeError");
+    assert.equal(error.category, validError.category);
+    assert.equal(error.code, validError.code);
+    assert.equal(error.message, validError.message);
+    assert.deepEqual(error.path, validError.path);
+    assert.deepEqual(error.details, validError.details);
+    assert.equal(error.failure, null);
+    assert.equal(error.retrySafe, true);
     return true;
   });
 
-  // The contract `Diagnostic` serde form has no SDK or query category.
-  const { version: _version, sdk_category: _sdk, query_category: _query, ...contract } =
-    validDiagnostic;
-  diagnostic = contract;
-  assert.throws(invoke, (error: unknown) => {
-    assert.ok(error instanceof PlanError);
-    assert.equal(error.category, contract.category);
-    assert.equal(error.sdkCategory, contract.category);
-    assert.equal(error.queryCategory, contract.category);
-    assert.deepEqual(error.details, contract.details);
-    return true;
-  });
-
-  // Internal failures and messages that are not diagnostics stay plain.
-  for (const payload of [
-    { ...validDiagnostic, category: "internal", sdk_category: "internal" },
-    { message: "not a diagnostic" },
-    ["category", "code"],
-  ]) {
-    diagnostic = payload;
+  // Messages that are not an error form stay plain errors.
+  for (const unformed of [{ message: "not a diagnostic" }, ["category", "code"]]) {
+    payload = unformed;
     assert.throws(invoke, (error: unknown) => {
       assert.ok(error instanceof Error);
-      assert.ok(!(error instanceof PlanError));
-      assert.equal(error.message, JSON.stringify(payload));
+      assert.ok(!(error instanceof TypeBridgeError));
+      assert.equal(error.message, JSON.stringify(unformed));
       return true;
     });
   }

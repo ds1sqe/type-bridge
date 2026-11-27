@@ -1,6 +1,6 @@
 import { queries } from "./queries.js";
 import assert from "node:assert/strict";
-import { Database, Plan, PlanError, debug, setDebugListener } from "@type-bridge/node";
+import { Database, Plan, TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
 import {
   Association, Friendship, Relay, Employment, Identifier, Party, Person,
   QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, count,
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     const value = unsafe.field(owner, Party.score);
     unsafe.where(value[comparison](value)).count();
     assert.throws(() => unsafe.build(schemaAuthority()),
-      (error: unknown) => error instanceof PlanError && error.code === "query_plan_attribute_self_comparison");
+      (error: unknown) => error instanceof TypeBridgeError && error.code === "query_plan_attribute_self_comparison");
   }
   const db = Database.connect(process.env.TYPEDB_ADDRESS!, process.env.TYPE_BRIDGE_COMPLEX_DATABASE!, {
     username: "admin", password: "password", httpPort: Number(process.env.TYPEDB_HTTP_PORT),
@@ -152,7 +152,7 @@ async function main(): Promise<void> {
       try {
         const { p, query } = queries(limited, width);
         await assert.rejects(query.sort(p.identifier.asc()).rows({ limit: 2n }),
-          (error: unknown) => error instanceof PlanError && error.code === "statement_count_limit");
+          (error: unknown) => error instanceof TypeBridgeError && error.code === "statement_count_limit");
       } finally { limited.close(); }
     }
     const { p, e, query, rootQuery } = queries(s, width);

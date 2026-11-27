@@ -86,7 +86,7 @@ test("a staged purchase over the proxy answers exactly as direct", { skip }, asy
   await direct.commit();
   const remote = await proxyTransaction(live, "purchase");
   const remoteAnswers = stagePurchaseProgram(live, remote);
-  assert.throws(() => remoteAnswers[0]?.(), /not committed/i);
+  assert.throws(() => remoteAnswers[0]?.(), /transaction_not_committed/);
   await remote.commit();
   assert.deepEqual(remoteAnswers.map((get) => get()), directAnswers.map((get) => get()));
   assert.deepEqual(remoteAnswers[0]?.(), { kind: "matched", value: 1 });

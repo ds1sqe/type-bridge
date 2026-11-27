@@ -12,7 +12,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { Plan, PlanError } from "@type-bridge/node";
+import { Plan, TypeBridgeError } from "@type-bridge/node";
 import { installRuntimeProjection } from "@type-bridge/node/runtime-projection";
 const { loadNative } = await import(new URL("native.js", import.meta.resolve("@type-bridge/node")));
 
@@ -118,8 +118,8 @@ function captureNativeDiagnostic(operation) {
   try {
     operation();
   } catch (error) {
-    assert(error instanceof Error);
-    return JSON.parse(error.message);
+    assert(error instanceof TypeBridgeError, String(error));
+    return error;
   }
   assert.fail("operation did not emit a native diagnostic");
 }
@@ -208,7 +208,7 @@ assert.deepEqual(scorePlan().canonicalBytes(), scorePlan().canonicalBytes());
   const robot = plan.exact(Robot);
   plan.update(robot, Robot.robotId, 1n);
   // A key field is immutable; build reports it.
-  assert.throws(() => plan.build(schemaAuthority()), PlanError);
+  assert.throws(() => plan.build(schemaAuthority()), TypeBridgeError);
 }
 
 const event = Event.create({ subject: person });
@@ -287,7 +287,7 @@ const duplicateField = captureNativeDiagnostic(() =>
     tag: [OrderedTag.create("duplicate"), OrderedTag.create("duplicate")],
   }),
 );
-assert.equal(duplicateField.sdk_category, "invalid_input");
+assert.equal(duplicateField.category, "invalid_input");
 assert.equal(duplicateField.code, "ordered_distinct_duplicate");
 assert.deepEqual(duplicateField.details, {
   duplicate_index: { kind: "count", value: "1" },
@@ -300,7 +300,7 @@ const constrainedField = captureNativeDiagnostic(() =>
     tag: [],
   }),
 );
-assert.equal(constrainedField.sdk_category, "invalid_input");
+assert.equal(constrainedField.category, "invalid_input");
 assert.equal(constrainedField.code, "range_constraint_violation");
 
 // Hydration remains outside this constructor-only slice; use its existing hook
@@ -319,7 +319,7 @@ const duplicateRole = captureNativeDiagnostic(() =>
     member: [identifiedOrderedPerson, identifiedOrderedPerson],
   }),
 );
-assert.equal(duplicateRole.sdk_category, "invalid_input");
+assert.equal(duplicateRole.category, "invalid_input");
 assert.equal(duplicateRole.code, "ordered_distinct_duplicate");
 assert.equal(
   OrderedPlainActivity.create({ participant: identifiedOrderedPerson })
@@ -356,7 +356,6 @@ const foreignPackage = captureNativeDiagnostic(() =>
   OrderedMembership.create({ member: [foreignPerson] }),
 );
 assert.equal(foreignPackage.category, "integrity");
-assert.equal(foreignPackage.sdk_category, "integrity");
 assert.equal(foreignPackage.code, "generated_token_package_mismatch");
 assert.equal(
   foreignPackage.message,
@@ -747,15 +746,10 @@ try {
   await assert.rejects(
     generatedRemoteSession.select(generatedRemotePerson).one(),
     (error) => {
-      assert(error instanceof PlanError);
-      assert.equal(error.category, "result_decode");
-      assert.equal(error.sdkCategory, "integrity");
-      assert.equal(error.queryCategory, "result_decode");
+      assert(error instanceof TypeBridgeError);
+      assert.equal(error.category, "provider");
       assert.equal(error.code, "remote_application_failure");
-      assert.equal(
-        error.diagnosticMessage,
-        "Typed query evidence does not match the validated request invocation",
-      );
+      assert.equal(error.message, "The application's remote transport failed");
       assert.deepEqual(error.path, [
         { kind: "contract_field", value: "plan" },
         { kind: "index", value: 2 },
@@ -771,15 +765,14 @@ try {
         subject: { kind: "query_identity", value: "person" },
       });
       const serialized = JSON.stringify({
-        message: error.diagnosticMessage,
+        message: error.message,
         path: error.path,
         details: error.details,
       });
       remoteDiagnosticObservation = {
-        category: error.sdkCategory,
-        query_category: error.queryCategory,
+        category: error.category,
         code: error.code,
-        message: error.diagnosticMessage,
+        message: error.message,
         path: error.path,
         details: error.details,
         redacted: [
@@ -842,7 +835,7 @@ const cancelledRemoteExecution = cancelledRemoteSession
 await Promise.resolve();
 transportCancellation.cancel();
 await assert.rejects(cancelledRemoteExecution, (error) => {
-  assert(error instanceof PlanError);
+  assert(error instanceof TypeBridgeError);
   assert.equal(error.category, "cancelled");
   assert.equal(error.code, "provider_cancelled");
   return true;
@@ -870,9 +863,9 @@ let beforeExchangeDiagnostic;
 await assert.rejects(
   beforeExchangeSession.select(beforeExchangePerson).one(),
   (error) => {
-    assert(error instanceof PlanError);
+    assert(error instanceof TypeBridgeError);
     beforeExchangeDiagnostic = error;
-    assert.equal(error.sdkCategory, "cancelled");
+    assert.equal(error.category, "cancelled");
     assert.equal(error.code, "provider_cancelled");
     return true;
   },
@@ -894,7 +887,7 @@ const defaultExchangeSession = new QuerySession(
 );
 await assert.rejects(
   defaultExchangeSession.select(defaultExchangeSession.exact(Person)).rows({ limit: 1n }),
-  (error) => error instanceof PlanError,
+  (error) => error instanceof TypeBridgeError,
 );
 defaultExchangeSession.close();
 assert.equal(defaultExchangeLimits.length, 1);
@@ -955,9 +948,9 @@ let duringDecodeDiagnostic;
 await assert.rejects(
   duringDecodeSession.select(duringDecodePerson).one(),
   (error) => {
-    assert(error instanceof PlanError);
+    assert(error instanceof TypeBridgeError);
     duringDecodeDiagnostic = error;
-    assert.equal(error.sdkCategory, "cancelled");
+    assert.equal(error.category, "cancelled");
     assert.equal(error.code, "provider_cancelled");
     return true;
   },
@@ -966,13 +959,13 @@ assert.equal(duringDecodeExchangeCount, 1);
 duringDecodeSession.close();
 const remoteCancellationObservation = {
   before_exchange: {
-    category: beforeExchangeDiagnostic.sdkCategory,
+    category: beforeExchangeDiagnostic.category,
     code: beforeExchangeDiagnostic.code,
     exchange_count: beforeExchangeCount,
     partial_result: false,
   },
   during_decode: {
-    category: duringDecodeDiagnostic.sdkCategory,
+    category: duringDecodeDiagnostic.category,
     code: duringDecodeDiagnostic.code,
     exchange_count: duringDecodeExchangeCount,
     partial_result: false,
@@ -1553,7 +1546,7 @@ wideRemoteSession.close();
   const closed = generatedRemoteSession.select(generatedRemotePerson);
   closed.close();
   assert.throws(() => closed.explain.one(), (error) => {
-    assert(error instanceof PlanError);
+    assert(error instanceof TypeBridgeError);
     assert.equal(error.code, "query_resource_closed");
     return true;
   });
@@ -1600,7 +1593,7 @@ assert(remoteLifecycleClone.clone());
 async function rejectsClosedRemoteTerminal(invoke) {
   const exchangesBefore = generatedRemoteExchanges;
   await assert.rejects(async () => invoke(), (error) => {
-    assert(error instanceof PlanError);
+    assert(error instanceof TypeBridgeError);
     assert.equal(error.code, "query_resource_closed");
     return true;
   });
