@@ -104,6 +104,27 @@ enum MigrationCommand {
         #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
         output: ReportOutput,
     },
+    /// Move an unpublished branch onto another head, with new identities.
+    Rebase {
+        /// The head the branch moves onto (app/name).
+        #[arg(long)]
+        onto: String,
+        /// The branch head (app/name); defaults to the only other head.
+        #[arg(long)]
+        branch: Option<String>,
+        /// An environment that must not hold the branch; repeat for each.
+        #[arg(long = "environment", required = true)]
+        environments: Vec<String>,
+        /// Select stable human or machine-readable output.
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
+    },
+    /// Recover the migration history from a generated package's history bundle.
+    Unbundle {
+        /// The bundle file, `typebridge/migration-history.json` in a package.
+        #[arg(long)]
+        bundle: PathBuf,
+    },
     /// Order the committed chain and report each manifest's safety class.
     Plan,
     /// Regenerate derived TypeQL previews from verified canonical manifests.
@@ -385,6 +406,15 @@ fn run_with_escapes(
                     heads,
                     output,
                 } => run_migration_merge(&workspace, name, heads, *output),
+                MigrationCommand::Rebase {
+                    onto,
+                    branch,
+                    environments,
+                    output,
+                } => {
+                    run_migration_rebase(&workspace, onto, branch.as_deref(), environments, *output)
+                }
+                MigrationCommand::Unbundle { bundle } => run_migration_unbundle(&workspace, bundle),
                 MigrationCommand::Apply {
                     environment,
                     approvals,
@@ -555,22 +585,9 @@ fn run_migration_merge(
                         .join(", "),
                     path.with_file_name(join.preview_file_name()).display(),
                 );
-                for (arm, step) in merge.opaque_transplants() {
-                    println!(
-                        "opaque transplant: {} step {} runs a TypeQL or user program copied verbatim",
-                        migration_id_text(arm),
-                        step.as_str()
-                    );
-                }
+                print_opaque_transplants(merge.opaque_transplants());
             }
-            if report.entries().is_empty() {
-                println!("report: no key changed");
-            } else {
-                println!("report:");
-                for line in report.to_string().lines() {
-                    println!("  {line}");
-                }
-            }
+            print_merge_report(report);
         }
         ReportOutput::Json => {
             let text = |id| format!("\"{}\"", migration_id_text(id));
@@ -590,13 +607,7 @@ fn run_migration_merge(
                     .collect()
             });
             let opaque = merge.map_or_else(Vec::new, |merge| {
-                merge
-                    .opaque_transplants()
-                    .iter()
-                    .map(|(arm, step)| {
-                        format!("{{\"arm\":{},\"step\":\"{}\"}}", text(arm), step.as_str())
-                    })
-                    .collect()
+                opaque_transplants_json(merge.opaque_transplants())
             });
             let entries = report.canonical_json().map_err(display)?;
             println!(
@@ -622,6 +633,305 @@ fn run_migration_merge(
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
     }
+}
+
+fn print_merge_report(report: &type_bridge_schema_migration::SchemaMergeReport) {
+    if report.entries().is_empty() {
+        println!("report: no key changed");
+    } else {
+        println!("report:");
+        for line in report.to_string().lines() {
+            println!("  {line}");
+        }
+    }
+}
+
+fn print_opaque_transplants(
+    steps: &[(
+        type_bridge_contract::migration::MigrationId,
+        type_bridge_contract::migration::MigrationStepId,
+    )],
+) {
+    for (migration, step) in steps {
+        println!(
+            "opaque transplant: {} step {} runs a TypeQL or user program copied verbatim",
+            migration_id_text(migration),
+            step.as_str()
+        );
+    }
+}
+
+fn opaque_transplants_json(
+    steps: &[(
+        type_bridge_contract::migration::MigrationId,
+        type_bridge_contract::migration::MigrationStepId,
+    )],
+) -> Vec<String> {
+    steps
+        .iter()
+        .map(|(migration, step)| {
+            format!(
+                "{{\"arm\":\"{}\",\"step\":\"{}\"}}",
+                migration_id_text(migration),
+                step.as_str()
+            )
+        })
+        .collect()
+}
+
+fn run_migration_rebase(
+    workspace: &TypeBridgeWorkspace,
+    onto: &str,
+    branch: Option<&str>,
+    environments: &[String],
+    output: ReportOutput,
+) -> Result<(), String> {
+    use type_bridge_workspace::MigrationRebaseOutcome;
+
+    let onto = parse_migration_id(onto, "rebase onto")?;
+    let branch = branch
+        .map(|branch| parse_migration_id(branch, "rebase branch"))
+        .transpose()?;
+    let environments = environments.iter().collect::<BTreeSet<_>>();
+    for name in &environments {
+        if workspace.config().environment(name).is_none() {
+            return Err(format!(
+                "unknown environment {name:?}; rebase checks exact workspace environments"
+            ));
+        }
+    }
+    let directory = workspace.open_migration_directory().map_err(display)?;
+    // Refuse a wrong head offline, before any connection.
+    let graph = workspace
+        .discover_migrations_in(&directory)
+        .map_err(display_workspace)?;
+    type_bridge_schema_migration::select_rebase_branch(&graph, &onto, branch.as_ref())
+        .map_err(display_diagnostic)?;
+    // Each environment's ledger is read, as verify reads it, before any file
+    // is written; the rebase refuses if one holds a branch migration.
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|error| format!("cannot start the async runtime: {error}"))?;
+    let mut applied = Vec::new();
+    for name in &environments {
+        let set = runtime.block_on(read_environment_applied(workspace, &directory, name))?;
+        applied.push((name.as_str(), set));
+    }
+    let applied = applied
+        .iter()
+        .map(|(name, set)| (*name, set))
+        .collect::<Vec<_>>();
+    let outcome = workspace
+        .migration_rebase_in(&directory, &onto, branch.as_ref(), &applied)
+        .map_err(display_workspace)?;
+    let names = environments
+        .iter()
+        .map(|name| name.as_str())
+        .collect::<Vec<_>>();
+    let (heads, base, report, rebase) = match &outcome {
+        MigrationRebaseOutcome::Rebased(rebase) => (
+            [rebase.onto(), rebase.branch()],
+            rebase.base(),
+            rebase.report(),
+            Some(rebase),
+        ),
+        MigrationRebaseOutcome::Refused {
+            heads,
+            base,
+            report,
+        } => ([&heads[0], &heads[1]], base, report.as_ref(), None),
+    };
+    let base = match base {
+        type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
+        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
+    };
+    match output {
+        ReportOutput::Text => {
+            println!(
+                "{} {} onto {}; base {}\nchecked environments: {}",
+                if rebase.is_some() {
+                    "rebased"
+                } else {
+                    "refused to rebase"
+                },
+                migration_id_text(heads[1]),
+                migration_id_text(heads[0]),
+                base.map_or_else(|| "genesis".to_owned(), migration_id_text),
+                names.join(", "),
+            );
+            if let Some(rebase) = rebase {
+                for rebased in rebase.migrations() {
+                    let manifest = rebased.migration().manifest();
+                    let path = directory
+                        .display_path()
+                        .join(rebased.migration().file_name());
+                    println!(
+                        "wrote {}\n  replaces: {}\n  parent: {}\n  safety: {:?}\n  reversible: {}\n  preview: {}",
+                        path.display(),
+                        migration_id_text(rebased.replaces()),
+                        migration_id_text(&manifest.parents()[0]),
+                        manifest.safety(),
+                        manifest.reversible(),
+                        path.with_file_name(rebased.migration().preview_file_name())
+                            .display(),
+                    );
+                }
+                for skipped in rebase.skipped() {
+                    println!(
+                        "skipped {}: no step is left to replay",
+                        migration_id_text(skipped)
+                    );
+                }
+                println!(
+                    "removed {}",
+                    rebase
+                        .removed()
+                        .iter()
+                        .map(migration_id_text)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                print_opaque_transplants(rebase.opaque_transplants());
+            }
+            print_merge_report(report);
+            if rebase.is_some_and(|rebase| !rebase.reaches_workspace()) {
+                println!(
+                    "note: the rebased head differs from the workspace schema; author the rest \
+                     with `type-bridge migration make`"
+                );
+            }
+        }
+        ReportOutput::Json => {
+            let text = |id: &type_bridge_contract::migration::MigrationId| {
+                format!("\"{}\"", migration_id_text(id))
+            };
+            let list = |ids: &[type_bridge_contract::migration::MigrationId]| {
+                ids.iter().map(text).collect::<Vec<_>>().join(",")
+            };
+            let migrations = rebase.map_or_else(Vec::new, |rebase| {
+                rebase
+                    .migrations()
+                    .iter()
+                    .map(|rebased| {
+                        let manifest = rebased.migration().manifest();
+                        format!(
+                            "{{\"id\":{},\"parent\":{},\"replaces\":{},\"reversible\":{},\"safety\":\"{}\"}}",
+                            text(manifest.id()),
+                            text(&manifest.parents()[0]),
+                            text(rebased.replaces()),
+                            manifest.reversible(),
+                            rollback_safety_wire(manifest.safety()),
+                        )
+                    })
+                    .collect()
+            });
+            let entries = report.canonical_json().map_err(display)?;
+            println!(
+                "{{\"base\":{},\"branch\":{},\"entries\":{},\"environments\":[{}],\"format\":\"typebridge.migration-rebase-report/v1\",\"migrations\":[{}],\"onto\":{},\"opaque_transplants\":[{}],\"reaches_workspace\":{},\"removed\":[{}],\"skipped\":[{}],\"status\":\"{}\"}}",
+                base.map_or_else(|| "null".to_owned(), text),
+                text(heads[1]),
+                String::from_utf8_lossy(&entries),
+                names
+                    .iter()
+                    .map(|name| format!("\"{name}\""))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                migrations.join(","),
+                text(heads[0]),
+                rebase
+                    .map_or_else(Vec::new, |rebase| opaque_transplants_json(
+                        rebase.opaque_transplants()
+                    ))
+                    .join(","),
+                rebase.map_or_else(
+                    || "null".to_owned(),
+                    |rebase| rebase.reaches_workspace().to_string()
+                ),
+                rebase.map_or_else(String::new, |rebase| list(rebase.removed())),
+                rebase.map_or_else(String::new, |rebase| list(rebase.skipped())),
+                if rebase.is_some() {
+                    "rebased"
+                } else {
+                    "refused"
+                },
+            );
+        }
+    }
+    match outcome {
+        MigrationRebaseOutcome::Rebased(_) => Ok(()),
+        MigrationRebaseOutcome::Refused { report, .. } => Err(format!(
+            "{}\n  hint: keep each dropped change in the Split-YAML (or resolve it with another value) and rerun",
+            type_bridge_schema_migration::MigrationMergeError::Refused(report)
+        )),
+    }
+}
+
+/// Read one environment's applied set as `verify` does: read-only, with no
+/// lease and no database created. A missing journal has recorded nothing.
+async fn read_environment_applied(
+    workspace: &TypeBridgeWorkspace,
+    directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    name: &str,
+) -> Result<BTreeSet<type_bridge_contract::migration::MigrationId>, String> {
+    let config = workspace.config();
+    let environment = config
+        .environment(name)
+        .ok_or_else(|| format!("unknown environment {name:?}"))?;
+    type_bridge_schema_migration_typedb::require_supported_migration_profile(
+        config.semantic_profile(),
+    )
+    .map_err(display)?;
+    environment
+        .requirements()
+        .ensure_supported_by(&execution_capability_vocabulary().map_err(display)?)
+        .map_err(display)?;
+    let (managed, journal, journal_name) =
+        connect_environment_pair(workspace, name, environment).await?;
+    let exists = journal.database_exists().await.map_err(|error| {
+        sanitize_connected_orm_error(
+            format!("cannot check database {journal_name:?}"),
+            "typedb_database_exists_failed",
+            error,
+        )
+    })?;
+    if !exists {
+        return Ok(BTreeSet::new());
+    }
+    environment_runner(workspace, directory, managed, journal)?
+        .applied_read_only_in(directory.directory())
+        .await
+        .map_err(|error| format!("environment {name:?}: {error}"))
+}
+
+fn run_migration_unbundle(workspace: &TypeBridgeWorkspace, bundle: &Path) -> Result<(), String> {
+    use std::io::Read as _;
+
+    let limit = type_bridge_schema_migration::MAX_MIGRATION_HISTORY_BUNDLE_BYTES;
+    let mut bytes = Vec::new();
+    fs::File::open(bundle)
+        .and_then(|file| {
+            file.take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| format!("cannot read {}: {error}", bundle.display()))?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "{} exceeds the history bundle ceiling",
+            bundle.display()
+        ));
+    }
+    let directory = workspace.ensure_migration_directory().map_err(display)?;
+    let written = workspace
+        .migration_unbundle_in(&directory, &bytes)
+        .map_err(display_workspace)?;
+    println!(
+        "wrote {} migration(s) into {}",
+        written.len(),
+        directory.display_path().display()
+    );
+    for id in &written {
+        println!("  {}", migration_id_text(id));
+    }
+    Ok(())
 }
 
 fn run_migration_rollback(
@@ -1676,14 +1986,6 @@ async fn run_connected_async(
         | ConnectedAction::UpgradeProfile { .. } => None,
     };
 
-    // Resolve and snapshot the complete transport policy before reading either
-    // credential. Every later connect call clones this prepared handle, so no
-    // custom-root path is reopened after secret resolution.
-    let options = preflight_secure_connect_options(workspace, environment_name)?;
-    let username = resolve_credential(environment.username())?;
-    let password = resolve_credential(environment.password())?;
-    let journal_name =
-        type_bridge_schema_migration_typedb::derived_journal_database_name(environment.database());
     // `verify` is observational: it must never create the managed or
     // journal database (a typoed environment name would otherwise
     // materialize two databases). `adopt` requires the migrated v1 managed
@@ -1719,50 +2021,8 @@ async fn run_connected_async(
         ),
         ConnectedAction::Apply { .. } | ConnectedAction::Rollback { .. } => None,
     };
-    // A TypeDB connection is server-scoped: binding a database name does not
-    // require that database to exist. Negotiate and gate both pair members
-    // before checking or creating either database, then retain both handles
-    // through migration.
-    let managed = std::sync::Arc::new(
-        type_bridge_orm::Database::connect_prepared_secure_with_options(
-            environment.uri(),
-            environment.database(),
-            &username,
-            &password,
-            options.clone(),
-        )
-        .await
-        .map_err(|error| {
-            sanitize_connected_error(
-                "cannot connect the managed database".to_owned(),
-                "typedb_database_connect_failed",
-                error,
-            )
-        })?,
-    );
-    let journal = std::sync::Arc::new(
-        type_bridge_orm::Database::connect_prepared_secure_with_options(
-            environment.uri(),
-            &journal_name,
-            &username,
-            &password,
-            options,
-        )
-        .await
-        .map_err(|error| {
-            sanitize_connected_error(
-                "cannot connect the journal database".to_owned(),
-                "typedb_database_connect_failed",
-                error,
-            )
-        })?,
-    );
-    type_bridge_schema_migration_typedb::require_supported_migration_execution_binding(
-        &managed,
-        &journal,
-        workspace.delta_context(),
-    )
-    .map_err(display)?;
+    let (managed, journal, journal_name) =
+        connect_environment_pair(workspace, environment_name, environment).await?;
 
     if let Some(reason) = managed_requires_existing {
         let exists = managed.database_exists().await.map_err(|error| {
@@ -1811,20 +2071,7 @@ async fn run_connected_async(
         })?;
     }
 
-    let genesis = workspace
-        .migration_genesis_in(&migration_directory)
-        .map_err(display)?;
-    let lowering =
-        type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
-            .map_err(display)?;
-    let runner = type_bridge_schema_migration_typedb::TypeDbMigrationRunner::new(
-        managed,
-        journal,
-        genesis.clone(),
-        workspace.delta_context().clone(),
-        lowering,
-        config.migration_policy().clone(),
-    );
+    let runner = environment_runner(workspace, &migration_directory, managed, journal)?;
     let holder =
         type_bridge_schema_migration::LeaseHolderId::new("type-bridge-cli").map_err(display)?;
     let directory = migration_directory.directory();
@@ -1906,6 +2153,12 @@ async fn run_connected_async(
                 .verify_in(directory, Some(workspace.declared_schema()))
                 .await
                 .map_err(display)?;
+            // Rolled-back records of migrations no longer in history.
+            let retired = report
+                .retired()
+                .iter()
+                .map(migration_id_text)
+                .collect::<Vec<_>>();
             if report.is_clean() {
                 println!(
                     "migration state is coherent\n  applied frontier: {}",
@@ -1916,8 +2169,14 @@ async fn run_connected_async(
                         .collect::<Vec<_>>()
                         .join(", "),
                 );
+                if !retired.is_empty() {
+                    println!("  retired: {}", retired.join(", "));
+                }
                 Ok(())
             } else {
+                if !retired.is_empty() {
+                    eprintln!("retired: {}", retired.join(", "));
+                }
                 for finding in report.findings() {
                     eprintln!("drift: {finding:?}");
                 }
@@ -1958,6 +2217,98 @@ async fn run_connected_async(
             }
         }
     }
+}
+
+/// Connect an environment's managed and journal databases, gated as a
+/// migration pair, without checking or creating either database.
+async fn connect_environment_pair(
+    workspace: &TypeBridgeWorkspace,
+    environment_name: &str,
+    environment: &WorkspaceEnvironment,
+) -> Result<
+    (
+        std::sync::Arc<type_bridge_orm::Database>,
+        std::sync::Arc<type_bridge_orm::Database>,
+        String,
+    ),
+    String,
+> {
+    // Resolve and snapshot the complete transport policy before reading either
+    // credential. Every later connect call clones this prepared handle, so no
+    // custom-root path is reopened after secret resolution.
+    let options = preflight_secure_connect_options(workspace, environment_name)?;
+    let username = resolve_credential(environment.username())?;
+    let password = resolve_credential(environment.password())?;
+    let journal_name =
+        type_bridge_schema_migration_typedb::derived_journal_database_name(environment.database());
+    // A TypeDB connection is server-scoped: binding a database name does not
+    // require that database to exist. Negotiate and gate both pair members
+    // before checking or creating either database, then retain both handles
+    // through migration.
+    let managed = std::sync::Arc::new(
+        type_bridge_orm::Database::connect_prepared_secure_with_options(
+            environment.uri(),
+            environment.database(),
+            &username,
+            &password,
+            options.clone(),
+        )
+        .await
+        .map_err(|error| {
+            sanitize_connected_error(
+                "cannot connect the managed database".to_owned(),
+                "typedb_database_connect_failed",
+                error,
+            )
+        })?,
+    );
+    let journal = std::sync::Arc::new(
+        type_bridge_orm::Database::connect_prepared_secure_with_options(
+            environment.uri(),
+            &journal_name,
+            &username,
+            &password,
+            options,
+        )
+        .await
+        .map_err(|error| {
+            sanitize_connected_error(
+                "cannot connect the journal database".to_owned(),
+                "typedb_database_connect_failed",
+                error,
+            )
+        })?,
+    );
+    type_bridge_schema_migration_typedb::require_supported_migration_execution_binding(
+        &managed,
+        &journal,
+        workspace.delta_context(),
+    )
+    .map_err(display)?;
+    Ok((managed, journal, journal_name))
+}
+
+/// The migration runner of one connected environment pair.
+fn environment_runner(
+    workspace: &TypeBridgeWorkspace,
+    directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    managed: std::sync::Arc<type_bridge_orm::Database>,
+    journal: std::sync::Arc<type_bridge_orm::Database>,
+) -> Result<type_bridge_schema_migration_typedb::TypeDbMigrationRunner, String> {
+    let genesis = workspace.migration_genesis_in(directory).map_err(display)?;
+    let lowering =
+        type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
+            .map_err(display)?;
+    Ok(
+        type_bridge_schema_migration_typedb::TypeDbMigrationRunner::new(
+            managed,
+            journal,
+            genesis,
+            workspace.delta_context().clone(),
+            lowering,
+            workspace.config().migration_policy().clone(),
+        ),
+    )
 }
 
 fn migration_id_text(id: &type_bridge_contract::migration::MigrationId) -> String {
@@ -3186,6 +3537,131 @@ mod migration_command_tests {
                 .map(|parent| parent.id().name().as_str())
                 .collect::<Vec<_>>(),
             ["0003_sync-arm-1", "0003_sync-arm-2"]
+        );
+    }
+
+    #[test]
+    fn rebase_moves_a_branch_and_unbundle_recovers_a_history() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let schema = |entities: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema("person: {}");
+        migration(make("initial")).expect("initial");
+        schema("person: {}, company: {}");
+        migration(make("company")).expect("company");
+        move_company(&migrations, &held);
+        schema("person: {}, team: {}");
+        migration(make("team")).expect("team");
+        schema("person: {}, team: {}, unit: {}");
+        migration(make("unit")).expect("unit");
+        move_company(&held, &migrations);
+
+        // A wrong head is refused offline, before any environment is read.
+        let error = migration(MigrationCommand::Rebase {
+            onto: "commandtest/0009_absent".to_owned(),
+            branch: None,
+            environments: vec!["dev".to_owned()],
+            output: ReportOutput::Text,
+        })
+        .expect_err("unknown onto");
+        assert!(
+            error.contains("migration_rebase_unknown_migration"),
+            "{error}"
+        );
+
+        schema("person: {}, company: {}, team: {}, unit: {}");
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let authority = workspace.open_migration_directory().expect("history");
+        let onto = parse_migration_id("commandtest/0002_company", "onto").unwrap();
+        let none = BTreeSet::new();
+        let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
+            .migration_rebase_in(&authority, &onto, None, &[("dev", &none)])
+            .expect("rebase")
+        else {
+            panic!("the workspace keeps both sides");
+        };
+        assert!(rebase.reaches_workspace());
+        for (gone, written) in [("0002_team", "0004_team"), ("0003_unit", "0005_unit")] {
+            assert!(!migrations.join(format!("{gone}.tbmigration.json")).exists());
+            assert!(!migrations.join(format!("{gone}.typeql")).exists());
+            assert!(
+                migrations
+                    .join(format!("{written}.tbmigration.json"))
+                    .is_file()
+            );
+            assert!(migrations.join(format!("{written}.typeql")).is_file());
+        }
+        migration(MigrationCommand::Plan).expect("one head again");
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+
+        // The bundle a generated package embeds recovers the same history.
+        let bundle = directory.path().join("migration-history.json");
+        fs::write(&bundle, workspace.migration_history_bundle_bytes().unwrap()).unwrap();
+        let recovered = tempfile::tempdir().expect("recovered workspace");
+        let recovered_manifest = write_workspace_manifest(recovered.path(), "typedb-3.13.6/v1");
+        fs::copy(
+            directory.path().join("schema/fragments/model.yaml"),
+            recovered.path().join("schema/fragments/model.yaml"),
+        )
+        .unwrap();
+        let unbundle = || {
+            run(&Cli {
+                manifest: recovered_manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Unbundle {
+                        bundle: bundle.clone(),
+                    },
+                },
+            })
+        };
+        unbundle().expect("unbundle into a missing directory");
+        for name in ["0001_initial", "0002_company", "0004_team", "0005_unit"] {
+            let original = fs::read(migrations.join(format!("{name}.tbmigration.json"))).unwrap();
+            let copy = fs::read(
+                recovered
+                    .path()
+                    .join(format!("migrations/v2/{name}.tbmigration.json")),
+            )
+            .unwrap();
+            assert_eq!(original, copy, "{name}");
+        }
+        let recovered_workspace = load_workspace(&recovered_manifest).unwrap();
+        assert_eq!(
+            recovered_workspace
+                .migration_plan(&BTreeSet::new())
+                .unwrap()
+                .len(),
+            4
+        );
+        let error = unbundle().expect_err("the directory is no longer empty");
+        assert!(
+            error.contains("workspace_migration_unbundle_directory_not_empty"),
+            "{error}"
         );
     }
 

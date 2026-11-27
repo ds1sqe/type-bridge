@@ -1344,3 +1344,265 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
         database.delete_database().await.expect("managed cleanup");
     }
 }
+
+/// Branch b (expand and backfill) runs only on the local database while
+/// branch a runs on database A. The local database rolls b back inside the
+/// two-head window, b is rebased onto a, and both databases apply and
+/// verify; the local journal stays readable with b's files gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn unpublished_branch_rebase_then_apply_and_verify_live() {
+    let address = std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into());
+    let http_port = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into());
+    let username = std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into());
+    let password = std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into());
+    // SAFETY: test process, set before any CLI child spawns.
+    unsafe {
+        std::env::set_var("TYPEDB_USERNAME", &username);
+        std::env::set_var("TYPEDB_PASSWORD", &password);
+    }
+    let names = [
+        support::live_database_name("tb_rebase_a"),
+        support::live_database_name("tb_rebase_local"),
+    ];
+    let workspace = tempfile::tempdir().expect("workspace directory");
+    let root = workspace.path();
+    let migrations = root.join("migrations/v2");
+    let held = root.join("held");
+    fs::create_dir_all(root.join("schema/fragments")).expect("schema directory");
+    fs::create_dir_all(&migrations).expect("migration directory");
+    fs::create_dir_all(&held).expect("held directory");
+    write_manifest(
+        root,
+        &address,
+        &http_port,
+        &[("a", &names[0]), ("local", &names[1])],
+    );
+    fs::write(
+        root.join("schema/schema.yaml"),
+        "format: typebridge.schema-set/v1\nsources: [fragments/*.yaml]\n",
+    )
+    .expect("schema set writes");
+    let schema = |company: bool, full_name: bool| {
+        let (attribute, owns) = if full_name {
+            ("  full-name: { value: string }\n", "\n      full-name: {}")
+        } else {
+            ("", "")
+        };
+        let company = if company {
+            "\n  company:\n    owns:\n      name: {}"
+        } else {
+            ""
+        };
+        fs::write(
+            root.join("schema/fragments/model.yaml"),
+            format!(
+                "format: typebridge.schema/v2\nattributes:\n  person-id: {{ value: string }}\n  \
+                 name: {{ value: string }}\n{attribute}entities:\n  person:\n    owns:\n      \
+                 person-id: {{ key: true }}\n      name: {{}}{owns}{company}\n"
+            ),
+        )
+        .expect("schema writes");
+    };
+    let cli = |arguments: &[&str]| run_cli(root, arguments);
+    let ok = |arguments: &[&str]| {
+        let output = cli(arguments);
+        assert_success(&output, &arguments.join(" "));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let connect = |name: String| {
+        let (address, username, password) = (&address, &username, &password);
+        let options = connect_options(&http_port);
+        async move {
+            Database::connect_with_options(address, &name, username, password, options)
+                .await
+                .expect("database connects")
+        }
+    };
+    let rebase = [
+        "migration",
+        "rebase",
+        "--onto",
+        "smoke/0002_company",
+        "--environment",
+        "local",
+        "--environment",
+        "a",
+    ];
+
+    // The shared base: both databases hold one person.
+    schema(false, false);
+    ok(&["migration", "make", "--name", "initial"]);
+    for environment in ["a", "local"] {
+        ok(&["migration", "apply", "--environment", environment]);
+    }
+    let databases = [
+        connect(names[0].clone()).await,
+        connect(names[1].clone()).await,
+    ];
+    for database in &databases {
+        database
+            .execute_raw(
+                "insert $p isa person, has person-id \"p1\", has name \"ada\";",
+                TxType::Write,
+            )
+            .await
+            .expect("person inserts");
+    }
+
+    // Branch a, applied to database A, then set aside.
+    schema(true, false);
+    ok(&["migration", "make", "--name", "company"]);
+    ok(&["migration", "apply", "--environment", "a"]);
+    let branch_a = ["0002_company.tbmigration.json", "0002_company.typeql"];
+    for file in branch_a {
+        fs::rename(migrations.join(file), held.join(file)).expect("set branch a aside");
+    }
+
+    // Branch b, applied to the local database only: expand and backfill.
+    schema(false, true);
+    ok(&["migration", "make", "--name", "full-name"]);
+    fs::write(
+        migrations.join("copy-name.backfill.yaml"),
+        "format: typebridge.migration-backfill-intent/v2\ncopy-attribute:\n  mode: isa\n  \
+         owner-kind: entity\n  owner: person\n  source: name\n  destination: full-name\n  \
+         partition-key: person-id\n  batch-rows: 128\n  reverse: remove-equal-copied-destination\n",
+    )
+    .expect("backfill intent writes");
+    ok(&[
+        "migration",
+        "make",
+        "--name",
+        "copy-name",
+        "--backfill-intent",
+        "copy-name.backfill.yaml",
+    ]);
+    ok(&[
+        "migration",
+        "apply",
+        "--environment",
+        "local",
+        "--approve",
+        "smoke/0003_copy-name",
+    ]);
+    for file in branch_a {
+        fs::rename(held.join(file), migrations.join(file)).expect("restore branch a");
+    }
+
+    // The local database holds b, so b cannot be rebased yet.
+    assert_failure_contains(
+        &cli(&rebase),
+        "rebase of an applied branch",
+        "migration_rebase_branch_applied",
+    );
+    assert!(migrations.join("0002_full-name.tbmigration.json").is_file());
+
+    // Roll b back on the local database inside the two-head window.
+    ok(&[
+        "migration",
+        "rollback",
+        "--environment",
+        "local",
+        "--remove",
+        "smoke/0003_copy-name",
+        "--remove",
+        "smoke/0002_full-name",
+        "--approve",
+        "smoke/0003_copy-name",
+        "--approve",
+        "smoke/0002_full-name",
+        "--execute",
+    ]);
+
+    // A workspace that kept only branch a's YAML drops b's changes.
+    schema(true, false);
+    let mut json = rebase.to_vec();
+    json.extend(["--output", "json"]);
+    let refused = cli(&json);
+    assert_failure_contains(
+        &refused,
+        "one-sided rebase",
+        "migration_merge_dropped_change",
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&refused.stdout).expect("the refusal report is JSON");
+    assert_eq!(report["format"], "typebridge.migration-rebase-report/v1");
+    assert_eq!(report["status"], "refused");
+    assert_eq!(report["branch"], "smoke/0003_copy-name");
+
+    schema(true, true);
+    let rebased = ok(&rebase);
+    eprintln!("migration rebase --onto smoke/0002_company:\n{rebased}");
+    for needle in [
+        "rebased smoke/0003_copy-name onto smoke/0002_company; base smoke/0001_initial",
+        "checked environments: a, local",
+        "0004_full-name.tbmigration.json\n  replaces: smoke/0002_full-name\n  parent: smoke/0002_company",
+        "0005_copy-name.tbmigration.json\n  replaces: smoke/0003_copy-name\n  parent: smoke/0004_full-name",
+        "removed smoke/0002_full-name, smoke/0003_copy-name",
+    ] {
+        assert!(rebased.contains(needle), "{needle}\n{rebased}");
+    }
+    for gone in ["0002_full-name", "0003_copy-name"] {
+        assert!(!migrations.join(format!("{gone}.tbmigration.json")).exists());
+    }
+    ok(&["migration", "plan"]);
+
+    // The local journal holds b's applied and rolled-back records, whose
+    // files are gone: it is read, and only the rebased work is pending.
+    let pending = cli(&["migration", "verify", "--environment", "local"]);
+    let stderr = String::from_utf8_lossy(&pending.stderr);
+    assert!(
+        !pending.status.success()
+            && stderr.contains("retired: smoke/0002_full-name, smoke/0003_copy-name")
+            && stderr.contains("PendingMigrations")
+            && !stderr.contains("migration_typedb_record_identity_mismatch"),
+        "{stderr}"
+    );
+    for environment in ["local", "a"] {
+        ok(&[
+            "migration",
+            "apply",
+            "--environment",
+            environment,
+            "--approve",
+            "smoke/0005_copy-name",
+        ]);
+    }
+    let verified = ok(&["migration", "verify", "--environment", "local"]);
+    assert!(
+        verified.contains(
+            "migration state is coherent\n  applied frontier: smoke/0005_copy-name\n  \
+             retired: smoke/0002_full-name, smoke/0003_copy-name"
+        ),
+        "{verified}"
+    );
+    let verified = ok(&["migration", "verify", "--environment", "a"]);
+    assert!(
+        verified.contains("migration state is coherent\n  applied frontier: smoke/0005_copy-name")
+            && !verified.contains("retired"),
+        "{verified}"
+    );
+    for database in &databases {
+        let rows = database
+            .execute_raw(
+                "match $p isa person, has person-id \"p1\", has full-name $f; fetch { \"f\": $f };",
+                TxType::Read,
+            )
+            .await
+            .expect("rebased person reads");
+        assert!(format!("{rows:?}").contains("ada"), "{rows:?}");
+    }
+
+    for database in databases {
+        connect(
+            type_bridge_schema_migration_typedb::derived_journal_database_name(
+                database.database_name(),
+            ),
+        )
+        .await
+        .delete_database()
+        .await
+        .expect("journal cleanup");
+        database.delete_database().await.expect("managed cleanup");
+    }
+}

@@ -623,7 +623,8 @@ run_live_migration_steps() {
         completed_legacy_history_then_evolve_live \
         documented_examples_initial_constraints_apply_and_verify_live \
         verify_never_creates_databases_live \
-        divergent_histories_merge_then_apply_and_verify_live; do
+        divergent_histories_merge_then_apply_and_verify_live \
+        unpublished_branch_rebase_then_apply_and_verify_live; do
         if [[ "$cli_live_test" == documented_examples_initial_constraints_apply_and_verify_live \
             && "$lane_profile" != typedb-3.13.6/v1 ]]; then
             printf "${CYAN}Skipping documented examples on profile %s: examples require typedb-3.13.6/v1.${RESET}\n\n" "$lane_profile"

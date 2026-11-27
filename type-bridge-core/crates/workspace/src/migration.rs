@@ -18,16 +18,17 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_schema::SafetyClass;
 use type_bridge_schema_compat::{ADOPTED_GENESIS_FILE_NAME, parse_adopted_genesis};
 use type_bridge_schema_migration::{
-    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedMigration, MigrationDirectory,
-    MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
-    MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationPreviewError,
-    SchemaMergeReport, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
-    canonical_history_declared_legacy_bridge_count_in, discover_verified_migration_chain_in,
-    encode_verified_migration_history_bundle, generate_backfill_migration,
-    generate_merge_migration, generate_next_migration, render_join_preview,
-    render_migration_preview, require_adoption_authority_pair,
-    require_adoption_authority_pair_state, select_merge_heads,
-    try_acquire_migration_authoring_lock, validate_portable_direct_child,
+    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedMigration, GeneratedRebase,
+    MigrationAuthoringLock, MigrationDirectory, MigrationGenerationOutcome,
+    MigrationGenerationRequest, MigrationHistoryGraph, MigrationMergeBase, MigrationMergeError,
+    MigrationMergeRequest, MigrationPreviewError, MigrationRebaseRequest, SchemaMergeReport,
+    VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
+    canonical_history_declared_legacy_bridge_count_in, decode_verified_migration_history_bundle,
+    discover_verified_migration_chain_in, encode_verified_migration_history_bundle,
+    generate_backfill_migration, generate_merge_migration, generate_next_migration,
+    generate_rebase, render_join_preview, render_migration_preview,
+    require_adoption_authority_pair, require_adoption_authority_pair_state, select_merge_heads,
+    select_rebase_branch, try_acquire_migration_authoring_lock, validate_portable_direct_child,
     write_generated_migration_under_lock,
 };
 
@@ -114,6 +115,23 @@ impl MigrationPlanEntry {
     pub fn join_parents(&self) -> &[MigrationPlanEntry] {
         &self.join_parents
     }
+}
+
+/// Result of [`TypeBridgeWorkspace::migration_rebase_in`].
+#[derive(Clone, Debug)]
+pub enum MigrationRebaseOutcome {
+    /// The rebased migrations were published and the branch removed.
+    Rebased(Box<GeneratedRebase>),
+    /// `migration_merge_dropped_change`: the workspace schema drops a
+    /// non-conflicting change; nothing was written or removed.
+    Refused {
+        /// The head the branch was to move onto, then the branch head.
+        heads: [MigrationId; 2],
+        /// The fork point.
+        base: MigrationMergeBase,
+        /// Every classified key, the dropped ones among them.
+        report: Box<SchemaMergeReport>,
+    },
 }
 
 /// Result of [`TypeBridgeWorkspace::migration_merge_in`].
@@ -436,47 +454,167 @@ impl TypeBridgeWorkspace {
                     .map_err(preview_diagnostic)?,
             );
         }
-        let files = merge
-            .arms()
-            .iter()
-            .zip(previews.iter().map(String::as_str))
-            .chain([(merge.join(), merge.join_preview())]);
-        let mut published: Vec<&GeneratedMigration> = Vec::new();
-        for (generated, preview) in files {
-            if let Err(error) =
-                write_generated_migration_under_lock(&authoring_lock, generated, preview)
-            {
-                // Arms without their join would be merged again on a rerun,
-                // transplanting their data steps twice: withdraw them, and
-                // name any file that stays.
-                let mut leftover = Vec::new();
-                for generated in published {
-                    for name in [generated.file_name(), generated.preview_file_name()] {
-                        if let Err(removal) = directory
-                            .directory()
-                            .remove_file(std::ffi::OsStr::new(&name))
-                            && removal.kind() != std::io::ErrorKind::NotFound
-                        {
-                            leftover
-                                .push(directory.display_path().join(name).display().to_string());
-                        }
-                    }
-                }
-                if leftover.is_empty() {
-                    return Err(error.into());
-                }
-                return Err(error
-                    .with_detail("leftover", leftover)
-                    .with_detail(
-                        "hint",
-                        "delete the leftover files before rerunning; a rerun would replay their \
-                         steps again",
-                    )
-                    .into());
-            }
-            published.push(generated);
-        }
+        publish_all(
+            &authoring_lock,
+            directory,
+            merge
+                .arms()
+                .iter()
+                .zip(previews.iter().map(String::as_str))
+                .chain([(merge.join(), merge.join_preview())]),
+        )?;
         Ok(MigrationMergeOutcome::Merged(Box::new(merge)))
+    }
+
+    /// Move an unpublished branch onto another head and publish the result,
+    /// under one history lock.
+    ///
+    /// `branch` defaults to the history's only other head. `environments`
+    /// holds the applied set read from each named environment (as `verify`
+    /// reads it) before this call; see
+    /// [`type_bridge_schema_migration::generate_rebase`]. The rebased
+    /// migrations are published with their previews first, then the branch
+    /// manifests and previews are deleted from its tip down, so the directory
+    /// is a valid history at every point; a failed publication withdraws the
+    /// files it wrote.
+    pub fn migration_rebase_in(
+        &self,
+        directory: &MigrationDirectoryAuthority,
+        onto: &MigrationId,
+        branch: Option<&MigrationId>,
+        environments: &[(&str, &BTreeSet<MigrationId>)],
+    ) -> Result<MigrationRebaseOutcome, TypeBridgeWorkspaceError> {
+        self.require_migration_directory(directory)?;
+        let authoring_lock = try_acquire_migration_authoring_lock(directory.directory())?;
+        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
+        let branch = select_rebase_branch(&graph, onto, branch)?;
+        let request = MigrationRebaseRequest {
+            app_label: self.config().app_label().as_str(),
+            onto,
+            branch: &branch,
+            environments,
+            genesis_source: &genesis,
+            desired: self.declared_schema(),
+            context: self.delta_context(),
+        };
+        let rebase = match generate_rebase(&graph, &request) {
+            Ok(rebase) => rebase,
+            Err(MigrationMergeError::Refused(report)) => {
+                let base = graph.merge_base(onto, &branch)?;
+                return Ok(MigrationRebaseOutcome::Refused {
+                    heads: [onto.clone(), branch],
+                    base,
+                    report,
+                });
+            }
+            Err(MigrationMergeError::Contract(diagnostic)) => return Err(diagnostic.into()),
+        };
+        let mut previews = Vec::new();
+        for rebased in rebase.migrations() {
+            previews.push(
+                render_migration_preview(rebased.migration().manifest(), self.delta_context())
+                    .map_err(preview_diagnostic)?,
+            );
+        }
+        publish_all(
+            &authoring_lock,
+            directory,
+            rebase
+                .migrations()
+                .iter()
+                .map(|rebased| rebased.migration())
+                .zip(previews.iter().map(String::as_str)),
+        )?;
+        for id in rebase.removed().iter().rev() {
+            for name in [
+                format!("{}.tbmigration.json", id.name().as_str()),
+                format!("{}.typeql", id.name().as_str()),
+            ] {
+                match directory
+                    .directory()
+                    .remove_file(std::ffi::OsStr::new(&name))
+                {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(history_file_error(
+                            "workspace_migration_rebase_remove_failed",
+                            format!("rebased branch file {name} could not be removed: {error}"),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(MigrationRebaseOutcome::Rebased(Box::new(rebase)))
+    }
+
+    /// Recover the migration history from a generated package's history
+    /// bundle (`typebridge/migration-history.json`) into an empty migration
+    /// directory, and return the identities written.
+    ///
+    /// The bundle is decoded and replay-verified under this workspace's
+    /// context; each manifest is published with its preview in history
+    /// order, and the directory is then discovered as ordinary history. A
+    /// directory holding any entry but the authoring lock is refused
+    /// (`workspace_migration_unbundle_directory_not_empty`), and so is a
+    /// history that starts at a legacy-frontier bridge, whose adopted genesis
+    /// a bundle cannot carry (`workspace_migration_unbundle_adopted_history`).
+    pub fn migration_unbundle_in(
+        &self,
+        directory: &MigrationDirectoryAuthority,
+        bundle: &[u8],
+    ) -> Result<Vec<MigrationId>, TypeBridgeWorkspaceError> {
+        self.require_migration_directory(directory)?;
+        let authoring_lock = try_acquire_migration_authoring_lock(directory.directory())?;
+        let occupied = directory
+            .directory()
+            .entries(type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN)
+            .map_err(|error| {
+                history_file_error(
+                    "workspace_migration_unbundle_directory_unreadable",
+                    format!("migration directory cannot be listed: {error}"),
+                )
+            })?
+            .iter()
+            .any(|entry| entry.file_name() != ".typebridge-authoring.lock");
+        if occupied {
+            return Err(history_file_error(
+                "workspace_migration_unbundle_directory_not_empty",
+                "migration unbundle writes only into an empty migration directory".to_owned(),
+            ));
+        }
+        let bundle = decode_verified_migration_history_bundle(bundle, self.delta_context())?;
+        let graph = bundle.history_graph()?;
+        if graph
+            .manifests()
+            .any(|(_, manifest)| manifest.is_legacy_bridge())
+        {
+            return Err(history_file_error(
+                "workspace_migration_unbundle_adopted_history",
+                "the bundled history starts at a legacy-frontier bridge; its adopted genesis \
+                 cannot be recovered from a bundle"
+                    .to_owned(),
+            ));
+        }
+        let genesis = self.parse_migration_genesis(None)?;
+        let mut files = Vec::new();
+        for id in graph.topological_order() {
+            let manifest = graph
+                .manifest(id)
+                .expect("ordered identities are in history");
+            files.push((
+                GeneratedMigration::new(manifest.clone())?,
+                self.migration_preview(&graph, &genesis, manifest)?,
+            ));
+        }
+        publish_all(
+            &authoring_lock,
+            directory,
+            files
+                .iter()
+                .map(|(generated, preview)| (generated, preview.as_str())),
+        )?;
+        let discovered = self.discover_migrations_in(directory)?;
+        Ok(discovered.topological_order().to_vec())
     }
 
     /// Persist one generated manifest and its review-only TypeQL preview.
@@ -689,6 +827,57 @@ impl TypeBridgeWorkspace {
         let document = DocumentId::new(ADOPTED_GENESIS_FILE_NAME)?;
         parse_adopted_genesis(document, &source).map_err(TypeBridgeWorkspaceError::Contract)
     }
+}
+
+/// Publish manifests with their previews in order; when one fails, withdraw
+/// the ones this call published, so no partial merge, rebase or recovery is
+/// left behind (a rerun would replay their steps again), and name any file
+/// that stays.
+fn publish_all<'a>(
+    lock: &MigrationAuthoringLock<'_>,
+    directory: &MigrationDirectoryAuthority,
+    files: impl IntoIterator<Item = (&'a GeneratedMigration, &'a str)>,
+) -> Result<(), TypeBridgeWorkspaceError> {
+    let mut published: Vec<&GeneratedMigration> = Vec::new();
+    for (generated, preview) in files {
+        let Err(error) = write_generated_migration_under_lock(lock, generated, preview) else {
+            published.push(generated);
+            continue;
+        };
+        let mut leftover = Vec::new();
+        for generated in published {
+            for name in [generated.file_name(), generated.preview_file_name()] {
+                if let Err(removal) = directory
+                    .directory()
+                    .remove_file(std::ffi::OsStr::new(&name))
+                    && removal.kind() != std::io::ErrorKind::NotFound
+                {
+                    leftover.push(directory.display_path().join(name).display().to_string());
+                }
+            }
+        }
+        if leftover.is_empty() {
+            return Err(error.into());
+        }
+        return Err(error
+            .with_detail("leftover", leftover)
+            .with_detail(
+                "hint",
+                "delete the leftover files before rerunning; a rerun would replay their steps \
+                 again",
+            )
+            .into());
+    }
+    Ok(())
+}
+
+fn history_file_error(code: &'static str, message: String) -> TypeBridgeWorkspaceError {
+    TypeBridgeWorkspaceError::Contract(Diagnostic::new(
+        type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
+        type_bridge_contract::diagnostic::DiagnosticCode::new(code)
+            .expect("static workspace diagnostic code"),
+        message,
+    ))
 }
 
 fn read_adopted_genesis_bounded(
