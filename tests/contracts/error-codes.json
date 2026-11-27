@@ -7192,6 +7192,11 @@
     },
     {
       "category": "integrity",
+      "code": "query_plan_adapter_witness",
+      "message": "A match witness the adapter needs is absent"
+    },
+    {
+      "category": "integrity",
       "code": "query_plan_answer_shape",
       "message": "a plan pipeline answered without a row stream"
     },
@@ -7247,6 +7252,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_builder_scope",
+      "message": "A nested pattern scope is not opened and closed in order"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_builder_terminal_conflict",
       "message": "Query plan builder terminal conflict"
     },
@@ -7299,6 +7309,11 @@
       "category": "invalid_plan",
       "code": "query_plan_delete_untyped_thing",
       "message": "thing deletion requires a typed thing binding"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_plan_disconnected",
+      "message": "created bindings that no pattern connects need an explicit cross join"
     },
     {
       "category": "resource_limit",

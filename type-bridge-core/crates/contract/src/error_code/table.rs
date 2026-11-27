@@ -1640,6 +1640,7 @@ codes! {
     QUERY_PLAN_ADAPTER_LITERAL = "query_plan_adapter_literal", Integrity, "A validated literal cannot be canonicalized";
     QUERY_PLAN_ADAPTER_REDUCTION = "query_plan_adapter_reduction", Integrity, "Witness reduction evidence cannot be validated";
     QUERY_PLAN_ADAPTER_ROLE = "query_plan_adapter_role", Integrity, "effective role has no declared schema token";
+    QUERY_PLAN_ADAPTER_WITNESS = "query_plan_adapter_witness", Integrity, "A match witness the adapter needs is absent";
     QUERY_PLAN_ANSWER_SHAPE = "query_plan_answer_shape", Integrity, "a plan pipeline answered without a row stream";
     QUERY_PLAN_ATTACH_OPERAND_TYPE = "query_plan_attach_operand_type", InvalidPlan, "optional attachment requires a typed scalar";
     QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON = "query_plan_attribute_self_comparison", InvalidPlan, "TypeDB 3.12-3.14 crash on an attribute variable compared with itself; compare two independent witnesses or drop the tautology";
@@ -1654,6 +1655,7 @@ codes! {
     QUERY_PLAN_BUILDER_DUPLICATE_NAME = "query_plan_builder_duplicate_name", InvalidPlan, "Query plan builder duplicate name";
     QUERY_PLAN_BUILDER_FETCH_ONCE = "query_plan_builder_fetch_once", InvalidPlan, "Query plan builder fetch once";
     QUERY_PLAN_BUILDER_NOT_CREATED = "query_plan_builder_not_created", InvalidPlan, "fields and players attach only to an inserted or put thing";
+    QUERY_PLAN_BUILDER_SCOPE = "query_plan_builder_scope", InvalidPlan, "A nested pattern scope is not opened and closed in order";
     QUERY_PLAN_BUILDER_TERMINAL_CONFLICT = "query_plan_builder_terminal_conflict", InvalidPlan, "Query plan builder terminal conflict";
     QUERY_PLAN_BUILDER_UNTYPED_RELATION = "query_plan_builder_untyped_relation", InvalidPlan, "links requires a matched relation binding";
     QUERY_PLAN_BUILDER_WRITE_OPERATION = "query_plan_builder_write_operation", InvalidPlan, "Query plan builder write operation";
@@ -1665,6 +1667,7 @@ codes! {
     QUERY_PLAN_COMPATIBILITY_VALUE_LIMIT = "query_plan_compatibility_value_limit", ResourceLimit, "compatibility value bytes overflow the bounded artifact domain";
     QUERY_PLAN_DELETE_OWNERSHIP_VALUE_TYPE = "query_plan_delete_ownership_value_type", InvalidPlan, "selective ownership deletion requires a bound attribute of the field type or a subtype";
     QUERY_PLAN_DELETE_UNTYPED_THING = "query_plan_delete_untyped_thing", InvalidPlan, "thing deletion requires a typed thing binding";
+    QUERY_PLAN_DISCONNECTED = "query_plan_disconnected", InvalidPlan, "created bindings that no pattern connects need an explicit cross join";
     QUERY_PLAN_DISJUNCTION_TERM_LIMIT = "query_plan_disjunction_term_limit", ResourceLimit, "disjunction branches are empty or exceed the boolean-term ceiling";
     QUERY_PLAN_DUPLICATE_LOCAL_FUNCTION = "query_plan_duplicate_local_function", InvalidPlan, "plan-local function names must be unique";
     // Several sites use this code with different texts.
