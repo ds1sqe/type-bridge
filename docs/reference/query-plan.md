@@ -529,7 +529,10 @@ order of conditions does not change them:
   columns, named after the compared attribute (`$sku`) or `{function}_arg`,
   after any explicit columns; `bind_value` cells of a read are treated as
   literals. `let` literals stay literals. A template (explicit columns, no
-  rows) keeps its literals.
+  rows) keeps its literals. Known limit: with an input table of several
+  rows, each such literal is repeated in every row, so a large table reaches
+  `query_invocation_input_byte_limit` sooner than when the literal appeared
+  once.
 - Names are assigned last, from labels, created bindings first.
 - An `offset` or `limit` without a `sort` is ordered by the IIDs of the
   selected created bindings (`let $item_iid = iid($item); sort $item_iid`),
