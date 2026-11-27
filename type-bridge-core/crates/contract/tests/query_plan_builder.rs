@@ -2034,3 +2034,25 @@ fn optional_bindings_are_read_and_selected_like_others() {
         "query_plan_require_optional_reserved"
     );
 }
+
+#[test]
+fn staged_reads_run_on_their_own_literal_rows() {
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let score = plan.field(account, attribute("score"));
+    plan.compare(
+        binding_operand(score.get()),
+        ValueComparator::Greater,
+        literal(1),
+    )
+    .returning(vec![account]);
+    // The caller brings no rows; the literal travels in the plan's own.
+    let staged = plan
+        .build_staged(&schema(), semantics(), vec![], vec![])
+        .unwrap();
+    assert_eq!(
+        staged.rows(),
+        [InputRow::new(vec![Some(CanonicalValue::Long(1))])]
+    );
+}
+

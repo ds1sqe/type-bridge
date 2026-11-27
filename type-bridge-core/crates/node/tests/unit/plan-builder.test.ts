@@ -470,3 +470,12 @@ test("an authority from downloaded bytes builds the package's purchase byte for 
     TypeError,
   );
 });
+
+test("staged reads run on their own literal rows", () => {
+  const builder = new PlanBuilder();
+  const item = builder.exact(Item);
+  const stock = builder.field(item, ItemFields.stock);
+  builder.where(stock.ge(1n)).returning([item]);
+  // No caller rows: the literal travels in the plan's own given row.
+  builder.buildStaged(authority(), []);
+});

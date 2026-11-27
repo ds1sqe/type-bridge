@@ -1176,3 +1176,13 @@ async fn plans_decoded_under_a_downloaded_authority_execute_like_package_plans()
         Some("query_plan_managed_semantic_mismatch")
     );
 }
+
+#[test]
+fn staged_reads_run_on_their_own_literal_rows() {
+    let mut plan = Plan::<PlanAnswer, Shop>::builder();
+    let item = plan.exact::<Item>();
+    let stock = plan.field(item, ItemType::stock);
+    plan.where_(stock.ge(1_i64)).returning([item]);
+    // No caller rows: the literal travels in the plan's own given row.
+    plan.build_staged(&package(), vec![], vec![]).unwrap();
+}

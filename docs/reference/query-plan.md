@@ -808,7 +808,9 @@ The SDK builders expose `build_staged` (Python/Rust) and `buildStaged`
 `Transaction.stage_stack` / `StagedTransaction.stageStack`. Build each earlier
 entry through that same method, with an empty reference list where appropriate.
 Source indexes are relative to the whole block, even when other work was queued
-on the transaction before it. All pending answers resolve after commit.
+on the transaction before it. All pending answers resolve after commit. A read
+whose literals became parameters carries them in its own given rows; passing
+no rows runs it on those.
 
 For example, given an `earlier` entry selecting one `Item` IID in column zero,
 Python authors the later entry as follows:

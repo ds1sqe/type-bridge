@@ -1130,6 +1130,12 @@ impl PlanBuilder {
         result_refs: Vec<crate::query_remote::StagedResultRef>,
     ) -> Result<crate::query_remote::StagedPlan, Diagnostic> {
         let plan = self.build(schema, semantics)?;
+        // A read's literals travel in its own given rows; a caller that
+        // brings no rows runs it on them.
+        let rows = match plan.given_rows() {
+            Some(given) if rows.is_empty() => given.to_vec(),
+            _ => rows,
+        };
         crate::query_remote::StagedPlan::new_with_result_refs(&plan, rows, result_refs, schema)
     }
 

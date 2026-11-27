@@ -436,3 +436,13 @@ def test_huge_decimal_plan_exponents_fail_before_expansion() -> None:
     builder.returning([value])
     with pytest.raises(PlanError):
         builder.build(_authority())
+
+
+def test_staged_reads_run_on_their_own_literal_rows() -> None:
+    builder = PlanBuilder()
+    item = builder.exact(Item)
+    stock = builder.field(item, STOCK)
+    builder.where(stock.ge(1))
+    builder.returning([item])
+    # No caller rows: the literal travels in the plan's own given row.
+    builder.build_staged(_authority(), [])
