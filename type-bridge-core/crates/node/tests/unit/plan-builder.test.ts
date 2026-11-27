@@ -1,8 +1,10 @@
 import assert = require("node:assert/strict");
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
+import { Worker } from "node:worker_threads";
 
 import {
   debug,
@@ -292,6 +294,39 @@ test("a pending debug.flush keeps Node running until the records arrive", () => 
   const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 30_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "builds=10");
+});
+
+test("debug.flush waits for the listener that was current at the call", async () => {
+  let first = 0;
+  let second = 0;
+  const builds = (count: () => void) => (event: DebugEvent) => {
+    if (event.name === "type_bridge.plan.build") count();
+  };
+  setDebugListener(builds(() => first++));
+  try {
+    for (let index = 0; index < 5; index++) purchase("A", `I${index}`, "A1").canonicalBytes();
+    const queued = debug.flush();
+    setDebugListener(builds(() => second++));
+    for (let index = 0; index < 3; index++) purchase("B", `I${index}`, "A1").canonicalBytes();
+    // Settles although its listener was replaced, after that listener's records.
+    await queued;
+    assert.equal(first, 5);
+    await debug.flush();
+    assert.equal(second, 3);
+    assert.equal(first, 5);
+  } finally {
+    setDebugListener(null);
+  }
+});
+
+test("a listener left by an exited worker does not hold debug.flush", { timeout: 10_000 }, async () => {
+  // The worker shares this process's native listener slot; its queue dies with it.
+  const sdk = JSON.stringify(path.resolve(__dirname, "../../typescript/public.js"));
+  const worker = new Worker(`require(${sdk}).setDebugListener(() => {});`, { eval: true });
+  await once(worker, "exit");
+  await debug.flush();
+  purchase("AFTER_WORKER", "I1", "A1").canonicalBytes();
+  await debug.flush();
 });
 
 
