@@ -195,10 +195,12 @@ and bytes; given operands lower to `iid($thing) == $input`, including inside
 
 The first stage is match, insert or put. A read-only selected window may rematch
 under `query.pipeline.rematch`. Writes may follow in any order before the read
-tail. The pair `select`, `distinct` may also separate write stages under
-`query.pipeline.write-projection`; it retains only the selected binding and type
-scope. Other interleaved read tails and match after write are refused. Write
-stage payloads are nonempty.
+tail. A read segment (`select`, `require`, `distinct`, `sort`, `offset`, `limit`,
+in their one order) may also come before a write stage: it shapes the rows the
+write runs over, and a `select` keeps only the selected bindings and their type
+scope. `select`, `distinct` directly before a write requires
+`query.pipeline.write-projection`. A `reduce` before a write and a match after a
+write are refused. Write stage payloads are nonempty.
 
 | `kind` | Additional members |
 | --- | --- |
@@ -346,7 +348,8 @@ Operations are `{"kind":"rows"}`, `{"kind":"count"}`, `{"kind":"exists"}`,
 operations reject write stages. Rows/write-rows require a projection;
 write-matched requires `{"kind":"rows","columns":[]}`. Count/exists allow
 empty rows output. Write-matched counts matched pipeline rows, not individual
-field changes. Write-rows projects the same pipeline after the writes.
+field changes; its statement ends in `reduce $PlanCount = count;`, so the server
+counts them. Write-rows projects the same pipeline after the writes.
 
 ## Given rows
 
@@ -507,9 +510,10 @@ the same program gives the same canonical bytes in every language:
   `thing_player` extend an inserted or put thing.
 - `row` appends a given row; with no rows the plan is a template.
 
-A read plan (one without write stages) is built in one canonical form, so a
-typed read and a recorded read of the same query give the same bytes, and the
-order of conditions does not change them:
+A plan without a bulk table is built in one canonical form, so a typed read
+and a recorded read of the same query give the same bytes, and the order of
+conditions does not change them. A write plan's stages keep their recorded
+order:
 
 - A count or exists projects its distinct selection (`select` of the
   recorded selection, or of every created binding of the match and the
@@ -527,8 +531,11 @@ order of conditions does not change them:
   first-occurrence order.
 - Literals of value comparisons and function calls become required input
   columns, named after the compared attribute (`$sku`) or `{function}_arg`,
-  after any explicit columns; `bind_value` cells of a read are treated as
-  literals. `let` literals stay literals. A template (explicit columns, no
+  after any explicit columns; `bind_value` cells are treated as literals.
+  In a write plan every other literal is a parameter too: `let` expressions
+  (a literal beside a binding is named after that binding's attribute) and
+  inserted, put, updated and attached values. A read's `let` literals stay
+  literals. A template (explicit columns, no
   rows) keeps its literals. Known limit: with an input table of several
   rows, each such literal is repeated in every row, so a large table reaches
   `query_invocation_input_byte_limit` sooner than when the literal appeared
@@ -538,16 +545,21 @@ order of conditions does not change them:
   selected created bindings (`let $item_iid = iid($item); sort $item_iid`),
   then by the visible values of root ownerships with an ordered value type,
   so rows that differ only in one of a thing's several values keep one
-  order.
+  order. In a write plan each run of read stages between write stages is
+  ordered on its own, so `limit` before or after a write is deterministic.
 
-A read refuses bindings created in its leading match (outside `not`,
+A plan refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:
 `query_plan_disconnected`. `links`, `reachable`, a function call, and a
 value comparison connect the things whose fields, IIDs or lets they read; an
 `or` connects the pairs every branch connects, each branch joining
 transitively, through things of its own too; `not`, `optional` and a `let`
 alone connect nothing. `cross(left, right)` declares a cross join and
-is not part of the plan bytes. Writes keep their own rules.
+is not part of the plan bytes. In a write, the players of an inserted or put
+thing, and a linked or unlinked relation and player, count as connected. A
+thing pinned by a key lookup (its `@key` attribute equal to a literal or an
+input) multiplies rows by at most one and needs no connection, in reads and
+writes.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it
 are optional columns, `null` in a row where the block does not match. They
@@ -588,8 +600,9 @@ them, or calling `bind_rows` twice, fails with `plan_builder_mixed_inputs`.
 An input site must refer to an existing binding (`plan_builder_unknown_site`).
 
 `build` chooses the operation. A plan with write stages answers
-`{"kind":"write","returns":"matched"}`, or `"rows"` when `returning` named
-columns or `fetch` requests documents; a read answers `rows`, or `count`/`exists` with empty output
+`{"kind":"write","returns":"matched"}` (also when `count` is asked: the rows it
+wrote), or `"rows"` when `returning` named columns or `fetch` requests
+documents; a read answers `rows`, or `count`/`exists` with empty output
 columns. Every method is infallible: the first invalid call is kept and
 returned by `build`, which then runs full plan validation. Builder codes are
 `query_plan_builder_duplicate_name`, `query_plan_binding_limit` (the
@@ -598,7 +611,7 @@ configured binding ceiling), `query_plan_builder_scope` (an unbalanced
 `query_plan_builder_untyped_relation` (`links` needs a relation bound by
 `exact`/`subtypes`), `query_plan_builder_not_created` (fields and players on
 a thing that was not inserted or put) and `query_plan_builder_write_operation`
-(a write plan that asked for count or exists). `fetch(thing, roles)` returns the thing's IID, exact type, all attributes,
+(a write plan that asked for exists). `fetch(thing, roles)` returns the thing's IID, exact type, all attributes,
 and listed role players as documents, with empty output columns. Roles use
 `DocumentRole { role, required }`; optional absent players omit their keys.
 A fetch before `delete(thing)` returns a deletion snapshot. Fetch is allowed
@@ -608,6 +621,78 @@ once (`query_plan_builder_fetch_once`) and cannot be combined with
 
 The builder has no attach, players-deletion or iid call; such plans are constructed as a
 `PlanSpec` and validated by `QueryPlan::new`.
+
+## Statements as steps
+
+`query_steps` writes a statement as a list of immutable step values that
+record through the plan builder, so a statement built from steps is a
+plan like any other:
+
+- A `Thing` is one TypeQL variable of one type. Its identity is its root
+  constructor: `Thing::exact`, `Thing::subtypes`, `Thing::get` (the thing
+  whose key attribute equals a value; generated code names the key), or
+  the thing `insert`/`put` creates. `thing.and(condition)` is the same
+  thing with one more condition, so every refinement a statement mentions
+  adds its conditions to the one variable; two roots are two variables.
+- A `Value` is a field (`thing.field(attribute)`), an IID, a literal,
+  arithmetic, a builtin or a schema function result; `value.compare(..)`,
+  `relation.links(role, player)`, `has`, `lacks`, `is`, `Condition::all`,
+  `any`, `not` and `reachable` are conditions.
+- A `Step` is a stage or the result a statement ends with: `sort`,
+  `offset`, `limit`, `set`, `delete`, `link` (or unlink), `insert`, `put`,
+  `select`, `cross`, `first`, `one`, `count`, `exists` and `reduce`.
+  `plan(steps)` joins steps: their stages run in order and the last step
+  is the result.
+
+`Step::record` declares every matched thing the statement mentions once,
+in the leading match, with all its conditions, in first-mention order;
+stages follow in step order; the canonical form then fixes the bytes, so
+the order values were made or mentioned in does not change them. A thing
+an `insert` or `put` creates is visible from that step on; using it
+earlier is `query_plan_builder_not_created`. A sorted, selected, grouped
+or reduced value must read a thing (`query_plan_builder_scope`).
+
+A read keeps one row per distinct tuple of what it returns, sorts by and
+reduces, with the things those values read (`select ...; distinct` before
+its own stages), as typed reads do. Write stages run once per matched
+row, as in TypeQL.
+
+### Result shapes
+
+The last step decides what the statement answers (`StepResult`):
+
+| Last step | Recorded terminal | Result |
+|---|---|---|
+| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own, `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| `Thing::get(..)` as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
+| `.first()` | `limit 1` | `Optional` |
+| `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
+| `.count()` | a read count; after a write, the written rows (`Write { Matched }`) | `Count` |
+| `.exists()` | a read exists | `Exists` |
+| `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
+| `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
+| `insert`/`put` of literals only | the write and its fetch | `One` model |
+| `insert`/`put` reading a matched thing | the write and its fetch | `Rows` of its model |
+
+`first` and `one` narrow the models a write wrote as they narrow a read;
+a window after a write gets the IID tie-break. A column is a model, an
+optional model (TypeQL `try`, absent in rows where it does not match) or
+a value. A collected list is not a column yet.
+
+### Programs
+
+The ORM builds a recorded statement into a `StepProgram`: under a model
+registry (`StepProgram::new`), its plan and, when it answers models, the
+statements that fetch them; under a plan authority alone
+(`StepProgram::without_models`), a statement that answers no models.
+Every statement is fixed when the program is built, so the program is the
+same on every target: `explain()` needs no connection, and staging emits
+the same program as its `type_bridge.plan.program` TRACE event.
+`stage(transaction, limits)` queues it on a direct or proxy transaction;
+models over `limits` refuse the commit (the proof runs before the
+provider commits directly, and inside the atomic reply on a proxy).
+`Database::read_step` and `write_step` run one statement in its own
+transaction.
 
 ## IID scalar expressions
 

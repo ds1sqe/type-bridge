@@ -119,8 +119,9 @@ def test_the_guide_purchase_is_the_recorded_writes_purchase(program: ModuleType)
     # guide's purchase is the one the writes suite records, not an explicit
     # column schedule. The suite records it under its own managed scope.
     expected = json.loads(
-        (PURCHASE.parents[1] / "tests/contracts/sdk_conformance/writes/purchase/expected.json")
-        .read_text()
+        (
+            PURCHASE.parents[1] / "tests/contracts/sdk_conformance/writes/purchase/expected.json"
+        ).read_text()
     )
     recorded = json.loads(bytes.fromhex(expected["plans"]["purchase"]))
     guide = json.loads(built.canonical_bytes())
