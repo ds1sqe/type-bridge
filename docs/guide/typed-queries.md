@@ -919,7 +919,7 @@ assert bought.result() in (Matched(1), Matched(0))
 ```
 
 Calls never fail on content; `build` raises the first invalid call as a
-`PlanError` with `.code` (for example `query_plan_builder_duplicate_name`).
+`TypeBridgeError` with `.code` (for example `query_plan_builder_duplicate_name`).
 A handle from another builder raises `TypeError` at once. A generated
 package's `schema_authority()` is its embedded, verified authority.
 

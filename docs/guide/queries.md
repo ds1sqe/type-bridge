@@ -186,5 +186,7 @@ transaction. A second query raises `RawQueryError` with code
 `raw_transaction_already_committed`. A disabled host raises `raw_disabled`.
 Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
 
-Provider errors retain `code`, `message`, `status`, `provider_code` and
-`commit_outcome`; `commit_outcome_unknown` means durability must be checked.
+A provider refusal keeps TypeDB's text as `message`, verbatim; its `details`
+hold `status` and TypeDB's code as `provider_code`. A failed raw commit raises
+`CommitRejected` or `CommitOutcomeUnknown`; `CommitOutcomeUnknown` means
+durability must be checked.

@@ -302,8 +302,8 @@ nonnegative safe integers; bigints must be nonnegative and fit the engine's u64
 range. Zero disables the deadline; negative values raise before I/O. Returned
 query resource limits retain their `bigint` type.
 
-Connection, administration, and typed transaction failures raise `PlanError`
-with a stable `code`. A rejected owned query finishes cleanup before rejecting,
+Every refusal, from a connection, administration, a plan, a typed query or a
+transaction, throws `TypeBridgeError` with a stable `category` and `code`. A rejected owned query finishes cleanup before rejecting,
 so `finally { db.close(); }` can close immediately. An open caller-owned
 transaction still makes `db.close()` refuse with `resource_in_use`; close the
 transaction first.
@@ -359,8 +359,8 @@ schema transaction holds its schema lock until then. Use `try/finally` with
 `close()` as above so failed queries also release it. Closing without committing
 discards pending writes. After a caught query error, the direct transaction can
 continue and commit if the provider still reports it open. If the provider closed
-it, further queries and commit reject with `raw_transaction_failed` and
-`commitOutcome` set to `definitely_aborted`; earlier writes cannot commit.
+it, further queries reject with `raw_transaction_failed` and commit rejects
+with `CommitRejected`; earlier writes cannot commit.
 Measured on TypeDB 3.13.6 and 3.14.0: failed matches leave read and write
 transactions open, while failed inserts and defines close their transactions.
 
@@ -371,9 +371,11 @@ successful proxy write, `commit()` is a no-op and `rollback()` raises
 `raw_transaction_already_committed`. Use typed staged plans for several
 operations that must commit together through a proxy.
 
-Both connection kinds expose `RawQueryError` with `code`, `status`,
-`providerCode`, and `commitOutcome`. An `unknown` commit outcome means a write
-may have committed; it does not authorize an automatic retry.
+A failed raw query throws `RawQueryError`, a `TypeBridgeError` whose
+`message` is TypeDB's text, verbatim; its `details` hold `status` and, for a
+provider refusal, TypeDB's code as `provider_code`. A failed raw commit throws
+`CommitRejected` or `CommitOutcomeUnknown` instead. `CommitOutcomeUnknown`
+means a write may have committed; it does not authorize an automatic retry.
 
 Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
 
@@ -442,7 +444,7 @@ another model does not type-check. `schemaAuthority()` is the generated
 package's embedded authority; a `PlanAuthority` over declared-schema bytes
 works too. Builder calls never throw on content: `build` throws the first
 invalid call (an invalid literal, a reused name, a field the thing does not
-own, a key update) as a `PlanError`. Nothing is checked against TypeDB
+own, a key update) as a `TypeBridgeError`. Nothing is checked against TypeDB
 until commit. Literals are `string`, `bigint` (integer) and `boolean` values,
 or the typed helpers (`double64(1.5)`, `decimal("1.25")`, `date(...)`); a
 plain `number` is not a literal.
@@ -459,8 +461,9 @@ plain `number` is not a literal.
   `round`, `min`, `max` and `length`.
 - **Answers.** Each `stage` returns a `Pending`; `result()` resolves
   after a successful commit. A failed commit stores nothing and rejects with
-  a `PlanError` whose `code` and `failure` name the typed outcome; every
-  answer of that commit throws the same failure.
+  `CommitRejected`, `CommitConflict` or `CommitOutcomeUnknown`, whose `code`
+  and `failure` name the typed outcome; every answer of that commit throws
+  the same failure.
 - **Kinds.** `db.stagedTransaction("read" | "write" | "schema")` fixes the
   kind; without one, a staged write makes it `write`. `read` refuses write
   plans and `schema` refuses every plan.
@@ -564,7 +567,7 @@ artifact. The npm tarball contains no Rust sources or native build script.
 Linux musl targets are refused explicitly; shipped Linux artifacts require glibc.
 
 Provider query and commit errors expose readonly `error.failure` data on
-`PlanError`: `phase`, `reason`, `lock_kind`, `annotation`, `op_index`,
-`retry_safe` and the TypeDB `code`. Rust classifies these fields; TypeScript
-only forwards them. A safe retry reruns the complete transaction on a new
+`TypeBridgeError`: `phase`, `reason`, `lockKind`, `annotation`, `opIndex` and
+the TypeDB `code`; `error.retrySafe` says whether a repeat can duplicate a
+commit. Rust classifies these fields; TypeScript only forwards them. A safe retry reruns the complete transaction on a new
 snapshot. An unknown commit outcome requires reconciliation before retry.

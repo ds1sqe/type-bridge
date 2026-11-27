@@ -130,7 +130,7 @@ So:
 ## When the commit fails
 
 A lost race is a typed conflict at commit, and nothing from the transaction
-is stored. For this conflict, `retry_safe` is true: run the whole transaction
+is stored. For this conflict, the error's `retry_safe` is true: run the whole transaction
 again on a fresh snapshot, so the retried checkout sees the stock the winner
 left. Safe to retry does not mean likely to succeed: deterministic type-inference,
 validation, and constraint rejections fail again unchanged.

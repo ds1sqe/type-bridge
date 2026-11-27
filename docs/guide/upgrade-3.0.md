@@ -985,6 +985,87 @@ handle typed plans, raw requests and writes, enforce the intended authorization
 for each, and explicitly reject unsupported operations; a missing hook override
 no longer causes a coverage refusal.
 
+## One error type
+
+Python and TypeScript raise every refusal as one `TypeBridgeError`, with
+one category set and one code table shared by every SDK. Each error has
+`category`, `code`, `message`, `path`, `details`, `failure` and
+`retry_safe` (`retrySafe` in TypeScript); `str(error)` is
+`"code: message"`. Each code has one category and one text, from the core
+table in `tests/contracts/error-codes.json`.
+
+The 13 categories are `invalid_input`, `invalid_plan`, `invalid_contract`,
+`cardinality`, `unsupported_capability`, `stale_schema`, `resource_limit`,
+`integrity`, `result_decode`, `provider`, `transaction`, `cancelled` and
+`internal`. The separate SDK and query categories are gone: a refusal that
+reported SDK category `invalid_input` with query category `cardinality`
+now reports `cardinality`. `ErrorCategory` and `ErrorCode` are literal
+unions, so a misspelled code fails the type checker.
+
+A failed commit raises `CommitRejected` (nothing was stored),
+`CommitConflict` (its subclass for a lost race) or `CommitOutcomeUnknown`
+(the commit may have applied), all subclasses of `TypeBridgeError`, from
+direct and proxy transactions alike. `retry_safe` moved from the failure
+record to the error: it is false only for an unknown outcome.
+
+A failed raw query raises `RawQueryError`, a `TypeBridgeError` whose
+`message` is TypeDB's text, verbatim; `details` hold `status` and, for a
+provider refusal, TypeDB's code as `provider_code`, under code
+`provider_operation_failed`. A failed raw commit raises the commit classes.
+
+```python
+# before
+from type_bridge.failure import CommitConflict
+from type_bridge.plan import PlanError
+try:
+    tx.commit()
+except CommitConflict:
+    retry()
+except PlanError as error:
+    log(error.sdk_category, error.query_category, error.code)
+
+# after
+from type_bridge import CommitConflict, CommitOutcomeUnknown, TypeBridgeError
+try:
+    tx.commit()
+except CommitConflict:
+    retry()
+except CommitOutcomeUnknown:
+    reconcile()
+except TypeBridgeError as error:
+    log(error.category, error.code, error.message)
+```
+
+```ts
+// before
+import { PlanError } from "@type-bridge/node";
+if (error instanceof PlanError && error.failure?.reason === "conflict" && error.failure.retry_safe) retry();
+console.log(error.sdkCategory, error.queryCategory, error.diagnosticMessage);
+
+// after
+import { CommitConflict, CommitOutcomeUnknown, TypeBridgeError } from "@type-bridge/node";
+if (error instanceof CommitConflict) retry();
+else if (error instanceof CommitOutcomeUnknown) reconcile();
+else if (error instanceof TypeBridgeError) console.log(error.category, error.code, error.message);
+```
+
+| Removed | Use |
+| --- | --- |
+| Python `PlanError`, `MatchRequestError`, `UnknownEnumValueError`, `ProjectedCardinalityError`, `InvalidQueryRequestError` | `TypeBridgeError`, by `code` |
+| Python `type_bridge.failure` | `CommitRejected`, `CommitConflict`, `CommitOutcomeUnknown`, `Failure` from `type_bridge` |
+| Python `except ValueError`, `RuntimeError` or `LookupError` around plan, query, commit, raw and lifecycle calls | `except TypeBridgeError`; `TypeError` stays for an ill-typed call |
+| `error.sdk_category`, `error.query_category` (TypeScript `sdkCategory`, `queryCategory`) | `error.category` |
+| TypeScript `PlanError`, `diagnosticMessage` | `TypeBridgeError`, `message` |
+| TypeScript `ProviderFailure` (`lock_kind`, `op_index`) | `Failure` (`lockKind`, `opIndex`) |
+| `error.failure.retry_safe` | `error.retry_safe` (`error.retrySafe`) |
+| `RawQueryError.status`, `provider_code`, `commit_outcome` (TypeScript `providerCode`, `commitOutcome`) | `details["status"]`, `details["provider_code"]`; the commit classes |
+
+A query refusal's `message` is now its code's own text, so code that
+matched the per-category texts, such as "The typed query plan does not
+satisfy the generated query contract", should match the `code` instead.
+Generated packages raise `TypeBridgeError` too; regenerate them with this
+release.
+
 ## Diagnostic code names
 
 Active internal plan diagnostics lose their historical query-version prefix.

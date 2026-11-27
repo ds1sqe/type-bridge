@@ -396,25 +396,25 @@ described above: the commit succeeded and wrote nothing.
 
 ### Typed failures
 
-A failed commit raises one of three classes from `type_bridge`. Each carries
-`.failure`, a value-free `Failure`: `phase`, `reason`, `lock_kind`,
-`annotation`, `op_index` (the failing staged plan), `retry_safe` and the
-provider `code`. Values and the conflicting winner are
+A failed commit raises one of three classes from `type_bridge`, all
+subclasses of `TypeBridgeError`. Each carries `.failure`, a value-free
+`Failure`: `phase`, `reason`, `lock_kind`, `annotation`, `op_index` (the
+failing staged plan) and the provider `code`; `retry_safe` is on the error. Values and the conflicting winner are
 [never included](#why-the-conflicting-winner-is-not-reported).
 
 | Class | `failure` | What to do |
 | --- | --- | --- |
 | `CommitConflict` | `reason` `conflict`, code `STC2`, with `lock_kind` | Nothing was stored. Run the whole transaction again on a fresh snapshot. |
 | `CommitRejected` (the base of `CommitConflict`) | `reason` `cardinality` (`CNT5`), `unique` (`CNT9`), `constraint` or `other` | Nothing was stored. Re-check the rule; the same write fails again. |
-| `CommitOutcomeUnknown` | `code` such as `STC1`, `DCT5` or none; `retry_safe` false | The writes may have applied. Reconcile by the operation key before repeating them. |
+| `CommitOutcomeUnknown` | `code` such as `STC1`, `DCT5` or none; `error.retry_safe` false | The writes may have applied. Reconcile by the operation key before repeating them. |
 
-`failure.retry_safe` is true for every proven rejection: repeating the whole
+`error.retry_safe` is true for every proven rejection: repeating the whole
 transaction cannot apply it twice. Safe to retry does not mean likely to
 succeed: deterministic type-inference, validation, and constraint rejections
 fail again unchanged. Conflicts can resolve on a new snapshot. A rejection while a
 plan runs, before commit (`phase` `query`, such as `CNT9` for an already
-visible key), is not one of these classes, but it carries the same
-`.failure`.
+visible key), is not one of these classes, but it is a `TypeBridgeError` with
+the same `.failure`.
 
 ### An unknown outcome over the proxy
 
@@ -443,10 +443,10 @@ many transactions run at once, is the application's policy.
 | Proxy transaction | `proxy.transaction("write")`, `proxy` from the generated package's `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
 | Stage, commit | `tx.stage(plan)`, `tx.commit()` | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
 | Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_pending_answer` |
-| Typed failure | `error.failure` | `PlanError.failure` (`ProviderFailure`) | `CommitError.failure` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
-| Conflict | `CommitConflict` | `failure.reason === "conflict"` | `Failure::Rejected { reason: Reason::Conflict { .. }, .. }` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
-| Retry safe | `failure.retry_safe` | `failure.retry_safe` | `failure.retry_safe()` | `failure.retry_safe` |
-| Unknown outcome | `CommitOutcomeUnknown`; over the proxy `error.code == "commit_outcome_unknown"` | `error.code === "commit_outcome_unknown"` | `error.diagnostic().code().as_str() == "commit_outcome_unknown"` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
+| Typed failure | `error.failure` | `error.failure` (`Failure`) | `CommitError.failure` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
+| Conflict | `CommitConflict` | `CommitConflict` | `Failure::Rejected { reason: Reason::Conflict { .. }, .. }` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
+| Retry safe | `error.retry_safe` | `error.retrySafe` | `failure.retry_safe()` | `failure.retry_safe` |
+| Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.diagnostic().code().as_str() == "commit_outcome_unknown"` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
 | Discard, keep the transaction | `tx.rollback()` | `tx.rollback()` | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
 | Release | `tx.close()` | `tx.close()` | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
 

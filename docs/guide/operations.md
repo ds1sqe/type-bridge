@@ -28,13 +28,14 @@ execution to the intended canonical schema. Detailed limits and trust inputs
 remain in the server, typed-query, migration, and upgrade guides rather than
 being duplicated here.
 
-Python provider failures expose an immutable `error.failure` dataclass with
-`phase`, `reason`, `lock_kind`, `annotation`, `op_index`, `retry_safe` and
-`code`. Ordinary commit errors remain catchable as `RuntimeError` and use
-`CommitRejected`, its `CommitConflict` subclass, or `CommitOutcomeUnknown`,
-exported by `type_bridge`. Existing structured-query exception ancestry stays
-unchanged. A rejection permits rerunning the entire transaction on a fresh
-snapshot; an indeterminate commit must be reconciled before retrying.
-`retry_safe` means a repeat cannot duplicate a commit. It does not promise
-success: deterministic type-inference, validation, and constraint rejections
-fail again unchanged.
+Python and TypeScript raise every refusal as `TypeBridgeError`, with
+`category`, `code`, `message`, `path`, `details`, `failure` and `retry_safe`
+(`retrySafe` in TypeScript). A failed commit raises `CommitRejected`, its
+`CommitConflict` subclass, or `CommitOutcomeUnknown`, all subclasses of
+`TypeBridgeError`. `error.failure` is an immutable, value-free record of the
+provider outcome: `phase`, `reason`, `lock_kind`, `annotation`, `op_index` and
+the TypeDB `code` (`lockKind` and `opIndex` in TypeScript). A rejection permits
+rerunning the entire transaction on a fresh snapshot; an indeterminate commit
+must be reconciled before retrying. `retry_safe` means a repeat cannot
+duplicate a commit. It does not promise success: deterministic type-inference,
+validation, and constraint rejections fail again unchanged.
