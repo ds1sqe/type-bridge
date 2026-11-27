@@ -18643,7 +18643,11 @@ class CyclicFinalizer:
                 .err()
                 .expect("malformed legacy projection must fail");
             let malformed_value = malformed.value(py);
-            assert!(crate::errors::is_instance(py, &malformed, "TypeBridgeError"));
+            assert!(crate::errors::is_instance(
+                py,
+                &malformed,
+                "TypeBridgeError"
+            ));
             assert_eq!(
                 malformed_value.str().unwrap().to_str().unwrap(),
                 "malformed_canonical_json: input is not valid canonical JSON",

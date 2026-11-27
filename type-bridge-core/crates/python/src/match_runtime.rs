@@ -2522,7 +2522,11 @@ mod tests {
         Python::attach(|py| {
             let value = error.value(py);
             (
-                value.getattr("category").unwrap().extract::<String>().unwrap(),
+                value
+                    .getattr("category")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
                 value.getattr("code").unwrap().extract::<String>().unwrap(),
             )
         })

@@ -689,10 +689,10 @@ impl PyDatabase {
         // Resolve every caller-controlled configuration value before creating
         // a runtime or allowing the connection path to perform network I/O.
         let tls_mode = python_tls_mode(exact_optional_tls(tls)?, tls_root_ca)?;
-        let server_version: Option<core_version::Version> =
-            server_version.map(str::parse).transpose().map_err(
-                crate::version::to_py_err,
-            )?;
+        let server_version: Option<core_version::Version> = server_version
+            .map(str::parse)
+            .transpose()
+            .map_err(crate::version::to_py_err)?;
         let options = {
             let mut options = type_bridge_orm::SecureConnectOptions::default();
             options.http_port = http_port;

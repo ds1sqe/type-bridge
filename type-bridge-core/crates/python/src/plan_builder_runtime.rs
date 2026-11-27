@@ -24,8 +24,8 @@ use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use type_bridge_orm::plan_scalar::plan_value_type;
 
-use crate::plan_runtime::python_scalar;
 use crate::plan_runtime::PyPlanAuthority;
+use crate::plan_runtime::python_scalar;
 
 type ModelBulkCell<'py> = Option<(String, Bound<'py, PyAny>)>;
 
@@ -43,7 +43,11 @@ fn plan_scalar(value_type: ValueTypeTag, value: &Bound<'_, PyAny>) -> PyResult<C
     }
     if value_type == ValueTypeTag::Decimal && !value.is_instance_of::<pyo3::types::PyString>() {
         return crate::runtime_projection::canonical_plan_decimal(value.py(), value).map_err(
-            |_| crate::errors::contract_error(&type_bridge_orm::plan_scalar::plan_scalar_host_type_error()),
+            |_| {
+                crate::errors::contract_error(
+                    &type_bridge_orm::plan_scalar::plan_scalar_host_type_error(),
+                )
+            },
         );
     }
     if value_type == ValueTypeTag::Duration && !value.is_instance_of::<pyo3::types::PyString>() {
@@ -61,7 +65,8 @@ fn invocation_rows(
         let mut values = vec![None; inputs.len()];
         let mut seen = std::collections::BTreeSet::new();
         for (column, value) in cells {
-            let column = usize::try_from(column).map_err(|_| crate::errors::contract_error(&handle_error()))?;
+            let column = usize::try_from(column)
+                .map_err(|_| crate::errors::contract_error(&handle_error()))?;
             let input = inputs
                 .get(column)
                 .ok_or_else(|| crate::errors::contract_error(&handle_error()))?;
@@ -788,13 +793,16 @@ impl PyPlanBuilderCore {
             .map(binding)
             .collect::<PyResult<Vec<_>>>()?;
         let document = if kind == "models" {
-            let thing = binding(thing.ok_or_else(|| crate::errors::contract_error(&handle_error()))?)?;
+            let thing =
+                binding(thing.ok_or_else(|| crate::errors::contract_error(&handle_error()))?)?;
             let roles = roles
                 .into_iter()
                 .map(|(role, required)| {
                     serde_json::from_str(&role)
                         .map(|role| DocumentRole::new(role, required))
-                        .map_err(|_| crate::errors::contract_error(&identity_error("invalid_role_identity")))
+                        .map_err(|_| {
+                            crate::errors::contract_error(&identity_error("invalid_role_identity"))
+                        })
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             Some(ThingDocument::new(thing, roles))
@@ -829,8 +837,9 @@ impl PyPlanBuilderCore {
                 unreachable!("fresh builder returns raw plans")
             };
             let model = if kind == "models" {
-                let declared = declared
-                    .ok_or_else(|| crate::errors::contract_error(&identity_error("invalid_model_identity")))?;
+                let declared = declared.ok_or_else(|| {
+                    crate::errors::contract_error(&identity_error("invalid_model_identity"))
+                })?;
                 projection.prepare_authored_plan(
                     *plans,
                     document.as_ref().expect("model document").thing,

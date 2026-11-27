@@ -6,8 +6,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use type_bridge_orm::session::raw::{RawQueryError as CoreRawError, RawTransaction};
 use type_bridge_orm::ProviderRuntimeOwner;
+use type_bridge_orm::session::raw::{RawQueryError as CoreRawError, RawTransaction};
 
 pub(crate) fn raw_error(error: CoreRawError) -> PyErr {
     crate::errors::raw_error(&error)
@@ -173,15 +173,28 @@ mod tests {
                 provider_code: Some("CONNECTION".into()),
                 commit_outcome: Some(type_bridge_orm::CommitFailureCertainty::Unknown),
             });
-            assert!(crate::errors::is_instance(py, &error, "CommitOutcomeUnknown"));
+            assert!(crate::errors::is_instance(
+                py,
+                &error,
+                "CommitOutcomeUnknown"
+            ));
             let value = error.value(py);
             let text = |field: &str| value.getattr(field).unwrap().extract::<String>().unwrap();
             assert_eq!(text("code"), "commit_outcome_unknown");
             assert_eq!(text("message"), "exact provider message");
-            assert!(!value.getattr("retry_safe").unwrap().extract::<bool>().unwrap());
+            assert!(
+                !value
+                    .getattr("retry_safe")
+                    .unwrap()
+                    .extract::<bool>()
+                    .unwrap()
+            );
             let details = value.getattr("details").unwrap();
             let detail = |name: &str| details.get_item(name).unwrap().get_item("value").unwrap();
-            assert_eq!(detail("provider_code").extract::<String>().unwrap(), "CONNECTION");
+            assert_eq!(
+                detail("provider_code").extract::<String>().unwrap(),
+                "CONNECTION"
+            );
             assert_eq!(detail("status").extract::<u16>().unwrap(), 503);
 
             let provider = raw_error(CoreRawError {

@@ -104,12 +104,22 @@ fn build(py: Python<'_>, class: &str, json: &serde_json::Value) -> PyResult<PyEr
     install_test_package(py);
     let errors = py.import("type_bridge_core._errors")?;
     let kwargs = PyDict::new(py);
-    for key in ["category", "code", "message", "path", "details", "retry_safe"] {
+    for key in [
+        "category",
+        "code",
+        "message",
+        "path",
+        "details",
+        "retry_safe",
+    ] {
         kwargs.set_item(PyString::new(py, key), pythonize(py, &json[key])?)?;
     }
     if let Some(failure) = json.get("failure").filter(|value| !value.is_null()) {
         let fields = pythonize(py, failure)?.cast_into::<PyDict>()?;
-        kwargs.set_item("failure", errors.getattr("Failure")?.call((), Some(&fields))?)?;
+        kwargs.set_item(
+            "failure",
+            errors.getattr("Failure")?.call((), Some(&fields))?,
+        )?;
     }
     let value = errors.getattr(class)?.call((), Some(&kwargs))?;
     Ok(PyErr::from_value(value))
@@ -199,7 +209,13 @@ mod tests {
                 value.getattr("code").unwrap().extract::<String>().unwrap(),
                 "commit_outcome_unknown"
             );
-            assert!(!value.getattr("retry_safe").unwrap().extract::<bool>().unwrap());
+            assert!(
+                !value
+                    .getattr("retry_safe")
+                    .unwrap()
+                    .extract::<bool>()
+                    .unwrap()
+            );
             let aborted = sdk_error(&SdkExecutionDiagnostic::commit_failure(
                 SdkCommitFailureOutcome::DefinitelyAborted,
             ));
@@ -213,7 +229,11 @@ mod tests {
             let value = internal.value(py);
             assert_eq!(value.get_type().name().unwrap(), "TypeBridgeError");
             assert_eq!(
-                value.getattr("category").unwrap().extract::<String>().unwrap(),
+                value
+                    .getattr("category")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
                 "internal"
             );
             assert_eq!(

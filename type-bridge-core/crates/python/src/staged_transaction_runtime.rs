@@ -127,9 +127,7 @@ impl PyStagedTransaction {
 
     fn with<T>(&self, operation: impl FnOnce(&mut Transaction) -> PyResult<T>) -> PyResult<T> {
         let mut guard = self.inner.lock().expect("transaction lock poisoned");
-        let transaction = guard.as_mut().ok_or_else(|| {
-            busy()
-        })?;
+        let transaction = guard.as_mut().ok_or_else(|| busy())?;
         operation(transaction)
     }
 
@@ -185,9 +183,7 @@ impl PyStagedTransaction {
             .lock()
             .expect("transaction lock poisoned")
             .take()
-            .ok_or_else(|| {
-                busy()
-            })?;
+            .ok_or_else(|| busy())?;
         let result = provider_block_on(
             py,
             self.runtime.as_ref(),
@@ -484,7 +480,8 @@ impl PyPending {
         let PyPlanProgram::Raw(plans) = plans.as_ref() else {
             unreachable!("raw answer retains raw plans")
         };
-        merge_plan_answers(plans, &answers, &correlations).map_err(|error| crate::errors::contract_error(&error))
+        merge_plan_answers(plans, &answers, &correlations)
+            .map_err(|error| crate::errors::contract_error(&error))
     }
 }
 
