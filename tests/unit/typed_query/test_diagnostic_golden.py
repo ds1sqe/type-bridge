@@ -268,3 +268,16 @@ def test_count_details_are_python_ints() -> None:
     maximum = raised.value.details["maximum"]
     assert isinstance(maximum, dict)
     assert type(maximum["value"]) is int
+
+
+def test_registry_refusals_are_the_callers_input() -> None:
+    registry = _registry()
+    with pytest.raises(TypeBridgeError) as raised:
+        registry.entity("missing")
+    assert (raised.value.category, raised.value.code) == ("invalid_input", "descriptor_not_found")
+    assert "missing" in raised.value.message
+    person = dict(registry.entity("person"))
+    person["is_abstract"] = True
+    with pytest.raises(TypeBridgeError) as raised:
+        registry.register_entity(person)
+    assert (raised.value.category, raised.value.code) == ("invalid_input", "invalid_descriptor")

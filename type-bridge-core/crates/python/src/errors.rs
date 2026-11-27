@@ -52,6 +52,11 @@ pub(crate) fn table_error(code: ErrorCode) -> PyErr {
     raise("TypeBridgeError", table_json(code, None))
 }
 
+/// The exception for a table code with the site's own text.
+pub(crate) fn coded_error(code: ErrorCode, message: &str) -> PyErr {
+    raise("TypeBridgeError", table_json(code, Some(message)))
+}
+
 /// The error for a table code, for host code to raise; `message` replaces
 /// the table text when the site has a more specific one.
 #[pyfunction]

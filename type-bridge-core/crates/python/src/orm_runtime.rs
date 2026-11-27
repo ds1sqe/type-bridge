@@ -154,7 +154,7 @@ impl PyDescriptorRegistry {
         let registered = self
             .inner
             .register_entity(descriptor)
-            .map_err(py_orm_error)?;
+            .map_err(py_registry_error)?;
         pythonize(py, registered.as_ref())
             .map(|obj| obj.unbind())
             .map_err(|error| py_value_error(error.to_string()))
@@ -171,7 +171,7 @@ impl PyDescriptorRegistry {
         let registered = self
             .inner
             .register_relation(descriptor)
-            .map_err(py_orm_error)?;
+            .map_err(py_registry_error)?;
         pythonize(py, registered.as_ref())
             .map(|obj| obj.unbind())
             .map_err(|error| py_value_error(error.to_string()))
@@ -179,7 +179,7 @@ impl PyDescriptorRegistry {
 
     /// Return an entity descriptor dict by type name.
     fn entity(&self, py: Python<'_>, type_name: &str) -> PyResult<Py<PyAny>> {
-        let descriptor = self.inner.entity(type_name).map_err(py_orm_error)?;
+        let descriptor = self.inner.entity(type_name).map_err(py_registry_error)?;
         pythonize(py, descriptor.as_ref())
             .map(|obj| obj.unbind())
             .map_err(|error| py_value_error(error.to_string()))
@@ -187,7 +187,7 @@ impl PyDescriptorRegistry {
 
     /// Return a relation descriptor dict by type name.
     fn relation(&self, py: Python<'_>, type_name: &str) -> PyResult<Py<PyAny>> {
-        let descriptor = self.inner.relation(type_name).map_err(py_orm_error)?;
+        let descriptor = self.inner.relation(type_name).map_err(py_registry_error)?;
         pythonize(py, descriptor.as_ref())
             .map(|obj| obj.unbind())
             .map_err(|error| py_value_error(error.to_string()))
@@ -692,7 +692,12 @@ impl PyDatabase {
         let server_version: Option<core_version::Version> = server_version
             .map(str::parse)
             .transpose()
-            .map_err(crate::version::to_py_err)?;
+            .map_err(|error: core_version::VersionError| {
+                crate::errors::coded_error(
+                    type_bridge_contract::error_code::ErrorCode::INVALID_SERVER_VERSION,
+                    &error.to_string(),
+                )
+            })?;
         let options = {
             let mut options = type_bridge_orm::SecureConnectOptions::default();
             options.http_port = http_port;
@@ -1058,7 +1063,9 @@ impl PyTransactionContext {
         let bytes = provider_block_on(py, &self.runtime, self.context.execute_query(query))
             .map_err(crate::raw_runtime::raw_error)?;
         let value = serde_json::from_slice(&bytes).map_err(|_| {
-            pyo3::exceptions::PyValueError::new_err("raw query returned invalid JSON")
+            crate::errors::table_error(
+                type_bridge_contract::error_code::ErrorCode::RAW_ANSWER_ENCODING,
+            )
         })?;
         crate::json_value_to_python(py, &value)
     }
@@ -1099,6 +1106,21 @@ fn dynamic_exprs_from_list(expressions: &Bound<'_, PyList>) -> PyResult<Vec<Dyna
             Ok(expression.expr.clone())
         })
         .collect()
+}
+
+/// A registry refusal is the caller's: an unknown type name or an invalid
+/// descriptor is `invalid_input`, with the registry's own text.
+fn py_registry_error(error: OrmError) -> PyErr {
+    use type_bridge_contract::error_code::ErrorCode;
+    match &error {
+        OrmError::DescriptorNotFound(_) => {
+            crate::errors::coded_error(ErrorCode::DESCRIPTOR_NOT_FOUND, &error.to_string())
+        }
+        OrmError::DescriptorValidation { .. } | OrmError::DescriptorConflict { .. } => {
+            crate::errors::coded_error(ErrorCode::INVALID_DESCRIPTOR, &error.to_string())
+        }
+        _ => py_orm_error(error),
+    }
 }
 
 pub(crate) fn py_orm_error(error: OrmError) -> PyErr {

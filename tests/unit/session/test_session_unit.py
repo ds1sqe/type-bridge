@@ -66,6 +66,17 @@ class TestDatabaseConfiguration:
         with pytest.raises(ValueError, match="username and password"):
             PyDatabase.connect("127.0.0.1:1", "unused", username, password, server_version="3.13.6")
 
+    def test_native_constructor_reports_a_malformed_server_version_as_input(self):
+        from type_bridge_core import PyDatabase, TypeBridgeError, VersionError
+
+        with pytest.raises(TypeBridgeError) as raised:
+            PyDatabase.connect("127.0.0.1:1", "unused", server_version="not-a-version")
+        assert not isinstance(raised.value, VersionError)
+        assert (raised.value.category, raised.value.code) == (
+            "invalid_input",
+            "invalid_server_version",
+        )
+
     def test_connection_identity_repr_redacts_password(self):
         secret = "PASSWORD_MUST_NOT_APPEAR_270"
         identity = Database(username="alice", password=secret)._current_connection_identity()

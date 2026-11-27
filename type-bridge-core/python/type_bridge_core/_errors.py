@@ -1,8 +1,8 @@
 """The TypeBridge error types.
 
 Every refusal or failure of a TypeBridge operation raises ``TypeBridgeError``
-or one of its subclasses, with a ``category``, a ``code`` and a ``message``
-from the core code table. ``TypeError`` stays for a call whose argument
+or one of its subclasses, with a ``category`` and a ``code`` from the core
+code table and a ``message``. ``TypeError`` stays for a call whose argument
 types are wrong.
 """
 
@@ -80,6 +80,21 @@ class TypeBridgeError(Exception):
         self.details = {} if details is None else details
         self.failure = failure
         self.retry_safe = retry_safe
+
+    def __reduce__(self) -> tuple[object, ...]:
+        # The constructors take fields, not the message ``args`` holds, so
+        # pickle and copy rebuild the exception from its args and attributes.
+        return (_restore, (type(self), self.args, self.__dict__))
+
+
+def _restore(
+    cls: type[TypeBridgeError], args: tuple[object, ...], state: dict[str, object]
+) -> TypeBridgeError:
+    """Rebuild a pickled or copied error without calling its constructor."""
+    error = cls.__new__(cls)
+    Exception.__init__(error, *args)
+    error.__dict__.update(state)
+    return error
 
 
 class CommitRejected(TypeBridgeError):  # noqa: N818 - shared SDK outcome name
