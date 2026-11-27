@@ -102,6 +102,14 @@ pub struct GeneratedMigration {
 }
 
 impl GeneratedMigration {
+    pub(crate) fn encode(manifest: VerifiedSchemaMigrationManifest) -> Result<Self, Diagnostic> {
+        let canonical_bytes = encode_verified_manifest(&manifest)?;
+        Ok(Self {
+            manifest,
+            canonical_bytes,
+        })
+    }
+
     /// Return the verified manifest.
     pub const fn manifest(&self) -> &VerifiedSchemaMigrationManifest {
         &self.manifest
@@ -168,15 +176,7 @@ pub fn generate_next_migration(
     graph: &MigrationHistoryGraph,
     request: &MigrationGenerationRequest<'_>,
 ) -> Result<MigrationGenerationOutcome, Diagnostic> {
-    for (id, _) in graph.manifests() {
-        if id.app_label().as_str() != request.app_label {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_generation_foreign_app_label",
-                "history contains a migration from a different application lineage",
-            ));
-        }
-    }
+    require_app_label(graph, request.app_label)?;
 
     let (source, parents) = match graph.default_head()? {
         None => (request.genesis_source, Vec::new()),
@@ -209,12 +209,13 @@ pub fn generate_next_migration(
         ));
     }
 
-    let steps = author_steps(&delta, source, request.desired, request.context, true)?;
+    let ids = ("schema-delta", "");
+    let steps = author_steps(&delta, source, request.desired, request.context, true, ids)?;
     let draft = SchemaMigrationDraft::new(id.clone(), parents.clone(), steps)?;
     let manifest = match build_verified_manifest(draft, (source, request.context)) {
         Ok(manifest) => manifest,
         Err(diagnostic) if REVERSE_REJECTION_CODES.contains(&diagnostic.code().as_str()) => {
-            let steps = author_steps(&delta, source, request.desired, request.context, false)?;
+            let steps = author_steps(&delta, source, request.desired, request.context, false, ids)?;
             let draft = SchemaMigrationDraft::new(id, parents, steps)?;
             build_verified_manifest(draft, (source, request.context))?
         }
@@ -283,15 +284,7 @@ fn generate_data_steps(
     steps: Vec<MigrationStep>,
     drift_code: &'static str,
 ) -> Result<GeneratedMigration, Diagnostic> {
-    for (id, _) in graph.manifests() {
-        if id.app_label().as_str() != request.app_label {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_generation_foreign_app_label",
-                "history contains a migration from a different application lineage",
-            ));
-        }
-    }
+    require_app_label(graph, request.app_label)?;
     let (source, parents) = match graph.default_head()? {
         None => (request.genesis_source, Vec::new()),
         Some(head) => (
@@ -331,6 +324,24 @@ fn generate_data_steps(
         manifest,
         canonical_bytes,
     })
+}
+
+/// Refuse a history holding a migration of another application lineage.
+pub(crate) fn require_app_label(
+    graph: &MigrationHistoryGraph,
+    app_label: &str,
+) -> Result<(), Diagnostic> {
+    if graph
+        .manifests()
+        .any(|(id, _)| id.app_label().as_str() != app_label)
+    {
+        return Err(failure(
+            DiagnosticCategory::InvalidContract,
+            "migration_generation_foreign_app_label",
+            "history contains a migration from a different application lineage",
+        ));
+    }
+    Ok(())
 }
 
 /// Render the review-only TypeQL preview of a verified manifest.
@@ -646,13 +657,60 @@ fn leading_ordinal(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Author verifier-derived assertion steps followed by the single delta step.
+/// Author `source` -> `target` as the steps `make` would: verifier-derived
+/// assertions, then one delta with its reverse when the verifier accepts it as
+/// a rollback. `None` when both reach one managed state. The delta is named
+/// `delta_id` and its assertions `<delta_id>-assert-<operation>-<n>`. Returns
+/// the steps with the schema they reach.
+pub(crate) fn author_delta_segment(
+    source: &DeclaredSchema,
+    target: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+    delta_id: &str,
+) -> Result<Option<(Vec<MigrationStep>, DeclaredSchema)>, Diagnostic> {
+    if managed_schema_state(source, context).map_err(delta_diagnostic)?
+        == managed_schema_state(target, context).map_err(delta_diagnostic)?
+    {
+        return Ok(None);
+    }
+    let delta = diff_managed(source, target, context).map_err(delta_diagnostic)?;
+    let prefix = format!("{delta_id}-");
+    let ids = (delta_id, prefix.as_str());
+    let steps = author_steps(&delta, source, target, context, true, ids)?;
+    let (steps, verified) = match verify_steps(steps.clone(), source, context) {
+        Ok(verified) => (steps, verified),
+        Err(diagnostic) if REVERSE_REJECTION_CODES.contains(&diagnostic.code().as_str()) => {
+            let steps = author_steps(&delta, source, target, context, false, ids)?;
+            let verified = verify_steps(steps.clone(), source, context)?;
+            (steps, verified)
+        }
+        Err(diagnostic) => return Err(diagnostic),
+    };
+    Ok(Some((steps, verified.target_schema().clone())))
+}
+
+/// Replay `steps` from `source` as one parentless manifest would.
+pub(crate) fn verify_steps(
+    steps: Vec<MigrationStep>,
+    source: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
+    let probe = MigrationId::new("probe", "probe")?;
+    build_verified_manifest(
+        SchemaMigrationDraft::new(probe, Vec::new(), steps)?,
+        (source, context),
+    )
+}
+
+/// Author verifier-derived assertion steps followed by the single delta step,
+/// named by `(delta id, assertion id prefix)`.
 fn author_steps(
     delta: &SchemaDelta,
     source: &DeclaredSchema,
     target: &DeclaredSchema,
     context: &ManagedDeltaContext,
     with_reverse: bool,
+    (delta_id, assertion_prefix): (&str, &str),
 ) -> Result<Vec<MigrationStep>, Diagnostic> {
     let safety_profile = SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(context.semantic_profile().clone())?,
@@ -700,7 +758,7 @@ fn author_steps(
                 StructuralLimits::CANONICAL,
             )?;
             steps.push(MigrationStep::assertion(
-                MigrationStepId::new(format!("assert-{ordinal}-{index}"))?,
+                MigrationStepId::new(format!("{assertion_prefix}assert-{ordinal}-{index}"))?,
                 validated.plan().clone(),
                 AssertionExpectation::NoRows,
             )?);
@@ -712,14 +770,14 @@ fn author_steps(
         None
     };
     steps.push(MigrationStep::from(SchemaDeltaStep::new(
-        MigrationStepId::new("schema-delta")?,
+        MigrationStepId::new(delta_id)?,
         delta.clone(),
         reverse,
     )?));
     Ok(steps)
 }
 
-fn failure(
+pub(crate) fn failure(
     category: DiagnosticCategory,
     code: &'static str,
     message: impl Into<String>,

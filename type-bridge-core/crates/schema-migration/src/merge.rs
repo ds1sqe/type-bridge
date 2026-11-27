@@ -1,16 +1,19 @@
 //! Three-way merge of declared schemas for divergent migration histories.
 //!
-//! The merge never produces a schema. The workspace's declared schema is the
-//! developer's resolution; the merge classifies, key by key, how that schema
-//! treats each change the two heads made relative to their base, and refuses
-//! when it silently drops a change that it could have kept.
+//! The merge check never produces the merged schema. The workspace's declared
+//! schema is the developer's resolution; the merge classifies, key by key, how
+//! that schema treats each change the two heads made relative to their base,
+//! and refuses when it silently drops a change that it could have kept. Only
+//! the intermediate schemas an arm passes through while transplanting a
+//! branch are merged here (`merged_schema`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
+use serde::Serialize;
 use type_bridge_contract::capability::CapabilityId;
-use type_bridge_contract::codec::FormatVersion;
+use type_bridge_contract::codec::{FormatVersion, to_canonical_json};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
 use type_bridge_contract::id::{Label, TypeId};
 use type_bridge_contract::schema::{
@@ -30,7 +33,10 @@ use crate::manifest::delta_diagnostic;
 /// subtype edges are keyed by subtype, so one type given two supertypes is one
 /// key. Every other fact is keyed by its identity and every required
 /// capability by its id. Keys order by kind in this order, then by identity.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// Serializes as `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SchemaMergeKey {
     /// A type or struct declaration; its value is that declaration.
     Declaration(Label),
@@ -48,7 +54,10 @@ pub enum SchemaMergeKey {
 /// Facts compare by structural equality: source spans are ignored and no
 /// semantic normalization applies, so an explicit default annotation differs
 /// from its absence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as `{"kind":"fact"|"capability","value":V}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SchemaMergeItem {
     /// A declared schema fact.
     Fact(SchemaFact),
@@ -67,7 +76,8 @@ impl SchemaMergeItem {
 }
 
 /// The head, or heads, that made a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SchemaMergeSide {
     /// Only the first head changed the key.
     Ours,
@@ -78,7 +88,8 @@ pub enum SchemaMergeSide {
 }
 
 /// How the two heads changed one key incompatibly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SchemaConflictKind {
     /// Absent from the base, added by both heads with different values.
     AddAdd,
@@ -89,7 +100,11 @@ pub enum SchemaConflictKind {
 }
 
 /// How the workspace schema treats one key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as `{"kind":K,"value":V}`, `V` being the side, the conflict
+/// kind or `{"cause":C,"side":S}`, and absent for `workspace_only`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SchemaMergeOutcome {
     /// The workspace holds the changed value.
     Kept(SchemaMergeSide),
@@ -117,7 +132,10 @@ pub enum SchemaMergeOutcome {
 }
 
 /// One classified key of a three-way merge.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes with members `base`, `key`, `ours`, `outcome`, `theirs` and
+/// `workspace`; an absent value is `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SchemaMergeEntry {
     key: SchemaMergeKey,
     base: Option<SchemaMergeItem>,
@@ -161,8 +179,11 @@ impl SchemaMergeEntry {
 
 /// Every key a head or the workspace changed, in key order.
 ///
-/// Keys that no schema changed relative to the base are omitted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Keys that no schema changed relative to the base are omitted. Serializes
+/// as the array of entries; displays one block per entry: the outcome and the
+/// key, then the four values, a fact as its canonical JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub struct SchemaMergeReport {
     entries: Vec<SchemaMergeEntry>,
 }
@@ -173,12 +194,82 @@ impl SchemaMergeReport {
         &self.entries
     }
 
+    /// Return the canonical JSON array of the entries.
+    pub fn canonical_json(&self) -> Result<Vec<u8>, Diagnostic> {
+        to_canonical_json(self)
+    }
+
     fn dropped(&self) -> usize {
         self.entries
             .iter()
             .filter(|entry| matches!(entry.outcome, SchemaMergeOutcome::Dropped(_)))
             .count()
     }
+}
+
+impl fmt::Display for SchemaMergeReport {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, entry) in self.entries.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str("\n")?;
+            }
+            entry.fmt(formatter)?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for SchemaMergeEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let side = |side: &SchemaMergeSide| match side {
+            SchemaMergeSide::Ours => "ours",
+            SchemaMergeSide::Theirs => "theirs",
+            SchemaMergeSide::Both => "both",
+        };
+        match &self.outcome {
+            SchemaMergeOutcome::Kept(s) => write!(formatter, "kept {}", side(s)),
+            SchemaMergeOutcome::Dropped(s) => write!(formatter, "dropped {}", side(s)),
+            SchemaMergeOutcome::Structural { side: s, cause } => {
+                write!(formatter, "structural {} ({})", side(s), cause.as_str())
+            }
+            SchemaMergeOutcome::Overridden(s) => write!(formatter, "overridden {}", side(s)),
+            SchemaMergeOutcome::Conflict(kind) => formatter.write_str(match kind {
+                SchemaConflictKind::AddAdd => "conflict add_add",
+                SchemaConflictKind::ModifyModify => "conflict modify_modify",
+                SchemaConflictKind::ModifyDelete => "conflict modify_delete",
+            }),
+            SchemaMergeOutcome::WorkspaceOnly => formatter.write_str("workspace_only"),
+        }?;
+        match &self.key {
+            SchemaMergeKey::Declaration(label) => {
+                write!(formatter, ": declaration {}", label.as_str())
+            }
+            SchemaMergeKey::Sub(id) => write!(formatter, ": sub {}", json(id)),
+            SchemaMergeKey::Fact(id) => write!(formatter, ": {}", json(id)),
+            SchemaMergeKey::Capability(id) => write!(formatter, ": capability {}", id.as_str()),
+        }?;
+        for (name, value) in [
+            ("base", &self.base),
+            ("ours", &self.ours),
+            ("theirs", &self.theirs),
+            ("workspace", &self.workspace),
+        ] {
+            let value = match value {
+                None => "absent".to_owned(),
+                Some(SchemaMergeItem::Fact(fact)) => json(fact),
+                Some(SchemaMergeItem::Capability(_)) => "required".to_owned(),
+            };
+            write!(formatter, "\n  {name}: {value}")?;
+        }
+        Ok(())
+    }
+}
+
+fn json(value: &impl Serialize) -> String {
+    to_canonical_json(value)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_else(|| "<over the canonical ceiling>".to_owned())
 }
 
 /// Why a merge of divergent histories cannot proceed.
@@ -404,12 +495,51 @@ fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
     Ok(items)
 }
 
+/// The schema a transplanted step reaches: the per-key merge of `base`,
+/// `start` and `side` (the head the arm starts at, and the transplanted side
+/// after the step), where a conflicting key, or a key the merge report found
+/// structural, takes the workspace's value. `None` when that schema does not
+/// validate, which happens when a side's change is valid only together with
+/// a later step; the arm then reaches it with a later delta.
+pub(crate) fn merged_schema(
+    base: &DeclaredSchema,
+    start: &DeclaredSchema,
+    side: &DeclaredSchema,
+    workspace: &DeclaredSchema,
+    structural: &BTreeSet<SchemaMergeKey>,
+    context: &ManagedDeltaContext,
+) -> Result<Option<DeclaredSchema>, Diagnostic> {
+    let [b, o, t, w] = [base, start, side, workspace].map(items);
+    let (b, o, t, w) = (b?, o?, t?, w?);
+    let mut merged = Items::new();
+    for key in b.keys().chain(o.keys()).chain(t.keys()) {
+        let value = match classify(b.get(key), o.get(key), t.get(key)) {
+            Change::Unchanged => b.get(key),
+            Change::Changed(_, value) if !structural.contains(key) => value,
+            Change::Changed(..) | Change::Conflict(_) => w.get(key),
+        };
+        if let Some(value) = value {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(validated(&merged, workspace.format(), context).ok())
+}
+
 /// Validate a schema the way the workspace compiler and `make` would.
 fn validate(
     items: &Items,
     format: FormatVersion,
     context: &ManagedDeltaContext,
 ) -> Result<(), DeltaError> {
+    validated(items, format, context).map(|_| ())
+}
+
+/// Assemble `items` and validate the result as [`validate`] does.
+fn validated(
+    items: &Items,
+    format: FormatVersion,
+    context: &ManagedDeltaContext,
+) -> Result<DeclaredSchema, DeltaError> {
     let span = SourceSpan::new(
         DocumentId::new("typebridge.schema-merge.candidate")?,
         0,
@@ -432,7 +562,7 @@ fn validate(
     managed_schema_state(&declared, context)?;
     FactDependencyGraph::from_declared(&declared)?.validate_complete()?;
     references(declared.facts())?;
-    Ok(())
+    Ok(declared)
 }
 
 /// Direct fact dependencies of one schema, function bodies included.

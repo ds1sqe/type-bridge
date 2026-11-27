@@ -308,13 +308,20 @@ impl MigrationHistoryGraph {
     }
 
     /// Return the implicit default head, rejecting ambiguous multi-head history.
+    ///
+    /// The refusal, `migration_history_ambiguous_default_head`, lists the
+    /// `heads` and carries a `hint` naming `migration merge` and
+    /// `migration rebase`.
     pub fn default_head(&self) -> Result<Option<&MigrationId>, Diagnostic> {
         match self.heads.as_slice() {
             [] => Ok(None),
             [head] => Ok(Some(head)),
-            _ => Err(graph_failure(
-                "migration_history_ambiguous_default_head",
-                "implicit default head is ambiguous in a multi-head history",
+            heads => Err(divergent_heads(
+                graph_failure(
+                    "migration_history_ambiguous_default_head",
+                    "implicit default head is ambiguous in a multi-head history",
+                ),
+                heads,
             )),
         }
     }
@@ -484,7 +491,7 @@ impl MigrationHistoryGraph {
     }
 
     /// Return `id` and every ancestor of it.
-    fn lineage(&self, id: &MigrationId) -> BTreeSet<MigrationId> {
+    pub(crate) fn lineage(&self, id: &MigrationId) -> BTreeSet<MigrationId> {
         let mut lineage = reachable(id, &self.parents);
         lineage.insert(id.clone());
         lineage
@@ -848,10 +855,13 @@ pub fn discover_history_for_profile_upgrade_in(
             ));
         }
         [head] => head.clone(),
-        _ => {
-            return Err(upgrade_failure(
-                "migration_upgrade_profile_divergent_heads",
-                "a profile upgrade needs one history head; merge the heads first",
+        heads => {
+            return Err(divergent_heads(
+                upgrade_failure(
+                    "migration_upgrade_profile_divergent_heads",
+                    "a profile upgrade needs one history head; merge the heads first",
+                ),
+                heads,
             ));
         }
     };
@@ -1419,7 +1429,18 @@ fn order_rollback_subset(
     Ok(order)
 }
 
-fn display_id(id: &MigrationId) -> String {
+/// Name the heads of a refused multi-head history and how to join them.
+fn divergent_heads(refusal: Diagnostic, heads: &[MigrationId]) -> Diagnostic {
+    refusal
+        .with_detail("heads", heads.iter().map(display_id).collect::<Vec<_>>())
+        .with_detail(
+            "hint",
+            "join the heads with `type-bridge migration merge --name <name>`, or move an \
+             unpublished branch with `type-bridge migration rebase --onto <head>`",
+        )
+}
+
+pub(crate) fn display_id(id: &MigrationId) -> String {
     format!("{}/{}", id.app_label().as_str(), id.name().as_str())
 }
 

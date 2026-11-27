@@ -15,6 +15,7 @@ mod legacy;
 pub mod lowering;
 mod manifest;
 mod merge;
+mod merge_history;
 mod policy;
 pub mod profile;
 mod rollback_plan;
@@ -91,6 +92,10 @@ pub use manifest::{
 pub use merge::{
     MigrationMergeError, SchemaConflictKind, SchemaMergeEntry, SchemaMergeItem, SchemaMergeKey,
     SchemaMergeOutcome, SchemaMergeReport, SchemaMergeSide, merge_declared_schemas,
+};
+pub use merge_history::{
+    GeneratedMerge, MigrationMergeRequest, generate_merge_migration, render_join_preview,
+    select_merge_heads,
 };
 pub use policy::{MigrationApplyApproval, MigrationSafetyPolicy, SafetyPolicyDecision};
 pub use rollback_plan::{

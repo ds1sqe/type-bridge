@@ -1,0 +1,580 @@
+//! `migration merge` in the library: transplanting each head's branch onto
+//! the other (backfills and data steps included), the join, head selection,
+//! the join preview and the two-head refusal hint.
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use type_bridge_contract::capability::CapabilitySet;
+use type_bridge_contract::codec::FormatVersion;
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
+use type_bridge_contract::fingerprint::SemanticProfileId;
+use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::migration::{MigrationId, MigrationStepId};
+use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
+use type_bridge_contract::migration_backfill::{
+    AttributeBackfillPlan, BackfillPartition, BackfillReverseProgram,
+};
+use type_bridge_contract::migration_data::{DataProgram, DataStep};
+use type_bridge_contract::query_plan::{
+    InsertThing, Operation, PlanSpec, QueryOutput, QueryPlan, Stage, TypeMatchMode, WriteReturns,
+};
+use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact};
+use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state};
+use type_bridge_schema_compat::typeql_to_declared;
+use type_bridge_schema_migration::{
+    BackfillMigrationGenerationRequest, GeneratedMerge, MigrationGenerationOutcome,
+    MigrationGenerationRequest, MigrationHistoryGraph, MigrationMergeBase, MigrationMergeError,
+    MigrationMergeRequest, SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide,
+    VerifiedSchemaMigrationManifest, discover_verified_migration_chain, encode_verified_manifest,
+    generate_backfill_migration, generate_data_migration, generate_merge_migration,
+    generate_next_migration, migration_runtime_capability_vocabulary, render_join_preview,
+    select_merge_heads,
+};
+
+fn context() -> ManagedDeltaContext {
+    ManagedDeltaContext::new(
+        ManagedScopeId::new("merge-schema").unwrap(),
+        SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+        migration_runtime_capability_vocabulary().unwrap(),
+    )
+}
+
+fn schema(text: &str) -> DeclaredSchema {
+    if text.is_empty() {
+        return DeclaredSchema::from_facts(
+            FormatVersion::V1,
+            CapabilitySet::new(),
+            Vec::<SourcedSchemaFact>::new(),
+        )
+        .unwrap();
+    }
+    typeql_to_declared(
+        DocumentId::new("merge-history.tql").unwrap(),
+        &format!("define {text}"),
+    )
+    .unwrap_or_else(|error| panic!("fixture schema `{text}`: {error}"))
+}
+
+fn id(name: &str) -> MigrationId {
+    MigrationId::new("example", name).unwrap()
+}
+
+/// A history authored the way `migration make` authors it, one branch at a time.
+#[derive(Default)]
+struct History(Vec<VerifiedSchemaMigrationManifest>);
+
+impl History {
+    fn graph(&self) -> MigrationHistoryGraph {
+        MigrationHistoryGraph::from_verified(self.0.clone()).unwrap()
+    }
+
+    /// The graph of `head` and its ancestors, whose sole head is `head`.
+    fn branch(&self, head: Option<&str>) -> MigrationHistoryGraph {
+        let mut keep = BTreeSet::new();
+        let mut pending = head.map(id).into_iter().collect::<Vec<_>>();
+        while let Some(next) = pending.pop() {
+            let manifest = self.0.iter().find(|m| m.id() == &next).unwrap();
+            pending.extend(manifest.parents().iter().cloned());
+            keep.insert(next);
+        }
+        MigrationHistoryGraph::from_verified(
+            self.0.iter().filter(|m| keep.contains(m.id())).cloned(),
+        )
+        .unwrap()
+    }
+
+    fn target(&self, name: &str) -> DeclaredSchema {
+        let graph = self.graph();
+        graph.manifest(&id(name)).unwrap().target_schema().clone()
+    }
+
+    fn make(&mut self, parent: Option<&str>, name: &str, target: &str) -> String {
+        let MigrationGenerationOutcome::Generated(generated) = generate_next_migration(
+            &self.branch(parent),
+            &MigrationGenerationRequest {
+                app_label: "example",
+                base_name: name,
+                genesis_source: &schema(""),
+                desired: &schema(target),
+                context: &context(),
+            },
+        )
+        .unwrap() else {
+            panic!("{name} changes the schema");
+        };
+        self.push(generated.manifest().clone())
+    }
+
+    fn push(&mut self, manifest: VerifiedSchemaMigrationManifest) -> String {
+        let name = manifest.id().name().as_str().to_owned();
+        self.0.push(manifest);
+        name
+    }
+
+    fn merge(&self, workspace: &str) -> Result<GeneratedMerge, MigrationMergeError> {
+        let graph = self.graph();
+        let heads = select_merge_heads(&graph, None).unwrap();
+        generate_merge_migration(
+            &graph,
+            &MigrationMergeRequest {
+                app_label: "example",
+                base_name: "sync",
+                heads: &heads,
+                genesis_source: &schema(""),
+                desired: &schema(workspace),
+                context: &context(),
+            },
+        )
+    }
+}
+
+const BASE: &str = "entity person, owns person-id @key, owns name; \
+    attribute person-id, value string; attribute name, value string;";
+const OURS: &str = "entity person, owns person-id @key, owns name, owns nickname @card(0..1); \
+    entity company, owns name; attribute person-id, value string; \
+    attribute name, value string; attribute nickname, value string;";
+const EXPAND: &str = "entity person, owns person-id @key, owns name, owns full-name, \
+    owns nickname @card(0..3); attribute person-id, value string; attribute name, value string; \
+    attribute full-name, value string; attribute nickname, value string;";
+const CONTRACT: &str = "entity person, owns person-id @key, owns full-name, \
+    owns nickname @card(0..3); attribute person-id, value string; \
+    attribute full-name, value string; attribute nickname, value string;";
+/// Both sides kept; `name` stays because `company` owns it, and the
+/// nickname cardinality both sides added differently is resolved.
+const MERGED: &str = "entity person, owns person-id @key, owns full-name, \
+    owns nickname @card(0..2); entity company, owns name; attribute person-id, value string; \
+    attribute name, value string; attribute full-name, value string; \
+    attribute nickname, value string;";
+
+/// base -> ours (company, nickname); base -> theirs: expand (full-name),
+/// backfill (name -> full-name), contract (drop name).
+fn diverged() -> History {
+    let mut history = History::default();
+    let base = history.make(None, "initial", BASE);
+    history.make(Some(&base), "company", OURS);
+    let expand = history.make(Some(&base), "full-name", EXPAND);
+    let semantics = managed_schema_state(&history.target(&expand), &context())
+        .unwrap()
+        .managed_semantic_schema()
+        .clone();
+    let plan = AttributeBackfillPlan::new(
+        TypeId::new(TypeKind::Entity, "person").unwrap(),
+        AttributeId::new("name").unwrap(),
+        AttributeId::new("full-name").unwrap(),
+        TypeMatchMode::Isa,
+        BackfillPartition::new(128, AttributeId::new("person-id").unwrap()).unwrap(),
+        semantics,
+        Some(BackfillReverseProgram::RemoveEqualCopiedDestination),
+    )
+    .unwrap();
+    let backfill = generate_backfill_migration(
+        &history.branch(Some(&expand)),
+        &BackfillMigrationGenerationRequest {
+            app_label: "example",
+            base_name: "copy-name",
+            genesis_source: &schema(""),
+            desired: &schema(EXPAND),
+            plan: &plan,
+            context: &context(),
+        },
+    )
+    .unwrap();
+    let backfill = history.push(backfill.manifest().clone());
+    history.make(Some(&backfill), "drop-name", CONTRACT);
+    history
+}
+
+fn step_ids(manifest: &VerifiedSchemaMigrationManifest) -> Vec<String> {
+    manifest
+        .steps()
+        .iter()
+        .map(|step| step.id().as_str().to_owned())
+        .collect()
+}
+
+fn code(diagnostic: &Diagnostic) -> &str {
+    diagnostic.code().as_str()
+}
+
+#[test]
+fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
+    let history = diverged();
+    let merge = history
+        .merge(MERGED)
+        .expect("the merged workspace keeps both sides");
+    assert_eq!(merge.heads(), &[id("0002_company"), id("0004_drop-name")]);
+    assert_eq!(
+        merge.base(),
+        &MigrationMergeBase::Migration(id("0001_initial"))
+    );
+    let [arm1, arm2] = merge.arms() else {
+        panic!("both heads need an arm");
+    };
+
+    // Head 1 replays expand, backfill and contract: the backfill is re-bound
+    // to the arm's schema between the two deltas.
+    let arm1 = arm1.manifest();
+    assert_eq!(arm1.id(), &id("0005_sync-arm-1"));
+    assert_eq!(arm1.parents(), [id("0002_company")]);
+    assert_eq!(
+        step_ids(arm1),
+        ["t0-schema-delta", "t1-backfill", "t2-schema-delta"]
+    );
+    // The verified arm proves the plan binds its exact intermediate schema,
+    // which is neither the original branch's nor the arm's source.
+    let (_, plan) = arm1.steps()[1].as_backfill().unwrap();
+    let graph = history.graph();
+    let original = graph.manifest(&id("0003_copy-name")).unwrap();
+    let (_, original) = original.steps()[0].as_backfill().unwrap();
+    assert_eq!(
+        (plan.owner(), plan.source(), plan.destination()),
+        (original.owner(), original.source(), original.destination())
+    );
+    assert_ne!(plan.managed_semantics(), original.managed_semantics());
+    assert_ne!(
+        plan.managed_semantics(),
+        arm1.source_state().managed_semantic_schema()
+    );
+    assert_eq!(arm1.safety(), SafetyClass::Destructive);
+
+    // Head 2 replays the other side's one migration; narrowing the conflicting
+    // cardinality to the workspace's value re-derives its own assertion.
+    let arm2 = arm2.manifest();
+    assert_eq!(arm2.parents(), [id("0004_drop-name")]);
+    let ids = step_ids(arm2);
+    assert_eq!(ids.last().map(String::as_str), Some("t0-schema-delta"));
+    assert!(
+        ids[..ids.len() - 1]
+            .iter()
+            .all(|id| id.starts_with("t0-schema-delta-assert-")),
+        "{ids:?}"
+    );
+    assert!(
+        ids.len() > 1,
+        "the narrowed cardinality is asserted: {ids:?}"
+    );
+
+    let workspace = managed_schema_state(&schema(MERGED), &context()).unwrap();
+    for arm in [arm1, arm2] {
+        assert_eq!(arm.target_state(), &workspace);
+    }
+    let join = merge.join().manifest();
+    assert!(join.is_join());
+    assert_eq!(join.id(), &id("0005_sync"));
+    assert_eq!(
+        join.parents(),
+        [id("0005_sync-arm-1"), id("0005_sync-arm-2")]
+    );
+    assert_eq!(join.target_state(), &workspace);
+    assert!(merge.opaque_transplants().is_empty());
+
+    // One conflict and one structural case are reported, nothing dropped.
+    let outcomes = merge
+        .report()
+        .entries()
+        .iter()
+        .map(|entry| entry.outcome().clone())
+        .collect::<Vec<_>>();
+    assert!(outcomes.contains(&SchemaMergeOutcome::Conflict(SchemaConflictKind::AddAdd)));
+    assert!(outcomes.iter().any(|outcome| matches!(
+        outcome,
+        SchemaMergeOutcome::Structural {
+            side: SchemaMergeSide::Theirs,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
+    let history = diverged();
+    let merge = history.merge(MERGED).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for manifest in history
+        .0
+        .iter()
+        .chain(merge.arms().iter().map(|arm| arm.manifest()))
+        .chain([merge.join().manifest()])
+    {
+        fs::write(
+            directory.path().join(format!(
+                "{}.tbmigration.json",
+                manifest.id().name().as_str()
+            )),
+            encode_verified_manifest(manifest).unwrap(),
+        )
+        .unwrap();
+    }
+    let graph = discover_verified_migration_chain(directory.path(), &schema(""), &context())
+        .expect("arms and join re-verify from their exact sources");
+    assert_eq!(graph.heads(), [id("0005_sync")]);
+    let target = BTreeSet::from([id("0005_sync")]);
+    for (head, arm) in [
+        ("0002_company", "0005_sync-arm-1"),
+        ("0004_drop-name", "0005_sync-arm-2"),
+    ] {
+        let applied = graph
+            .plan_apply(&BTreeSet::new(), &BTreeSet::from([id(head)]))
+            .unwrap()
+            .into_iter()
+            .collect();
+        assert_eq!(
+            graph.plan_apply(&applied, &target).unwrap(),
+            [id(arm), id("0005_sync")]
+        );
+    }
+
+    // The join preview is the comment preview, re-rendered from history.
+    let preview = render_join_preview(&graph, &id("0005_sync"), &schema(""), &context()).unwrap();
+    assert_eq!(preview, merge.join_preview());
+    assert!(preview.ends_with('\n'));
+    assert!(
+        preview.lines().all(|line| line.starts_with("--")),
+        "{preview}"
+    );
+    for expected in [
+        "-- join example/0005_sync: no steps; a database applies one parent, then the join",
+        "-- base: example/0001_initial",
+        "-- ours: example/0002_company",
+        "-- theirs: example/0004_drop-name",
+        "-- arm example/0005_sync-arm-1 brings example/0002_company to the merged schema",
+        "-- arm example/0005_sync-arm-2 brings example/0004_drop-name to the merged schema",
+        "-- report:",
+    ] {
+        assert!(
+            preview.lines().any(|line| line == expected),
+            "{expected}\n{preview}"
+        );
+    }
+    assert!(preview.contains("--   conflict add_add: "), "{preview}");
+    assert!(preview.contains("--   structural theirs ("), "{preview}");
+}
+
+#[test]
+fn a_workspace_that_kept_one_side_is_refused_with_its_dropped_changes() {
+    let history = diverged();
+    let Err(MigrationMergeError::Refused(report)) = history.merge(OURS) else {
+        panic!("keeping only ours drops theirs");
+    };
+    let dropped = report
+        .entries()
+        .iter()
+        .filter(|entry| entry.outcome() == &SchemaMergeOutcome::Dropped(SchemaMergeSide::Theirs))
+        .count();
+    assert!(dropped > 0);
+    // The report's canonical JSON: one object per entry, tagged values.
+    let json: serde_json::Value =
+        serde_json::from_slice(&report.canonical_json().unwrap()).unwrap();
+    let entry = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| {
+            entry["key"] == serde_json::json!({"kind": "declaration", "value": "full-name"})
+        })
+        .expect("the dropped full-name declaration");
+    assert_eq!(
+        entry["outcome"],
+        serde_json::json!({"kind": "dropped", "value": "theirs"})
+    );
+    assert_eq!(entry["base"], serde_json::Value::Null);
+    assert_eq!(entry["workspace"], serde_json::Value::Null);
+    assert_eq!(entry["theirs"]["kind"], "fact");
+    assert_eq!(entry["theirs"]["value"]["kind"], "type");
+    assert_eq!(
+        code(&MigrationMergeError::Refused(report).diagnostic()),
+        "migration_merge_dropped_change"
+    );
+}
+
+#[test]
+fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_data() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    history.make(Some(&base), "a", "entity person; entity company;");
+    history.make(
+        Some(&base),
+        "b",
+        "entity person; entity company; entity team;",
+    );
+    let merge = history
+        .merge("entity person; entity company; entity team;")
+        .unwrap();
+    let [arm] = merge.arms() else {
+        panic!("only head a needs work");
+    };
+    assert_eq!(arm.manifest().parents(), [id("0002_a")]);
+    assert_eq!(
+        merge.join().manifest().parents(),
+        [id("0002_b"), id("0003_sync-arm-1")]
+    );
+    assert!(
+        merge
+            .join_preview()
+            .contains("-- head example/0002_b is already at the merged schema\n")
+    );
+
+    // The other side's data step must still run on databases at head a.
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    history.make(Some(&base), "a", "entity person; entity company;");
+    let (plan, _) = person_plan(&history.target(&base));
+    let data = generate_data_migration(
+        &history.branch(Some(&base)),
+        &MigrationGenerationRequest {
+            app_label: "example",
+            base_name: "seed",
+            genesis_source: &schema(""),
+            desired: &schema("entity person;"),
+            context: &context(),
+        },
+        &[
+            DataStep::new(
+                MigrationStepId::new("plan").unwrap(),
+                DataProgram::Plan {
+                    plan: Box::new(plan),
+                },
+                None,
+            )
+            .unwrap(),
+            DataStep::new(
+                MigrationStepId::new("raw").unwrap(),
+                DataProgram::Typeql {
+                    text: "insert $p isa person;".to_owned(),
+                },
+                None,
+            )
+            .unwrap(),
+        ],
+    )
+    .unwrap();
+    history.push(data.manifest().clone());
+    let merge = history.merge("entity person; entity company;").unwrap();
+    let [arm1, arm2] = merge.arms() else {
+        panic!("head a is at the merged schema, but must run the seed");
+    };
+    let arm1 = arm1.manifest();
+    assert_eq!(arm1.parents(), [id("0002_a")]);
+    assert_eq!(step_ids(arm1), ["t0-plan", "t0-raw"]);
+    assert_eq!(arm1.safety(), SafetyClass::Opaque);
+    // The query plan is re-bound to the arm's schema; TypeQL is copied.
+    let DataProgram::Plan { plan } = arm1.steps()[0].as_data().unwrap().forward() else {
+        panic!("a plan program stays a plan program");
+    };
+    assert_eq!(
+        plan.managed_semantics(),
+        arm1.source_state().managed_semantic_schema()
+    );
+    assert_eq!(
+        merge.opaque_transplants(),
+        [(
+            id("0003_sync-arm-1"),
+            MigrationStepId::new("t0-raw").unwrap()
+        )]
+    );
+    assert_eq!(step_ids(arm2.manifest()), ["t0-schema-delta"]);
+}
+
+#[test]
+fn heads_are_selected_or_refused_by_count_and_membership() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    let single = history.graph();
+    let error = select_merge_heads(&single, None).unwrap_err();
+    assert_eq!(code(&error), "migration_merge_not_divergent");
+
+    for (name, target) in [
+        ("a", "entity person; entity a;"),
+        ("b", "entity person; entity b;"),
+        ("c", "entity person; entity c;"),
+    ] {
+        history.make(Some(&base), name, target);
+    }
+    let graph = history.graph();
+    let error = select_merge_heads(&graph, None).unwrap_err();
+    assert_eq!(code(&error), "migration_merge_heads_required");
+    assert!(matches!(
+        error.details().get("heads"),
+        Some(DiagnosticDetailValue::TextList(heads)) if heads.len() == 3
+    ));
+    assert_eq!(
+        select_merge_heads(&graph, Some(&[id("0002_c"), id("0002_a")])).unwrap(),
+        [id("0002_a"), id("0002_c")]
+    );
+    for (pair, expected) in [
+        (
+            [id("0002_a"), id("0002_a")],
+            "migration_merge_heads_required",
+        ),
+        (
+            [id("0001_initial"), id("0002_a")],
+            "migration_merge_heads_required",
+        ),
+        (
+            [id("0009_absent"), id("0002_a")],
+            "migration_merge_unknown_head",
+        ),
+    ] {
+        assert_eq!(
+            code(&select_merge_heads(&graph, Some(&pair)).unwrap_err()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn the_two_head_refusal_names_the_heads_and_the_commands_that_join_them() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    history.make(Some(&base), "a", "entity person; entity a;");
+    history.make(Some(&base), "b", "entity person; entity b;");
+    let error = history.graph().default_head().unwrap_err();
+    assert_eq!(code(&error), "migration_history_ambiguous_default_head");
+    assert!(matches!(
+        error.details().get("heads"),
+        Some(DiagnosticDetailValue::TextList(heads))
+            if heads == &["example/0002_a".to_owned(), "example/0002_b".to_owned()]
+    ));
+    let Some(DiagnosticDetailValue::Text(hint)) = error.details().get("hint") else {
+        panic!("the refusal carries a hint");
+    };
+    assert!(hint.contains("migration merge --name <name>"), "{hint}");
+    assert!(hint.contains("migration rebase --onto <head>"), "{hint}");
+}
+
+/// A plan program inserting one person, bound to `schema`.
+fn person_plan(schema: &DeclaredSchema) -> (QueryPlan, BindingId) {
+    let binding = BindingId::new(0).unwrap();
+    let plan = QueryPlan::new(
+        PlanSpec {
+            bindings: vec![AssertionBinding::new(
+                binding,
+                QueryVariable::new("person").unwrap(),
+            )],
+            inputs: vec![],
+            given_rows: None,
+            operation: Operation::Write {
+                returns: WriteReturns::Matched,
+            },
+            pipeline: vec![Stage::Insert {
+                things: vec![InsertThing {
+                    binding,
+                    type_id: TypeId::new(TypeKind::Entity, "person").unwrap(),
+                    fields: vec![],
+                    players: vec![],
+                }],
+            }],
+            output: QueryOutput::Rows { columns: vec![] },
+            managed_semantics: managed_schema_state(schema, &context())
+                .unwrap()
+                .managed_semantic_schema()
+                .clone(),
+            functions: vec![],
+        },
+        schema,
+    )
+    .unwrap();
+    (plan, binding)
+}

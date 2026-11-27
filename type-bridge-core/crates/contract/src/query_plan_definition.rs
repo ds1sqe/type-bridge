@@ -1189,6 +1189,18 @@ impl QueryPlan {
                 self.pipeline == source.pipeline && self.functions == source.functions;
         }
     }
+    /// Rebuild this program against another schema, bound to its managed
+    /// semantics. Every schema reference is validated again under the
+    /// plan's limits; the program itself is unchanged.
+    pub fn rebind(
+        &self,
+        managed_semantics: ManagedSemanticSchemaFingerprint,
+        schema: &DeclaredSchema,
+    ) -> Result<Self, Diagnostic> {
+        let mut spec = self.spec();
+        spec.managed_semantics = managed_semantics;
+        Self::new_with_limits(spec, schema, self.limits)
+    }
     fn spec(&self) -> PlanSpec {
         PlanSpec {
             bindings: self.bindings.clone(),
