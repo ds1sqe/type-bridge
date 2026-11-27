@@ -23,6 +23,11 @@ from type_bridge_core import (
     ProxyConnection,
     PyDatabase,
     TypeBridgeError,
+    _step_insert,
+    _step_plan,
+    _StepProgram,
+    _StepThing,
+    _StepValue,
     plan_authority,
 )
 
@@ -227,3 +232,98 @@ def test_the_authority_is_fetched_on_demand_and_builds_plans_without_a_package(
         with connection.transaction("read") as tx:
             answers.append(tx.stage(plan))
     assert answers[0].result() == answers[1].result()
+
+
+# The native step layer: the design's purchase as three steps.
+_ITEM_JSON, _ACCOUNT_JSON = Item.__type_id__, Account.__type_id__
+_PURCHASE_JSON = Purchase.__type_id__
+
+
+def _owns_json(owner: type[Any], attribute: str) -> str:
+    return json.dumps({"owner": json.loads(owner.__type_id__), "attribute": attribute})
+
+
+def _role_json(label: str) -> str:
+    return json.dumps({"declaring_relation": "purchase", "label": label})
+
+
+def _item(item_id: str) -> _StepThing:
+    return _StepThing.get(_ITEM_JSON, "item-id", _StepValue.literal("string", item_id))
+
+
+def _step_purchase(
+    authority: PlanAuthority, order: str, item_id: str, account_id: str
+) -> _StepProgram:
+    item = _item(item_id)
+    item = item.and_(item.field("stock").compare("greater", _StepValue.literal("integer", 0)))
+    buyer = _StepThing.get(_ACCOUNT_JSON, "account-id", _StepValue.literal("string", account_id))
+    buyer = buyer.and_(item.field("price").compare("less_or_equal", buyer.field("balance")))
+    one = _StepValue.literal("integer", 1)
+    take = item.set(
+        [(_owns_json(Item, "stock"), _StepValue.arith("sub", item.field("stock"), one))]
+    )
+    charge = buyer.set(
+        [
+            (
+                _owns_json(Account, "balance"),
+                _StepValue.arith("sub", buyer.field("balance"), item.field("price")),
+            )
+        ]
+    )
+    record, _ = _step_insert(
+        _PURCHASE_JSON,
+        [(_owns_json(Purchase, "order-id"), _StepValue.literal("string", order))],
+        [(_role_json("buyer"), buyer), (_role_json("item"), item)],
+    )
+    return _StepProgram(_step_plan([take, charge, record]).count(), authority)
+
+
+def _sold_out(authority: PlanAuthority, item_id: str) -> _StepProgram:
+    item = _item(item_id)
+    item = item.and_(item.field("stock").compare("equal", _StepValue.literal("integer", 0)))
+    return _StepProgram(item.step().count(), authority)
+
+
+def test_the_step_purchase_explains_stages_and_fires_directly_and_over_the_proxy(
+    live: dict[str, Any],
+) -> None:
+    authority = _authority(live)
+    # Its own stock, so the builder purchases above leave it untouched.
+    seed = 'insert $i isa item, has item-id "I-step", has stock 1, has price 40; $a isa account, has account-id "A-step", has balance 100;'
+    first = _step_purchase(authority, "O-step-1", "I-step", "A-step")
+    second = _step_purchase(authority, "O-step-2", "I-step", "A-step")
+    [step] = json.loads(first.explain_json())["steps"]
+    assert step["plan"]["statements"][0].endswith("reduce $PlanCount = count;")
+    counted = [{"kind": "count", "value": 1}, {"kind": "count", "value": 0}]
+    sold_out = {"kind": "count", "value": 1}
+
+    db = _connect(live["direct_database"])
+    proxied = _connect(live["proxies"]["purchase"]["database"])
+    try:
+        db.execute_query(seed, "write")
+        proxied.execute_query(seed, "write")
+        direct = db.staged_transaction()
+        answers = [first.stage(direct), second.stage(direct)]
+        direct.commit()
+        assert [json.loads(answer.outcome_json()) for answer in answers] == counted
+        read = db.staged_transaction("read")
+        check = _sold_out(authority, "I-step").stage(read)
+        read.commit()
+        assert json.loads(check.outcome_json()) == sold_out
+        direct.close()
+        read.close()
+
+        connection = ProxyConnection.connect(authority, live["proxies"]["purchase"]["endpoint"])
+        remote = connection.transaction()
+        answers = [first.stage(remote), second.stage(remote)]
+        with pytest.raises(TypeBridgeError):
+            answers[0].outcome_json()
+        remote.commit()
+        assert [json.loads(answer.outcome_json()) for answer in answers] == counted
+        remote.close()
+        with connection.transaction("read") as tx:
+            check = _sold_out(authority, "I-step").stage(tx)
+        assert json.loads(check.outcome_json()) == sold_out
+    finally:
+        db.close()
+        proxied.close()

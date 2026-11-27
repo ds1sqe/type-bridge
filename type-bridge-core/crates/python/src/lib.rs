@@ -38,6 +38,7 @@ pub mod schema;
 mod sdk_profile_matrix;
 #[allow(deprecated)] // PyO3 tuple syntax for superclass initialization.
 mod staged_transaction_runtime;
+mod step_runtime;
 #[cfg(test)]
 mod test_isolation;
 mod validated_result_runtime;
@@ -244,6 +245,7 @@ fn type_bridge_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     plan_model_remote_runtime::register(m)?;
     proxy_connection_runtime::register(m)?;
     staged_transaction_runtime::register(m)?;
+    step_runtime::register(m)?;
     raw_runtime::register(m)?;
     plan_builder_runtime::register(m)?;
     perf_stages::register(m)?;

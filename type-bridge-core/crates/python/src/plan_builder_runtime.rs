@@ -30,7 +30,10 @@ use crate::plan_runtime::python_scalar;
 
 type ModelBulkCell<'py> = Option<(String, Bound<'py, PyAny>)>;
 
-fn plan_scalar(value_type: ValueTypeTag, value: &Bound<'_, PyAny>) -> PyResult<CanonicalValue> {
+pub(crate) fn plan_scalar(
+    value_type: ValueTypeTag,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<CanonicalValue> {
     if value_type == ValueTypeTag::String
         && let Ok(iid) = value.cast::<crate::iid::PyIid>()
     {

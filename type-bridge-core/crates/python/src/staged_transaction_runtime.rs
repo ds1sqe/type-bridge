@@ -73,11 +73,11 @@ pub(crate) fn parse_kind(kind: &str) -> PyResult<TransactionKind> {
     }
 }
 
-fn commit_error(error: &CommitError) -> PyErr {
+pub(crate) fn commit_error(error: &CommitError) -> PyErr {
     py_sdk_diagnostic(error.diagnostic())
 }
 
-fn pending_error(error: &PendingError) -> PyErr {
+pub(crate) fn pending_error(error: &PendingError) -> PyErr {
     match (error, error.sdk_diagnostic()) {
         (PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic), _) => {
             crate::errors::contract_error(diagnostic)
@@ -125,7 +125,10 @@ impl PyStagedTransaction {
         self
     }
 
-    fn with<T>(&self, operation: impl FnOnce(&mut Transaction) -> PyResult<T>) -> PyResult<T> {
+    pub(crate) fn with<T>(
+        &self,
+        operation: impl FnOnce(&mut Transaction) -> PyResult<T>,
+    ) -> PyResult<T> {
         let mut guard = self.inner.lock().expect("transaction lock poisoned");
         let transaction = guard.as_mut().ok_or_else(busy)?;
         operation(transaction)

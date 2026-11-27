@@ -37,6 +37,18 @@ _error = type_bridge_core._error
 # The plan builder's native seam; `type_bridge.plan` is its public surface.
 _PlanBuilderCore = type_bridge_core._PlanBuilderCore
 _Plan = type_bridge_core._Plan
+# Statements written as steps: the native layer under the typed step surface.
+_StepThing = type_bridge_core._StepThing
+_StepValue = type_bridge_core._StepValue
+_StepCondition = type_bridge_core._StepCondition
+_Step = type_bridge_core._Step
+_StepProgram = type_bridge_core._StepProgram
+_StagedStep = type_bridge_core._StagedStep
+_step_insert = type_bridge_core._step_insert
+_step_put = type_bridge_core._step_put
+_step_select = type_bridge_core._step_select
+_step_cross = type_bridge_core._step_cross
+_step_plan = type_bridge_core._step_plan
 # The perf drivers' stage recorder; only `--features perf-stages` builds,
 # never a shipped wheel, have it.
 if hasattr(type_bridge_core, "_perf_stages"):

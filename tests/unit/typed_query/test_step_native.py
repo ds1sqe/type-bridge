@@ -1,0 +1,143 @@
+"""The native step layer records the plan its builder calls stand for."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from type_bridge_core import (
+    PlanAuthority,
+    TypeBridgeError,
+    _PlanBuilderCore,
+    _Step,
+    _step_insert,
+    _step_plan,
+    _StepProgram,
+    _StepThing,
+    _StepValue,
+    plan_authority,
+)
+
+FIXTURE = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "plan_builder" / "purchase.json").read_text()
+)
+ITEM = '{"kind":"entity","label":"item"}'
+ACCOUNT = '{"kind":"entity","label":"account"}'
+PURCHASE = '{"kind":"relation","label":"purchase"}'
+BUYER = '{"declaring_relation":"purchase","label":"buyer"}'
+ITEM_ROLE = '{"declaring_relation":"purchase","label":"item"}'
+
+
+def _authority() -> PlanAuthority:
+    return plan_authority(
+        bytes.fromhex(FIXTURE["declared_hex"]), FIXTURE["scope"], FIXTURE["profile"]
+    )
+
+
+def _owns(owner: str, attribute: str) -> str:
+    return json.dumps({"owner": json.loads(owner), "attribute": attribute})
+
+
+def _text(value: str) -> _StepValue:
+    return _StepValue.literal("string", value)
+
+
+def _long(value: int) -> _StepValue:
+    return _StepValue.literal("integer", value)
+
+
+def step_purchase(order: str) -> _Step:
+    """The design's purchase as three steps: take, charge, record."""
+    item = _StepThing.get(ITEM, "item-id", _text("I1"))
+    item = item.and_(item.field("stock").compare("greater", _long(0)))
+    buyer = _StepThing.get(ACCOUNT, "account-id", _text("A1"))
+    buyer = buyer.and_(item.field("price").compare("less_or_equal", buyer.field("balance")))
+    take = item.set(
+        [(_owns(ITEM, "stock"), _StepValue.arith("sub", item.field("stock"), _long(1)))]
+    )
+    charge = buyer.set(
+        [
+            (
+                _owns(ACCOUNT, "balance"),
+                _StepValue.arith("sub", buyer.field("balance"), item.field("price")),
+            )
+        ]
+    )
+    record, _ = _step_insert(
+        PURCHASE,
+        [(_owns(PURCHASE, "order-id"), _text(order))],
+        [(BUYER, buyer), (ITEM_ROLE, item)],
+    )
+    return _step_plan([take, charge, record])
+
+
+def generated_purchase(order: str) -> bytes:
+    """The same purchase as generated code records it, values bound in place."""
+    core = _PlanBuilderCore()
+    item = core.exact(ITEM)
+    key = core.field(item, _owns(ITEM, "item-id"))
+    core.compare(
+        ("binding", key), "equal", ("input", core.bind_value(item, "item-id", "string", "I1"))
+    )
+    stock = core.field(item, _owns(ITEM, "stock"))
+    core.compare(
+        ("binding", stock), "greater", ("input", core.bind_value(item, "stock", "integer", 0))
+    )
+    buyer = core.exact(ACCOUNT)
+    account = core.field(buyer, _owns(ACCOUNT, "account-id"))
+    core.compare(
+        ("binding", account),
+        "equal",
+        ("input", core.bind_value(buyer, "account-id", "string", "A1")),
+    )
+    price = core.field(item, _owns(ITEM, "price"))
+    balance = core.field(buyer, _owns(ACCOUNT, "balance"))
+    core.compare(("binding", price), "less_or_equal", ("binding", balance))
+    one = core.bind_value(item, "stock", "integer", 1)
+    taken = core.expr_arith(
+        "sub", core.expr_operand(("binding", stock)), core.expr_operand(("input", one))
+    )
+    core.update(item, _owns(ITEM, "stock"), ("binding", core.let_value(item, "stock", taken)))
+    charged = core.expr_arith(
+        "sub", core.expr_operand(("binding", balance)), core.expr_operand(("binding", price))
+    )
+    core.update(
+        buyer, _owns(ACCOUNT, "balance"), ("binding", core.let_value(buyer, "balance", charged))
+    )
+    record = core.insert(PURCHASE)
+    value = core.bind_value(record, "order-id", "string", order)
+    core.thing_field(record, _owns(PURCHASE, "order-id"), ("input", value))
+    core.thing_player(record, BUYER, buyer)
+    core.thing_player(record, ITEM_ROLE, item)
+    return core.build(_authority()).canonical_bytes()
+
+
+def test_the_counted_step_purchase_records_the_generated_purchase() -> None:
+    program = _StepProgram(step_purchase("O1").count(), _authority())
+    assert program.plan_bytes() == [generated_purchase("O1")]
+    assert json.loads(program.result_json()) == {"kind": "count"}
+    assert program.writes()
+
+
+def test_a_step_program_explains_without_a_connection() -> None:
+    explanation = json.loads(_StepProgram(step_purchase("O1").count(), _authority()).explain_json())
+    [step] = explanation["steps"]
+    [statement] = step["plan"]["statements"]
+    # The server counts the written rows; no caller value is in the text.
+    assert statement.endswith("reduce $PlanCount = count;")
+    assert "O1" not in statement
+
+
+def test_a_plan_authority_alone_refuses_a_statement_answering_models() -> None:
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(step_purchase("O1"), _authority())
+    assert getattr(raised.value, "code", None) == "plan_returning_models_shape"
+
+
+def test_identities_and_spellings_are_checked_at_once() -> None:
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepThing.exact("not json")
+    assert getattr(raised.value, "code", None) == "invalid_model_identity"
+    with pytest.raises(TypeBridgeError):
+        _long(1).compare("roughly", _long(2))

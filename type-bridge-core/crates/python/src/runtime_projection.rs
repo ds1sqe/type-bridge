@@ -1497,6 +1497,14 @@ impl AuthoredPlanProjection {
 }
 
 impl PyRuntimeProjection {
+    /// The installation's shared model registry.
+    pub(crate) fn match_registry(&self) -> PyResult<Arc<DescriptorRegistry>> {
+        self.package
+            .projection
+            .shared_match_registry()
+            .map_err(py_orm_error)
+    }
+
     pub(crate) fn prepare_authored_plan(
         &self,
         plans: type_bridge_contract::query_plan::BuiltPlans,
