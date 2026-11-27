@@ -2199,8 +2199,7 @@ impl ProjectedBatchExecutor<'_> {
                     role,
                     first,
                     duplicate,
-                )
-                .stored_value());
+                ));
             }
             let mut projected = Vec::new();
             projected
@@ -2395,8 +2394,7 @@ impl ProjectedBatchExecutor<'_> {
                         "The provider role player repeated a projected reference key",
                         player_type,
                         field,
-                    )
-                    .stored_value());
+                    ));
                 }
             }
         }

@@ -631,10 +631,13 @@ impl SdkExecutionDiagnostic {
         Self::stable(SdkDiagnosticCategory::ResourceLimit, code, message)
     }
 
-    /// Construct a stable integrity diagnostic.
+    /// Construct a stable integrity diagnostic. A code the table files as
+    /// input names a rule a stored value broke, so it becomes
+    /// `stored_value_constraint_violation` with the code as detail `rule`
+    /// (see [`Self::stored_value`]), whatever the call site passes.
     #[must_use]
     pub fn integrity(code: SdkDiagnosticCode, message: SdkDiagnosticMessage) -> Self {
-        Self::stable(SdkDiagnosticCategory::Integrity, code, message)
+        Self::stable(SdkDiagnosticCategory::Integrity, code, message).stored_value()
     }
 
     /// Construct the fixed generated-package projection-evidence diagnostic.

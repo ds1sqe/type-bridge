@@ -4989,8 +4989,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     role_id,
                     first_index,
                     duplicate_index,
-                )
-                .stored_value());
+                ));
             }
         }
 

@@ -2292,7 +2292,8 @@ mod stored_value_tests {
             SdkDiagnosticCode::new("duplicate_reference_key").unwrap(),
             SdkDiagnosticMessage::new("two rows share a reference key").unwrap(),
         );
-        let stored = integrity.stored_value();
+        // The constructor itself turns an input code into a stored value.
+        let stored = integrity;
         assert_eq!(stored.code().as_str(), "stored_value_constraint_violation");
         let form = serde_json::to_value(stored.error_json()).unwrap();
         assert_eq!(
@@ -2303,9 +2304,6 @@ mod stored_value_tests {
             SdkDiagnosticCode::new("hydrated_member_unknown").unwrap(),
             SdkDiagnosticMessage::new("unknown member").unwrap(),
         );
-        assert_eq!(
-            other.stored_value().code().as_str(),
-            "hydrated_member_unknown"
-        );
+        assert_eq!(other.code().as_str(), "hydrated_member_unknown");
     }
 }

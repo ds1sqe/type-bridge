@@ -583,7 +583,22 @@ fn hydration_only_scalar_and_reference_constructors_classify_provider_evidence_a
     )
     .unwrap_err();
     assert_stored(&scalar, "regex_constraint_violation");
-    assert_eq!(scalar.path(), [SdkDiagnosticPathSegment::Type(nickname)],);
+    assert_eq!(
+        scalar.path(),
+        [SdkDiagnosticPathSegment::Type(nickname.clone())],
+    );
+    // A stored double the canonical type refuses is a stored value too.
+    let not_canonical = ProjectedAttributeValue::try_from_hydrated_attribute_value(
+        &installed,
+        nickname.clone(),
+        &AttributeValue::Double(f64::NAN),
+    )
+    .unwrap_err();
+    assert_stored(&not_canonical, "wrong_scalar_domain");
+    assert_eq!(
+        not_canonical.path(),
+        [SdkDiagnosticPathSegment::Type(nickname)],
+    );
 
     let person = type_id(TypeKind::Entity, "person");
     let reference = ProjectedReference::try_new_for_hydration(
