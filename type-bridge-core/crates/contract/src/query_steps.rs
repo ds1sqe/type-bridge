@@ -728,18 +728,42 @@ pub struct Recorded {
 /// one more row so that a truncated answer is refused.
 pub const DEFAULT_ROWS: u64 = 100_000;
 
+/// One pattern scope: the leading match, or a nested `not`, `or` branch or
+/// `try`.
+#[derive(Default)]
+struct Scope {
+    /// Things declared here; a `not` or `or` keeps them to itself.
+    things: Vec<usize>,
+    /// Conditions emitted here, by identity.
+    conditions: BTreeSet<usize>,
+    local: bool,
+}
+
 struct Flatten {
     builder: PlanBuilder,
     things: BTreeMap<usize, BindingId>,
     keyed: BTreeSet<usize>,
-    /// Operands recorded outside any nested pattern, by value identity, so
-    /// a value used twice (a sort key that is also selected) is one binding.
+    /// Operands recorded in the leading match, by value identity, so a
+    /// value used twice (a sort key that is also selected) is one binding.
     operands: BTreeMap<usize, QueryOperand>,
-    depth: usize,
+    /// The leading match first; the innermost nested scope last.
+    scopes: Vec<Scope>,
+    /// Inside a condition every field read is a fresh binding, as typed
+    /// reads record a predicate: two comparisons of a multi-valued
+    /// attribute are about two values.
+    fresh: bool,
+    /// The leading match matches a thing, so the plan runs once per row.
+    matched: bool,
+    /// Optional columns' things matched inside their `try`.
+    in_try: BTreeSet<usize>,
 }
 
 fn identity(thing: &Thing) -> usize {
     Arc::as_ptr(&thing.root) as *const () as usize
+}
+
+fn condition_identity(condition: &Condition) -> usize {
+    Arc::as_ptr(&condition.0) as *const () as usize
 }
 
 /// The things a value reads.
@@ -759,17 +783,35 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
     }
 }
 
+fn unbound(message: &'static str) -> Diagnostic {
+    Diagnostic::new(ErrorCode::QUERY_PLAN_STEP_VALUE_UNBOUND, message)
+}
+
 fn binding_of(operand: QueryOperand, message: &'static str) -> Result<BindingId, Diagnostic> {
     match operand {
         QueryOperand::Binding { binding } => Ok(binding),
-        _ => Err(Diagnostic::new(
-            ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
-            message,
-        )),
+        _ => Err(unbound(message)),
     }
 }
 
 impl Flatten {
+    fn new() -> Self {
+        Self {
+            builder: PlanBuilder::new(),
+            things: BTreeMap::new(),
+            keyed: BTreeSet::new(),
+            operands: BTreeMap::new(),
+            scopes: vec![Scope::default()],
+            fresh: false,
+            matched: false,
+            in_try: BTreeSet::new(),
+        }
+    }
+
+    fn depth(&self) -> usize {
+        self.scopes.len() - 1
+    }
+
     /// Note a thing the statement mentions, in first-mention order; each
     /// refinement once, so conditions that mention each other end.
     fn mention(&mut self, thing: &Thing, pending: &mut Vec<Thing>) {
@@ -781,32 +823,38 @@ impl Flatten {
         }
     }
 
-    /// Declare a matched thing where it is first needed, as generated
-    /// code does: the canonical form keeps these ids, so declaring each
-    /// thing just before its own conditions gives the bytes of the same
-    /// statement recorded call by call.
-    fn ensure(&mut self, thing: &Thing) {
-        if let Root::Matched {
+    /// The binding of `thing`, declaring a matched thing where it is first
+    /// needed, as generated code does: in the current scope, with its key
+    /// and conditions. The canonical form keeps the ids of matched things,
+    /// so declaring each just before its own conditions gives the bytes of
+    /// the same statement recorded call by call.
+    fn thing(&mut self, thing: &Thing) -> Result<BindingId, Diagnostic> {
+        if let Some(binding) = self.things.get(&identity(thing)) {
+            return Ok(*binding);
+        }
+        let Root::Matched {
             type_id, subtypes, ..
         } = thing.root.as_ref()
-            && !self.things.contains_key(&identity(thing))
-        {
-            let binding = if *subtypes {
-                self.builder.subtypes(type_id.clone())
-            } else {
-                self.builder.exact(type_id.clone())
-            };
-            self.things.insert(identity(thing), binding);
-        }
-    }
-
-    fn thing(&self, thing: &Thing) -> Result<BindingId, Diagnostic> {
-        self.things.get(&identity(thing)).copied().ok_or_else(|| {
-            Diagnostic::new(
-                ErrorCode::QUERY_PLAN_BUILDER_NOT_CREATED,
-                "a step uses a created thing before the step that creates it",
-            )
-        })
+        else {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_NOT_CREATED,
+                "a step uses a thing before the step that inserts or puts it",
+            ));
+        };
+        let binding = if *subtypes {
+            self.builder.subtypes(type_id.clone())
+        } else {
+            self.builder.exact(type_id.clone())
+        };
+        self.things.insert(identity(thing), binding);
+        self.matched |= self.depth() == 0;
+        self.scopes
+            .last_mut()
+            .expect("the leading scope")
+            .things
+            .push(identity(thing));
+        self.emit_conditions(thing)?;
+        Ok(binding)
     }
 
     /// Mention a value's things.
@@ -818,6 +866,8 @@ impl Flatten {
         }
     }
 
+    /// Mention what a condition reads in its own scope: a thing first read
+    /// inside a `not` or `any` is matched there, not in the leading match.
     fn mention_condition(&mut self, condition: &Condition, pending: &mut Vec<Thing>) {
         match condition.0.as_ref() {
             ConditionNode::Compare { left, right, .. } => {
@@ -837,16 +887,16 @@ impl Flatten {
                 self.mention(source, pending);
                 self.mention(target, pending);
             }
-            ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
+            ConditionNode::All(conditions) => {
                 for condition in conditions {
                     self.mention_condition(condition, pending);
                 }
             }
-            ConditionNode::Not(condition) => self.mention_condition(condition, pending),
+            ConditionNode::Any(_) | ConditionNode::Not(_) => {}
         }
     }
 
-    /// Declare what conditions and keys mention, until nothing is new.
+    /// Mention what conditions and keys mention, until nothing is new.
     fn close(&mut self, pending: &mut Vec<Thing>) {
         let mut seen = 0;
         while seen < pending.len() {
@@ -870,7 +920,7 @@ impl Flatten {
             match column {
                 Column::Model(thing) => self.mention(thing, pending),
                 Column::Value(value) => self.mention_value(value, pending),
-                // Declared inside its `try`.
+                // Matched in its `try`.
                 Column::Optional(_) => {}
             }
         }
@@ -879,9 +929,8 @@ impl Flatten {
     /// The operand a value reads: a field, a literal, or a `let` over them.
     fn operand(&mut self, value: &Value) -> Result<QueryOperand, Diagnostic> {
         let key = Arc::as_ptr(&value.0) as *const () as usize;
-        if self.depth == 0
-            && let Some(operand) = self.operands.get(&key)
-        {
+        let cached = self.depth() == 0 && !self.fresh;
+        if cached && let Some(operand) = self.operands.get(&key) {
             return Ok(operand.clone());
         }
         let operand = match value.0.as_ref() {
@@ -891,7 +940,11 @@ impl Flatten {
             ValueNode::Field { thing, attribute } => {
                 let owner = self.thing(thing)?;
                 QueryOperand::Binding {
-                    binding: self.builder.field_value(owner, attribute.clone()),
+                    binding: if self.fresh {
+                        self.builder.field(owner, attribute.clone())
+                    } else {
+                        self.builder.field_value(owner, attribute.clone())
+                    },
                 }
             }
             ValueNode::Function { function, args } => {
@@ -911,7 +964,7 @@ impl Flatten {
                 }
             }
         };
-        if self.depth == 0 {
+        if cached {
             self.operands.insert(key, operand.clone());
         }
         Ok(operand)
@@ -940,7 +993,7 @@ impl Flatten {
 
     /// Where a computed value is named: the first field it reads, else the
     /// first thing's IID.
-    fn site(&self, value: &Value) -> Result<Site, Diagnostic> {
+    fn site(&mut self, value: &Value) -> Result<Site, Diagnostic> {
         fn first(value: &Value) -> Option<(Thing, String)> {
             match value.0.as_ref() {
                 ValueNode::Field { thing, attribute } => {
@@ -955,22 +1008,44 @@ impl Flatten {
             }
         }
         let Some((thing, field)) = first(value) else {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
-                "a computed value must read at least one thing",
-            ));
+            return Err(unbound("a computed value must read at least one thing"));
         };
         Ok(Site::new(self.thing(&thing)?, field))
     }
 
-    fn nested(&mut self, open: fn(&mut PlanBuilder) -> &mut PlanBuilder) {
+    fn nested(&mut self, open: fn(&mut PlanBuilder) -> &mut PlanBuilder, local: bool) {
         open(&mut self.builder);
-        self.depth += 1;
+        self.scopes.push(Scope {
+            local,
+            ..Scope::default()
+        });
+    }
+
+    /// Forget what the current scope declared: at its end, or at the next
+    /// branch of an `or`.
+    fn clear_scope(&mut self) {
+        let scope = self.scopes.last_mut().expect("a nested scope");
+        let things = std::mem::take(&mut scope.things);
+        scope.conditions.clear();
+        for thing in things {
+            self.things.remove(&thing);
+            self.keyed.remove(&thing);
+        }
     }
 
     fn end(&mut self) {
+        if self.scopes.last().is_some_and(|scope| scope.local) {
+            self.clear_scope();
+        }
+        let scope = self.scopes.pop().expect("a nested scope");
+        // A `try` keeps its things and conditions for what follows.
+        if !scope.local
+            && let Some(outer) = self.scopes.last_mut()
+        {
+            outer.things.extend(scope.things);
+            outer.conditions.extend(scope.conditions);
+        }
         self.builder.end();
-        self.depth -= 1;
     }
 
     fn condition(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
@@ -1005,9 +1080,9 @@ impl Flatten {
             } => {
                 let owner = self.thing(thing)?;
                 if *present {
-                    self.builder.field_value(owner, attribute.clone());
+                    self.builder.field(owner, attribute.clone());
                 } else {
-                    self.nested(PlanBuilder::not);
+                    self.nested(PlanBuilder::not, true);
                     self.builder.field(owner, attribute.clone());
                     self.end();
                 }
@@ -1041,70 +1116,71 @@ impl Flatten {
             }
             ConditionNode::All(conditions) => {
                 for condition in conditions {
-                    self.condition(condition)?;
+                    self.once(condition)?;
                 }
             }
             ConditionNode::Any(conditions) => {
-                self.nested(PlanBuilder::or);
+                self.nested(PlanBuilder::or, true);
                 for (index, condition) in conditions.iter().enumerate() {
                     if index > 0 {
                         self.builder.or_branch();
+                        self.clear_scope();
                     }
-                    self.condition(condition)?;
+                    self.once(condition)?;
                 }
                 self.end();
             }
             ConditionNode::Not(condition) => {
-                self.nested(PlanBuilder::not);
-                self.condition(condition)?;
+                self.nested(PlanBuilder::not, true);
+                self.once(condition)?;
                 self.end();
             }
         }
         Ok(())
     }
 
-    fn emit_conditions(
-        &mut self,
-        thing: &Thing,
-        emitted: &mut Vec<(usize, usize)>,
-    ) -> Result<(), Diagnostic> {
-        let key = (
-            identity(thing),
-            Arc::as_ptr(&thing.conditions) as *const () as usize,
-        );
-        if emitted.contains(&key) {
+    /// Emit a condition unless this scope or an enclosing one already has.
+    fn once(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
+        let key = condition_identity(condition);
+        if self
+            .scopes
+            .iter()
+            .any(|scope| scope.conditions.contains(&key))
+        {
             return Ok(());
         }
-        emitted.push(key);
-        self.ensure(thing);
+        self.scopes
+            .last_mut()
+            .expect("the leading scope")
+            .conditions
+            .insert(key);
+        let fresh = std::mem::replace(&mut self.fresh, true);
+        let emitted = self.condition(condition);
+        self.fresh = fresh;
+        emitted
+    }
+
+    /// A thing's key and conditions, each once.
+    fn emit_conditions(&mut self, thing: &Thing) -> Result<(), Diagnostic> {
+        let owner = self.thing(thing)?;
         if let Root::Matched {
             key: Some((attribute, value)),
             ..
         } = thing.root.as_ref()
             && self.keyed.insert(identity(thing))
         {
-            let mut needed = Vec::new();
-            self.mention_value(value, &mut needed);
-            for other in &needed {
-                self.ensure(other);
-            }
-            let owner = self.thing(thing)?;
-            let field = self.builder.field_value(owner, attribute.clone());
-            let value = self.operand(value)?;
+            let fresh = std::mem::replace(&mut self.fresh, true);
+            let field = self.builder.field(owner, attribute.clone());
+            let value = self.operand(value);
+            self.fresh = fresh;
             self.builder.compare(
                 QueryOperand::Binding { binding: field },
                 ValueComparator::Equal,
-                value,
+                value?,
             );
         }
         for condition in thing.conditions.iter() {
-            // Every thing a condition reads is matched outside it.
-            let mut needed = Vec::new();
-            self.mention_condition(condition, &mut needed);
-            for other in &needed {
-                self.ensure(other);
-            }
-            self.condition(condition)?;
+            self.once(condition)?;
         }
         Ok(())
     }
@@ -1161,7 +1237,8 @@ impl Flatten {
                     bindings.push(self.thing(thing)?);
                     shapes.push(ResultColumn::Model {
                         type_id: thing.type_id().clone(),
-                        optional: matches!(column, Column::Optional(_)),
+                        // Optional only where the plan matched it in a `try`.
+                        optional: self.in_try.contains(&identity(thing)),
                     });
                 }
                 Column::Value(value) => {
@@ -1181,10 +1258,11 @@ impl Step {
     /// # Errors
     ///
     /// Refuses `first` or `one` before another step
-    /// (`query_plan_step_narrowed_early`), a created thing used before the
-    /// step that creates it, or a
-    /// sorted, selected or reduced value that reads no thing; plan
-    /// validation runs when the recording is built.
+    /// (`query_plan_step_narrowed_early`), a thing used before the step that
+    /// creates it (`query_plan_step_not_created`), or a sorted, selected,
+    /// grouped, reduced or computed value that reads no thing
+    /// (`query_plan_step_value_unbound`); plan validation runs when the
+    /// recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
         if node.narrowed_early {
@@ -1193,13 +1271,7 @@ impl Step {
                 "first and one narrow only the last step of a plan; use limit to narrow before another step",
             ));
         }
-        let mut flatten = Flatten {
-            builder: PlanBuilder::new(),
-            things: BTreeMap::new(),
-            keyed: BTreeSet::new(),
-            operands: BTreeMap::new(),
-            depth: 0,
-        };
+        let mut flatten = Flatten::new();
         // Things, in first-mention order: earlier and parent steps' results,
         // stages in order, then the result.
         let mut pending = Vec::new();
@@ -1273,23 +1345,39 @@ impl Step {
             flatten.mention(right, &mut pending);
         }
         flatten.close(&mut pending);
-        // Keys and conditions, once per refinement.
-        let mut emitted = Vec::new();
         for thing in &pending {
-            flatten.emit_conditions(thing, &mut emitted)?;
+            // A created thing is declared by its step and is not matched.
+            if matches!(thing.root.as_ref(), Root::Matched { .. }) {
+                flatten.emit_conditions(thing)?;
+            } else if !thing.conditions.is_empty() {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_STEP_NOT_CREATED,
+                    "a step uses a thing before the step that inserts or puts it",
+                ));
+            }
         }
         // An optional column's thing, and what only its conditions mention,
-        // sit in its `try`; one the plan also matches is matched.
+        // sit in its `try`; refinements of things matched outside keep
+        // their conditions outside, and a thing the plan also requires is
+        // required.
         optional.retain(|thing| !flatten.things.contains_key(&identity(thing)));
         for thing in &optional {
-            flatten.nested(PlanBuilder::optional);
             let mut inner = Vec::new();
             flatten.mention(thing, &mut inner);
             flatten.close(&mut inner);
-            for thing in &inner {
-                flatten.emit_conditions(thing, &mut emitted)?;
+            for other in &inner {
+                if !other.same(thing) && flatten.things.contains_key(&identity(other)) {
+                    flatten.emit_conditions(other)?;
+                }
+            }
+            flatten.nested(PlanBuilder::optional, false);
+            for other in &inner {
+                if matches!(other.root.as_ref(), Root::Matched { .. }) {
+                    flatten.emit_conditions(other)?;
+                }
             }
             flatten.end();
+            flatten.in_try.insert(identity(thing));
         }
         for (left, right) in &node.crosses {
             let (left, right) = (flatten.thing(left)?, flatten.thing(right)?);
@@ -1301,7 +1389,8 @@ impl Step {
                 flatten.builder.select(kept).distinct();
             }
         }
-        // Stages, in plan order.
+        // Stages, in plan order. Only a limit bounds the rows a read
+        // answers; an offset alone leaves the default window.
         let mut windowed = false;
         for stage in &node.stages {
             match stage {
@@ -1319,7 +1408,6 @@ impl Step {
                     flatten.builder.sort(terms);
                 }
                 Stage::Offset(rows) => {
-                    windowed = true;
                     flatten.builder.offset(*rows);
                 }
                 Stage::Limit(rows) => {
@@ -1445,7 +1533,9 @@ impl Flatten {
                     type_id: thing.type_id().clone(),
                     optional: false,
                 }];
-                let one = matches!(node.shape, Shape::Created(_, true));
+                // An insert of literals answers one model only when nothing
+                // is matched: otherwise it runs once per matched row.
+                let one = matches!(node.shape, Shape::Created(_, true)) && !self.matched;
                 let result = match node.narrow {
                     Narrow::All if one => StepResult::One(column),
                     Narrow::All => StepResult::Rows(column),

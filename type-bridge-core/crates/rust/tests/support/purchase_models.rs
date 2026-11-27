@@ -262,13 +262,13 @@ pub fn hand_built_purchase(
     purchase_plan::hand_built_purchase(&declared, semantics, order, item_id, account_id)
 }
 
-/// The generated authoring program's purchase under [`authority`], every
-/// value bound in place.
-pub fn authored_purchase(
+/// The purchase written as steps, recorded call by call under
+/// [`authority`].
+pub fn step_purchase(
     order: &str,
     item_id: &str,
     account_id: &str,
 ) -> type_bridge_contract::query_plan::QueryPlan {
     let (declared, semantics) = authority();
-    purchase_plan::authored_purchase(&declared, semantics, order, item_id, account_id)
+    purchase_plan::step_purchase(&declared, semantics, order, item_id, account_id)
 }

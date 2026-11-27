@@ -1872,6 +1872,8 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_STAGE_UNSUPPORTED = "query_plan_stage_unsupported", UnsupportedCapability, "Query plan stage unsupported";
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
+    QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
+    QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";
     QUERY_PLAN_TRY_BODY_UNSUPPORTED = "query_plan_try_body_unsupported", InvalidPlan, "the first optional vocabulary admits only isa, has, links, and value patterns";

@@ -2966,17 +2966,17 @@ fn explain_step(program: *const StepProgram) -> String {
 }
 
 #[test]
-fn c_step_purchase_builds_the_generated_purchase_and_explains_offline() {
+fn c_step_purchase_builds_the_recorded_purchase_and_explains_offline() {
     let fixture = purchase_package();
     let package = OpenPackage::new(&fixture);
     let p = B::new();
     let counted = step_purchase(&p, "O1", true);
     let mut program = build_step(&p, counted, &package);
-    // No connection: the program is the one the generated authoring code
-    // records, so their explanations (plan fingerprint and statements) match.
-    let authored = fixture.authored("O1", "I1", "A1");
+    // No connection: the program is the one the same calls record one by
+    // one, so their explanations (plan fingerprint and statements) match.
+    let recorded = fixture.step_recording("O1", "I1", "A1");
     let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
-        std::slice::from_ref(&authored),
+        std::slice::from_ref(&recorded),
     )
     .explain()
     .unwrap()

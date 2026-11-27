@@ -96,10 +96,10 @@ impl PurchasePackage {
         )
     }
 
-    /// The purchase recorded call by call with values bound in place, as
-    /// generated code does, under this package's authority.
-    pub fn authored(&self, order: &str, item: &str, account: &str) -> QueryPlan {
-        purchase_plan::authored_purchase(
+    /// The purchase written as steps, recorded call by call with values
+    /// bound in place, under this package's authority.
+    pub fn step_recording(&self, order: &str, item: &str, account: &str) -> QueryPlan {
+        purchase_plan::step_purchase(
             self.authority.declared_schema(),
             self.authority
                 .managed_state()

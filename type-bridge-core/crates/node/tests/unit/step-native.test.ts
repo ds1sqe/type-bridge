@@ -45,6 +45,7 @@ interface StepNative {
   NodePlanBuilder: new () => {
     exact(type: string): number;
     field(owner: number, owns: string): number;
+    fieldValue(owner: number, owns: string): number;
     bindValue(owner: number, field: string, valueType: string, value: unknown): number;
     compare(left: Operand, comparator: string, right: Operand): void;
     exprOperand(operand: Operand): number;
@@ -107,7 +108,7 @@ function purchaseSteps(order: string): Step {
   return native.stepPlan([take, charge, record]);
 }
 
-/** The same purchase recorded call by call, as generated code does. */
+/** The same purchase recorded call by call: each comparison reads its own field, and the writes share theirs. */
 function purchaseRecording(order: string): Buffer {
   const p = new native.NodePlanBuilder();
   const binding = (index: number): Operand => ({ kind: "binding", index });
@@ -121,13 +122,16 @@ function purchaseRecording(order: string): Buffer {
   const price = p.field(item, owns(ITEM, "price"));
   const balance = p.field(buyer, owns(ACCOUNT, "balance"));
   p.compare(binding(price), "less_or_equal", binding(balance));
+  const taken = p.fieldValue(item, owns(ITEM, "stock"));
   const one = p.exprOperand(input(p.bindValue(item, "stock", "integer", 1n)));
-  const nextStock = p.letValue(item, "stock", p.exprArith("sub", p.exprOperand(binding(stock)), one));
+  const nextStock = p.letValue(item, "stock", p.exprArith("sub", p.exprOperand(binding(taken)), one));
   p.update(item, owns(ITEM, "stock"), binding(nextStock));
+  const charged = p.fieldValue(buyer, owns(ACCOUNT, "balance"));
+  const cost = p.fieldValue(item, owns(ITEM, "price"));
   const nextBalance = p.letValue(
     buyer,
     "balance",
-    p.exprArith("sub", p.exprOperand(binding(balance)), p.exprOperand(binding(price))),
+    p.exprArith("sub", p.exprOperand(binding(charged)), p.exprOperand(binding(cost))),
   );
   p.update(buyer, owns(ACCOUNT, "balance"), binding(nextBalance));
   const created = p.insert(PURCHASE);
@@ -138,7 +142,7 @@ function purchaseRecording(order: string): Buffer {
   return p.build(authority).canonicalBytes();
 }
 
-test("the purchase as native steps records the generated program and explains offline", () => {
+test("the purchase as native steps records the same calls and explains offline", () => {
   const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps("O1").count());
   const plans = program.planBytes();
   assert.equal(plans.length, 1);
@@ -160,6 +164,6 @@ test("native steps refuse a model answer without a registry and a thing used bef
   const early = created.thing.set([owns(ITEM, "stock")], [integer(1n)]);
   assert.throws(
     () => native.NodeStepProgram.withAuthority(authority, native.stepPlan([early, created.step]).count()),
-    /query_plan_builder_not_created/,
+    /query_plan_step_not_created/,
   );
 });

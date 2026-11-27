@@ -304,3 +304,69 @@ pub fn authored_purchase(
     p.thing_player(created, RoleId::new("purchase", "item").unwrap(), item);
     p.build(declared, semantics).unwrap()
 }
+
+/// The purchase written as steps, recorded call by call: each comparison
+/// reads its own field binding, the writes share theirs, and the plan
+/// answers the rows it wrote.
+pub fn step_purchase(
+    declared: &type_bridge_contract::schema::DeclaredSchema,
+    semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
+    order: &str,
+    item_id: &str,
+    account_id: &str,
+) -> type_bridge_contract::query_plan::QueryPlan {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::QueryOperand;
+    use type_bridge_contract::query_plan::{ArithOp, Expr, PlanBuilder, Site};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+    let entity = |label| TypeId::new(TypeKind::Entity, label).unwrap();
+    let attribute = |label| AttributeId::new(label).unwrap();
+    let field = |owner, label| OwnsFactId::new(owner, attribute(label)).unwrap();
+    let binding = |binding| QueryOperand::Binding { binding };
+    let sub = |left, right| Expr::Arith {
+        op: ArithOp::Sub,
+        lhs: Box::new(Expr::Operand(left)),
+        rhs: Box::new(Expr::Operand(right)),
+    };
+    let text = |value| CanonicalValue::String(CanonicalString::new(value).unwrap());
+    let mut p = PlanBuilder::new();
+    let item = p.exact(entity("item"));
+    let key = p.field(item, attribute("item-id"));
+    let value = p.bind_value(Site::new(item, "item-id"), text(item_id));
+    p.compare(binding(key), ValueComparator::Equal, value);
+    let stock = p.field(item, attribute("stock"));
+    let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
+    p.compare(binding(stock), ValueComparator::Greater, zero);
+    let buyer = p.exact(entity("account"));
+    let key = p.field(buyer, attribute("account-id"));
+    let value = p.bind_value(Site::new(buyer, "account-id"), text(account_id));
+    p.compare(binding(key), ValueComparator::Equal, value);
+    let price = p.field(item, attribute("price"));
+    let balance = p.field(buyer, attribute("balance"));
+    p.compare(
+        binding(price),
+        ValueComparator::LessOrEqual,
+        binding(balance),
+    );
+    let stock = p.field_value(item, attribute("stock"));
+    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
+    let next = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
+    p.update(item, field(entity("item"), "stock"), binding(next));
+    let balance = p.field_value(buyer, attribute("balance"));
+    let price = p.field_value(item, attribute("price"));
+    let next = p.let_value(
+        Site::new(buyer, "balance"),
+        sub(binding(balance), binding(price)),
+    );
+    p.update(buyer, field(entity("account"), "balance"), binding(next));
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let created = p.insert(purchase.clone());
+    let order_input = p.bind_value(Site::new(created, "order-id"), text(order));
+    p.thing_field(created, field(purchase, "order-id"), order_input);
+    p.thing_player(created, RoleId::new("purchase", "buyer").unwrap(), buyer);
+    p.thing_player(created, RoleId::new("purchase", "item").unwrap(), item);
+    p.count();
+    p.build(declared, semantics).unwrap()
+}

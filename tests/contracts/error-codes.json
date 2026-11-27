@@ -8202,6 +8202,16 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_not_created",
+      "message": "a step uses a thing before the step that inserts or puts it"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_plan_step_value_unbound",
+      "message": "a sorted, selected, grouped, reduced or computed value must read a thing"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_try_binding_shared",
       "message": "Query plan try binding shared"
     },

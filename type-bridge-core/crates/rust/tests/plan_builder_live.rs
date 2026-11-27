@@ -298,8 +298,8 @@ fn step_purchase(order: &str) -> type_bridge::__steps::Step {
     plan(&[take, charge, record])
 }
 
-/// The purchase written as three native steps builds the bytes of the
-/// generated authoring program, explains without a connection, and stages
+/// The purchase written as three native steps builds the bytes of the same
+/// calls made one by one, explains without a connection, and stages
 /// and fires with the walkthrough's answer directly and over the proxy;
 /// read back as models it answers the purchase it recorded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -320,10 +320,10 @@ async fn sdk_step_purchase_builds_explains_stages_and_fires_directly_and_over_th
     let (declared, _) = purchase_models::authority();
     assert_eq!(
         counted.plans()[0].canonical_bytes().expect("bytes"),
-        purchase_models::authored_purchase("O1", "I1", "A1")
+        purchase_models::step_purchase("O1", "I1", "A1")
             .canonical_bytes()
             .expect("bytes"),
-        "the steps record the generated authoring program"
+        "the steps record the same calls made one by one"
     );
     let explanation: serde_json::Value = serde_json::from_slice(
         &counted

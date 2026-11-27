@@ -9,8 +9,8 @@ use support::*;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
-    ArithOp, Expr, Operation, PlanBuilder, QueryOperand, QueryPlan, Reducer, Site, Stage,
-    WriteReturns,
+    ArithOp, Expr, Operation, PlanBuilder, QueryOperand, QueryPattern, QueryPlan, Reducer, Site,
+    Stage, WriteReturns,
 };
 use type_bridge_contract::query_steps::{
     Column, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan, select,
@@ -107,7 +107,8 @@ fn purchase_steps() -> Vec<Step> {
 }
 
 /// The same purchase recorded through the builder, every value bound in
-/// place as generated code does.
+/// place: each comparison reads its own field binding, as typed reads
+/// record a predicate, and the writes share theirs.
 fn purchase_recording() -> QueryPlan {
     let binding = |binding| QueryOperand::Binding { binding };
     let sub = |left, right| Expr::Arith {
@@ -134,9 +135,12 @@ fn purchase_recording() -> QueryPlan {
         ValueComparator::GreaterOrEqual,
         binding(price),
     );
+    let stock = p.field_value(item, attribute("stock"));
     let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
     let next = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
     p.update(item, owns(entity("item"), "stock"), binding(next));
+    let balance = p.field_value(buyer, attribute("balance"));
+    let price = p.field_value(item, attribute("price"));
     let next = p.let_value(
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
@@ -486,7 +490,7 @@ fn a_created_thing_is_visible_only_after_its_step() {
     let early = created.set(vec![(owns(entity("item"), "stock"), long(1))]);
     assert_eq!(
         refusal(&plan(&[early.clone(), create.clone()])),
-        "query_plan_builder_not_created"
+        "query_plan_step_not_created"
     );
     plan(&[create, early]).record().unwrap();
 }
@@ -560,4 +564,174 @@ fn first_and_one_narrow_only_the_last_step() {
         .position(|stage| stage == "update")
         .expect("an update");
     assert!(limit < update, "{stages:?}");
+}
+
+/// Patterns of the leading match, and of every nested conjunction, as
+/// (depth, pattern) pairs.
+fn patterns(plan: &QueryPlan) -> Vec<(usize, QueryPattern)> {
+    fn walk(depth: usize, patterns: &[QueryPattern], out: &mut Vec<(usize, QueryPattern)>) {
+        for pattern in patterns {
+            out.push((depth, pattern.clone()));
+            match pattern {
+                QueryPattern::Or { branches } => {
+                    for branch in branches {
+                        walk(depth + 1, branch, out);
+                    }
+                }
+                QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                    walk(depth + 1, patterns, out)
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for stage in plan.pipeline() {
+        if let Stage::Match { patterns } = stage {
+            let reads: Vec<QueryPattern> = patterns
+                .iter()
+                .filter_map(|pattern| match pattern {
+                    type_bridge_contract::query_plan::Pattern::Read(read) => Some(read.clone()),
+                    _ => None,
+                })
+                .collect();
+            walk(0, &reads, &mut out);
+        }
+    }
+    out
+}
+
+#[test]
+fn each_comparison_reads_its_own_value() {
+    // Two comparisons of one attribute are about two of its values.
+    let account = Thing::exact(entity("account"));
+    let both = account
+        .and(
+            account
+                .field(attribute("score"))
+                .compare(ValueComparator::Equal, &long(1)),
+        )
+        .and(
+            account
+                .field(attribute("score"))
+                .compare(ValueComparator::Equal, &long(2)),
+        );
+    let scores = patterns(&build(&both.step()))
+        .into_iter()
+        .filter(|(_, pattern)| {
+            matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == "score")
+        })
+        .count();
+    assert_eq!(scores, 2);
+}
+
+#[test]
+fn a_literal_insert_after_matched_steps_answers_a_row_per_match() {
+    let item = Thing::exact(entity("item"));
+    let (record, _) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "item-id"),
+            Value::literal(text("item-9")),
+        )],
+        vec![],
+    );
+    let shape = plan(&[
+        item.set(vec![(owns(entity("item"), "stock"), long(0))]),
+        record,
+    ])
+    .record()
+    .unwrap()
+    .result;
+    assert!(matches!(shape, StepResult::Rows(_)), "{shape:?}");
+}
+
+#[test]
+fn an_offset_alone_keeps_the_default_window() {
+    let item = Thing::exact(entity("item"));
+    let skipped = item.step().offset(5).record().unwrap();
+    assert!(skipped.default_window);
+}
+
+#[test]
+fn an_optional_columns_required_refinements_stay_outside_its_try() {
+    let account = Thing::exact(entity("account"));
+    let funded = account.and(
+        account
+            .field(attribute("balance"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let bought = Thing::exact(purchase_type());
+    let bought = bought.and(bought.links(buyer_role(), &funded));
+    let rows = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(bought.clone()),
+    ]);
+    let recorded = rows.record().unwrap();
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let balance = patterns(&built)
+        .into_iter()
+        .find(|(_, pattern)| {
+            matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == "balance")
+        })
+        .expect("the balance condition");
+    assert_eq!(balance.0, 0, "the account's own condition is not optional");
+    assert!(matches!(
+        &recorded.result,
+        StepResult::Rows(columns) if columns[1] == ResultColumn::Model { type_id: purchase_type(), optional: true }
+    ));
+    // A thing the plan also requires is required.
+    let required = select(vec![
+        Column::Model(bought.clone()),
+        Column::Optional(bought),
+    ]);
+    assert!(matches!(
+        &required.record().unwrap().result,
+        StepResult::Rows(columns) if columns.iter().all(|column| matches!(column, ResultColumn::Model { optional: false, .. }))
+    ));
+}
+
+#[test]
+fn overlapping_refinements_emit_each_condition_once() {
+    let item = Thing::exact(entity("item"));
+    let in_stock = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(0)),
+    );
+    let cheap = in_stock.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(10)),
+    );
+    let order = |thing: &Thing| {
+        vec![(
+            thing.field(attribute("price")),
+            type_bridge_contract::query_plan::OrderDirection::Ascending,
+        )]
+    };
+    assert_eq!(
+        bytes(&cheap.step().sort(order(&in_stock))),
+        bytes(&cheap.step().sort(order(&cheap)))
+    );
+}
+
+#[test]
+fn a_thing_read_only_inside_not_is_matched_there() {
+    // Items nobody bought.
+    let item = Thing::exact(entity("item"));
+    let bought = Thing::exact(purchase_type());
+    let unsold = item.and(bought.links(item_role(), &item).not());
+    let built = build(&unsold.step());
+    let purchase = patterns(&built)
+        .into_iter()
+        .find(|(_, pattern)| {
+            matches!(pattern, QueryPattern::Isa { type_id, .. } if *type_id == purchase_type())
+        })
+        .expect("the purchase is matched");
+    assert_eq!(purchase.0, 1, "inside the not");
+}
+
+#[test]
+fn a_value_that_reads_no_thing_is_refused() {
+    let constant = select(vec![Column::Value(long(1))]);
+    assert_eq!(refusal(&constant), "query_plan_step_value_unbound");
 }

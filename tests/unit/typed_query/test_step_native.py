@@ -72,8 +72,9 @@ def step_purchase(order: str) -> _Step:
     return _step_plan([take, charge, record])
 
 
-def generated_purchase(order: str) -> bytes:
-    """The same purchase as generated code records it, values bound in place."""
+def recorded_purchase(order: str) -> bytes:
+    """The same purchase recorded call by call, values bound in place: each
+    comparison reads its own field, and the writes share theirs."""
     core = _PlanBuilderCore()
     item = core.exact(ITEM)
     key = core.field(item, _owns(ITEM, "item-id"))
@@ -94,11 +95,14 @@ def generated_purchase(order: str) -> bytes:
     price = core.field(item, _owns(ITEM, "price"))
     balance = core.field(buyer, _owns(ACCOUNT, "balance"))
     core.compare(("binding", price), "less_or_equal", ("binding", balance))
+    stock = core.field_value(item, _owns(ITEM, "stock"))
     one = core.bind_value(item, "stock", "integer", 1)
     taken = core.expr_arith(
         "sub", core.expr_operand(("binding", stock)), core.expr_operand(("input", one))
     )
     core.update(item, _owns(ITEM, "stock"), ("binding", core.let_value(item, "stock", taken)))
+    balance = core.field_value(buyer, _owns(ACCOUNT, "balance"))
+    price = core.field_value(item, _owns(ITEM, "price"))
     charged = core.expr_arith(
         "sub", core.expr_operand(("binding", balance)), core.expr_operand(("binding", price))
     )
@@ -113,9 +117,9 @@ def generated_purchase(order: str) -> bytes:
     return core.build(_authority()).canonical_bytes()
 
 
-def test_the_counted_step_purchase_records_the_generated_purchase() -> None:
+def test_the_counted_step_purchase_records_the_same_calls() -> None:
     program = _StepProgram(step_purchase("O1").count(), _authority())
-    assert program.plan_bytes() == [generated_purchase("O1")]
+    assert program.plan_bytes() == [recorded_purchase("O1")]
     assert json.loads(program.result_json()) == {"kind": "count"}
     assert program.writes()
 

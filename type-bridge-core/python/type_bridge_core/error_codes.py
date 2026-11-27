@@ -1660,6 +1660,8 @@ type ErrorCode = Literal[
     "query_plan_stage_unknown_binding",
     "query_plan_stage_unsupported",
     "query_plan_step_narrowed_early",
+    "query_plan_step_not_created",
+    "query_plan_step_value_unbound",
     "query_plan_try_binding_shared",
     "query_plan_try_body_unsupported",
     "query_plan_try_not_root",
