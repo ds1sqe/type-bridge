@@ -94,8 +94,9 @@ def _raw_provider_failure(db, case: str, container: str | None) -> None:
                 error = caught.value
             finally:
                 subprocess.run(["docker", "unpause", container], check=True)
-        # A raw commit failure is a typed commit outcome; a refused query is a
-        # RawQueryError. TypeDB's own code is the provider_code detail.
+        # A raw commit failure is a typed commit outcome, coded
+        # commit_definitely_aborted when TypeDB rejected it; a refused query
+        # is a RawQueryError. TypeDB's own code is the provider_code detail.
         expected = {
             "stc2": CommitRejected,
             "cnt5": CommitRejected,
@@ -108,7 +109,9 @@ def _raw_provider_failure(db, case: str, container: str | None) -> None:
             assert error.code == "commit_outcome_unknown"
             assert provider
         else:
-            assert error.code == "provider_operation_failed"
+            assert error.code == (
+                "provider_operation_failed" if case == "cnt9" else "commit_definitely_aborted"
+            )
             assert provider == {"stc2": "STC2", "cnt5": "CNT5", "cnt9": "CNT9"}[case]
         assert error.retry_safe is (case != "paused")
         print(case, type(error).__name__, error.code, provider)

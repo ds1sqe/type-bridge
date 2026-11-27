@@ -61,8 +61,9 @@ async function rawFailure(scenario: "stc2" | "cnt5" | "cnt9" | "paused", address
         operation = async () => { try { await tx.commit(); } finally { execFileSync("docker", ["unpause", container]); } };
       }
       await assert.rejects(operation, (error: unknown) => {
-        // A raw commit failure is a typed commit outcome; a refused query is
-        // a RawQueryError. TypeDB's own code is the provider_code detail.
+        // A raw commit failure is a typed commit outcome, coded
+        // commit_definitely_aborted when TypeDB rejected it; a refused query
+        // is a RawQueryError. TypeDB's own code is the provider_code detail.
         const expected = { stc2: CommitRejected, cnt5: CommitRejected, cnt9: RawQueryError, paused: CommitOutcomeUnknown }[scenario];
         assert.ok(error instanceof expected, String(error));
         const provider = error.details["provider_code"]?.value;
@@ -70,7 +71,7 @@ async function rawFailure(scenario: "stc2" | "cnt5" | "cnt9" | "paused", address
           assert.equal(error.code, "commit_outcome_unknown");
           assert.ok(provider);
         } else {
-          assert.equal(error.code, "provider_operation_failed");
+          assert.equal(error.code, scenario === "cnt9" ? "provider_operation_failed" : "commit_definitely_aborted");
           assert.equal(provider, { stc2: "STC2", cnt5: "CNT5", cnt9: "CNT9" }[scenario]);
         }
         assert.equal(error.retrySafe, scenario !== "paused");
