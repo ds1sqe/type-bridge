@@ -43,41 +43,53 @@ def apply(catalog, database: PyDatabase, applied, targets, holder: str):
     return preview.authorize(preview.approval_builder().finish()).execute(database, holder)
 
 
-def merged_history() -> tuple[dict[str, object], bool]:
-    """Apply the merged history's south branch, then its arm and join."""
-    with open(os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY"], "rb") as bundle:
-        catalog = open_bundle(SCHEMA_AUTHORITY_BYTES, bundle.read())
-    database = connect(os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE"])
+def order(preview) -> list[str]:
+    return [identity(preview.migration(index).id) for index in range(preview.migration_count())]
+
+
+def join_through(catalog, database_name: str, branch: str) -> tuple[list[str], str, int, bool]:
+    """Apply one branch of the merged history, then the arm and join after it."""
+    database = connect(database_name)
     assert database.inspect_database_pair() == "absent"
     database.create_database_outcome()
-
-    def order(preview) -> list[str]:
-        return [identity(preview.migration(index).id) for index in range(preview.migration_count())]
-
-    fresh = order(catalog.preview_apply([], None))
-    apply(
-        catalog,
-        database,
-        [],
-        [MigrationIdentity("administration", "0002_south")],
-        "administration-python-merged-south",
-    )
+    holder = f"administration-python-merged-{branch}"
+    apply(catalog, database, [], [MigrationIdentity("administration", f"0002_{branch}")], holder)
     applied = catalog.applied_migrations(database)
     join = order(catalog.preview_apply(applied, None))
-    report = apply(catalog, database, applied, None, "administration-python-merged-join")
+    report = apply(catalog, database, applied, None, f"{holder}-join")
     remaining = catalog.preview_apply(catalog.applied_migrations(database), None).migration_count()
     database.plan_database_delete().execute()
     absent = database.inspect_database_pair() == "absent"
     database.close()
+    return join, report.status, remaining, absent
+
+
+def merged_history() -> tuple[dict[str, object], bool]:
+    """Apply the merged history's south branch, then its arm and join.
+
+    Python also joins through the north arm, unreported (the other bindings
+    run the south journey only).
+    """
+    with open(os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY"], "rb") as bundle:
+        catalog = open_bundle(SCHEMA_AUTHORITY_BYTES, bundle.read())
+    name = os.environ["TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE"]
+    fresh = order(catalog.preview_apply([], None))
+    join, status, remaining, absent = join_through(catalog, name, "south")
+    north = join_through(catalog, f"{name}_north", "north")
+    assert north[:3] == (
+        ["administration/0003_sync-arm-1", "administration/0003_sync"],
+        "applied",
+        0,
+    ), north
     observation = {
         "catalog_entries": len(catalog),
         "catalog_fingerprint": json.loads(catalog.fingerprint_json())["digest"],
         "fresh_order": fresh,
         "join_order": join,
-        "join_status": report.status,
+        "join_status": status,
         "remaining": remaining,
     }
-    return observation, absent
+    return observation, absent and north[3]
 
 
 def main() -> None:
