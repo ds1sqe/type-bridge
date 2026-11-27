@@ -34,10 +34,11 @@ def test_integers_beyond_two_to_the_53_round_trip_exactly(clean_db: Database) ->
 
 
 def test_caught_raw_query_error_prevents_commit(clean_db: Database) -> None:
-    from type_bridge import RawQueryError
+    from type_bridge import CommitRejected, RawQueryError
 
     clean_db.execute_query("define entity raw-failure-test;", "schema")
-    with pytest.raises(RawQueryError) as failed_commit:
+    # The aborted raw transaction's commit is a proven rejection.
+    with pytest.raises(CommitRejected) as failed_commit:
         with clean_db.raw_transaction("write") as transaction:
             transaction.execute_query("insert $x isa raw-failure-test;")
             with pytest.raises(RawQueryError):
