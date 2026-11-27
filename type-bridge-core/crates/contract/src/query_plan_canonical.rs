@@ -1202,7 +1202,8 @@ impl ReadPlan {
 }
 
 /// The groups of created bindings a positive pattern definitely connects:
-/// a disjunction connects what every branch connects; `not` and `try`
+/// a disjunction connects the pairs every branch connects, each branch
+/// joining transitively through its own things too; `not` and `try`
 /// connect nothing.
 fn positive_groups(
     pattern: &QueryPattern,
@@ -1237,14 +1238,26 @@ fn positive_groups(
         }
         QueryPattern::Or { branches } => {
             let pairs = |branch: &Vec<QueryPattern>| {
-                let mut pairs = BTreeSet::new();
+                let mut components: Vec<BTreeSet<BindingId>> = Vec::new();
                 for group in branch
                     .iter()
                     .flat_map(|pattern| positive_groups(pattern, anchors))
                 {
-                    let group: Vec<_> = group.into_iter().collect();
-                    for (index, left) in group.iter().enumerate() {
-                        for right in &group[index + 1..] {
+                    let (joined, apart): (Vec<_>, Vec<_>) = components
+                        .into_iter()
+                        .partition(|component| !component.is_disjoint(&group));
+                    let mut merged = group;
+                    for component in joined {
+                        merged.extend(component);
+                    }
+                    components = apart;
+                    components.push(merged);
+                }
+                let mut pairs = BTreeSet::new();
+                for component in components {
+                    let members: Vec<_> = component.into_iter().collect();
+                    for (index, left) in members.iter().enumerate() {
+                        for right in &members[index + 1..] {
                             pairs.insert((*left, *right));
                         }
                     }

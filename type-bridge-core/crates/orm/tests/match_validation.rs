@@ -734,3 +734,47 @@ fn tuple_field_grouped_reduction_requires_two_to_sixteen_distinct_fields() {
         "field_group_tuple_cap_exceeded"
     );
 }
+
+#[test]
+fn a_disjunction_connects_what_each_branch_joins_transitively() {
+    let registry = registry();
+    let employee = registry
+        .role_id(&registry.descriptor_id("employment").unwrap(), "employee")
+        .unwrap();
+    let edge = |id: u16, player: u16| MatchExpr::RoleEdge {
+        id: RoleEdgeId::new(id),
+        relation: BindingId::new(2),
+        role: employee.clone(),
+        player: BindingId::new(player),
+    };
+    // One branch links both people; the other links one and compares names.
+    let request = fetch_request(
+        &registry,
+        vec![
+            binding(&registry, 0, "person"),
+            binding(&registry, 1, "person"),
+            binding(&registry, 2, "employment"),
+        ],
+        Some(MatchExpr::Or {
+            expressions: vec![
+                MatchExpr::And {
+                    expressions: vec![edge(0, 0), edge(1, 1)],
+                },
+                MatchExpr::And {
+                    expressions: vec![
+                        edge(2, 0),
+                        MatchExpr::FieldComparison {
+                            left: field(&registry, 0, "person", "name"),
+                            operator: ComparisonOp::LessThan,
+                            right: field(&registry, 1, "person", "name"),
+                        },
+                    ],
+                },
+            ],
+        }),
+        vec![one(0), one(1)],
+    );
+    request
+        .validate(&registry)
+        .expect("every branch connects all three bindings");
+}

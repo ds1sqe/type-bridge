@@ -1332,15 +1332,39 @@ fn definite_positive_edges(
             .flat_map(|child| definite_positive_edges(child, false))
             .collect(),
         MatchExpr::Or { expressions } => {
+            // A branch connects what its edges join transitively; the
+            // disjunction keeps the pairs every branch connects.
+            let closure = |child: &MatchExpr| {
+                let mut components: Vec<BTreeSet<BindingId>> = Vec::new();
+                for (left, right) in definite_positive_edges(child, false) {
+                    let edge = BTreeSet::from([left, right]);
+                    let (joined, apart): (Vec<_>, Vec<_>) = components
+                        .into_iter()
+                        .partition(|component| !component.is_disjoint(&edge));
+                    let mut merged = edge;
+                    for component in joined {
+                        merged.extend(component);
+                    }
+                    components = apart;
+                    components.push(merged);
+                }
+                let mut pairs = BTreeSet::new();
+                for component in components {
+                    let members: Vec<_> = component.into_iter().collect();
+                    for (index, left) in members.iter().enumerate() {
+                        for right in &members[index + 1..] {
+                            pairs.insert(canonical_edge(*left, *right));
+                        }
+                    }
+                }
+                pairs
+            };
             let mut children = expressions.iter();
             let Some(first) = children.next() else {
                 return BTreeSet::new();
             };
-            children.fold(definite_positive_edges(first, false), |common, child| {
-                common
-                    .intersection(&definite_positive_edges(child, false))
-                    .copied()
-                    .collect()
+            children.fold(closure(first), |common, child| {
+                common.intersection(&closure(child)).copied().collect()
             })
         }
         MatchExpr::Not { expression } => definite_positive_edges(expression, true),

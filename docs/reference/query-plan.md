@@ -536,8 +536,9 @@ A read refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:
 `query_plan_disconnected`. `links`, `reachable`, a function call, and a
 value comparison connect the things whose fields, IIDs or lets they read; an
-`or` connects what each of its branches connects; `not`, `optional` and a
-`let` alone connect nothing. `cross(left, right)` declares a cross join and
+`or` connects the pairs every branch connects, each branch joining
+transitively, through things of its own too; `not`, `optional` and a `let`
+alone connect nothing. `cross(left, right)` declares a cross join and
 is not part of the plan bytes. Writes keep their own rules.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it

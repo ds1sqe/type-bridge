@@ -2113,6 +2113,45 @@ fn counts_over_several_input_rows_select_each_input_column() {
 }
 
 #[test]
+fn a_disjunction_connects_what_each_branch_joins_through_its_own_things() {
+    // Each branch links both accounts through a relation of its own.
+    let mut plan = PlanBuilder::new();
+    let left = plan.exact(entity("account"));
+    let right = plan.exact(entity("account"));
+    plan.or();
+    let first = plan.exact(relation());
+    plan.links(first, role(), left)
+        .links(first, role(), right)
+        .or_branch();
+    let second = plan.exact(relation());
+    plan.links(second, role(), left)
+        .links(second, role(), right)
+        .end()
+        .returning(vec![left, right]);
+    plan.build(&schema(), semantics()).unwrap();
+    // One branch links both; the other links one and compares scores.
+    let mut plan = PlanBuilder::new();
+    let left = plan.exact(entity("account"));
+    let right = plan.exact(entity("account"));
+    let member = plan.exact(relation());
+    let low = plan.field(left, attribute("score"));
+    let high = plan.field(right, attribute("score"));
+    plan.or()
+        .links(member, role(), left)
+        .links(member, role(), right)
+        .or_branch()
+        .links(member, role(), left)
+        .compare(
+            binding_operand(low.get()),
+            ValueComparator::Less,
+            binding_operand(high.get()),
+        )
+        .end()
+        .returning(vec![left, right]);
+    plan.build(&schema(), semantics()).unwrap();
+}
+
+#[test]
 fn a_count_after_a_window_selects_what_the_sort_reads() {
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
     let mut plan = PlanBuilder::new();
