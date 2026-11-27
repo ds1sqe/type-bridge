@@ -42,7 +42,7 @@ through the TypeBridge server.
 
     ---
 
-    Generated nominal models and ABI 2.0 shared runtime for C17/C++17
+    Generated nominal models and ABI 3.0 shared runtime for C17/C++17
     applications on Ubuntu 24.04 x86_64.
 
     [:octicons-arrow-right-24: C SDK](guide/c.md)

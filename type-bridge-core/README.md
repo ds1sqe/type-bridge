@@ -3,7 +3,7 @@
 Rust-owned semantic engine and native product workspace for **TypeBridge**.
 It implements schema, query, migration, validation, code generation, ORM, and
 provider behavior shared by the Python, TypeScript/Node, generated Rust, C,
-CLI, and server surfaces. The generated C SDK targets the ABI 2.0 shared
+CLI, and server surfaces. The generated C SDK targets the ABI 3.0 shared
 runtime on the verified Ubuntu 24.04 x86_64 matrix; see the
 [C SDK guide](../docs/guide/c.md).
 

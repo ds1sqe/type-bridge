@@ -83,14 +83,14 @@ setup.
 
 ## C
 
-TypeBridge 3.0 uses the ABI 2.0 shared runtime. Install the runtime and CLI
+TypeBridge 3.0 uses the ABI 3.0 shared runtime. Install the runtime and CLI
 from the same product release, then regenerate your C package. C17 and C++17
 applications use CMake or pkg-config; application execution does not require
 Python or Cargo.
 
 Follow the [C SDK guide](../guide/c.md) for generation, linking, and the
 supported runtime matrix, and [upgrade to 3.0](../guide/upgrade-3.0.md) for
-changes from ABI 1.x.
+changes from ABI 1.x and the unreleased ABI 2.0.
 
 ## CLI and code generation
 

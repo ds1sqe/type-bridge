@@ -211,7 +211,7 @@ root = Path(os.environ['PUBLIC_CHECK_ROOT'])
 for original, public in policy['public_files'].items():
     shutil.copyfile(root / 'downloads' / public, root / 'c-inputs' / original)
 PYCODE
-mapfile -t runtimes < <(find "$PUBLIC_CHECK_ROOT/c-inputs" -maxdepth 1 -name 'type-bridge-c-runtime-abi-2.0-*.tar.gz')
+mapfile -t runtimes < <(find "$PUBLIC_CHECK_ROOT/c-inputs" -maxdepth 1 -name 'type-bridge-c-runtime-abi-3.0-*.tar.gz')
 mapfile -t generated < <(find "$PUBLIC_CHECK_ROOT/c-inputs" -maxdepth 1 -name 'tb_sdk-c-*.tar.gz')
 mapfile -t cli < <(find "$PUBLIC_CHECK_ROOT/c-inputs" -maxdepth 1 -name 'type-bridge-cli-artifact-*.tar.gz')
 test "${#runtimes[@]}" -eq 1 && test "${#generated[@]}" -eq 1 && test "${#cli[@]}" -eq 1

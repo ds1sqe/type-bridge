@@ -18,7 +18,7 @@ Generator integrations begin with `PythonEmitter`, `TypeScriptEmitter`,
 projections produced by the canonical schema engine, and write every file in
 the returned `GeneratedPackage` as one atomic generation operation.
 
-Every generated C package targets ABI 2.0 through one header and exact
+Every generated C package targets ABI 3.0 through one header and exact
 runtime dependencies. Schema features select the projection format. Ordered
 packages provide nominal CRUD, typed mutation batches, and field-token
 manager filters with database and borrowed read-transaction terminals.

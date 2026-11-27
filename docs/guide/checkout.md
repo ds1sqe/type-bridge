@@ -52,7 +52,7 @@ per item:
     --8<-- "examples/shop/rust/main.rs:checkout"
     ```
 
-=== "C (ABI 2.0)"
+=== "C (ABI 3.0)"
 
     ```c
     --8<-- "examples/shop/c/program.c:checkout"

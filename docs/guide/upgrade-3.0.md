@@ -15,10 +15,9 @@ pkg-config package names together.
   generated packages and migrations additionally require 3.13.6/3.14.0 on
   `typedb-3.13.6/v1`. TypeDB 3.11 and 3.12, band 8 and their semantic
   profiles are removed; see [Drop TypeDB 3.12](#drop-typedb-312).
-- Rebuild 2.3.x C packages, including ABI 1.7 projections, with the current
-  generator and ABI 2.0 runtime. Old headers, binary consumers and 1.x package
-  descriptors are not a supported ABI 2.0 combination. Use the current exact
-  CMake/pkg-config dependency and regenerate embedded projection resources.
+- C moves to ABI 3.0.0, a breaking line: regenerate every C package and
+  rebuild every consumer against the ABI 3.0 runtime; see
+  [C ABI 3.0](#c-abi-30-package-and-database-names).
 - Server `/query`, `/query/raw`, `/query/validate`, `/schema`, `/typed/query`,
   `/v2/query` and `/v2/capabilities` return
   HTTP 404. There are no redirect or compatibility execution routes. Use
@@ -703,12 +702,37 @@ Node `TransactionContext.query` (native `queryJson`) is removed. Use
 `Database.executeQuery` or `rawTransaction` and its `executeQuery`. Existing
 manager transaction contexts and typed staged queries keep their typed APIs.
 
-## C ABI 2.0 package and database names
+## C ABI 3.0 package and database names
 
-Regenerate C packages against ABI 2.0. These names lose their version suffix;
-argument layouts and descriptor version values stay the same.
+The C ABI of 3.0 is 3.0.0, numbered like the product. It is a breaking ABI
+line: packages and consumers built for ABI 1.x (the 2.3.x releases, including
+ABI 1.7 projections) or for the unreleased ABI 2.0 of earlier 3.0 sources
+upgrade the same way. Regenerate every C package with the 3.0 generator,
+which regenerates its embedded projection resources, and rebuild every
+consumer against the ABI 3.0 runtime archive
+(`type-bridge-c-runtime-3.0.0-abi-3.0-x86_64-unknown-linux-gnu.tar.gz`) with
+the exact package dependency:
 
-| Previous name | ABI 2.0 name |
+```cmake
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
+```
+
+```text
+Requires: type-bridge = 3.0.0
+```
+
+The runtime refuses a package generated for another ABI before any I/O with
+`TYPE_BRIDGE_STATUS_UNSUPPORTED` and `c_schema_descriptor_abi_unsupported`.
+Its admission cause names both versions, for example `C schema descriptor
+targets ABI 2.0, but this runtime implements ABI 3.0; regenerate the schema
+package`, with `descriptor_abi` and `runtime_abi` details.
+`type_bridge_c_abi_major()` and `type_bridge_c_abi_minor()` report 3 and 0;
+`type_bridge_runtime_version()` still reports the product version.
+
+Regenerated packages and the runtime use these names without a version
+suffix; argument layouts and descriptor version values stay the same.
+
+| Previous name | ABI 3.0 name |
 | --- | --- |
 | `type_bridge_schema_package_open_v2` | `type_bridge_schema_package_open` |
 | `type_bridge_schema_package_open_chunked_v2` | `type_bridge_schema_package_open_chunked` |

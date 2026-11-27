@@ -964,7 +964,7 @@ Typed diagnostics add `retry_safe` as a boolean, `code` as a validated TypeDB
 identity and `rejection` (`conflict`, `cardinality`, `unique`, `constraint` or
 `other`) for a rejection. Conflict diagnostics include `lock_kind`; annotation
 constraints include `annotation`. These use bounded identity detail values.
-The C ABI 2.0 projection carries these typed failure details. A staged operation index
+The C ABI projection carries these typed failure details. A staged operation index
 is an `Index` path segment; possible owner and attribute sites are `Type` and
 `Field` path segments taken only from plan metadata. They are possible sites,
 not evidence that a particular site or another transaction caused the failure.

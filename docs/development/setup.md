@@ -97,7 +97,7 @@ only when intentionally targeting an existing server.
 | `type-bridge-core/crates/python/` | PyO3 generated-runtime boundary |
 | `type-bridge-core/crates/node/` | N-API and public TypeScript runtime boundary |
 | `type-bridge-core/crates/rust/` | Public generated Rust client |
-| `type-bridge-core/crates/c/` | Private C ABI 2.0 runtime for generated applications |
+| `type-bridge-core/crates/c/` | Private C ABI 3.0 runtime for generated applications |
 | `tests/contracts/sdk_conformance/manifest.json` | Capability, proof-profile, binding-state, and transition authority |
 | `tests/contracts/sdk_conformance/<suite>/` | Concern-based executable conformance catalogs, journeys, report schemas, and evidence contracts |
 | `tests/fixtures/generated-only-operation-parity-inventory.json` | Retained generated-only cutover evidence and manifest seed, not current acceptance authority |
@@ -111,7 +111,7 @@ Do not add target-language schema declarations or a facade-local semantic
 implementation. Split-YAML is the only active authoring authority, and the Rust
 engine owns lowering and validation.
 
-The generated C package targets ABI 2.0 and carries verified flat/chunked
+The generated C package targets ABI 3.0 and carries verified flat/chunked
 schema/projection evidence. Generated nominal models, policy-aware managers,
 immutable queries, and staged transactions use the shared Rust engine.
 See the [C SDK guide](../guide/c.md) for the current distribution contract,

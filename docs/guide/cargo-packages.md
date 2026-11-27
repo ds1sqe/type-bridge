@@ -70,15 +70,16 @@ Cargo package index:
 | --- | --- | --- |
 | `type-bridge-core` | PyO3 native engine for the Python product | Private Cargo crate; shipped inside Python artifacts |
 | `type-bridge-node` | N-API native engine for the TypeScript/Node product | Private Cargo crate; shipped inside npm artifacts |
-| `type-bridge-c` | ABI 2.0 runtime for generated C | Private Cargo crate; distributed as a native shared runtime |
+| `type-bridge-c` | ABI 3.0 runtime for generated C | Private Cargo crate; distributed as a native shared runtime |
 
 The C runtime admits verified schema/projection packages and provides generated
 nominal models, managers, immutable queries, staged transactions, raw TypeQL,
 administration, migration, and model archives through the shared Rust engine.
 Policy-aware operations are the single execution path. Generated packages target
-ABI 2.0 and must be regenerated when upgrading from ABI 1.x.
+ABI 3.0 and must be regenerated when upgrading from ABI 1.x or the unreleased
+ABI 2.0.
 
-The runtime CMake and pkg-config package version is `2.0.0`, the C ABI version.
+The runtime CMake and pkg-config package version is `3.0.0`, the C ABI version.
 It is distinct from the TypeBridge product version reported by
 `type_bridge_runtime_version`. See the [C SDK guide](c.md) for distribution
 and platform requirements.

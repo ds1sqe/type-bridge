@@ -1,6 +1,6 @@
 # C SDK
 
-TypeBridge 3.0 uses native ABI 2.0 for **Ubuntu 24.04, x86_64 GNU/Linux,
+TypeBridge 3.0 uses native ABI 3.0 for **Ubuntu 24.04, x86_64 GNU/Linux,
 shared runtime**. C17 and C++17 applications consume generated schema packages
 through CMake or pkg-config. Release
 publication and platform claims follow the [C release procedure](../development/c-release.md).
@@ -12,15 +12,16 @@ The selected distribution does not cover static linking or other platforms.
 
 ## Install the runtime
 
-Use a matching ABI 2.0 runtime archive and CLI from the release assets. Verify
+Use a matching ABI 3.0 runtime archive and CLI from the release assets. Verify
 the signed files using the [documented signing identity and provenance](../development/c-release.md#protected-promotion).
 The runtime contains `type_bridge.h`, `libtype_bridge_c.so`, CMake configuration
 and pkg-config metadata. The standalone CLI provides `bin/type-bridge`.
 
 Application execution needs the shared runtime and its system libraries.
 Builds additionally need a C17 or C++17 compiler and CMake 3.20+ or pkg-config;
-Python and Cargo are not application runtime dependencies. Regenerate 2.3.x
-packages (ABI 1.7 and later 1.x descriptors) before linking against ABI 2.0.
+Python and Cargo are not application runtime dependencies. Regenerate packages
+built for ABI 1.x (2.3.x) or the unreleased ABI 2.0 before linking against ABI
+3.0; see [Require ABI 3.0](#require-abi-30).
 
 ## Generate an application schema package
 
@@ -52,7 +53,7 @@ schema package:
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(example LANGUAGES C CXX)
-find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 find_package(tb_sdk 1.0.0 EXACT CONFIG REQUIRED)
 add_executable(example main.c)
 set_target_properties(example PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES)
@@ -583,17 +584,20 @@ commit whose failure is a retry-safe `STC2` conflict with
 
 <a id="require-abi-17"></a>
 
-### Require ABI 2.0
+### Require ABI 3.0
 
-ABI 2.0 is a breaking target. Rebuild consumers and regenerate schema packages;
-old 1.x descriptors and binaries are not supported by this header/runtime pair.
+ABI 3.0 is a breaking target. Rebuild consumers and regenerate schema packages;
+1.x and 2.0 descriptors and binaries are not supported by this header/runtime
+pair. The runtime refuses such a package before I/O with
+`c_schema_descriptor_abi_unsupported`, and its admission cause names both the
+package's ABI and the runtime's.
 
 ```cmake
-find_package(TypeBridge 2.0.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 ```
 
 ```text
-Requires: type-bridge = 2.0.0
+Requires: type-bridge = 3.0.0
 ```
 
 Check `type_bridge_c_abi_major()` and `type_bridge_c_abi_minor()` when inspecting

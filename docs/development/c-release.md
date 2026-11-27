@@ -1,6 +1,6 @@
 # C release procedure
 
-The C release path selects product version **3.0.0**, native ABI **2.0.0**,
+The C release path selects product version **3.0.0**, native ABI **3.0.0**,
 and the `x86_64-unknown-linux-gnu` shared runtime built and consumed on
 Ubuntu 24.04. C17 and C++17 applications use the installed runtime through
 CMake or pkg-config. Public C support for this matrix was established with

@@ -20,7 +20,7 @@ update, read, count and delete, with empty ordered fields and roles. Batch
 put, insert, update and delete use the same named input records in every
 SDK. Returning-delete manager calls capture entity and relation single and
 batch snapshots in Python, Node and Rust. C manager returning-delete exports
-are part of the ABI 2.0 migration; the coverage entries explicitly name the
+are part of the ABI 3.0 migration; the coverage entries explicitly name the
 three exposed SDKs until that migration adds the fourth twin.
 
 Twins retain every selected native plan, including given rows. Each selected
