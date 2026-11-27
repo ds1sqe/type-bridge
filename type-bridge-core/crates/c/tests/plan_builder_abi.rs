@@ -2675,3 +2675,533 @@ int main(void) {{
         );
     }
 }
+
+type StepProgram = c_void;
+type StagedStep = c_void;
+type CanonicalBytes = c_void;
+type Runtime = c_void;
+type Database = c_void;
+type StagedTransaction = c_void;
+
+const STEP_COUNT: u32 = 3;
+const LESS_OR_EQUAL: u32 = 4;
+
+unsafe extern "C" {
+    fn type_bridge_plan_step_thing_key(
+        b: *mut Builder,
+        ty: u32,
+        field: u32,
+        value: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_thing_and(
+        b: *mut Builder,
+        thing: u32,
+        condition: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_field(
+        b: *mut Builder,
+        thing: u32,
+        field: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_literal(
+        b: *mut Builder,
+        value: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_arith(
+        b: *mut Builder,
+        op: u32,
+        left: u32,
+        right: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_compare(
+        b: *mut Builder,
+        left: u32,
+        comparator: u32,
+        right: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_set(
+        b: *mut Builder,
+        thing: u32,
+        fields: *const u32,
+        values: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    #[allow(clippy::too_many_arguments)]
+    fn type_bridge_plan_step_insert(
+        b: *mut Builder,
+        ty: u32,
+        put: u8,
+        fields: *const u32,
+        values: *const u32,
+        field_count: usize,
+        roles: *const u32,
+        players: *const u32,
+        player_count: usize,
+        out_step: *mut u32,
+        out_thing: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_join(
+        b: *mut Builder,
+        steps: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_result(
+        b: *mut Builder,
+        step: u32,
+        result: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_builder_build_step(
+        b: *const Builder,
+        step: u32,
+        package: *const TypeBridgeSchemaPackage,
+        out: *mut *mut StepProgram,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_step_program_explain(
+        program: *const StepProgram,
+        out: *mut *mut CanonicalBytes,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_step_program_free(program: *mut *mut StepProgram);
+    fn type_bridge_staged_transaction_stage_step(
+        transaction: *mut StagedTransaction,
+        program: *const StepProgram,
+        out: *mut *mut StagedStep,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_staged_step_outcome(
+        staged: *const StagedStep,
+        out: *mut *mut CanonicalBytes,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_staged_step_free(staged: *mut *mut StagedStep);
+    fn type_bridge_canonical_bytes_view(
+        bytes: *const CanonicalBytes,
+        out: *mut TypeBridgeByteView,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_canonical_bytes_close(bytes: *mut *mut CanonicalBytes) -> TypeBridgeStatus;
+    fn type_bridge_runtime_open_v1(
+        config: *const type_bridge_c::TypeBridgeRuntimeConfigV1,
+        out: *mut *mut Runtime,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_runtime_close(
+        runtime: *mut *mut Runtime,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    #[allow(clippy::too_many_arguments)]
+    fn type_bridge_database_open_with_query_limits(
+        runtime: *const Runtime,
+        package: *const TypeBridgeSchemaPackage,
+        config: *const type_bridge_c::TypeBridgeDatabaseConfig,
+        limits: *const c_void,
+        limit_count: usize,
+        cancellation: *const c_void,
+        out: *mut *mut Database,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_database_close(
+        database: *mut *mut Database,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_database_transaction(
+        database: *const Database,
+        kind: u32,
+        out: *mut *mut StagedTransaction,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_staged_transaction_commit(
+        transaction: *mut StagedTransaction,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_staged_transaction_close(transaction: *mut *mut StagedTransaction);
+}
+
+/// Take a canonical bytes handle's text and close it.
+fn take_bytes(mut bytes: *mut CanonicalBytes) -> String {
+    let mut view = TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0,
+    };
+    // SAFETY: a live handle owned here and one writable view slot.
+    unsafe {
+        assert_eq!(
+            type_bridge_canonical_bytes_view(bytes, &mut view),
+            TypeBridgeStatus::Ok
+        );
+        let text = std::slice::from_raw_parts(view.data, view.length).to_vec();
+        type_bridge_canonical_bytes_close(&mut bytes);
+        String::from_utf8(text).unwrap()
+    }
+}
+
+/// The design's purchase as native steps on the plan object: the item in
+/// stock, a buyer who can pay, take one, charge the price, record the
+/// purchase; counted when `counted`.
+fn step_purchase(p: &B, order: &str, counted: bool) -> u32 {
+    // SAFETY (every call below): a live builder, valid views and arrays,
+    // and one writable output slot per id.
+    unsafe {
+        let ty = |kind, label: &str| {
+            p.id(|b, out| type_bridge_plan_builder_type(b, kind, p.text(label), out))
+        };
+        let item_type = ty(ENTITY, "item");
+        let account_type = ty(ENTITY, "account");
+        let purchase_type = ty(RELATION, "purchase");
+        let owns = |owner, attribute: &str| {
+            p.id(|b, out| type_bridge_plan_builder_owns(b, owner, p.text(attribute), out))
+        };
+        let item_key = owns(item_type, "item-id");
+        let account_key = owns(account_type, "account-id");
+        let stock = owns(item_type, "stock");
+        let price = owns(item_type, "price");
+        let balance = owns(account_type, "balance");
+        let order_id = owns(purchase_type, "order-id");
+        let role = |label: &str| {
+            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text(label), out))
+        };
+        let (buyer_role, item_role) = (role("buyer"), role("item"));
+        let text = |value: &str| {
+            let value = p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text(value), out));
+            p.id(|b, out| type_bridge_plan_step_literal(b, value, out))
+        };
+        let long = |value| {
+            let value = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, value, out));
+            p.id(|b, out| type_bridge_plan_step_literal(b, value, out))
+        };
+        let field = |thing, field| p.id(|b, out| type_bridge_plan_step_field(b, thing, field, out));
+        let compare = |left, comparator, right| {
+            p.id(|b, out| type_bridge_plan_step_compare(b, left, comparator, right, out))
+        };
+        let and = |thing, condition| {
+            p.id(|b, out| type_bridge_plan_step_thing_and(b, thing, condition, out))
+        };
+        let key = |ty, field, value| {
+            p.id(|b, out| type_bridge_plan_step_thing_key(b, ty, field, value, out))
+        };
+        let sub =
+            |left, right| p.id(|b, out| type_bridge_plan_step_arith(b, SUB, left, right, out));
+
+        let item = key(item_type, item_key, text("I1"));
+        let item = and(item, compare(field(item, stock), GREATER, long(0)));
+        let buyer = key(account_type, account_key, text("A1"));
+        let buyer = and(
+            buyer,
+            compare(field(item, price), LESS_OR_EQUAL, field(buyer, balance)),
+        );
+        let set = |thing, field, value| {
+            p.id(|b, out| type_bridge_plan_step_set(b, thing, &field, &value, 1, out))
+        };
+        let take = set(item, stock, sub(field(item, stock), long(1)));
+        let charge = set(
+            buyer,
+            balance,
+            sub(field(buyer, balance), field(item, price)),
+        );
+        let (fields, values) = ([order_id], [text(order)]);
+        let (roles, players) = ([buyer_role, item_role], [buyer, item]);
+        let mut record = u32::MAX;
+        let mut created = u32::MAX;
+        assert_eq!(
+            type_bridge_plan_step_insert(
+                p.0,
+                purchase_type,
+                0,
+                fields.as_ptr(),
+                values.as_ptr(),
+                1,
+                roles.as_ptr(),
+                players.as_ptr(),
+                2,
+                &mut record,
+                &mut created,
+            ),
+            TypeBridgeStatus::Ok
+        );
+        let steps = [take, charge, record];
+        let joined = p.id(|b, out| type_bridge_plan_step_join(b, steps.as_ptr(), 3, out));
+        if counted {
+            p.id(|b, out| type_bridge_plan_step_result(b, joined, STEP_COUNT, out))
+        } else {
+            joined
+        }
+    }
+}
+
+/// Build a recorded step under `package`; owned by the caller.
+fn build_step(p: &B, step: u32, package: &OpenPackage) -> *mut StepProgram {
+    let mut program = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: live handles and two distinct output slots.
+    let status = unsafe {
+        type_bridge_plan_builder_build_step(
+            p.0,
+            step,
+            package.handle,
+            &mut program,
+            &mut diagnostics,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok, "the step builds");
+    assert!(diagnostics.is_null() && !program.is_null());
+    program
+}
+
+fn explain_step(program: *const StepProgram) -> String {
+    let mut bytes = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: a live program and two distinct output slots.
+    let status = unsafe { type_bridge_step_program_explain(program, &mut bytes, &mut diagnostics) };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    take_bytes(bytes)
+}
+
+#[test]
+fn c_step_purchase_builds_the_generated_purchase_and_explains_offline() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let p = B::new();
+    let counted = step_purchase(&p, "O1", true);
+    let mut program = build_step(&p, counted, &package);
+    // No connection: the program is the one the generated authoring code
+    // records, so their explanations (plan fingerprint and statements) match.
+    let authored = fixture.authored("O1", "I1", "A1");
+    let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
+        std::slice::from_ref(&authored),
+    )
+    .explain()
+    .unwrap()
+    .canonical_bytes()
+    .unwrap();
+    assert_eq!(explain_step(program), String::from_utf8(expected).unwrap());
+    // SAFETY: the program handle is owned here.
+    unsafe { type_bridge_step_program_free(&mut program) };
+    assert!(program.is_null());
+
+    // Ending in its write, the purchase also fetches the purchase it wrote.
+    let modelled = step_purchase(&p, "O2", false);
+    let mut program = build_step(&p, modelled, &package);
+    let explained: serde_json::Value = serde_json::from_str(&explain_step(program)).unwrap();
+    let statement = explained["steps"][0]["plan"]["statements"][0]
+        .as_str()
+        .unwrap();
+    assert!(
+        statement.contains("insert") && statement.contains("fetch"),
+        "{statement}"
+    );
+    // SAFETY: as above.
+    unsafe { type_bridge_step_program_free(&mut program) };
+}
+
+#[test]
+fn c_step_ids_unknown_to_the_plan_object_surface_when_built() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let p = B::new();
+    // SAFETY: a live builder and one writable slot.
+    let step = p.id(|b, out| unsafe { type_bridge_plan_step_result(b, 7, STEP_COUNT, out) });
+    let mut program = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: live handles and two distinct output slots.
+    let status = unsafe {
+        type_bridge_plan_builder_build_step(
+            p.0,
+            step,
+            package.handle,
+            &mut program,
+            &mut diagnostics,
+        )
+    };
+    assert_ne!(status, TypeBridgeStatus::Ok);
+    assert!(program.is_null() && !diagnostics.is_null());
+    // SAFETY: the diagnostics handle is owned here; the view borrows it.
+    unsafe {
+        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
+        assert_eq!(
+            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
+            TypeBridgeStatus::Ok
+        );
+        let item = item.assume_init();
+        let code = std::slice::from_raw_parts(item.code.data, item.code.length);
+        assert_eq!(code, b"c_plan_builder_id_unknown");
+        type_bridge_execution_diagnostics_close(&mut diagnostics);
+    }
+}
+
+/// The counted step purchase stages on a direct C transaction and fires
+/// with the walkthrough's answer: one purchase, then none for lack of
+/// stock; the database holds one purchase.
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn c_step_purchase_stages_and_fires_on_a_direct_transaction() {
+    let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
+    let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
+        .expect("TYPEDB_HTTP_PORT")
+        .parse()
+        .unwrap();
+    let name = format!("tb270_p3_c_steps_{}", std::process::id());
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    let admin = setup.block_on(async {
+        let mut options = type_bridge_orm::ConnectOptions::default();
+        options.http_port = u16::try_from(http_port).unwrap();
+        let db = type_bridge_orm::Database::connect_with_options(
+            &address, &name, "admin", "password", options,
+        )
+        .await
+        .unwrap();
+        db.create_database().await.unwrap();
+        db.execute_raw(
+            "define
+attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
+attribute account-id, value string; attribute balance, value integer;
+attribute order-id, value string; attribute name, value string; attribute on-call, value boolean;
+entity item, owns item-id, owns stock, owns price, plays purchase:item;
+entity account, owns account-id, owns balance, plays purchase:buyer;
+entity doctor, owns name, owns on-call;
+relation purchase, relates buyer, relates item, owns order-id;",
+            type_bridge_orm::TxType::Schema,
+        )
+        .await
+        .unwrap();
+        db.execute_raw(
+            r#"insert $i isa item, has item-id "I1", has stock 1, has price 40;
+               $a isa account, has account-id "A1", has balance 100;"#,
+            type_bridge_orm::TxType::Write,
+        )
+        .await
+        .unwrap();
+        db
+    });
+    let fired = std::panic::catch_unwind(|| {
+        let fixture = purchase_package();
+        let package = OpenPackage::new(&fixture);
+        let p = B::new();
+        let first = build_step(&p, step_purchase(&p, "O1", true), &package);
+        let second = build_step(&p, step_purchase(&p, "O2", true), &package);
+        let mut errors = ptr::null_mut();
+        let mut runtime = ptr::null_mut();
+        let mut database = ptr::null_mut();
+        let mut transaction = ptr::null_mut();
+        let outcomes;
+        // SAFETY: every handle is live for its calls and released here;
+        // each call gets distinct writable output slots.
+        unsafe {
+            let config = type_bridge_c::TypeBridgeRuntimeConfigV1 {
+                struct_size: u32::try_from(size_of::<type_bridge_c::TypeBridgeRuntimeConfigV1>())
+                    .unwrap(),
+                version: 1,
+                worker_threads: 1,
+                reserved0: 0,
+                reserved: [0; 4],
+            };
+            assert_eq!(
+                type_bridge_runtime_open_v1(&config, &mut runtime, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            let mut connection: type_bridge_c::TypeBridgeDatabaseConfig = std::mem::zeroed();
+            connection.struct_size =
+                u32::try_from(size_of::<type_bridge_c::TypeBridgeDatabaseConfig>()).unwrap();
+            connection.version = 2;
+            connection.address = view(address.as_bytes());
+            connection.database = view(name.as_bytes());
+            connection.username = view(b"admin");
+            connection.password = view(b"password");
+            connection.http_port = http_port;
+            assert_eq!(
+                type_bridge_database_open_with_query_limits(
+                    runtime,
+                    package.handle,
+                    &connection,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    &mut database,
+                    &mut errors,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            let stage = |program| {
+                let mut staged = ptr::null_mut();
+                let mut errors = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_staged_transaction_stage_step(
+                        transaction,
+                        program,
+                        &mut staged,
+                        &mut errors
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                staged
+            };
+            let mut staged = [stage(first), stage(second)];
+            assert_eq!(
+                type_bridge_staged_transaction_commit(transaction, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            outcomes = staged.map(|staged| {
+                let mut bytes = ptr::null_mut();
+                let mut errors = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_staged_step_outcome(staged, &mut bytes, &mut errors),
+                    TypeBridgeStatus::Ok
+                );
+                take_bytes(bytes)
+            });
+            for staged in &mut staged {
+                type_bridge_staged_step_free(staged);
+            }
+            type_bridge_staged_transaction_close(&mut transaction);
+            assert_eq!(
+                type_bridge_database_close(&mut database, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_runtime_close(&mut runtime, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            let mut programs = [first, second];
+            for program in &mut programs {
+                type_bridge_step_program_free(program);
+            }
+        }
+        outcomes
+    });
+    let purchases = setup.block_on(async {
+        let rows = match admin
+            .execute_raw(
+                "match $p isa purchase; select $p;",
+                type_bridge_orm::TxType::Read,
+            )
+            .await
+            .unwrap()
+        {
+            type_bridge_orm::session::backend::QueryResult::Rows(rows) => rows.len(),
+            other => panic!("expected rows, got {other:?}"),
+        };
+        admin.delete_database().await.unwrap();
+        rows
+    });
+    let outcomes = fired.expect("the purchase fires");
+    assert_eq!(
+        outcomes,
+        [
+            r#"{"kind":"count","value":1}"#.to_owned(),
+            r#"{"kind":"count","value":0}"#.to_owned()
+        ]
+    );
+    assert_eq!(purchases, 1);
+}

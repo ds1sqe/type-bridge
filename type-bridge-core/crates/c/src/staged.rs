@@ -183,6 +183,26 @@ impl TypeBridgeStagedTransaction {
     }
 }
 
+impl TypeBridgeStagedTransaction {
+    /// Stage a step program under this transaction's debug listener.
+    pub(crate) fn stage_step(
+        &mut self,
+        program: &type_bridge_orm::step_program::StepProgram,
+    ) -> Result<type_bridge_orm::step_program::StagedStep, SdkExecutionDiagnostic> {
+        if self.poisoned {
+            return Err(poisoned_transaction_diagnostic());
+        }
+        let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
+        match self.owner.debug_dispatch() {
+            Some(dispatch) => tracing::dispatcher::with_default(&dispatch, || {
+                program.stage(&mut self.transaction, limits)
+            }),
+            None => program.stage(&mut self.transaction, limits),
+        }
+        .map_err(|error| pending_diagnostic(&error))
+    }
+}
+
 /// Opaque staged answer, readable after a successful commit.
 #[repr(C)]
 pub struct TypeBridgePending {
@@ -513,7 +533,7 @@ pub(crate) unsafe fn publish_explanation(
 
 /// # Safety
 /// Both output slots must already be fenced and initialized.
-unsafe fn publish_canonical_bytes(
+pub(crate) unsafe fn publish_canonical_bytes(
     bytes: Result<Vec<u8>, SdkExecutionDiagnostic>,
     out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,

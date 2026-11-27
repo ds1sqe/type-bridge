@@ -21,6 +21,7 @@ pub(crate) mod columns;
 pub(crate) mod context;
 pub(crate) mod idioms;
 pub(crate) mod selections;
+pub(crate) mod steps;
 pub(crate) mod terminals;
 
 use std::ffi::c_void;
@@ -95,6 +96,7 @@ pub struct TypeBridgePlanBuilder {
     registry: std::cell::OnceCell<
         Result<Arc<type_bridge_orm::_registry::DescriptorRegistry>, SdkExecutionDiagnostic>,
     >,
+    steps: steps::StepValues,
 }
 
 struct CachedRawPlan {
@@ -189,6 +191,7 @@ impl TypeBridgePlanBuilder {
             raw_cache: std::cell::OnceCell::new(),
             selections: Vec::new(),
             registry: std::cell::OnceCell::new(),
+            steps: steps::StepValues::default(),
         }
     }
 
