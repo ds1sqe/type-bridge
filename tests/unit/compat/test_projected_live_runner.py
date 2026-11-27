@@ -175,6 +175,8 @@ def test_fixture_requires_caller_endpoint_and_rejects_runner_owned_overrides() -
     for owned in runner.PROJECTED.RUNNER_OWNED_ENV:
         with pytest.raises(runner.RunnerError, match="runner-owned"):
             runner._required_fixture({**valid, owned: "caller-value"})
+    with pytest.raises(runner.RunnerError, match="set CARGO_TARGET_DIR instead"):
+        runner._required_fixture({**valid, runner.ACCEPTANCE_TARGET_ENV: "caller-value"})
     for hostile in (
         {},
         {

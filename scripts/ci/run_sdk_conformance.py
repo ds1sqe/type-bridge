@@ -29,6 +29,7 @@ import sdk_serialization_compare as codec_contract
 import sdk_writes_compare as writes_contract
 import standalone_cli_artifact as cli_artifact
 from persist_binding_reports import PublishError, publish_files
+from run_generated_live import ACCEPTANCE_TARGET_ENV, ACCEPTANCE_TARGET_HINT
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "type-bridge-core"
@@ -1452,6 +1453,8 @@ def main(argv: list[str] | None = None) -> int:
         if output.exists() or output == ROOT or ROOT in output.parents:
             raise RunnerError("output must be a new directory outside the checkout")
         environment = os.environ.copy()
+        if ACCEPTANCE_TARGET_ENV in environment:
+            raise RunnerError(f"{ACCEPTANCE_TARGET_ENV} is runner-owned: {ACCEPTANCE_TARGET_HINT}")
         if arguments.suite in {"queries", "models", "serialization", "writes"}:
             environment.update(
                 {

@@ -38,6 +38,10 @@ NODE_HELPER = CORE / "crates/schema-codegen/tests/typescript_acceptance/live_sup
 C_SETUP = ROOT / "tests/support/provider/main.rs"
 C_PROVIDER_HELPER = CORE / "crates/schema-codegen/tests/support/c_provider.rs"
 ACCEPTANCE_TARGET_ENV = "ACCEPTANCE_TARGET_DIR"
+ACCEPTANCE_TARGET_HINT = (
+    f"the runner sets {ACCEPTANCE_TARGET_ENV} for its Rust and C producers from "
+    "CARGO_TARGET_DIR; unset it and set CARGO_TARGET_DIR instead"
+)
 DATABASE_GUARD_SOURCE = r"""
 import sys
 
@@ -293,7 +297,8 @@ def _validate_producer_sources(contract: ModuleType, profile: Profile = PROJECTE
 def _required_fixture(environment: Mapping[str, str], profile: Profile = PROJECTED) -> Fixture:
     present = [name for name in profile.RUNNER_OWNED_ENV if name in environment]
     if present:
-        raise RunnerError(f"runner-owned Projected live environment must be unset: {present}")
+        hint = f"; {ACCEPTANCE_TARGET_HINT}" if ACCEPTANCE_TARGET_ENV in present else ""
+        raise RunnerError(f"runner-owned Projected live environment must be unset: {present}{hint}")
     address = environment.get(profile.ADDRESS_ENV)
     if (
         not isinstance(address, str)

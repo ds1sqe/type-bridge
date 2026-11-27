@@ -369,6 +369,15 @@ def test_candidate_disagreement_publishes_nothing(
     assert not output.exists()
 
 
+def test_inherited_acceptance_target_fails_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ACCEPTANCE_TARGET_DIR", str(tmp_path / "target"))
+    monkeypatch.setattr(RUNNER, "execute", lambda *_args: pytest.fail("must not execute"))
+    assert RUNNER.main(["models", "--output", str(tmp_path / "reports")]) == 1
+    assert "set CARGO_TARGET_DIR instead" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "argv",
     [["artifacts"], ["queries", "--cli", "unused"], ["writes", "--record-plan-candidates"]],
