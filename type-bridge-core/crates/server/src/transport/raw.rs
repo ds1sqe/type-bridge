@@ -474,7 +474,12 @@ pub(super) async fn handle_raw(
             }
             Err(error) => {
                 let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);
-                ((status,axum::Json(serde_json::json!({"error":"typedb_error","typedb":{"code":error.code,"message":error.message}}))).into_response(),false,"typedb_error",0)
+                (
+                    (status, axum::Json(typedb_error_body(&error))).into_response(),
+                    false,
+                    "typedb_error",
+                    0,
+                )
             }
         };
         finish(
@@ -546,4 +551,43 @@ async fn finish(
         );
     }
     response
+}
+
+/// The `/v3/raw` body of a TypeDB refusal. A rejected commit names its
+/// definite abort, so a proxy client reports a raw STC2 as the same typed
+/// rejection a direct transaction does.
+fn typedb_error_body(error: &RawQueryError) -> serde_json::Value {
+    let mut typedb = serde_json::json!({"code": error.code, "message": error.message});
+    if error.commit_outcome == Some(CommitFailureCertainty::DefinitelyAborted) {
+        typedb["commit_outcome"] = "definitely_aborted".into();
+    }
+    serde_json::json!({"error": "typedb_error", "typedb": typedb})
+}
+
+#[cfg(test)]
+mod typedb_error_body_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_rejected_commit_names_its_outcome() {
+        let error = |commit_outcome| RawQueryError {
+            details: None,
+            code: "STC2".into(),
+            message: "lost race".into(),
+            status: 409,
+            commit_outcome,
+        };
+        assert_eq!(
+            typedb_error_body(&error(Some(CommitFailureCertainty::DefinitelyAborted))),
+            serde_json::json!({"error": "typedb_error", "typedb": {
+                "code": "STC2", "message": "lost race", "commit_outcome": "definitely_aborted"
+            }})
+        );
+        assert_eq!(
+            typedb_error_body(&error(None)),
+            serde_json::json!({"error": "typedb_error", "typedb": {
+                "code": "STC2", "message": "lost race"
+            }})
+        );
+    }
 }

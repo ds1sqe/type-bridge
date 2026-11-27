@@ -61,7 +61,7 @@ impl RawQueryError {
 
     fn runtime(error: crate::RuntimeError) -> Self {
         Self {
-            code: "runtime_error".into(),
+            code: "raw_runtime_unavailable".into(),
             message: error.to_string(),
             status: 503,
             details: None,

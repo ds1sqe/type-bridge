@@ -43,6 +43,11 @@ def test_caught_raw_query_error_prevents_commit(clean_db: Database) -> None:
             transaction.execute_query("insert $x isa raw-failure-test;")
             with pytest.raises(RawQueryError):
                 transaction.execute_query("insert $x isa no-such-type;")
+            # Only the commit ends a commit; a later query is a plain refusal.
+            with pytest.raises(RawQueryError) as refused:
+                transaction.execute_query("match $x isa raw-failure-test;")
+            assert not isinstance(refused.value, CommitRejected)
+            assert refused.value.code == "raw_transaction_failed"
     assert failed_commit.value.code == "raw_transaction_failed"
     assert (
         clean_db.execute_query("match $x isa raw-failure-test; fetch { 'iid': iid($x) };")[

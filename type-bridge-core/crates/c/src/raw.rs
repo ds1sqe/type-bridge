@@ -1059,10 +1059,11 @@ mod tests {
             );
             assert!(result.is_null());
             let json = error_json(errors);
-            // A provider refusal names the table code; TypeDB's own code is
-            // the provider_code detail.
-            assert_eq!(json[0]["code"], "provider_operation_failed");
-            assert_eq!(json[0]["category"], "provider");
+            // A refusal that aborted the commit names the table code
+            // commit_definitely_aborted; TypeDB's own code is the
+            // provider_code detail.
+            assert_eq!(json[0]["code"], "commit_definitely_aborted");
+            assert_eq!(json[0]["category"], "transaction");
             assert_eq!(json[0]["details"]["provider_code"], "provider.CODE/23");
             assert_eq!(
                 json[0]["message"],

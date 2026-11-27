@@ -61,7 +61,14 @@ impl RawQueryError {
     /// [`Self::provider_code`].
     #[must_use]
     pub fn error_code(&self) -> ErrorCode {
-        ErrorCode::find(&self.code).unwrap_or(ErrorCode::PROVIDER_OPERATION_FAILED)
+        match ErrorCode::find(&self.code) {
+            Some(code) => code,
+            // TypeDB rejected the commit (STC2, CNT5, ...): nothing was stored.
+            None if self.commit_outcome == Some(CommitFailureCertainty::DefinitelyAborted) => {
+                ErrorCode::COMMIT_DEFINITELY_ABORTED
+            }
+            None => ErrorCode::PROVIDER_OPERATION_FAILED,
+        }
     }
 
     /// TypeDB's own code, when the provider refused the query.
@@ -344,7 +351,8 @@ impl RawTransaction {
                 tracing::warn!(code = %error.code, "closed raw transaction cleanup failed");
             }
         }
-        self.require_open()?;
+        self.require_open()
+            .map_err(|error| self.commit_refusal(error))?;
         match &mut self.route {
             Route::Direct(transaction) => {
                 let mut transaction = transaction
@@ -410,27 +418,36 @@ impl RawTransaction {
         }
     }
 
+    /// Whether the context still runs queries. The refusal names the state
+    /// but no commit outcome: only [`Self::commit`] reports one.
     fn require_open(&self) -> Result<(), RawQueryError> {
         match self.state {
             State::Open => Ok(()),
-            State::QueryFailed => {
-                let mut error = RawQueryError::refusal(
-                    "raw_transaction_failed",
-                    "a raw query failed; the transaction aborted without committing",
-                );
-                error.commit_outcome = Some(CommitFailureCertainty::DefinitelyAborted);
-                Err(error)
-            }
+            State::QueryFailed => Err(RawQueryError::refusal(
+                "raw_transaction_failed",
+                "a raw query failed; the transaction aborted without committing",
+            )),
             State::Unknown => Err(RawQueryError::refusal(
                 "commit_outcome_unknown",
                 "the raw transaction outcome is unknown",
-            )
-            .unknown()),
+            )),
             _ => Err(RawQueryError::refusal(
                 "raw_transaction_closed",
                 "the raw transaction is no longer open",
             )),
         }
+    }
+
+    /// A commit refused by the context's state: after a failed query the
+    /// transaction provably did not commit; after an unknown commit it may
+    /// have.
+    fn commit_refusal(&self, mut error: RawQueryError) -> RawQueryError {
+        error.commit_outcome = match self.state {
+            State::QueryFailed => Some(CommitFailureCertainty::DefinitelyAborted),
+            State::Unknown => Some(CommitFailureCertainty::Unknown),
+            _ => None,
+        };
+        error
     }
 }
 
@@ -489,7 +506,17 @@ pub(super) fn proxy_answer(
                     .and_then(|p| p.get("message"))
                     .and_then(serde_json::Value::as_str),
             ) {
-                (Some(code), Some(message)) => RawQueryError::refusal(code, message),
+                (Some(code), Some(message)) => {
+                    let mut error = RawQueryError::refusal(code, message);
+                    if provider
+                        .and_then(|p| p.get("commit_outcome"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("definitely_aborted")
+                    {
+                        error.commit_outcome = Some(CommitFailureCertainty::DefinitelyAborted);
+                    }
+                    error
+                }
                 _ => invalid_proxy_answer(kind),
             }
         }
@@ -1015,6 +1042,12 @@ mod tests {
                 "the proxy cannot establish whether the raw query committed",
                 Some(CommitFailureCertainty::Unknown),
             ),
+            (
+                r#"{"error":"typedb_error","typedb":{"code":"STC2","message":"lost race","commit_outcome":"definitely_aborted"}}"#,
+                "STC2",
+                "lost race",
+                Some(CommitFailureCertainty::DefinitelyAborted),
+            ),
         ] {
             let error = proxy_answer(
                 RawHttpResponse {
@@ -1028,6 +1061,10 @@ mod tests {
             assert_eq!(error.message, message);
             assert_eq!(error.commit_outcome, certainty);
             assert_eq!(error.status, 503);
+            if certainty == Some(CommitFailureCertainty::DefinitelyAborted) {
+                assert_eq!(error.error_code(), ErrorCode::COMMIT_DEFINITELY_ABORTED);
+                assert_eq!(error.provider_code(), Some("STC2"));
+            }
         }
         let malformed = proxy_answer(
             RawHttpResponse {

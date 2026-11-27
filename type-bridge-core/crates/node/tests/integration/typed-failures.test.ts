@@ -96,6 +96,12 @@ test("caught raw query failure aborts earlier writes and refuses commit", {
     transaction = await db.rawTransaction("write");
     await transaction.executeQuery("insert $x isa raw-failure-test;");
     await assert.rejects(transaction.executeQuery("insert $x isa no-such-type;"), RawQueryError);
+    // Only the commit ends a commit; a later query is a plain refusal.
+    await assert.rejects(transaction.executeQuery("match $x isa raw-failure-test;"), (error: unknown) => {
+      assert.ok(error instanceof RawQueryError && !(error instanceof CommitRejected), String(error));
+      assert.equal(error.code, "raw_transaction_failed");
+      return true;
+    });
     await assert.rejects(transaction.commit(), (error: unknown) => {
       assert.ok(error instanceof CommitRejected, String(error));
       assert.equal(error.code, "raw_transaction_failed");
