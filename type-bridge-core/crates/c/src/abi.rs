@@ -332,7 +332,13 @@ fn flat_descriptor_layout_is_valid(descriptor: &TypeBridgeSchemaPackageDescripto
 }
 
 pub(crate) fn descriptor_abi_is_supported(abi_major: u32, abi_minor: u32) -> bool {
-    abi_major == ABI_MAJOR && abi_minor == ABI_MINOR
+    runtime_admits((ABI_MAJOR, ABI_MINOR), (abi_major, abi_minor))
+}
+
+/// ABI minors are additive: a runtime serves its own major's packages up to
+/// its own minor, never another major or a newer minor.
+const fn runtime_admits(runtime: (u32, u32), descriptor: (u32, u32)) -> bool {
+    descriptor.0 == runtime.0 && descriptor.1 <= runtime.1
 }
 
 fn check_consumed_byte_view(
@@ -845,7 +851,18 @@ pub unsafe extern "C" fn type_bridge_diagnostics_close(
 
 #[cfg(test)]
 mod tests {
-    use super::{TypeBridgeStatus, guarded};
+    use super::{TypeBridgeStatus, guarded, runtime_admits};
+
+    #[test]
+    fn a_runtime_admits_its_major_up_to_its_own_minor() {
+        // A later 3.1 runtime still serves 3.0 packages, but no 3.2 or other major.
+        assert!(runtime_admits((3, 1), (3, 0)));
+        assert!(runtime_admits((3, 1), (3, 1)));
+        assert!(!runtime_admits((3, 1), (3, 2)));
+        assert!(!runtime_admits((3, 1), (2, 0)));
+        assert!(!runtime_admits((3, 1), (4, 0)));
+        assert!(!runtime_admits((3, 0), (3, 1)));
+    }
 
     #[test]
     fn panic_guard_maps_unwinding_to_the_stable_status() {

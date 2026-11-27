@@ -109,7 +109,7 @@ def validate(contract_path: Path = DEFAULT_CONTRACT, root: Path = ROOT) -> dict[
         "package metadata version needs a one-line description",
     )
     _require(
-        abi.get("accepted_descriptor_minors") == [0],
+        abi.get("accepted_descriptor_minors") == list(range(packages.ABI_MINOR + 1)),
         "descriptor ABI range drifted",
     )
     _require(
@@ -342,7 +342,7 @@ def regenerate(root: Path = ROOT) -> None:
         package_metadata_description=(
             f"CMake and pkg-config require ABI {version}; regenerate all earlier schema packages."
         ),
-        accepted_descriptor_minors=[0],
+        accepted_descriptor_minors=list(range(packages.ABI_MINOR + 1)),
         added_exports=_added_exports(root, contract["abi"]["contract_path"]),
         contract_sha256=hashlib.sha256(abi_path.read_bytes()).hexdigest(),
     )

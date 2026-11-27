@@ -721,7 +721,8 @@ find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 Requires: type-bridge = 3.0.0
 ```
 
-The runtime refuses a package generated for another ABI before any I/O with
+A runtime serves packages of its own ABI major up to its own minor. It refuses
+a package generated for another major or a newer minor before any I/O with
 `TYPE_BRIDGE_STATUS_UNSUPPORTED` and `c_schema_descriptor_abi_unsupported`.
 Its admission cause names both versions, for example `C schema descriptor
 targets ABI 2.0, but this runtime implements ABI 3.0; regenerate the schema

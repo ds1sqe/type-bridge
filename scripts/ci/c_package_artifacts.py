@@ -68,8 +68,8 @@ class ArtifactError(RuntimeError):
     """A C package artifact is incomplete, stale, or unsafe."""
 
 
-def runtime_abi_line(header: Path = HEADER_PATH) -> str:
-    """Return the `major.minor` C ABI line the runtime header declares."""
+def runtime_abi(header: Path = HEADER_PATH) -> tuple[int, int]:
+    """Return the `(major, minor)` C ABI the runtime header declares."""
     text = header.read_text(encoding="utf-8")
     major, minor = (
         re.search(rf"^#define TYPE_BRIDGE_C_ABI_{part} (\d+)u$", text, re.M)
@@ -77,12 +77,13 @@ def runtime_abi_line(header: Path = HEADER_PATH) -> str:
     )
     if major is None or minor is None:
         raise ArtifactError("the runtime header declares no C ABI version")
-    return f"{major[1]}.{minor[1]}"
+    return int(major[1]), int(minor[1])
 
 
 # Runtime archive names, installed package metadata and generated-package
-# fences all follow the ABI line the runtime header declares.
-ABI_LINE = runtime_abi_line()
+# fences all follow the ABI the runtime header declares.
+ABI_MAJOR, ABI_MINOR = runtime_abi()
+ABI_LINE = f"{ABI_MAJOR}.{ABI_MINOR}"
 ABI_VERSION = f"{ABI_LINE}.0"
 RUNTIME_ARCHIVE = f"{RUNTIME_NAME}-abi-{ABI_LINE}-{TARGET}.tar.gz"
 

@@ -63,14 +63,15 @@ def test_frozen_archive_layouts_match_artifact_implementation() -> None:
 
 
 def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
-    assert ARTIFACT.ABI_LINE == ARTIFACT.runtime_abi_line() == "3.0"
+    assert ARTIFACT.runtime_abi() == (ARTIFACT.ABI_MAJOR, ARTIFACT.ABI_MINOR) == (3, 0)
+    assert ARTIFACT.ABI_LINE == "3.0"
     assert ARTIFACT.RUNTIME_ARCHIVE == f"type-bridge-c-runtime-abi-3.0-{ARTIFACT.TARGET}.tar.gz"
     header = tmp_path / "type_bridge.h"
     header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n#define TYPE_BRIDGE_C_ABI_MINOR 1u\n")
-    assert ARTIFACT.runtime_abi_line(header) == "4.1"
+    assert ARTIFACT.runtime_abi(header) == (4, 1)
     header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n")
     with pytest.raises(ARTIFACT.ArtifactError, match="declares no C ABI version"):
-        ARTIFACT.runtime_abi_line(header)
+        ARTIFACT.runtime_abi(header)
 
 
 def test_archive_encoding_is_byte_deterministic_and_exact(tmp_path: Path) -> None:

@@ -3584,6 +3584,50 @@ fn current_abi_descriptors_open_in_flat_and_chunked_forms() {
             "c_schema_descriptor_abi_unsupported",
         );
     }
+    // The previous major and a newer minor are refused naming both ABIs.
+    let runtime = format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}");
+    for (major, minor) in [
+        (TYPE_BRIDGE_C_ABI_MAJOR - 1, 0),
+        (TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR + 1),
+    ] {
+        let mut descriptor = bytes.descriptor();
+        descriptor.abi_major = major;
+        descriptor.abi_minor = minor;
+        let cause = abi_refusal_cause(&descriptor);
+        let found = format!("{major}.{minor}");
+        assert_eq!(cause["details"]["descriptor_abi"]["value"], found.as_str());
+        assert_eq!(cause["details"]["runtime_abi"]["value"], runtime.as_str());
+        assert_eq!(
+            cause["message"],
+            format!(
+                "C schema descriptor targets ABI {found}, but this runtime implements ABI \
+                 {runtime}; regenerate the schema package"
+            )
+        );
+    }
+}
+
+/// Open a flat descriptor the runtime must refuse for its ABI and return the
+/// one admission cause.
+fn abi_refusal_cause(descriptor: &TypeBridgeSchemaPackageDescriptorV1) -> serde_json::Value {
+    let mut package = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: the descriptor and both output slots remain live for the call.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_open(descriptor, &mut package, &mut diagnostics) },
+        TypeBridgeStatus::Unsupported,
+    );
+    assert!(package.is_null());
+    // SAFETY: the failed open returned one live diagnostic handle.
+    let json = unsafe { admission_cause_text(diagnostics) };
+    // SAFETY: this slot uniquely owns the returned diagnostic handle.
+    unsafe { close_execution_diagnostics(&mut diagnostics) };
+    let mut causes: Vec<serde_json::Value> =
+        serde_json::from_str(&json).expect("the admission cause is JSON");
+    assert_eq!(causes.len(), 1, "{json}");
+    let cause = causes.remove(0);
+    assert_eq!(cause["code"], "c_schema_descriptor_abi_unsupported");
+    cause
 }
 
 #[cfg(unix)]
@@ -6559,7 +6603,10 @@ fn aliased_open_output_slots_are_rejected_without_writes() {
 #[test]
 fn abi_metadata_and_null_handle_paths_are_stable_and_initialize_views() {
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
-    assert_eq!(unsafe { type_bridge_c_abi_major() }, TYPE_BRIDGE_C_ABI_MAJOR);
+    assert_eq!(
+        unsafe { type_bridge_c_abi_major() },
+        TYPE_BRIDGE_C_ABI_MAJOR
+    );
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
     assert_eq!(
         unsafe { type_bridge_c_abi_minor() },
