@@ -3681,13 +3681,10 @@ mod migration_command_tests {
             "{error}"
         );
         migration(merge(&keys(false))).expect("every blocking change is accepted");
+        // The join preview holds no report, so it never re-runs the merge.
         let preview =
             fs::read_to_string(migrations.join("0003_sync.typeql")).expect("join preview");
-        assert_eq!(
-            preview.matches("--   accepted theirs: ").count(),
-            3,
-            "{preview}"
-        );
+        assert!(!preview.contains("accepted"), "{preview}");
         migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
         migration(make("noop")).expect("the join reaches the workspace schema");
         assert!(!migrations.join("0004_noop.tbmigration.json").exists());

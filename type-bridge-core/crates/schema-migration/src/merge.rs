@@ -236,17 +236,6 @@ impl SchemaMergeReport {
         Ok(self)
     }
 
-    /// Render every blocking entry as accepted: the report of a committed
-    /// join, whose merge could only succeed once they were accepted.
-    pub(crate) fn into_merged(mut self) -> Self {
-        for entry in &mut self.entries {
-            if entry.blocks() {
-                entry.accept();
-            }
-        }
-        self
-    }
-
     /// The keys the workspace leaves at the base value without blocking:
     /// structural and accepted entries.
     pub(crate) fn unkept(&self) -> BTreeSet<SchemaMergeKey> {

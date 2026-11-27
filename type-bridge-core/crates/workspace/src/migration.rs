@@ -584,7 +584,6 @@ impl TypeBridgeWorkspace {
                     .to_owned(),
             ));
         }
-        let genesis = self.parse_migration_genesis(None)?;
         let mut files = Vec::new();
         for id in graph.topological_order() {
             let manifest = graph
@@ -592,7 +591,7 @@ impl TypeBridgeWorkspace {
                 .expect("ordered identities are in history");
             files.push((
                 GeneratedMigration::new(manifest.clone())?,
-                self.migration_preview(&graph, &genesis, manifest)?,
+                self.migration_preview(&graph, manifest)?,
             ));
         }
         publish_all(
@@ -669,10 +668,10 @@ impl TypeBridgeWorkspace {
         } else {
             Some(try_acquire_migration_authoring_lock(directory.directory())?)
         };
-        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
+        let graph = self.discover_migrations_in(directory)?;
         let mut outputs = Vec::new();
         for (_, manifest) in graph.manifests() {
-            let expected = self.migration_preview(&graph, &genesis, manifest)?;
+            let expected = self.migration_preview(&graph, manifest)?;
             let name = format!("{}.typeql", manifest.id().name().as_str());
             if preview_matches(directory, &name, expected.as_bytes()) {
                 continue;
@@ -697,7 +696,6 @@ impl TypeBridgeWorkspace {
     fn migration_preview(
         &self,
         graph: &MigrationHistoryGraph,
-        genesis: &DeclaredSchema,
         manifest: &VerifiedSchemaMigrationManifest,
     ) -> Result<String, TypeBridgeWorkspaceError> {
         let context = type_bridge_schema::ManagedDeltaContext::new(
@@ -706,12 +704,7 @@ impl TypeBridgeWorkspace {
             self.delta_context().available_capabilities().clone(),
         );
         if manifest.is_join() {
-            return Ok(render_join_preview(
-                graph,
-                manifest.id(),
-                genesis,
-                &context,
-            )?);
+            return Ok(render_join_preview(graph, manifest.id())?);
         }
         render_migration_preview(manifest, &context).map_err(preview_diagnostic)
     }
@@ -735,9 +728,9 @@ impl TypeBridgeWorkspace {
         directory: &MigrationDirectoryAuthority,
         applied: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationPlanEntry>, TypeBridgeWorkspaceError> {
-        let (graph, genesis) = self.discover_migrations_with_genesis_in(directory)?;
+        let graph = self.discover_migrations_in(directory)?;
         for (_, manifest) in graph.manifests() {
-            let expected = self.migration_preview(&graph, &genesis, manifest)?;
+            let expected = self.migration_preview(&graph, manifest)?;
             let name = format!("{}.typeql", manifest.id().name().as_str());
             if !preview_matches(directory, &name, expected.as_bytes()) {
                 return Err(preview_mismatch(manifest, &name));

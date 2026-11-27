@@ -351,30 +351,24 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
         );
     }
 
-    // The join preview is the comment preview, re-rendered from history.
-    let preview = render_join_preview(&graph, &id("0005_sync"), &schema(""), &context()).unwrap();
+    // The join preview is the comment preview, re-rendered from history
+    // alone: the template is pinned, and no merge report is stored.
+    let preview = render_join_preview(&graph, &id("0005_sync")).unwrap();
     assert_eq!(preview, merge.join_preview());
-    assert!(preview.ends_with('\n'));
-    assert!(
-        preview.lines().all(|line| line.starts_with("--")),
-        "{preview}"
+    assert_eq!(
+        preview,
+        "-- join example/0005_sync: no steps; a database applies one parent, then the join\n\
+         -- base: example/0001_initial\n\
+         -- ours: example/0002_company\n\
+         -- theirs: example/0004_drop-name\n\
+         -- arm example/0005_sync-arm-1 brings example/0002_company to the merged schema\n\
+         -- arm example/0005_sync-arm-2 brings example/0004_drop-name to the merged schema\n"
     );
-    for expected in [
-        "-- join example/0005_sync: no steps; a database applies one parent, then the join",
-        "-- base: example/0001_initial",
-        "-- ours: example/0002_company",
-        "-- theirs: example/0004_drop-name",
-        "-- arm example/0005_sync-arm-1 brings example/0002_company to the merged schema",
-        "-- arm example/0005_sync-arm-2 brings example/0004_drop-name to the merged schema",
-        "-- report:",
-    ] {
-        assert!(
-            preview.lines().any(|line| line == expected),
-            "{expected}\n{preview}"
-        );
+    // The report stays with `migration merge`.
+    let report = merge.report().to_string();
+    for expected in ["conflict add_add: ", "structural theirs ("] {
+        assert!(report.contains(expected), "{expected}\n{report}");
     }
-    assert!(preview.contains("--   conflict add_add: "), "{preview}");
-    assert!(preview.contains("--   structural theirs ("), "{preview}");
 }
 
 #[test]

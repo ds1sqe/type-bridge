@@ -287,8 +287,7 @@ pub fn generate_merge_migration(
             .chain(arms.iter().cloned())
             .chain([join.clone()]),
     )?;
-    let join_preview =
-        render_join_preview(&merged, &join_id, request.genesis_source, request.context)?;
+    let join_preview = render_join_preview(&merged, &join_id)?;
     Ok(GeneratedMerge {
         heads,
         base,
@@ -631,19 +630,17 @@ pub fn generate_rebase(
     })
 }
 
-/// Render the review-only preview of a join: comments naming its parents,
-/// the merged heads, the base and the merge report.
+/// Render the review-only preview of a join: comments naming the join, the
+/// merged heads, their base and the join's parents.
 ///
 /// A parent named `<join name>-arm-<n>` with one parent is an arm and its
-/// parent is a merged head; any other parent is itself a merged head. With
-/// two merged heads the report is recomputed from history (the join's target
-/// is the workspace schema the merge checked), so the preview is a pure
-/// function of the history, the genesis and `context`.
+/// parent is a merged head; any other parent is itself a merged head. The
+/// preview reads only what history records: it never re-runs the merge
+/// classification, whose report `migration merge` prints and does not store.
+/// The base line is left out when history does not determine one base.
 pub fn render_join_preview(
     graph: &MigrationHistoryGraph,
     join: &MigrationId,
-    genesis: &DeclaredSchema,
-    context: &ManagedDeltaContext,
 ) -> Result<String, Diagnostic> {
     let manifest = graph
         .manifest(join)
@@ -688,57 +685,18 @@ pub fn render_join_preview(
         "-- join {}: no steps; a database applies one parent, then the join",
         display_id(join)
     )];
-    let [ours, theirs] = heads.as_slice() else {
-        lines.extend(parents);
-        return Ok(format!("{}\n", lines.join("\n")));
-    };
-    let base = graph.merge_base(ours, theirs)?;
-    let base_schema = match &base {
-        MigrationMergeBase::Genesis => {
-            lines.push("-- base: genesis".to_owned());
-            genesis
+    if let [ours, theirs] = heads.as_slice() {
+        match graph.merge_base(ours, theirs) {
+            Ok(MigrationMergeBase::Genesis) => lines.push("-- base: genesis".to_owned()),
+            Ok(MigrationMergeBase::Migration(id)) => {
+                lines.push(format!("-- base: {}", display_id(&id)));
+            }
+            Err(_) => {}
         }
-        MigrationMergeBase::Migration(id) => {
-            lines.push(format!("-- base: {}", display_id(id)));
-            graph
-                .manifest(id)
-                .expect("the base is in history")
-                .target_schema()
-        }
-    };
-    lines.push(format!("-- ours: {}", display_id(ours)));
-    lines.push(format!("-- theirs: {}", display_id(theirs)));
-    lines.extend(parents);
-    let target = |id: &MigrationId| {
-        graph
-            .manifest(id)
-            .expect("a head is in history")
-            .target_schema()
-    };
-    let report = match merge_declared_schemas(
-        base_schema,
-        target(ours),
-        target(theirs),
-        manifest.target_schema(),
-        &BTreeSet::new(),
-        context,
-    ) {
-        Ok(report) => report,
-        // The join exists, so its merge accepted every blocking entry.
-        Err(MigrationMergeError::Refused(report)) => report.into_merged(),
-        Err(MigrationMergeError::Contract(diagnostic)) => return Err(diagnostic),
-    };
-    if report.entries().is_empty() {
-        lines.push("-- report: no key changed".to_owned());
-    } else {
-        lines.push("-- report:".to_owned());
-        lines.extend(
-            report
-                .to_string()
-                .lines()
-                .map(|line| format!("--   {line}")),
-        );
+        lines.push(format!("-- ours: {}", display_id(ours)));
+        lines.push(format!("-- theirs: {}", display_id(theirs)));
     }
+    lines.extend(parents);
     Ok(format!("{}\n", lines.join("\n")))
 }
 
