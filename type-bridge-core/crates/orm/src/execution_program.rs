@@ -531,10 +531,11 @@ impl ExecutionProgramExplanation {
                     }
                     ExplainedStep::Guard {
                         condition, step, ..
-                    } => {
-                        blocks.push(format!("# guard {condition}"));
-                        push(std::slice::from_ref(step.as_ref()), blocks);
-                    }
+                    } => commented(
+                        format!("# guard {condition}"),
+                        std::slice::from_ref(step.as_ref()),
+                        blocks,
+                    ),
                     ExplainedStep::Scope { steps } => push(steps, blocks),
                     ExplainedStep::Conditional {
                         condition,
@@ -542,13 +543,23 @@ impl ExecutionProgramExplanation {
                         when_false,
                         ..
                     } => {
-                        blocks.push(format!("# if {condition}"));
-                        push(when_true, blocks);
-                        blocks.push("# else".to_owned());
-                        push(when_false, blocks);
+                        commented(format!("# if {condition}"), when_true, blocks);
+                        if !when_false.is_empty() {
+                            commented("# else".to_owned(), when_false, blocks);
+                        }
                     }
                 }
             }
+        }
+        // The comment line heads its steps' first statement.
+        fn commented(comment: String, steps: &[ExplainedStep], blocks: &mut Vec<String>) {
+            let mut inner = Vec::new();
+            push(steps, &mut inner);
+            match inner.first_mut() {
+                Some(first) => *first = format!("{comment}\n{first}"),
+                None => inner.push(comment),
+            }
+            blocks.extend(inner);
         }
         let mut blocks = Vec::new();
         push(&self.steps, &mut blocks);
@@ -855,6 +866,40 @@ pub(crate) fn explain_match_for(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_heads_a_branch_or_guard_statement_with_its_comment() {
+        let deferred = |typeql: &str| ExplainedStep::DeferredProgram {
+            template: serde_json::json!({"kind": "probe", "typeql": typeql}),
+            read_statements: StatementCountRange::exact(1),
+            write_statements: StatementCountRange::exact(0),
+        };
+        let condition = |name: &str| serde_json::json!(name);
+        let explained = ExecutionProgramExplanation::from_steps(vec![
+            ExplainedStep::Conditional {
+                condition: condition("found"),
+                known: None,
+                when_true: vec![deferred("A")],
+                when_false: vec![],
+            },
+            ExplainedStep::Guard {
+                condition: condition("one"),
+                known: None,
+                step: Box::new(deferred("B")),
+            },
+            ExplainedStep::Conditional {
+                condition: condition("empty"),
+                known: None,
+                when_true: vec![],
+                when_false: vec![deferred("C")],
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            explained.text(),
+            "# if \"found\"\nA\n\n# guard \"one\"\nB\n\n# if \"empty\"\n\n# else\nC"
+        );
+    }
+
     use super::*;
     use crate::query_plan_exec::{race, staged_query};
 
