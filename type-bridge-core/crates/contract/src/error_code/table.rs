@@ -519,7 +519,6 @@ codes! {
     INCOMPATIBLE_ROLE_PLAYER = "incompatible_role_player", InvalidPlan, "player binding is not compatible with the relation role";
     INCOMPATIBLE_SPECIALIZATION_CARDINALITY = "incompatible_specialization_cardinality", InvalidContract, "specializing and parent role cardinality constraints have no common interval";
     INHERITED_OWNS_COLLECTION_MODE_CONFLICT = "inherited_owns_collection_mode_conflict", InvalidContract, "a direct ownership redeclaration must preserve the inherited collection mode";
-    INJECTED_DATA_COMMIT_FAILURE = "injected_data_commit_failure", InvalidContract, "Injected data commit failure";
     INTERCEPTOR_INTERNAL = "interceptor_internal", Internal, "Interceptor internal";
     INTERNAL_FAILURE = "internal_failure", Internal, "The operation failed inside the TypeBridge runtime";
     INVALID_ANNOTATION_PAYLOAD = "invalid_annotation_payload", InvalidContract, "annotation kind and payload do not agree";

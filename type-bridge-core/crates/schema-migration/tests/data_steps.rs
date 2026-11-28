@@ -151,7 +151,7 @@ impl MigrationExecutionProvider for AtomicProvider {
             match failure {
                 Some(certainty) => Err(GroupCommitFailure::new(
                     certainty,
-                    test_diagnostic(ErrorCode::INJECTED_DATA_COMMIT_FAILURE),
+                    test_diagnostic(ErrorCode::PROVIDER_OPERATION_FAILED),
                 )),
                 None => Ok(()),
             }

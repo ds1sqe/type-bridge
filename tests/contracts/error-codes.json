@@ -2376,11 +2376,6 @@
       "message": "a direct ownership redeclaration must preserve the inherited collection mode"
     },
     {
-      "category": "invalid_contract",
-      "code": "injected_data_commit_failure",
-      "message": "Injected data commit failure"
-    },
-    {
       "category": "internal",
       "code": "interceptor_internal",
       "message": "Interceptor internal"

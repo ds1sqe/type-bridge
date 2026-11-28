@@ -489,7 +489,6 @@ export type ErrorCode =
   | "incompatible_role_player"
   | "incompatible_specialization_cardinality"
   | "inherited_owns_collection_mode_conflict"
-  | "injected_data_commit_failure"
   | "interceptor_internal"
   | "internal_failure"
   | "invalid_annotation_payload"
