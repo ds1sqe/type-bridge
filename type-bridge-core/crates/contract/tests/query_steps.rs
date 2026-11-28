@@ -1219,3 +1219,29 @@ fn a_collected_columns_literal_is_a_parameter_the_window_keeps() {
             .any(|input| input.public_name().as_str() == "purchase_id")
     );
 }
+
+#[test]
+fn two_collected_columns_join_the_rows_own_thing() {
+    // Both members' `try` blocks read the window's account: each joins
+    // the row, neither owns it.
+    let (account, purchase) = account_purchases();
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(buyer_role(), &account));
+    let built = build(&select(vec![
+        Column::Model(account),
+        Column::Collect(purchase),
+        Column::Collect(other),
+    ]));
+    let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = built.output() else {
+        panic!()
+    };
+    assert_eq!(columns.len(), 3);
+    // One thing collected twice is read by two columns.
+    let (account, purchase) = account_purchases();
+    let twice = select(vec![
+        Column::Model(account),
+        Column::Collect(purchase.clone()),
+        Column::Collect(purchase),
+    ]);
+    assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
+}

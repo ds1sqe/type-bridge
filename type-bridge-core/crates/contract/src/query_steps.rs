@@ -1518,10 +1518,15 @@ impl Flatten {
         let kept: BTreeSet<BindingId> = self.kept.iter().copied().collect();
         let outside = self.things.clone();
         self.builder.rematch();
+        let mut collected = BTreeSet::new();
         for (index, column) in columns.iter().enumerate() {
             let Column::Collect(thing) = column else {
                 continue;
             };
+            // Collected twice, the thing would belong to two `try` blocks.
+            if !collected.insert(identity(thing)) {
+                return Err(scope());
+            }
             let mut inner = Vec::new();
             self.mention(thing, &mut inner);
             self.settle(&mut inner, &|flatten, thing| {

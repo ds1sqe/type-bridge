@@ -1651,6 +1651,10 @@ fn validate_stages(
                 }
                 *nodes -= reads.len();
                 if !reads.is_empty() {
+                    let kept = retained
+                        .as_ref()
+                        .map(|(mandatory, _)| mandatory.clone())
+                        .unwrap_or_default();
                     (mandatory, optional, _) = validate_native_pipeline(
                         &[ReadStage::Match {
                             patterns: reads.clone(),
@@ -1659,6 +1663,7 @@ fn validate_stages(
                         spec.inputs.len(),
                         limits.structural,
                         nodes,
+                        &kept,
                     )?;
                 }
                 if let Some((retained_mandatory, retained_optional)) = retained {

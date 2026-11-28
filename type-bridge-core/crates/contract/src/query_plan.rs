@@ -328,14 +328,25 @@ fn validate_query_name_limit(
     Ok(())
 }
 
+/// `retained` are the bindings an earlier window keeps: a later match's
+/// `try` blocks may each read them without owning them.
 fn validate_native_pipeline(
     pipeline: &[ReadStage],
     binding_count: usize,
     input_count: usize,
     limits: StructuralLimits,
     nodes: &mut usize,
+    retained: &BTreeSet<BindingId>,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
-    validate_pipeline_inner(pipeline, binding_count, input_count, limits, nodes, true)
+    validate_pipeline_inner(
+        pipeline,
+        binding_count,
+        input_count,
+        limits,
+        nodes,
+        true,
+        retained,
+    )
 }
 
 fn validate_pipeline_inner(
@@ -345,6 +356,7 @@ fn validate_pipeline_inner(
     limits: StructuralLimits,
     nodes: &mut usize,
     native_optional_union: bool,
+    retained: &BTreeSet<BindingId>,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
     let Some((first, rest)) = pipeline.split_first() else {
         return Err(failure(
@@ -402,7 +414,10 @@ fn validate_pipeline_inner(
         for child in patterns {
             collect_direct_positive_bindings(child, &mut body_positive);
         }
-        for local in body_positive.difference(&root_mandatory) {
+        for local in body_positive
+            .difference(&root_mandatory)
+            .filter(|binding| !retained.contains(binding))
+        {
             if !optional.insert(*local) {
                 return Err(failure(
                     crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,

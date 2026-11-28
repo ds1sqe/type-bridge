@@ -3191,15 +3191,19 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
     let purchase =
         purchase.and(purchase.links(RoleId::new("purchase", "buyer").unwrap(), &account));
-    // The purchases other than order O1: a literal in the members' match.
-    let not_first = purchase.and(
-        purchase
-            .field(AttributeId::new("order-id").unwrap())
-            .compare(
-                ValueComparator::NotEqual,
-                &Value::literal(text("O1").unwrap()),
-            ),
-    );
+    // The purchases other than order O1, a thing of its own: a literal in
+    // the members' match.
+    let not_first = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let not_first = not_first
+        .and(not_first.links(RoleId::new("purchase", "buyer").unwrap(), &account))
+        .and(
+            not_first
+                .field(AttributeId::new("order-id").unwrap())
+                .compare(
+                    ValueComparator::NotEqual,
+                    &Value::literal(text("O1").unwrap()),
+                ),
+        );
     let read_of = |purchase: &Thing, limit: u64| {
         let read = select(vec![
             Column::Model(account.clone()),
@@ -3213,6 +3217,37 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
     };
     let read = |limit: u64| read_of(&purchase, limit);
+    // Two collected columns, each joining the row's account.
+    let both = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Collect(purchase.clone()),
+            Column::Collect(not_first.clone()),
+        ])
+        .sort(vec![(
+            account.field(AttributeId::new("account-id").unwrap()),
+            OrderDirection::Ascending,
+        )])
+        .limit(3)
+        .record()
+        .unwrap(),
+    )
+    .unwrap();
+    // Each collected column's members per row.
+    let columns = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models
+            .collections()
+            .iter()
+            .map(|collected| {
+                (0..models.row_count())
+                    .map(|row| collected.members(row).len())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>(),
+        other => panic!("rows of models, not {other:?}"),
+    };
+    let two = vec![vec![3, 2, 0], vec![2, 2, 0]];
     // Each row's members, in row order.
     let members = |outcome: StepOutcome| match outcome {
         StepOutcome::Models(models) => {
@@ -3264,6 +3299,14 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
             "borrowed limit {limit}"
         );
     }
+    assert_eq!(
+        columns(direct.read_step(&both, limits()).await.expect("direct")),
+        two
+    );
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let staged = both.stage(&mut tx, limits()).expect("staged");
+    tx.commit().await.expect("borrowed commit");
+    assert_eq!(columns(staged.outcome().expect("answer")), two);
     let proxy = staged_live::proxy_with(
         &name,
         LivePolicy {
@@ -3289,6 +3332,12 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         let outcome = staged.outcome().expect("answer");
         assert_eq!(members(outcome), expected, "proxy limit {limit}");
     }
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = both
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(columns(staged.outcome().expect("answer")), two);
     drop(proxy);
     drop_database(direct).await;
     drop_database(borrowed).await;
