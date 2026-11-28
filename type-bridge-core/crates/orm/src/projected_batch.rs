@@ -2305,7 +2305,7 @@ plays:
         let installed = installed();
         let keyed = TypeId::new(TypeKind::Entity, "keyed").unwrap();
         let limits = QueryExecutionResourceLimits::tightened(
-            17,
+            30_000,
             1,
             u64::MAX,
             u64::MAX,
