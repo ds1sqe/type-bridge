@@ -1554,3 +1554,24 @@ fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
     ]);
     assert_eq!(both.record().unwrap().models, Models::Columns);
 }
+
+#[test]
+fn a_write_answers_read_back_models_and_no_value() {
+    // The item's model is read back after the write; its stock as a value
+    // would be the one read before it.
+    let (item, buyer) = purchase_things();
+    let mut steps = purchase_steps_of(item.clone(), buyer.clone());
+    steps.push(select(vec![
+        Column::Model(item.clone()),
+        Column::Value(item.field(attribute("stock"))),
+    ]));
+    assert_eq!(refusal(&plan(&steps)), "query_plan_step_write_value");
+    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    assert_eq!(
+        refusal(&plan(&[
+            restock,
+            select(vec![Column::Value(item.field(attribute("stock")))])
+        ])),
+        "query_plan_step_write_value"
+    );
+}

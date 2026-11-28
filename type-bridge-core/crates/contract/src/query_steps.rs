@@ -2213,6 +2213,17 @@ impl Flatten {
                             "a write answers only the things its steps write, read or create",
                         ));
                     }
+                    // Its models are read back after it; a value would be
+                    // the one read before it.
+                    if columns
+                        .iter()
+                        .any(|column| matches!(column, Column::Value(_)))
+                    {
+                        return Err(Diagnostic::new(
+                            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+                            "a write answers models read back after it; a value comes from a read",
+                        ));
+                    }
                 }
                 let (bindings, shapes) = self.columns(columns)?;
                 // A key lookup returning its own thing answers at most one.
