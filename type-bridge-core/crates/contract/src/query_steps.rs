@@ -1020,6 +1020,40 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
     }
 }
 
+/// The things a statement's write stages write, read or create, by
+/// identity.
+fn written_things(node: &StepNode) -> BTreeSet<usize> {
+    let mut things = Vec::new();
+    for stage in &node.stages {
+        match stage {
+            Stage::Set(thing, fields) => {
+                things.push(thing.clone());
+                for (_, value) in fields {
+                    owners(value, &mut things);
+                }
+            }
+            Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
+            Stage::Create {
+                thing,
+                fields,
+                players,
+                ..
+            } => {
+                things.push(thing.clone());
+                for (_, value) in fields {
+                    owners(value, &mut things);
+                }
+                things.extend(players.iter().map(|(_, player)| player.clone()));
+            }
+            Stage::Link {
+                relation, player, ..
+            } => things.extend([relation.clone(), player.clone()]),
+            Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_) | Stage::CreateRows { .. } => {}
+        }
+    }
+    things.iter().map(identity).collect()
+}
+
 /// The thing and IID text of `iid` compared to the literal `other`.
 fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a str)> {
     match (iid.0.as_ref(), other.0.as_ref()) {
@@ -2164,6 +2198,22 @@ impl Flatten {
         let mut default_window = false;
         let (result, models) = match &node.shape {
             Shape::Rows(columns) => {
+                // A write runs once per distinct tuple of what its stages
+                // read: it answers those things, or the things it creates,
+                // read back after it. Any other thing would multiply its
+                // rows.
+                if writes {
+                    let written = written_things(node);
+                    if columns.iter().any(|column| {
+                        matches!(column, Column::Model(thing) | Column::Optional(thing)
+                            if !written.contains(&identity(thing)))
+                    }) {
+                        return Err(Diagnostic::new(
+                            ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+                            "a write answers only the things its steps write, read or create",
+                        ));
+                    }
+                }
                 let (bindings, shapes) = self.columns(columns)?;
                 // A key lookup returning its own thing answers at most one.
                 let keyed = matches!(columns.as_slice(), [Column::Model(thing)]

@@ -4237,7 +4237,27 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
     }
     let (installed, declared) = step_projection();
     let registry = installed.manager_registry().unwrap();
-    let (mut steps, item, buyer) = purchase_steps("O1");
+    let (mut steps, item, buyer) = purchase_steps("O8");
+    // Another purchase of the buyer is not the write's: it would make the
+    // write run once per purchase the buyer has.
+    let other = type_bridge_contract::query_steps::Thing::exact(
+        type_bridge_contract::id::TypeId::new(
+            type_bridge_contract::id::TypeKind::Relation,
+            "purchase",
+        )
+        .unwrap(),
+    );
+    let other = other.and(other.links(
+        type_bridge_contract::id::RoleId::new("purchase", "buyer").unwrap(),
+        &buyer,
+    ));
+    let mut multiplied = steps.clone();
+    multiplied.push(select(vec![
+        Column::Model(item.clone()),
+        Column::Optional(other),
+    ]));
+    let refused = plan(&multiplied).record().map(|_| ()).unwrap_err();
+    assert_eq!(refused.code().as_str(), "plan_returning_models_after_write");
     steps.push(select(vec![Column::Model(item), Column::Model(buyer)]));
     let program = StepProgram::new(Arc::clone(&registry), plan(&steps).record().unwrap()).unwrap();
     let explanation: serde_json::Value =
@@ -4284,8 +4304,24 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
         assert!(cells(1).contains(&serde_json::json!("60")), "{row:#}");
     };
     let limits = QueryExecutionResourceLimits::default;
+    // The buyer's earlier purchases, beside the one the write adds.
+    async fn earlier(db: &type_bridge_orm::Database) {
+        for order in ["O1", "O2"] {
+            db.execute_raw(
+                &format!(
+                    r#"match $a isa account, has account-id "A1"; $i isa item, has item-id "I1";
+                       insert (buyer: $a, item: $i) isa purchase, has order-id "{order}";"#
+                ),
+                TxType::Write,
+            )
+            .await
+            .expect("earlier purchase");
+        }
+    }
+    let added = r#"match $p isa purchase, has order-id "O8"; select $p;"#;
 
     let (_, direct) = seeded("step-select-written-direct").await;
+    earlier(&direct).await;
     let outcome = direct
         .write_step(&program, limits())
         .with_subscriber(dispatch)
@@ -4297,14 +4333,18 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
         3,
         "the write and two hydrations"
     );
+    assert_eq!(row_count(&direct, added).await, 1);
 
     let (_, borrowed) = seeded("step-select-written-borrowed").await;
+    earlier(&borrowed).await;
     let mut tx = borrowed.transaction(TransactionOptions::default());
     let staged = program.stage(&mut tx, limits()).expect("staged");
     tx.commit().await.expect("borrowed commit");
     written(&borrowed, &staged.outcome().expect("answer"));
+    assert_eq!(row_count(&borrowed, added).await, 1);
 
     let (name, proxied) = seeded("step-select-written-proxy").await;
+    earlier(&proxied).await;
     let proxy = staged_live::proxy_with(
         &name,
         LivePolicy {
@@ -4323,6 +4363,7 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
     remote.commit().await.expect("proxy commit");
     assert_eq!(sent.load(Ordering::SeqCst), 1);
     written(&proxied, &staged.outcome().expect("answer"));
+    assert_eq!(row_count(&proxied, added).await, 1);
     for db in [direct, borrowed, proxied] {
         drop_database(db).await;
     }

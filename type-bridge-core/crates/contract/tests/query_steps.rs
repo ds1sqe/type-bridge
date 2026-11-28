@@ -84,6 +84,11 @@ fn purchase_things() -> (Thing, Thing) {
 /// The purchase as the design writes it: two updates and an insert.
 fn purchase_steps() -> Vec<Step> {
     let (item, buyer) = purchase_things();
+    purchase_steps_of(item, buyer)
+}
+
+/// The purchase's steps over `item` and `buyer`.
+fn purchase_steps_of(item: Thing, buyer: Thing) -> Vec<Step> {
     let take = item.set(vec![(
         owns(entity("item"), "stock"),
         Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
@@ -1318,7 +1323,7 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
 #[test]
 fn a_write_selecting_its_models_answers_them_as_rows() {
     let (item, buyer) = purchase_things();
-    let mut steps = purchase_steps();
+    let mut steps = purchase_steps_of(item.clone(), buyer.clone());
     steps.push(select(vec![
         Column::Model(item.clone()),
         Column::Model(buyer.clone()),
@@ -1333,7 +1338,7 @@ fn a_write_selecting_its_models_answers_them_as_rows() {
         }
     );
     // One model is fetched in place, as the write's own answer is.
-    let mut one = purchase_steps();
+    let mut one = purchase_steps_of(item.clone(), buyer.clone());
     one.push(select(vec![Column::Model(item.clone())]));
     assert!(matches!(
         plan(&one).record().unwrap().models,
@@ -1342,6 +1347,7 @@ fn a_write_selecting_its_models_answers_them_as_rows() {
     // Several are read back after the write: none may be one it deleted.
     let deleted = plan(&[
         item.delete(),
+        buyer.set(vec![(owns(entity("account"), "balance"), long(0))]),
         select(vec![Column::Model(item), Column::Model(buyer)]),
     ]);
     assert_eq!(refusal(&deleted), "query_plan_fetch_not_last");
@@ -1506,4 +1512,45 @@ fn rows_of_literals_are_a_statement_of_their_own() {
         )]],
     );
     assert_eq!(refusal(&read), "query_plan_step_rows_literal");
+}
+
+#[test]
+fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
+    // Another purchase of the buyer would make the insert run once per
+    // purchase the buyer already has.
+    let (item, buyer) = purchase_things();
+    let (order, created) = insert(
+        purchase_type(),
+        vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text("purchase-8")),
+        )],
+        vec![(buyer_role(), buyer.clone()), (item_role(), item.clone())],
+    );
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(buyer_role(), &buyer));
+    for selected in [
+        vec![
+            Column::Model(created.clone()),
+            Column::Optional(other.clone()),
+        ],
+        vec![Column::Model(created.clone()), Column::Model(other.clone())],
+    ] {
+        assert_eq!(
+            refusal(&plan(&[order.clone(), select(selected)])),
+            "plan_returning_models_after_write"
+        );
+    }
+    // One model is fetched in place: the same refusal.
+    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    assert_eq!(
+        refusal(&plan(&[restock, select(vec![Column::Model(other)])])),
+        "plan_returning_models_after_write"
+    );
+    // What the insert creates and reads it answers.
+    let both = plan(&[
+        order,
+        select(vec![Column::Model(created), Column::Model(buyer)]),
+    ]);
+    assert_eq!(both.record().unwrap().models, Models::Columns);
 }
