@@ -218,5 +218,32 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         .await
         .expect_err("one of no rows");
     assert_eq!(refused.code().as_str(), "query_model_exactly_one");
+
+    // A derived handle runs under limits tighter than the parent's.
+    let narrow = db.with_limits(type_bridge::QueryExecutionResourceLimits {
+        items: 1,
+        ..type_bridge::QueryExecutionResourceLimits::default()
+    });
+    let refused = narrow
+        .read(Account::all())
+        .await
+        .expect_err("two accounts exceed one item");
+    assert_eq!(refused.code().as_str(), "processed_item_limit");
+    let mut narrow_read = narrow.read_transaction().await.expect("read block");
+    let staged = narrow_read.stage(Account::all()).expect("staged");
+    let refused = narrow_read
+        .commit()
+        .await
+        .err()
+        .map(|error| error.code().as_str().to_owned())
+        .or_else(|| {
+            staged
+                .result()
+                .err()
+                .map(|error| error.code().as_str().to_owned())
+        });
+    assert_eq!(refused.as_deref(), Some("processed_item_limit"));
+    let accounts: Vec<Account> = db.read(Account::all()).await.expect("parent limits");
+    assert_eq!(accounts.len(), 2);
     drop_database(raw).await;
 }

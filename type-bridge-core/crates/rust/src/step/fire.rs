@@ -4,7 +4,10 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
-use type_bridge_orm::{AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin};
+use type_bridge_orm::{
+    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin,
+    QueryExecutionResourceLimits,
+};
 
 use super::decode::{Decoding, result_shape};
 use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, ReadOnly, Write};
@@ -38,6 +41,8 @@ fn options(kind: TransactionKind) -> TransactionOptions {
 /// A read transaction refuses write plans at compile time.
 pub struct Transaction<S: crate::schema::Schema, K> {
     inner: crate::staged::Transaction<S>,
+    /// The handle's limits, which bound each staged plan's answer.
+    limits: QueryExecutionResourceLimits,
     marker: PhantomData<fn() -> K>,
 }
 
@@ -48,9 +53,10 @@ impl<S: crate::schema::Schema, K> std::fmt::Debug for Transaction<S, K> {
 }
 
 impl<S: PlanSchema, K> Transaction<S, K> {
-    fn new(inner: crate::staged::Transaction<S>) -> Self {
+    fn new(inner: crate::staged::Transaction<S>, limits: QueryExecutionResourceLimits) -> Self {
         Self {
             inner,
+            limits,
             marker: PhantomData,
         }
     }
@@ -71,8 +77,9 @@ impl<S: PlanSchema, K> Transaction<S, K> {
         if !P::Out::__accepts(program.result()) {
             return Err(result_shape());
         }
-        let staged =
-            crate::__steps::stage(&program, &mut self.inner).map_err(Error::from_pending)?;
+        let staged = program
+            .stage(self.inner.inner_mut(), self.limits)
+            .map_err(Error::from_pending)?;
         let installed = P::Schema::package().verify_and_install()?;
         let registry = crate::session::build_match_registry(&installed)?;
         Ok(Staged {
@@ -81,6 +88,7 @@ impl<S: PlanSchema, K> Transaction<S, K> {
             origin: self.inner.origin().clone(),
             installed,
             registry,
+            limits: self.limits,
             marker: PhantomData,
         })
     }
@@ -122,6 +130,7 @@ pub struct Staged<T> {
     origin: ProjectedQueryOrigin,
     installed: Arc<InstalledRuntimeProjection>,
     registry: Arc<DescriptorRegistry>,
+    limits: QueryExecutionResourceLimits,
     marker: PhantomData<fn() -> T>,
 }
 
@@ -151,7 +160,7 @@ impl<T: Decode> Staged<T> {
                         &self.registry,
                         proof.request(),
                         proof.result(),
-                        Default::default(),
+                        self.limits.projected(),
                         &AnswerCancellation::default(),
                         None,
                     )
@@ -214,6 +223,7 @@ impl<S: PlanSchema> Database<S> {
     pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
         Ok(Transaction::new(
             self.transaction(options(TransactionKind::Read)),
+            self.operation_limits(QueryExecutionResourceLimits::default()),
         ))
     }
 
@@ -225,6 +235,7 @@ impl<S: PlanSchema> Database<S> {
     pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
         Ok(Transaction::new(
             self.transaction(options(TransactionKind::Write)),
+            self.operation_limits(QueryExecutionResourceLimits::default()),
         ))
     }
 }
@@ -268,9 +279,10 @@ impl<S: PlanSchema> ProxyDatabase<S> {
     /// Returns an error before `with_schema`, or when the staged
     /// advertisement cannot be fetched or decoded.
     pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
+        let limits = self.answer_limits();
         self.transaction(options(TransactionKind::Read))
             .await
-            .map(Transaction::new)
+            .map(|inner| Transaction::new(inner, limits))
     }
 
     /// Begin a write transaction over the proxy.
@@ -279,9 +291,10 @@ impl<S: PlanSchema> ProxyDatabase<S> {
     ///
     /// As [`Self::read_transaction`].
     pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
+        let limits = self.answer_limits();
         self.transaction(options(TransactionKind::Write))
             .await
-            .map(Transaction::new)
+            .map(|inner| Transaction::new(inner, limits))
     }
 }
 

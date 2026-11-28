@@ -413,6 +413,21 @@ impl<S: Schema> Database<S> {
     pub async fn __eager_read(&self) -> Result<crate::transaction::ReadTransaction<'_, S>> {
         crate::transaction::ReadTransaction::open(self).await
     }
+    /// A handle over the same connection whose plans and transactions run
+    /// under `limits`. Limits only tighten: a limit looser than this
+    /// handle's own (the connection's policy, or the defaults) is clamped to
+    /// it, as every operation's limits are.
+    #[must_use]
+    pub fn with_limits(&self, limits: type_bridge_orm::QueryExecutionResourceLimits) -> Self {
+        Self {
+            inner: self.inner.with_answer_limits(limits),
+            installed_schema: self.installed_schema.clone(),
+            match_registry: self.match_registry.clone(),
+            managed_scope_id: self.managed_scope_id.clone(),
+            marker: std::marker::PhantomData,
+        }
+    }
+
     /// Return the target database name.
     #[must_use]
     pub fn database_name(&self) -> &str {

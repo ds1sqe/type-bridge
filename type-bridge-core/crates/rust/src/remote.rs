@@ -338,6 +338,8 @@ pub struct ProxyDatabase<S: Schema = Unbound> {
     runtime: Option<Arc<RemoteRuntime>>,
     installed: Option<Arc<InstalledRuntimeProjection>>,
     registry: Option<Arc<DescriptorRegistry>>,
+    /// Limits tighter than the connection's, set by [`Self::with_limits`].
+    limits: Option<Box<QueryExecutionResourceLimits>>,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -390,6 +392,7 @@ impl ProxyDatabase<Unbound> {
             runtime: None,
             installed: None,
             registry: None,
+            limits: None,
             marker: PhantomData,
         })
     }
@@ -524,12 +527,41 @@ impl ProxyDatabase<Unbound> {
             runtime: Some(runtime),
             installed: Some(installed),
             registry: Some(registry),
+            limits: None,
             marker: PhantomData,
         })
     }
 }
 
+impl<S: crate::plan::PlanSchema> ProxyDatabase<S> {
+    /// A handle over the same proxy connection whose plans and transactions
+    /// run under `limits`. Limits only tighten: a limit looser than this
+    /// handle's own (the connection's policy) is clamped to it.
+    #[must_use]
+    pub fn with_limits(&self, limits: QueryExecutionResourceLimits) -> Self {
+        Self {
+            options: None,
+            runtime: self.runtime.clone(),
+            installed: self.installed.clone(),
+            registry: self.registry.clone(),
+            limits: Some(Box::new(limits.constrained_by(self.answer_limits()))),
+            marker: PhantomData,
+        }
+    }
+}
+
 impl<S: Schema> ProxyDatabase<S> {
+    /// The limits this handle's operations run under: the connection's, or
+    /// the tighter ones of [`ProxyDatabase::with_limits`].
+    pub(crate) fn answer_limits(&self) -> QueryExecutionResourceLimits {
+        self.limits.as_deref().copied().unwrap_or_else(|| {
+            self.runtime
+                .as_ref()
+                .map(|runtime| runtime.connection.answer_limits())
+                .unwrap_or_default()
+        })
+    }
+
     /// Open a single-query raw context. It does not require a schema binding.
     pub async fn raw_transaction(
         &self,
@@ -754,8 +786,18 @@ impl<S: Schema> ProxyDatabase<S> {
     ///
     /// Returns an error before [`ProxyDatabase::with_schema`], or when the
     /// staged advertisement cannot be fetched or decoded.
-    pub async fn transaction(&self, options: TransactionOptions) -> Result<Transaction<S>> {
+    pub async fn transaction(&self, mut options: TransactionOptions) -> Result<Transaction<S>> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
+        if let Some(limits) = self.limits.as_deref() {
+            // The connection tightens these again when it stages them.
+            options.collect_phase_timestamps |= limits.collect_phase_timestamps;
+            options.timeout = Some(
+                options
+                    .timeout
+                    .unwrap_or(limits.timeout_milliseconds)
+                    .constrained_by(limits.timeout_milliseconds),
+            );
+        }
         let cancellation = AnswerCancellation::default();
         runtime
             .connection
@@ -771,13 +813,7 @@ impl<S: Schema> ProxyDatabase<S> {
     /// Start one owner-branded query session over this proxy connection.
     #[must_use]
     pub fn query(&self) -> QuerySession<'_, S> {
-        self.query_with_resources(
-            self.runtime
-                .as_ref()
-                .map(|runtime| runtime.connection.answer_limits())
-                .unwrap_or_default(),
-            AnswerCancellation::default(),
-        )
+        self.query_with_resources(self.answer_limits(), AnswerCancellation::default())
     }
 
     /// Start a query under this connection's resource ceiling.
@@ -792,9 +828,11 @@ impl<S: Schema> ProxyDatabase<S> {
             .as_ref()
             .zip(self.registry.as_ref())
             .zip(self.runtime.as_ref());
-        let limits = self.runtime.as_ref().map_or(resources, |runtime| {
-            resources.constrained_by(runtime.connection.answer_limits())
-        });
+        let limits = if self.runtime.is_some() {
+            resources.constrained_by(self.answer_limits())
+        } else {
+            resources
+        };
         QuerySession::remote(
             authority.map(|((installed, registry), _)| (installed.clone(), registry.clone())),
             self,
@@ -1529,8 +1567,52 @@ mod tests {
             runtime: None,
             installed: None,
             registry: None,
+            limits: None,
             marker: PhantomData,
         }
+    }
+
+    impl crate::plan::PlanSchema for TestSchema {
+        fn package() -> SchemaPackage<Self> {
+            package()
+        }
+    }
+
+    #[test]
+    fn derived_handles_only_tighten_the_connection_limits() {
+        let remote = unconnected_remote(
+            ProxyConnectionPolicy::with_exchange(UnusedTransport)
+                .authority("rust-client-test", "typedb-3.13.6/v1")
+                .answer_limits(small_limits()),
+        )
+        .with_schema(package())
+        .unwrap();
+        let connection = remote.answer_limits();
+        assert_eq!(connection.items, 10);
+
+        // A looser value is clamped to the connection's, never refused.
+        let looser = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
+        assert_eq!(remote.with_limits(looser).answer_limits(), connection);
+
+        // Mixed: each dimension keeps the tighter of the two.
+        let mixed = QueryExecutionResourceLimits {
+            items: 1_000,
+            bytes: 1 << 10,
+            ..looser
+        };
+        let derived = remote.with_limits(mixed);
+        assert_eq!(derived.answer_limits(), mixed.constrained_by(connection));
+        assert_eq!(
+            (derived.answer_limits().items, derived.answer_limits().bytes),
+            (10, 1 << 10)
+        );
+        // A derived handle bounds its own derivations in turn.
+        assert_eq!(
+            derived.with_limits(looser).answer_limits(),
+            derived.answer_limits()
+        );
+        // The parent keeps its own limits.
+        assert_eq!(remote.answer_limits(), connection);
     }
 
     #[test]

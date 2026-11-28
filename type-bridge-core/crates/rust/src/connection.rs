@@ -54,6 +54,19 @@ impl<S: Schema> std::fmt::Debug for Connection<S> {
     }
 }
 
+impl<S: crate::plan::PlanSchema> Connection<S> {
+    /// A connection over the same route whose plans and transactions run
+    /// under `limits`, clamped to this connection's own: limits only
+    /// tighten.
+    #[must_use]
+    pub fn with_limits(&self, limits: QueryExecutionResourceLimits) -> Self {
+        match self {
+            Self::Direct(database) => Self::Direct(database.with_limits(limits)),
+            Self::Proxy(proxy) => Self::Proxy(proxy.with_limits(limits)),
+        }
+    }
+}
+
 impl<S: Schema> Connection<S> {
     /// Open an explicit raw context on the configured direct or proxy route.
     pub async fn raw_transaction(
