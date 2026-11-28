@@ -28,8 +28,7 @@
  * @module
  */
 
-import type { PlanAuthority } from "../index.js";
-import type { AttributeValue } from "./plan-values.js";
+import type { AttributeValue, PlanAuthority } from "../index.js";
 import { Iid } from "../index.js";
 import { loadNative } from "./native.js";
 import { decodePlanAnswer } from "./plan-internals.js";

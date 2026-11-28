@@ -6,8 +6,8 @@ import path = require("node:path");
 import test = require("node:test");
 import { Worker } from "node:worker_threads";
 
-import { debug, setDebugListener, type DebugEvent, Iid, PlanAuthority, TypeBridgeError } from "../../typescript/public.js";
-import { Plan, PlanBuilder, PlanExpr, decimal, type PlanFieldToken, type PlanModelToken, type PlanRoleToken } from "../../typescript/internal/index.js";
+import { debug, decimal, setDebugListener, type DebugEvent, Iid, PlanAuthority, TypeBridgeError } from "../../typescript/public.js";
+import { Plan, PlanBuilder, PlanExpr, type PlanFieldToken, type PlanModelToken, type PlanRoleToken } from "../../typescript/internal/index.js";
 
 import { loadNative } from "../../typescript/internal/native.js";
 import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";

@@ -14,9 +14,18 @@ const retainedFunctions = [
   "CommitOutcomeUnknown",
   "RawQueryError",
   "Database",
+  "boolean",
   "count",
   "cross",
+  "date",
+  "datetime",
+  "datetimetz",
+  "decimal",
+  "double64",
+  "duration",
   "ensureDatabase",
+  "integer64",
+  "integer64FromNumberUnsafe",
   "max",
   "mean",
   "median",
@@ -25,23 +34,27 @@ const retainedFunctions = [
   "plan",
   "select",
   "std",
+  "string",
   "sum",
 ];
 for (const name of retainedFunctions) {
   assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
 }
 
+assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
+  value_type: "long",
+  value: "9223372036854775807",
+});
+assert.throws(() => typeBridge.integer64(1), /bigint/);
 for (const name of ["double", "long", "longFromNumberUnsafe"]) {
   assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
 }
-// 3.0 plans are step values; recording, staged transactions and their
-// literals stay behind the non-public internal entry.
+// 3.0 plans are step values; recording and staged transactions stay
+// behind the non-public internal entry.
 for (const name of [
   "Condition", "Expr", "Handle", "Matched", "Pending", "Plan", "PlanBuilder", "PlanCondition",
   "PlanExpr", "PlanInput", "PlanRecording", "PlanTemplate", "PlanValue", "StagedTransaction",
-  "TransactionContext", "Value", "boolean", "date", "datetime", "datetimetz", "decimal",
-  "double64", "duration", "integer64", "integer64FromNumberUnsafe", "planFieldToken",
-  "planInsert", "planInsertMany", "planMatch", "string",
+  "TransactionContext", "Value", "planFieldToken", "planInsert", "planInsertMany", "planMatch",
 ]) {
   assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent from the package root`);
 }

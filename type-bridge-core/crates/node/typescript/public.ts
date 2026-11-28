@@ -24,7 +24,17 @@ export {
   PlanAuthority,
   Database,
   ensureDatabase,
+  boolean,
+  date,
+  datetime,
+  datetimetz,
+  decimal,
+  double64,
+  duration,
+  integer64,
+  integer64FromNumberUnsafe,
   openMigrationCatalog,
+  string,
   type ExecutionProgramExplanation,
   type ExplainedJson,
   type ExplainedStep,
@@ -35,6 +45,7 @@ export {
 export type {
   TimeoutMilliseconds,
   Failure,
+  AttributeValue,
   EnsureDatabaseOptions,
   ErrorCategory,
   ErrorCode,
@@ -42,6 +53,7 @@ export type {
   ErrorPathSegment,
   DatabaseConnectOptions,
   TransactionType,
+  ValueType,
 } from "./index.js";
 
 export {
