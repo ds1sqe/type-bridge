@@ -108,11 +108,6 @@ EXPECTED_EXPORTS = {
         "require": "./dist/public.js",
         "default": "./dist/public.js",
     },
-    "./runtime-projection": {
-        "types": "./dist/runtime-projection.d.ts",
-        "require": "./dist/runtime-projection.js",
-        "default": "./dist/runtime-projection.js",
-    },
     "./internal": {
         "types": "./dist/internal/index.d.ts",
         "require": "./dist/internal/index.js",

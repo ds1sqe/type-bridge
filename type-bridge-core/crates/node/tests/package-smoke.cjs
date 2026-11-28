@@ -192,17 +192,12 @@ assert.equal(packageJson.main, "dist/public.js");
 assert.equal(packageJson.types, "dist/public.d.ts");
 assert.equal(packageJson.exports["."].default, "./dist/public.js");
 assert.equal(packageJson.exports["."].types, "./dist/public.d.ts");
-assert.deepEqual(packageJson.exports["./runtime-projection"], {
-  types: "./dist/runtime-projection.d.ts",
-  require: "./dist/runtime-projection.js",
-  default: "./dist/runtime-projection.js",
-});
 assert.deepEqual(packageJson.exports["./internal"], {
   types: "./dist/internal/index.d.ts",
   require: "./dist/internal/index.js",
   default: "./dist/internal/index.js",
 });
-assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./internal", "./runtime-projection"]);
+assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./internal"]);
 for (const forbiddenSubpath of [
   "./attribute",
   "./flags",
@@ -214,6 +209,7 @@ for (const forbiddenSubpath of [
   "./parser",
   "./typed",
   "./query-v2",
+  "./runtime-projection",
   "./steps",
 ]) {
   assert.equal(
@@ -223,13 +219,11 @@ for (const forbiddenSubpath of [
   );
 }
 
-const runtimeProjection = require("@type-bridge/node/runtime-projection");
-assert.deepEqual(Object.keys(runtimeProjection).sort(), [
-  "ProxyConnection",
-  "QueryCancellation",
-  "QueryExecutionResourceLimits",
-  "QueryLimits",
-]);
+// The connection policy lives at the package root.
+const runtimeProjection = typeBridge;
+for (const name of ["ProxyConnection", "QueryCancellation", "QueryExecutionResourceLimits", "QueryLimits"]) {
+  assert.equal(typeof runtimeProjection[name], "function", `${name} must be public`);
+}
 for (const name of ["explainer", "rows", "transaction"]) {
   assert.equal(
     Object.hasOwn(runtimeProjection.ProxyConnection.prototype, name),

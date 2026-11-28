@@ -42,7 +42,7 @@ export {
   QueryLimits,
   type ProxyConnectionOptions,
   type ProxyTlsMode,
-} from "@type-bridge/node/runtime-projection";
+} from "@type-bridge/node";
 import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
 import type { Database, Model as StepModel } from "@type-bridge/node";
 import { Iid } from "@type-bridge/node";
@@ -940,7 +940,8 @@ export function defineModel<
           wire.iid !== null ||
           wire.value === null
         ) {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeAttribute returned an invalid attribute wire`,
           );
         }
@@ -988,7 +989,8 @@ export function defineModel<
           wire.iid !== null ||
           wire.value !== null
         ) {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeCreate returned an invalid create wire`,
           );
         }
@@ -1038,7 +1040,8 @@ export function defineModel<
           ) as unknown,
         );
         if (wire.typeKey !== definition.typeKey || wire.form !== "reference") {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeReference returned an invalid reference wire`,
           );
         }
@@ -1094,7 +1097,8 @@ export function defineModel<
           wire.iid === null ||
           wire.value !== null
         ) {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeSnapshot returned an invalid snapshot wire`,
           );
         }

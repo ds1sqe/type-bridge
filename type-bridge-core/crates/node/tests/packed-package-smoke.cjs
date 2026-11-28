@@ -79,13 +79,13 @@ function verifyInstalledPackage(installedRoot) {
     () => requirePackage("@type-bridge/node/steps"),
     (error) => error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED",
   );
-  const runtimeProjection = requirePackage("@type-bridge/node/runtime-projection");
-  assert.deepEqual(Object.keys(runtimeProjection).sort(), [
-    "ProxyConnection",
-    "QueryCancellation",
-    "QueryExecutionResourceLimits",
-    "QueryLimits",
-  ]);
+  assert.throws(
+    () => requirePackage("@type-bridge/node/runtime-projection"),
+    (error) => error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  );
+  for (const name of ["ProxyConnection", "QueryCancellation", "QueryExecutionResourceLimits", "QueryLimits"]) {
+    assert.equal(typeof typeBridge[name], "function", `${name} must be public`);
+  }
   const internal = requirePackage("@type-bridge/node/internal");
   for (const name of ["installRuntimeProjection", "installGeneratedSchemaAuthority", "defineModel", "PlanBuilder"]) {
     assert.equal(typeof internal[name], "function", `${name} must serve generated packages`);
@@ -93,11 +93,7 @@ function verifyInstalledPackage(installedRoot) {
 
   assert.equal(packageJson.main, "dist/public.js");
   assert.equal(packageJson.types, "dist/public.d.ts");
-  assert.deepEqual(packageJson.exports["./runtime-projection"], {
-    types: "./dist/runtime-projection.d.ts",
-    require: "./dist/runtime-projection.js",
-    default: "./dist/runtime-projection.js",
-  });
+  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./internal"]);
   assert.equal(Object.hasOwn(packageJson.exports, "./typed"), false);
 
   const native = require(path.join(installedRoot, "dist", "internal", "native.js")).loadNative();
@@ -147,7 +143,7 @@ function verifyPackedArtifact(artifactDirectory) {
 
     fs.writeFileSync(path.join(stage, "consumer.ts"), `
 import { Database, type TimeoutMilliseconds } from "@type-bridge/node";
-import { QueryExecutionResourceLimits } from "@type-bridge/node/runtime-projection";
+import { QueryExecutionResourceLimits } from "@type-bridge/node";
 const signal: AbortSignal = new AbortController().signal;
 const timeout: TimeoutMilliseconds = 30000;
 const limits = new QueryExecutionResourceLimits({ timeoutMilliseconds: timeout });

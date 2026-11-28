@@ -22,6 +22,7 @@ test("the Node package root has an exact generated-only runtime surface", () => 
     "Database", "Iid", "MigrationApprovalBuilder",
     "MigrationApprovalSet", "MigrationCancellation", "MigrationCatalog", "MigrationExecutionResources",
     "MigrationPlan", "MigrationPreview", "MigrationTransaction", "PlanAuthority",
+    "ProxyConnection", "QueryCancellation", "QueryExecutionResourceLimits", "QueryLimits",
     "RawQueryError", "RawTransaction", "TypeBridgeError",
     "count", "cross", "debug", "ensureDatabase", "max", "mean", "median", "min",
     "openMigrationCatalog", "optional", "plan", "select", "setDebugListener", "std", "sum",

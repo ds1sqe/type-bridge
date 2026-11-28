@@ -86,3 +86,17 @@ export type {
   Thing,
   Tx,
 } from "./steps.js";
+
+export {
+  ProxyConnection,
+  QueryCancellation,
+  QueryExecutionResourceLimits,
+  QueryLimits,
+} from "./runtime-projection.js";
+export type {
+  ProxyConnectionOptions,
+  ProxyTlsMode,
+  QueryExecutionResourceLimitOptions,
+  QueryLimitName,
+  QueryLimitOverrides,
+} from "./runtime-projection.js";

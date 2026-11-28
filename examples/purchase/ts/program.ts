@@ -14,7 +14,7 @@ import { TypeBridgeError, Database } from "@type-bridge/node";
 import { Matched, Plan, proxyTransaction, stagedTransaction } from "@type-bridge/node/internal";
 import type { Failure, PlanAuthority } from "@type-bridge/node";
 import type { Pending, PlanAnswer, StagedTransaction } from "@type-bridge/node/internal";
-import { ProxyConnection } from "@type-bridge/node/runtime-projection";
+import { ProxyConnection } from "@type-bridge/node";
 import { Account, Doctor, Item, Purchase, schemaAuthority } from "./legacy.js";
 
 // The generated package carries no Node typings; this is all the program uses.
