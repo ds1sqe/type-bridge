@@ -5893,6 +5893,14 @@ mod tests {
         assert_eq!(template["kind"], "iid_hydration");
         assert_eq!(template["source_plan"], 0);
         assert_eq!(program.plans().len(), 2);
+        // As text: each statement in dispatch order, the hydration as its
+        // template.
+        let typeql = template["typeql"].as_str().unwrap();
+        assert!(typeql.starts_with("{hydration_iids}\n"), "{typeql}");
+        assert_eq!(
+            explanation.text(),
+            format!("{}\n\n{typeql}", plan.statements[0])
+        );
     }
 
     #[tokio::test]

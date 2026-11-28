@@ -502,6 +502,58 @@ impl ExecutionProgramExplanation {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, Diagnostic> {
         type_bridge_contract::codec::to_canonical_json(self)
     }
+
+    /// Every provider statement in dispatch order, separated by a blank
+    /// line, as the steps render it, inlined literals redacted. A hydration
+    /// prints its template, whose `{hydration_iids}` line stands for the
+    /// IIDs it binds; a plan bound from an earlier answer prints a `#` line
+    /// naming its shape, and a guard or branch a `#` line before its steps.
+    #[must_use]
+    pub fn text(&self) -> String {
+        fn push(steps: &[ExplainedStep], blocks: &mut Vec<String>) {
+            for step in steps {
+                match step {
+                    ExplainedStep::Bound { plan, .. }
+                    | ExplainedStep::ProviderStatement { plan, .. } => {
+                        blocks.extend(plan.statements.iter().cloned());
+                    }
+                    ExplainedStep::DeferredProgram { template, .. } => {
+                        blocks.push(template["typeql"].as_str().map_or_else(
+                            || format!("# deferred {}", template["kind"]),
+                            str::to_owned,
+                        ));
+                    }
+                    ExplainedStep::ResultTemplate { fingerprint, .. } => {
+                        blocks.push(format!(
+                            "# bound from an earlier answer: {}",
+                            fingerprint.digest().to_hex()
+                        ));
+                    }
+                    ExplainedStep::Guard {
+                        condition, step, ..
+                    } => {
+                        blocks.push(format!("# guard {condition}"));
+                        push(std::slice::from_ref(step.as_ref()), blocks);
+                    }
+                    ExplainedStep::Scope { steps } => push(steps, blocks),
+                    ExplainedStep::Conditional {
+                        condition,
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        blocks.push(format!("# if {condition}"));
+                        push(when_true, blocks);
+                        blocks.push("# else".to_owned());
+                        push(when_false, blocks);
+                    }
+                }
+            }
+        }
+        let mut blocks = Vec::new();
+        push(&self.steps, &mut blocks);
+        blocks.join("\n\n")
+    }
 }
 
 impl ExecutionProgram<'_> {
