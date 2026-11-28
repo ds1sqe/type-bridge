@@ -67,7 +67,7 @@ fn render_owned_members(
         let field = &model.query_tokens().fields()[create.token()];
         let member = member(prefix, field)?;
         if !members.insert(member.clone()) {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C struct members collide",
             ));
@@ -76,7 +76,7 @@ fn render_owned_members(
         if !create.multiplicity().required() {
             let presence = bounded_generated_identifier(&format!("has_{member}"))?;
             if !members.insert(presence.clone()) {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C struct members collide",
                 ));

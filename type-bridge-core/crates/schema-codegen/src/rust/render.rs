@@ -16,13 +16,13 @@ use type_bridge_contract::value::{Cardinality, ValueTypeTag};
 
 use crate::{
     EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
-    documentation_annotation, invalid, model_documentation, projection_uses_ordered_collections,
+    documentation_annotation, model_documentation, projection_uses_ordered_collections,
 };
 
 macro_rules! canonical_text {
     ($value:expr) => {{
         String::from_utf8(to_canonical_json($value)?).map_err(|_| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::RUST_EMITTER_NON_UTF8_CANONICAL_JSON,
                 "canonical JSON must be UTF-8",
             )
@@ -2711,7 +2711,7 @@ fn safe_rustdoc_line(line: &str) -> String {
 }
 
 pub(super) fn facet_error(message: &'static str) -> Diagnostic {
-    invalid(ErrorCode::RUST_EMITTER_FACET_MISMATCH, message)
+    Diagnostic::new(ErrorCode::RUST_EMITTER_FACET_MISMATCH, message)
 }
 
 fn reserve_rust_name(
@@ -2721,7 +2721,7 @@ fn reserve_rust_name(
     identity: String,
 ) -> Result<(), Diagnostic> {
     if name.starts_with("__tb_") {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::RUST_EMITTER_NAME_COLLISION,
             format!(
                 "Rust name `{name}` in namespace `{namespace}` collides between `generated implementation binding prefix __tb_` and `{identity}`"
@@ -2730,7 +2730,7 @@ fn reserve_rust_name(
     }
     let key = (namespace.to_owned(), name.to_owned());
     if let Some(previous) = reservations.insert(key, identity.clone()) {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::RUST_EMITTER_NAME_COLLISION,
             format!(
                 "Rust name `{name}` in namespace `{namespace}` collides between `{previous}` and `{identity}`"
@@ -2745,7 +2745,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
         .iter()
         .find(|name| !name.starts_with("__tb_"))
     {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::RUST_EMITTER_INTERNAL_HELPER_INVENTORY,
             format!("generated helper `{name}` is not __tb_-owned"),
         ));

@@ -189,7 +189,7 @@ fn render_one(
         for item in &layout.members {
             let member = member_name(projection, prefix, layout, &item.kind)?;
             if !names.insert(member.clone()) {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C view members collide",
                 ));

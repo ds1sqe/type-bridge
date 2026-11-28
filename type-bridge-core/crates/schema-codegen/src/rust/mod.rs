@@ -9,7 +9,7 @@ use type_bridge_contract::projection::{
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
 use crate::{
-    GeneratedPackage, embedded_authority, invalid, projection_uses_ordered_collections,
+    GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
     resolved_schema_uses_ordered_collections,
 };
 
@@ -119,7 +119,7 @@ impl RustEmitter {
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::RUST_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));

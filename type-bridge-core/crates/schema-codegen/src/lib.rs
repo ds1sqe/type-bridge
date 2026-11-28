@@ -45,10 +45,7 @@ pub fn verify_projection_evidence(
          handlers: &[type_bridge_contract::projection::ProjectionHandler],
          resources: &[type_bridge_contract::projection::CodeResourceDigest]| {
             project(schema, target, projection.config(), handlers, resources).map_err(|_| {
-            invalid(
-                ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
-                "runtime projection cannot be reproduced from the verified schema authority and emitter evidence",
-            )
+            Diagnostic::new(ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH, "runtime projection cannot be reproduced from the verified schema authority and emitter evidence")
         })
         };
     let expected = match projection.target() {
@@ -56,7 +53,7 @@ pub fn verify_projection_evidence(
             if projection.config().python_naming_policy()
                 != ProjectionConfig::python().python_naming_policy()
             {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "Python runtime projection carries a foreign target configuration",
                 ));
@@ -72,7 +69,7 @@ pub fn verify_projection_evidence(
             if projection.config().typescript_naming_policy()
                 != ProjectionConfig::typescript().typescript_naming_policy()
             {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "TypeScript runtime projection carries a foreign target configuration",
                 ));
@@ -90,7 +87,7 @@ pub fn verify_projection_evidence(
                 || projection.config().rust_create_policy()
                     != ProjectionConfig::rust().rust_create_policy()
             {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "Rust runtime projection carries a foreign target configuration",
                 ));
@@ -104,7 +101,7 @@ pub fn verify_projection_evidence(
         }
         BindingTarget::C => {
             if projection.config().c_symbol_prefix().is_none() {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "C runtime projection omits its generated link-namespace configuration",
                 ));
@@ -117,14 +114,14 @@ pub fn verify_projection_evidence(
             )?
         }
         _ => {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                 "runtime projection targets an unsupported generated binding",
             ));
         }
     };
     if &expected != projection {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
             "runtime projection differs from the exact feature-selected emitter evidence",
         ));
@@ -145,7 +142,7 @@ fn embedded_authority(
     authority: &VerifiedSchemaAuthority,
 ) -> Result<EmbeddedAuthority, Diagnostic> {
     if projection.semantic_fingerprint() != authority.resolved_schema().semantic_fingerprint() {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_CODEGEN_AUTHORITY_MISMATCH,
             "runtime projection and verified schema authority have different semantic fingerprints",
         ));
@@ -153,14 +150,14 @@ fn embedded_authority(
 
     let canonical_envelope_json =
         String::from_utf8(encode_schema_authority(authority)).map_err(|_| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::SCHEMA_CODEGEN_NON_UTF8_AUTHORITY,
                 "canonical schema-authority JSON must be UTF-8",
             )
         })?;
     let declared_schema_json =
         String::from_utf8(encode_declared_schema(authority.declared_schema())?).map_err(|_| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::SCHEMA_CODEGEN_NON_UTF8_DECLARED_SCHEMA,
                 "canonical declared-schema JSON must be UTF-8",
             )
@@ -172,10 +169,6 @@ fn embedded_authority(
         managed_scope_id: authority.managed_scope().id().as_str().to_owned(),
         semantic_profile_id: authority.semantic_profile().id().as_str().to_owned(),
     })
-}
-
-fn invalid(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 fn resolved_schema_uses_ordered_collections(schema: &ResolvedSchema) -> bool {

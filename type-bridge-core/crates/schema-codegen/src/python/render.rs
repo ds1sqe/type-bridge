@@ -14,7 +14,7 @@ use type_bridge_contract::value::ValueTypeTag;
 
 use crate::{
     EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
-    documentation_annotation, invalid, model_documentation,
+    documentation_annotation, model_documentation,
 };
 
 #[path = "plan.rs"]
@@ -1776,9 +1776,9 @@ fn register_name(
 }
 
 fn facet_error(message: &'static str) -> Diagnostic {
-    invalid(ErrorCode::PYTHON_EMITTER_FACET_MISMATCH, message)
+    Diagnostic::new(ErrorCode::PYTHON_EMITTER_FACET_MISMATCH, message)
 }
 
 fn name_error(message: impl Into<String>) -> Diagnostic {
-    invalid(ErrorCode::PYTHON_EMITTER_NAME_COLLISION, message)
+    Diagnostic::new(ErrorCode::PYTHON_EMITTER_NAME_COLLISION, message)
 }

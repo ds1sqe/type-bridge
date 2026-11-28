@@ -142,7 +142,7 @@ pub(super) fn render_create_members(
         let ty = carrier(projection, model, role, prefix)?;
         let member = escaped_member(prefix, role.target_name())?;
         if !members.insert(member.clone()) {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C struct members collide",
             ));
@@ -151,7 +151,7 @@ pub(super) fn render_create_members(
             let _ = writeln!(output, "{ty} {member};");
         } else {
             if !members.insert(format!("{member}_count")) {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                     "generated C struct members collide",
                 ));

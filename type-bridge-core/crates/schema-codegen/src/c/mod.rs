@@ -8,7 +8,7 @@ use type_bridge_contract::projection::{
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority, project};
 
 use crate::{
-    GeneratedPackage, embedded_authority, invalid, projection_uses_ordered_collections,
+    GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
     resolved_schema_uses_ordered_collections,
 };
 
@@ -110,7 +110,7 @@ impl CEmitter {
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::C_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
@@ -124,13 +124,13 @@ impl CEmitter {
             &resources,
         )
         .map_err(|_| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::C_EMITTER_PROJECTION_REJECTED,
                 "verified schema authority could not be projected through the shipped C policy",
             )
         })?;
         if &canonical_projection != projection {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::C_EMITTER_PROJECTION_MISMATCH,
                 "C projection is not the exact shipped projection of the verified schema authority",
             ));

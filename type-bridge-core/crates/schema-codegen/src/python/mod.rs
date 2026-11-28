@@ -7,7 +7,7 @@ use type_bridge_contract::projection::{
 };
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
-use crate::{GeneratedPackage, embedded_authority, invalid};
+use crate::{GeneratedPackage, embedded_authority};
 
 const RUNTIME_SOURCE: &[u8] = include_bytes!("runtime.py");
 const RUNTIME_STUB: &[u8] = include_bytes!("runtime.pyi");
@@ -83,7 +83,7 @@ impl PythonEmitter {
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PYTHON_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, handler, or resource evidence does not match this emitter",
             ));

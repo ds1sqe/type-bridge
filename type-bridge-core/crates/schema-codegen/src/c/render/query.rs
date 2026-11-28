@@ -125,13 +125,13 @@ pub(super) fn field_domain(
         .models()
         .get(&super::attribute_type_id(field.id())?)
         .ok_or_else(|| {
-            super::invalid(
+            Diagnostic::new(
                 ErrorCode::C_EMITTER_QUERY_FIELD_ATTRIBUTE_MISSING,
                 "projected query field attribute is absent",
             )
         })?;
     attribute.declaration().value_type().ok_or_else(|| {
-        super::invalid(
+        Diagnostic::new(
             ErrorCode::C_EMITTER_QUERY_FIELD_DOMAIN_MISSING,
             "projected query field has no scalar domain",
         )
@@ -1252,7 +1252,7 @@ pub(super) fn render_inline(
     if rendered_function_names.len() != unique_rendered_function_names.len()
         || unique_rendered_function_names != function_names(projection, prefix, ordered)?
     {
-        return Err(super::invalid(
+        return Err(Diagnostic::new(
             ErrorCode::C_EMITTER_QUERY_FUNCTION_INVENTORY_DRIFT,
             "generated C query function inventory differs from the emitted static-inline facade",
         ));
